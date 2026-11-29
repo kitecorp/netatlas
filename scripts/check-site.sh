@@ -3,7 +3,8 @@
 # no built page (docs/<name>.md is built as docs/<name>.html, and the landing page is index.html, the first page), when
 # the landing page does not link every other page, when its install command names another version than
 # charts/netatlas/Chart.yaml, when a built page's footer does not hold the README's "Made by" credit, when the site says
-# placeholder, coming soon or Company plan, or names a price, when a page shows a Mermaid block as code, when a page or a published SVG holds any
+# placeholder, coming soon or Company plan, or names a price, when a built page or a file a public page is written from
+# says free, when a page shows a Mermaid block as code, when a page or a published SVG holds any
 # script but the landing page's one JSON-LD block, which no browser runs (a refresh, which moves the reader to another
 # address by itself, counts as one), or makes the browser fetch or play anything from another host (only a link a
 # person follows may leave the site), or when a link leads nowhere: a link or a picture that stays on the site, a
@@ -118,15 +119,41 @@ else
   done <<<"$commands"
 fi
 
-# Nothing on the site stands in for what is not made yet, promises what is not, or names a price: netatlas is free and
-# the site sells nothing. The landing page's JSON-LD block is left out, since its offer says the price is 0, which the
-# check of the block below holds.
+# Nothing on the site stands in for what is not made yet, promises what is not, or names a price. The landing page's
+# JSON-LD block is read too, and the check of the block below holds that it names no price and no offer.
 unfinished='placeholder|coming soon|company plan|(\$|€|£)[[:space:]]*[0-9]|[0-9][[:space:]]*(usd|eur|gbp|dollars?|euros?)([^a-z]|$)|(usd|eur|gbp)[[:space:]]*[0-9]'
 while IFS= read -r line; do
   fail "unfinished: ${line:0:200}"
 done < <(cd "$site" && grep -r -l -I . | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r file; do
-  sed -E 's|<script type="application/ld\+json">.*</script>||' "$file" | grep -n -i -E "$unfinished" | sed "s|^|$file:|" || true
+  grep -n -i -E "$unfinished" "$file" | sed "s|^|$file:|" || true
 done)
+
+# netatlas's public pages do not use the word free (the maintainer's rule of 30 November 2026). So no built page holds
+# the letters anywhere in its file, in its text, its head or its JSON-LD, in any case and inside a longer word too,
+# and nor does any file named below, which GitHub, Artifact Hub or the social picture shows or the site is written
+# from. LICENSE, the fonts' licences and the code under src/ are not public pages and are not read.
+free_sources=(README.md charts/netatlas/README.md charts/netatlas/Chart.yaml 'docs/*.md' site/hugo.toml 'site/data/*.toml' e2e/social/card.html)
+said_free() { # <folder>, then the files under it to read
+  local folder=$1 found file text
+  shift
+  while IFS= read -r found; do
+    file=${found%%:*} found=${found#*:}
+    text=${found#*:}
+    text=${text#"${text%%[![:space:]]*}"}
+    fail "free: $file line ${found%%:*} says \"$text\", and netatlas's public pages do not use the word"
+  done < <(cd "$folder" && grep -H -n -i -o -E '.{0,40}free.{0,40}' "$@" || true)
+}
+# A source renamed or moved would otherwise leave the check reading nothing there.
+for source in "${free_sources[@]}"; do
+  [[ -n $(git -C "$root" ls-files -- "$source") ]] || fail "free: git lists no $source, which the check of the word reads"
+done
+free_files=()
+while IFS= read -r file; do
+  free_files+=("$file")
+done < <(git -C "$root" ls-files -- "${free_sources[@]}")
+# An empty list would expand to nothing under bash 3.2's set -u, and grep given no file reads its standard input.
+((${#free_files[@]} == 0)) || said_free "$root" "${free_files[@]}"
+((${#pages[@]} == 0)) || said_free "$site" "${pages[@]}"
 
 (cd "$site" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) >"$work/files"
 # The size of every file the build wrote, in bytes, for the page weights below.
@@ -539,8 +566,7 @@ if ((${#pages[@]} > 0)); then
   fi
 
   # The JSON-LD block says what the landing page says: it parses, names the site's address and the app's version from
-  # charts/netatlas/Chart.yaml, and offers netatlas for 0 alone, where the landing page says it is free: the site sells
-  # nothing, and names no price (above).
+  # charts/netatlas/Chart.yaml, and names no price and no offer, as the rest of the site names none (above).
   if [[ ! -s $work/jsonld ]]; then
     fail "structured data: index.html has no JSON-LD block"
   elif ! command -v jq >/dev/null; then
@@ -575,16 +601,13 @@ if ((${#pages[@]} > 0)); then
     fi
     app_version=$(sed -n -E 's/^appVersion:[[:space:]]*"?([^"[:space:]]+)"?[[:space:]]*$/\1/p' "$root/charts/netatlas/Chart.yaml")
     [[ $(graph SoftwareApplication .softwareVersion) == "$app_version" ]] || fail "structured data: softwareVersion is $(graph SoftwareApplication .softwareVersion), want $app_version, the appVersion of charts/netatlas/Chart.yaml"
-    offers=$(graph SoftwareApplication '[.offers[] | .price | tostring] | join("\n")')
-    [[ -n $offers ]] || fail "structured data: the SoftwareApplication node offers nothing"
-    while IFS= read -r price; do
-      [[ -z $price ]] && continue
-      if [[ $price == 0 ]]; then
-        grep -q -i -w 'free' "$work/visible/index.html" || fail "structured data: the block offers netatlas for 0, and the landing page does not say free"
-      else
-        fail "structured data: the block offers netatlas for $price, and netatlas is free: the site sells nothing"
-      fi
-    done <<<"$offers"
+    for field in offers isAccessibleForFree; do
+      [[ $(graph SoftwareApplication "has(\"$field\")") == false ]] || fail "structured data: the SoftwareApplication node has $field, and the block names no offer and no price"
+    done
+    # A price in any field of any node: price, priceCurrency, lowPrice, priceSpecification and the like.
+    while IFS= read -r field; do
+      fail "structured data: a node of the block has $field, and the block names no price"
+    done < <(jq -r '[.. | objects | keys[] | select(test("price"; "i"))] | unique | .[]' "$work/jsonld")
   fi
 
   # A text is in one place: no paragraph of 200 characters or more is on two pages.

@@ -4,7 +4,7 @@
 # no built page, two pages that share a title or a description, and a title or a description of another length.
 ['index.html']
 title = 'netatlas: open-source security UI for Kubernetes clusters'
-description = 'See the NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings of all your Kubernetes clusters in one place. Free to self-host.'
+description = 'See the NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings of all your Kubernetes clusters in one place. Self-hosted.'
 
 ['docs/policy-map.html']
 title = 'Kubernetes network policy viewer and map · netatlas'

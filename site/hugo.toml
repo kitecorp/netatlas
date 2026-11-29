@@ -38,7 +38,7 @@ chart = 'oci://ghcr.io/kitecorp/charts/netatlas'
 socialAlt = 'netatlas, open-source security UI for Kubernetes clusters, over its Overview: two example clusters in one table, with their workloads, policies, open workloads, vulnerabilities and failed controls, and the list of what needs attention.'
 # The landing page's headline and the line under it. Each page's title and description are in site/data/pages.toml.
 headline = 'See what can reach what in every Kubernetes cluster you run, and which open workloads are vulnerable.'
-subhead = 'netatlas is a free, open-source security UI for all your Kubernetes clusters: NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings. Self-hosted and read-only, in one pod installed with Helm.'
+subhead = 'netatlas is an open-source security UI for all your Kubernetes clusters: NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings. Self-hosted and read-only, in one pod installed with Helm.'
 
 # The pages are written for GitHub's renderer, so the extensions it lacks are off: they would read a line that starts
 # with ": " as a definition, a heading that ends in {...} as attributes, and turn ' and -- into other characters.
