@@ -159,7 +159,8 @@ jobs:
           scripts/build-site.sh "$RUNNER_TEMP/site"
           scripts/check-site.sh "$RUNNER_TEMP/site"
       # Every absolute address the site writes comes from baseURL in site/hugo.toml: built for another address, it
-      # names that one and no file still names the first.
+      # names that one and no file still names the first. The address is under a path, where the published site is at
+      # its domain's root, so this build also proves every link between pages is relative.
       - name: Build and check the site for another address
         run: |
           scripts/build-site.sh "$RUNNER_TEMP/site-elsewhere" https://example.com/elsewhere/

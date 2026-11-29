@@ -21,6 +21,18 @@ async function expectAtlasBNamespaces(page: Page): Promise<void> {
   for (const name of ATLAS_B_NAMESPACES) await expect(page.getByTestId(`rf__node-namespace:${name}`)).toBeVisible();
 }
 
+/**
+ * The map's lines, once it has drawn one. An edge is drawn as a group with the role img and the spoken label
+ * `From <caller> to <callee>`. A page that has just opened shows its boxes before its lines, so a read made at once
+ * finds no line: the check that counts labels against lines then passes having compared nothing, and the reads that
+ * need a line fail.
+ */
+async function drawnLines(map: Locator): Promise<Locator> {
+  const lines = map.getByLabel(/^From /);
+  await expect(lines).not.toHaveCount(0);
+  return lines;
+}
+
 /** Each namespace box's title, `namespace <name>`, wherever the map draws it: in the box's corner, or in a layer above the lines. */
 export const namespaceTitles = (page: Page) => page.getByRole('application').getByText(/^namespace /);
 
@@ -71,7 +83,7 @@ export async function edgeLabelsOn(page: Page, label: RegExp): Promise<LabelsOn>
   const boxes = map.getByTestId(/^rf__node-(?!namespace:)/);
   const labels = map.getByText(label);
   // One label per edge, so a label the pattern misses fails here rather than passing unseen.
-  await expect(labels).toHaveCount(await map.getByLabel(/^From /).count());
+  await expect(labels).toHaveCount(await (await drawnLines(map)).count());
   for (const l of await labels.all()) await expect(l).toBeVisible();
 
   // All read in one call, so the map cannot move between them.
@@ -182,7 +194,7 @@ export async function expectFitsPhone(page: Page, path: string): Promise<void> {
 export async function titlesUnderLines(page: Page): Promise<readonly string[]> {
   const map = page.getByRole('application');
   const read = await namespaceTitles(page)
-    .or(map.getByLabel(/^From /))
+    .or(await drawnLines(map))
     .evaluateAll((els) => {
       // An edge is drawn as a group with the role img and its spoken label, and its first path is the line (React Flow's BaseEdge).
       const lines = els.filter((e) => e.getAttribute('role') === 'img').flatMap((g) => g.querySelector('path') ?? []);
@@ -226,7 +238,7 @@ export async function titlesUnderLines(page: Page): Promise<readonly string[]> {
  */
 export async function linesOverBoxes(page: Page): Promise<readonly string[]> {
   const map = page.getByRole('application');
-  const lines = map.getByLabel(/^From /);
+  const lines = await drawnLines(map);
   const seen = await map
     .getByTestId(/^rf__node-(?!namespace:)/)
     .or(lines)

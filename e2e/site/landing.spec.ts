@@ -111,6 +111,35 @@ test('each clip link answers with a video as long as the link says', async ({ pa
   expect(found).toEqual(said);
 });
 
+// The site is served at the root of its own domain, so every address search engines and link previews read names it
+// there: scripts/check-site.sh holds them to baseURL in site/hugo.toml, whatever it says, and this test holds baseURL to
+// the address the site is published at. robots.txt is read there too, since crawlers read it only at a host's root.
+test('the pages, the sitemap and robots.txt name the site at https://netatlas.dev/', async ({ page }) => {
+  const named = [];
+  for (const path of ['/', '/docs/install.html']) {
+    await page.goto(path);
+    const head = (selector: string, attribute: string) => page.locator(selector).getAttribute(attribute);
+    named.push({
+      canonical: await head('link[rel="canonical"]', 'href'),
+      url: await head('meta[property="og:url"]', 'content'),
+      image: await head('meta[property="og:image"]', 'content'),
+    });
+  }
+  expect(named).toEqual([
+    { canonical: 'https://netatlas.dev/', url: 'https://netatlas.dev/', image: 'https://netatlas.dev/social.png' },
+    { canonical: 'https://netatlas.dev/docs/install.html', url: 'https://netatlas.dev/docs/install.html', image: 'https://netatlas.dev/social.png' },
+  ]);
+  await page.goto('/');
+  const graph = JSON.parse((await page.locator('script[type="application/ld+json"]').textContent()) ?? '{}')['@graph'];
+  expect(graph.find((node: { '@type': string }) => node['@type'] === 'WebSite').url).toBe('https://netatlas.dev/');
+  const robots = await (await page.request.get('/robots.txt')).text();
+  expect(robots.split('\n')).toContain('Sitemap: https://netatlas.dev/sitemap.xml');
+  const sitemap = await (await page.request.get('/sitemap.xml')).text();
+  const listed = [...sitemap.matchAll(/<loc>([^<]*)<\/loc>/g)].flatMap((match) => match[1] ?? []);
+  expect(listed.filter((address) => !address.startsWith('https://netatlas.dev/'))).toEqual([]);
+  expect(listed).toContain('https://netatlas.dev/docs/install.html');
+});
+
 // The hero plays the demo with the browser's own controls; it has no sound, so a text beside it says what it shows.
 test("the hero's video plays the demo, between 20 and 90 seconds long, in each of its files", async ({ page }) => {
   await page.goto('/');

@@ -89,7 +89,7 @@ test('a result netatlas cannot read is listed with its reason, and its row and i
     await expect(banner).toBeVisible({ timeout: 90_000 });
     await page.getByText('Which results, and why').click();
     await expect(page.getByText('shop/deployment-recommender-app-unreadable (vulnerabilities): it has no kubescape.io/timestamp annotation in seconds')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'When Kubescape cannot be read' })).toHaveAttribute('href', 'https://kitecorp.github.io/netatlas/docs/findings.html#when-kubescape-cannot-be-read');
+    await expect(page.getByRole('link', { name: 'When Kubescape cannot be read' })).toHaveAttribute('href', 'https://netatlas.dev/docs/findings.html#when-kubescape-cannot-be-read');
     await expect(row(page, 'recommender')).toHaveText(['recommender', 'Deployment', 'open', 'cannot read', '0', '9', '10', '6', '13:57']);
     await page.goto('/findings/atlas-b/shop/Deployment/recommender');
     await expect(page.getByRole('region', { name: 'Containers', exact: true }).getByText('cannot read')).toBeVisible();
@@ -101,5 +101,5 @@ test('a result netatlas cannot read is listed with its reason, and its row and i
 test('atlas-a says Kubescape is not installed', async ({ page }) => {
   await page.goto('/findings/atlas-a');
   await expect(page.getByText('Kubescape is not installed in this cluster')).toBeVisible({ timeout: 90_000 });
-  await expect(page.getByRole('link', { name: 'How to install Kubescape for netatlas' })).toHaveAttribute('href', 'https://kitecorp.github.io/netatlas/docs/findings.html#install-kubescape');
+  await expect(page.getByRole('link', { name: 'How to install Kubescape for netatlas' })).toHaveAttribute('href', 'https://netatlas.dev/docs/findings.html#install-kubescape');
 });

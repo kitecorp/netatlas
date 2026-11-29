@@ -11,9 +11,9 @@ It is for platform and security engineers who run Kubernetes, one cluster or sev
 
 It reads a cluster with a read-only role and never reads Secrets. The one thing it writes is a NetworkPolicy: you edit it as a draft in your browser, then copy the YAML for git or apply it with your own token.
 
-[![The demo video, which plays on the netatlas site: the Overview, the Policy map and the editor, Traffic, Outbound and Findings on the two example clusters, here at the Policy map of atlas-b with the panel of recommender, an open workload with high vulnerabilities](docs/demo/netatlas-demo.webp)](https://kitecorp.github.io/netatlas/docs/demo/netatlas-demo.mp4)
+[![The demo video, which plays on the netatlas site: the Overview, the Policy map and the editor, Traffic, Outbound and Findings on the two example clusters, here at the Policy map of atlas-b with the panel of recommender, an open workload with high vulnerabilities](docs/demo/netatlas-demo.webp)](https://netatlas.dev/docs/demo/netatlas-demo.mp4)
 
-[Watch the demo](https://kitecorp.github.io/netatlas/docs/demo/netatlas-demo.mp4), about a minute with no sound: the Overview, the Policy map, a policy drafted in the editor, Traffic, Outbound and Findings. The [netatlas site](https://kitecorp.github.io/netatlas/) plays it on its home page and has the documentation.
+[Watch the demo](https://netatlas.dev/docs/demo/netatlas-demo.mp4), about a minute with no sound: the Overview, the Policy map, a policy drafted in the editor, Traffic, Outbound and Findings. The [netatlas site](https://netatlas.dev/) plays it on its home page and has the documentation.
 
 ## Quick start
 

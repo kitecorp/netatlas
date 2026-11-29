@@ -32,7 +32,7 @@ annotations:
   artifacthub.io/category: security
   artifacthub.io/links: |
     - name: Documentation
-      url: https://kitecorp.github.io/netatlas/
+      url: https://netatlas.dev/
     - name: Source
       url: https://github.com/kitecorp/netatlas
     - name: support

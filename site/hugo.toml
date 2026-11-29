@@ -8,8 +8,9 @@
 title = 'netatlas'
 # The site's address, the one line to change when it is served at another: every absolute address the build writes
 # comes from it (the canonical address and the Open Graph addresses of each page, the sitemap, robots.txt and the
-# landing page's JSON-LD). build-site.sh can build for another address, which check-site.sh then checks.
-baseURL = 'https://kitecorp.github.io/netatlas/'
+# landing page's JSON-LD). It is the root of the site's own domain, where crawlers read robots.txt; check-site.sh refuses
+# an address under a path here. build-site.sh can build for another address, which check-site.sh then checks.
+baseURL = 'https://netatlas.dev/'
 uglyURLs = true
 # A page whose file name holds a capital is built under that name, so the links GitHub follows to it work here too.
 disablePathToLower = true
