@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { cache } from 'react';
 import { findingsChanged, type FindingsSnapshot } from '@/model/findings-status';
 import type { TrafficSnapshot } from '@/model/traffic-status';
 import type { ClusterSnapshot } from '@/model/types';
@@ -35,6 +37,19 @@ export interface Store {
   updateFindings(name: string, findings: FindingsSnapshot): void;
   /** Returns the function that removes the listener. */
   on(fn: (cluster: string, kind: ChangeKind) => void): () => void;
+  /**
+   * Moves on every change the listeners hear, of every kind, and on nothing else: two equal values mean no
+   * change was announced between them. Each store starts from a value of its own, so a page rendered before
+   * the process started again never reads as current. A page passes the value it was rendered from to its
+   * change stream (`since`), which asks changedSince whether to tell the page at once.
+   */
+  version(): string;
+  /**
+   * Whether a change a stream follows was announced after `since`, a value of version(): one of `cluster`, or of
+   * any cluster when null, with its traffic and findings changes only when `kinds` asks for them. Always true
+   * for a value this store did not give, such as one from before the process started again.
+   */
+  changedSince(since: string, cluster: string | null, kinds: { readonly traffic: boolean; readonly findings: boolean }): boolean;
 }
 
 /** A cluster's entry before anything was read: connecting, its findings too, and with a traffic source when it names a Prometheus. */
@@ -46,12 +61,20 @@ function firstEntry(config: ClusterConfig): ClusterEntry {
 export function createStore(r: Registry): Store {
   const clusters = new Map<string, ClusterEntry>(r.clusters.map((config) => [config.name, firstEntry(config)]));
   const listeners = new Set<(cluster: string, kind: ChangeKind) => void>();
+  const start = randomUUID();
+  let changes = 0;
+  /** Each cluster's last announced change of each kind, by its count: what changedSince compares a page's count with. */
+  const lastChange = new Map<string, Record<ChangeKind, number>>();
+  const lastOf = (name: string): Record<ChangeKind, number> => lastChange.get(name) ?? { cluster: 0, traffic: 0, findings: 0 };
   /** Applies `change` to the cluster's entry, then tells every listener, unless `kind` is null (nothing they show moved). */
   const replace = (name: string, change: (entry: ClusterEntry) => ClusterEntry, kind: ChangeKind | null) => {
     const entry = clusters.get(name);
     if (!entry) throw new Error(`store: no cluster named "${name}"`);
     clusters.set(name, change(entry));
     if (kind === null) return;
+    // Before the listeners hear it, so a listener that reads the version sees the change it is hearing.
+    changes += 1;
+    lastChange.set(name, { ...lastOf(name), [kind]: changes });
     // One listener that fails, a page's closed stream, must not keep the others from hearing, nor make the update fail.
     for (const fn of listeners) {
       try {
@@ -84,6 +107,16 @@ export function createStore(r: Registry): Store {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+    version: () => `${start}-${changes}`,
+    changedSince(since, cluster, kinds) {
+      const prefix = `${start}-`;
+      const count = since.startsWith(prefix) ? Number(since.slice(prefix.length)) : Number.NaN;
+      if (!Number.isInteger(count)) return true;
+      const followed = (last: Record<ChangeKind, number>) =>
+        last.cluster > count || (kinds.traffic && last.traffic > count) || (kinds.findings && last.findings > count);
+      if (cluster !== null) return followed(lastOf(cluster));
+      return [...lastChange.values()].some(followed);
+    },
   };
 }
 
@@ -93,9 +126,29 @@ export function createStore(r: Registry): Store {
 const KEY = Symbol.for('netatlas.store');
 const holder = globalThis as typeof globalThis & { [KEY]?: Store };
 
-/** The store register() made, or undefined while it has not run. Never starts anything. */
+/**
+ * The store's version at the first read of the store in this server request: React keeps one value of a
+ * cached function per request while it renders server components, and calls it each time anywhere else.
+ */
+const versionAtFirstRead = cache((): string | undefined => holder[KEY]?.version());
+
+/**
+ * The store register() made, or undefined while it has not run. Never starts anything. Every page reads the
+ * store through here, so the version of the request is taken before any of its data (renderedVersion).
+ */
 export function getStore(): Store | undefined {
+  versionAtFirstRead();
   return holder[KEY];
+}
+
+/**
+ * The version of the store a page is rendered from, for its change stream: read at the request's first
+ * getStore(), before the page read anything, so it is never newer than what the page shows. A version read
+ * after the data could include a change the data missed, and the stream would then see nothing to send.
+ * Undefined before register() has made the store.
+ */
+export function renderedVersion(): string | undefined {
+  return versionAtFirstRead();
 }
 
 export function initStore(r: Registry): Store {

@@ -61,6 +61,71 @@ it.each<[string, string, string]>([
   expect(await res.text()).toBe(expected);
 });
 
+// A page passes the store's version it was rendered from as `since`. A change made between that render and the
+// stream's subscribing would otherwise never reach the page, so a stream given another version sends one change
+// at once; it names the stream's cluster, or none for the stream of every cluster, since the version does not say
+// which cluster moved.
+const CHANGE_ANY = 'event: change\ndata: {"cluster":null}\n\n';
+
+it.each<[string, (store: Store) => string, string]>([
+  ["the store's version: nothing at once, as today", (store) => `?since=${store.version()}`, `${RETRY}${CHANGE_A}`],
+  ['another version: one change at once, before the change that follows', () => '?since=a-page-rendered-before-a-change', `${RETRY}${CHANGE_ANY}${CHANGE_A}`],
+  ['no version: nothing at once, as today', () => '', `${RETRY}${CHANGE_A}`],
+])('a stream given %#: %s', async (_name, query, expected) => {
+  const store = twoClusters();
+  store.update('atlas-b', { synced: true });
+  const abort = new AbortController();
+  const res = eventsResponse(store, `http://netatlas.test/api/events${query(store)}`, abort.signal);
+  // Announced right after the subscribing: sent once, neither lost nor doubled by the version check.
+  store.update('atlas-a', { synced: true });
+  abort.abort();
+  expect(await res.text()).toBe(expected);
+});
+
+it("a cluster's stream given another version names its cluster in the change it sends at once", async () => {
+  const store = twoClusters();
+  const abort = new AbortController();
+  const res = eventsResponse(store, 'http://netatlas.test/api/events?cluster=atlas-b&since=a-page-rendered-before-a-change', abort.signal);
+  abort.abort();
+  expect(await res.text()).toBe(`${RETRY}${CHANGE_B}`);
+});
+
+// The change sent at once is for a change this stream would have been sent: another cluster's change, or a traffic
+// or findings poll the page does not show, would only render the page again for nothing.
+const PROMETHEUS = { url: 'http://127.0.0.1:9090', auth: { type: 'none' as const } };
+
+it.each<[string, string, (store: Store) => void, string]>([
+  ["another cluster's change", '?cluster=atlas-a', (store) => store.update('atlas-b', { synced: true }), RETRY],
+  ["the stream's own cluster's change", '?cluster=atlas-a', (store) => store.update('atlas-a', { synced: true }), `${RETRY}${CHANGE_A}`],
+  ['a traffic change, to a stream that does not show traffic', '?cluster=atlas-a', (store) => store.updateTraffic('atlas-a', TRAFFIC_LATER), RETRY],
+  ['a traffic change, to a stream that shows traffic', '?cluster=atlas-a&traffic=1', (store) => store.updateTraffic('atlas-a', TRAFFIC_LATER), `${RETRY}${CHANGE_A}`],
+  ['a findings change, to a stream that does not show findings', '?cluster=atlas-b', (store) => store.updateFindings('atlas-b', FINDINGS_LATER), RETRY],
+  ['a findings change, to a stream that shows findings', '?cluster=atlas-b&findings=1', (store) => store.updateFindings('atlas-b', FINDINGS_LATER), `${RETRY}${CHANGE_B}`],
+  ["any cluster's change, to the stream of every cluster", '', (store) => store.update('atlas-b', { synced: true }), `${RETRY}${CHANGE_ANY}`],
+  ["a traffic change, to the stream of every cluster that does not show traffic", '', (store) => store.updateTraffic('atlas-a', TRAFFIC_LATER), RETRY],
+])('a change between the render and the subscribing %#: %s', async (_name, query, change, expected) => {
+  const store = createStore({ clusters: [{ ...config('atlas-a'), prometheus: PROMETHEUS }, config('atlas-b')] });
+  // Both sources answer before the page renders, so the changes in the gap keep each source in its state.
+  store.updateTraffic('atlas-a', TRAFFIC);
+  store.updateFindings('atlas-b', FINDINGS);
+  const since = store.version();
+  change(store);
+  const abort = new AbortController();
+  const res = eventsResponse(store, `http://netatlas.test/api/events${query}${query ? '&' : '?'}since=${since}`, abort.signal);
+  abort.abort();
+  expect(await res.text()).toBe(expected);
+});
+
+// A pod that started again made a new store: the page's version names the old one, whatever its count.
+it("a version from another store sends one change at once, though the stream's cluster did not change", async () => {
+  const since = twoClusters().version();
+  const store = twoClusters();
+  const abort = new AbortController();
+  const res = eventsResponse(store, `http://netatlas.test/api/events?cluster=atlas-a&since=${since}`, abort.signal);
+  abort.abort();
+  expect(await res.text()).toBe(`${RETRY}${CHANGE_A}`);
+});
+
 it('sends a ping every 25 s, so proxies keep the connection open', async () => {
   vi.useFakeTimers();
   const abort = new AbortController();

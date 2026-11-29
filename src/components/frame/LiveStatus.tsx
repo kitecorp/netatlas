@@ -1,8 +1,9 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Age } from './Age';
+import { eventsAddress, type EventsQuery } from './events-address';
 import { StateDot } from './StateDot';
 
 /** The page renders again at most this often, however many changes the clusters send. */
@@ -10,13 +11,7 @@ const REFRESH_MS = 2000;
 /** The wait before opening a stream the browser gave up on. */
 const REOPEN_MS = 5000;
 
-export interface LiveProps {
-  /** The cluster whose changes the page follows; every cluster's when absent. */
-  readonly cluster?: string;
-  /** Whether the page shows traffic, so each traffic poll renders it again too. */
-  readonly traffic?: boolean;
-  /** Whether the page shows findings, so each findings change renders it again too. */
-  readonly findings?: boolean;
+export interface LiveProps extends EventsQuery {
   readonly state: string;
   readonly age?: { readonly lead: string; readonly at: string };
   readonly renderedAt: string;
@@ -25,13 +20,22 @@ export interface LiveProps {
 /**
  * Listens to the change stream (`/api/events`, for one cluster or all of them, with traffic and findings
  * changes only for a page that shows them) and renders the page again from the server when something
- * changed. Changes that arrive within 2 s of a refresh are gathered into one refresh at the end of
+ * changed. The stream is told the store's version the page was rendered from (`since`), so a change the
+ * page follows, made between the render and the stream's opening, is sent at once instead of waiting for
+ * the next one. Changes that arrive within 2 s of a refresh are gathered into one refresh at the end of
  * that window. Only the state is a live region: the age after it changes every second, and a screen
  * reader would read each one out.
  */
-export function LiveStatus({ cluster, traffic, findings, state, age, renderedAt }: LiveProps) {
+export function LiveStatus({ cluster, traffic, findings, since, state, age, renderedAt }: LiveProps) {
   const router = useRouter();
   const [connected, setConnected] = useState(true);
+  // The version of the latest render, read when a stream opens. Each refresh renders a newer one, which must not
+  // open the stream again, so it stays out of the stream's dependencies. This effect comes first, so a stream
+  // opened in the same commit reads the version of that commit's render.
+  const renderedSince = useRef(since);
+  useEffect(() => {
+    renderedSince.current = since;
+  }, [since]);
   useEffect(() => {
     let last = 0;
     let pending: ReturnType<typeof setTimeout> | undefined;
@@ -42,14 +46,11 @@ export function LiveStatus({ cluster, traffic, findings, state, age, renderedAt 
       last = Date.now();
       router.refresh();
     };
-    const params = new URLSearchParams();
-    if (cluster) params.set('cluster', cluster);
-    if (traffic) params.set('traffic', '1');
-    if (findings) params.set('findings', '1');
-    const query = params.toString();
-    const url = query ? `/api/events?${query}` : '/api/events';
     const open = (reopened: boolean) => {
-      source = new EventSource(url);
+      // A stream this page opens again refreshes the page when it opens, so it needs no version to catch up from.
+      // The browser's own reconnect after a network error keeps this address, the first render's version included,
+      // so the server sends one change when the page missed one while the connection was down.
+      source = new EventSource(eventsAddress({ cluster, traffic, findings, since: reopened ? undefined : renderedSince.current }));
       source.addEventListener('change', () => {
         if (pending) return;
         const wait = last + REFRESH_MS - Date.now();

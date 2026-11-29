@@ -23,6 +23,21 @@ const BLOCK_EGRESS = {
   spec: { podSelector: {}, policyTypes: ['Egress'], egress: [{ to: [{ ipBlock: { cidr: '192.0.2.0/24' } }], ports: [{ protocol: 'TCP', port: 443 }] }] },
 };
 
+// A second egress policy of that namespace, applied while the page is open, before its change stream subscribes.
+const LATE_BLOCK_EGRESS = {
+  apiVersion: 'networking.k8s.io/v1',
+  kind: 'NetworkPolicy',
+  metadata: { name: 'late-block-egress', namespace: BLOCK_NAMESPACE },
+  spec: { podSelector: {}, policyTypes: ['Egress'], egress: [{ to: [{ ipBlock: { cidr: '198.51.100.0/24' } }], ports: [{ protocol: 'TCP', port: 443 }] }] },
+};
+
+/**
+ * How long a page whose stream opens after a change waits for the one render that change brings: the stream sends it
+ * at once, and no 2 s refresh window applies to a page's first refresh (src/components/frame/LiveStatus.tsx). Well
+ * under the 15 s between two probes (PROBE_INTERVAL_MS, src/model/status.ts), whose change would otherwise bring it.
+ */
+const CATCH_UP_WAIT = 3_000;
+
 const deleteBlockNamespace = () => kubectl(ATLAS_B, 'delete', 'namespace', BLOCK_NAMESPACE, '--ignore-not-found', '--wait=true', '--timeout=120s');
 
 test.describe('an address block an egress rule names', () => {
@@ -51,6 +66,30 @@ test.describe('an address block an egress rule names', () => {
       timeout: FIGURES_WAIT,
     });
     await expect(page.getByRole('row', { name: /^192\.0\.2\.0\/24/ }).getByRole('cell').last()).toHaveText('');
+  });
+
+  // A change that reaches the server after it rendered the page and before the page's change stream subscribes
+  // is sent when the stream opens, because the page gives the stream the store's version it was rendered from.
+  // The journey holds the stream's request, so the change always falls in that gap.
+  test('a page whose change stream opens after a change shows that change at once', async ({ page }) => {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route((url) => url.pathname === '/api/events', async (route) => {
+      await released;
+      await route.continue();
+    });
+    await page.goto('/outbound/atlas-b');
+
+    applyObject(ATLAS_B, LATE_BLOCK_EGRESS);
+    // The server has the policy once a page it renders now names the block; this request is not the page's.
+    await expect.poll(async () => (await page.request.get('/outbound/atlas-b')).text()).toContain('198.51.100.0/24');
+    const row = page.getByRole('row', { name: /^198\.51\.100\.0\/24/ });
+    await expect(row).toHaveCount(0);
+
+    release();
+    await expect(row).toHaveCount(1, { timeout: CATCH_UP_WAIT });
   });
 });
 
