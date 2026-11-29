@@ -1,0 +1,22 @@
+{{- /* A picture of the repository, such as docs/screenshots/traffic.png, made smaller when the site is built: WebP copies in
+several widths, of which the browser fetches the one that fills the place the picture takes on the screen, and one PNG
+for a browser that reads no WebP. At default settings this Hugo writes these screenshots smaller as WebP than as AVIF,
+so AVIF is not made. The width and height are the PNG's, so the page keeps the picture's place before it loads.
+
+Called with the picture's path, its alt text, the page's up (partial "up.html"), sizes, which says how wide the picture
+is drawn (it follows site/static/site.css and must be at least as wide, or the picture looks blurred), and eager, for a
+picture on the first screen, which loads at once instead of when it comes near. */ -}}
+{{- $picture := resources.Get .path -}}
+{{- if not $picture -}}{{- errorf "%s: no such picture, which a page shows" .path -}}{{- end -}}
+{{- $up := .up -}}
+{{- /* A copy is never wider than the picture it is made from. */ -}}
+{{- $widths := slice -}}
+{{- range slice 480 800 1200 1600 2400 -}}{{- if le . $picture.Width -}}{{- $widths = $widths | append . -}}{{- end -}}{{- end -}}
+{{- if not $widths -}}{{- $widths = slice $picture.Width -}}{{- end -}}
+{{- $set := slice -}}
+{{- range $widths -}}
+  {{- $copy := $picture.Resize (printf "%dx webp" .) -}}
+  {{- $set = $set | append (printf "%s%s %dw" $up (strings.TrimPrefix site.BaseURL $copy.Permalink) $copy.Width) -}}
+{{- end -}}
+{{- $fallback := $picture.Resize (printf "%dx png" (cond (lt $picture.Width 1200) $picture.Width 1200)) -}}
+<picture><source type="image/webp" srcset="{{ delimit $set ", " }}" sizes="{{ .sizes }}"><img src="{{ $up }}{{ strings.TrimPrefix site.BaseURL $fallback.Permalink }}" width="{{ $fallback.Width }}" height="{{ $fallback.Height }}"{{ if .eager }} fetchpriority="high"{{ else }} loading="lazy"{{ end }} decoding="async" alt="{{ .alt }}"></picture>

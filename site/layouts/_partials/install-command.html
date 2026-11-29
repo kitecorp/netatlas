@@ -1,0 +1,6 @@
+{{- /* The command that installs netatlas, at the version of the chart this site is built from, read from
+charts/netatlas/Chart.yaml so a release moves it. A click on it selects it whole, without the prompt. It is a stop of
+the keyboard, which can then scroll it on a narrow screen, in Safari too. */ -}}
+<div class="cmd">
+  <pre tabindex="0"><span class="cmd__prompt" aria-hidden="true">$ </span><code><span class="nb">helm install netatlas</span> <span class="nb">{{ site.Params.chart }}</span> <span class="nb">--version {{ partial "chart.html" "version" }}</span> <span class="nb">--namespace netatlas</span> <span class="nb">--create-namespace</span> <span class="nb">-f values.yaml</span></code></pre>
+</div>

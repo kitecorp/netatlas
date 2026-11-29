@@ -19,8 +19,8 @@ export interface WorkloadNode {
   readonly egressOpen: boolean;
   readonly noPolicy: boolean;
   /**
-   * Nothing restricts who may call it: no NetworkPolicy restricts its ingress and no enforced ALLOW AuthorizationPolicy
-   * selects it. False while netatlas may not read either kind, which could hold what restricts it.
+   * Nothing restricts who may call it: no NetworkPolicy selects it for ingress and no enforced ALLOW
+   * AuthorizationPolicy selects it. False while netatlas may not read either kind, which could hold what restricts it.
    */
   readonly open: boolean;
   /** For an open workload, the CUSTOM and DENY policies that still refuse some of its callers; empty otherwise. */

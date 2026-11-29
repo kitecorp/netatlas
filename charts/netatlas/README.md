@@ -44,7 +44,7 @@ clusters:
       url: http://prometheus.istio-system:9090
 ```
 
-A Prometheus with a login, a private CA or the metrics of several clusters: [Traffic and outbound](https://kitecorp.github.io/netatlas/docs/traffic.html#connect-netatlas-to-prometheus).
+A Prometheus with a login, a private CA or the metrics of several clusters: [Traffic](https://kitecorp.github.io/netatlas/docs/traffic.html#connect-netatlas-to-prometheus).
 
 ## Findings
 
@@ -65,7 +65,19 @@ Every field is described under [Values](https://kitecorp.github.io/netatlas/docs
 
 ## Documentation and source
 
-- [Documentation](https://kitecorp.github.io/netatlas/): [Install](https://kitecorp.github.io/netatlas/docs/install.html), [Clusters](https://kitecorp.github.io/netatlas/docs/clusters.html), [EKS](https://kitecorp.github.io/netatlas/docs/eks.html), [Editing and Apply](https://kitecorp.github.io/netatlas/docs/editing.html), [Traffic and outbound](https://kitecorp.github.io/netatlas/docs/traffic.html), [Findings](https://kitecorp.github.io/netatlas/docs/findings.html) and [What 0.3.0 leaves out](https://kitecorp.github.io/netatlas/docs/todo.html).
+- [Documentation](https://kitecorp.github.io/netatlas/):
+  - [Install](https://kitecorp.github.io/netatlas/docs/install.html)
+  - [Clusters](https://kitecorp.github.io/netatlas/docs/clusters.html)
+  - [EKS](https://kitecorp.github.io/netatlas/docs/eks.html)
+  - [Policy map](https://kitecorp.github.io/netatlas/docs/policy-map.html)
+  - [Open workloads](https://kitecorp.github.io/netatlas/docs/open-workloads.html)
+  - [Istio AuthorizationPolicies](https://kitecorp.github.io/netatlas/docs/istio-authorization-policies.html)
+  - [Egress the mesh needs](https://kitecorp.github.io/netatlas/docs/mesh-egress.html)
+  - [Editing and Apply](https://kitecorp.github.io/netatlas/docs/editing.html)
+  - [Traffic](https://kitecorp.github.io/netatlas/docs/traffic.html)
+  - [Outbound](https://kitecorp.github.io/netatlas/docs/outbound.html)
+  - [Findings](https://kitecorp.github.io/netatlas/docs/findings.html)
+  - [What netatlas does not do yet](https://kitecorp.github.io/netatlas/docs/todo.html)
 - Source: https://github.com/kitecorp/netatlas
 - Issues: https://github.com/kitecorp/netatlas/issues
 

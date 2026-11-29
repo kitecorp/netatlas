@@ -63,9 +63,9 @@ function docs(v: Pick<Versions, 'docsChart' | 'grantTag'>) {
 
 /**
  * Runs a copy of the check in a folder laid out as the repository is, holding the package.json, Chart.yaml and
- * docs/findings.md given.
+ * docs/findings.md given, from the folder named, or from this one.
  */
-function check(packageVersion: string, chartYaml: string, tag: string[] = [], docsPage: string = docs(AGREE)) {
+function check(packageVersion: string, chartYaml: string, tag: string[] = [], docsPage: string = docs(AGREE), from?: string) {
   const root = mkdtempSync(join(tmpdir(), 'netatlas-versions-'));
   mkdirSync(join(root, 'scripts'));
   mkdirSync(join(root, 'charts', 'netatlas'), { recursive: true });
@@ -74,7 +74,7 @@ function check(packageVersion: string, chartYaml: string, tag: string[] = [], do
   copyFileSync(script, join(root, 'scripts', 'release-versions.sh'));
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'netatlas', version: packageVersion }, null, 2));
   writeFileSync(join(root, 'charts', 'netatlas', 'Chart.yaml'), chartYaml);
-  const run = spawnSync('bash', [join(root, 'scripts', 'release-versions.sh'), ...tag], { encoding: 'utf8' });
+  const run = spawnSync('bash', [join(root, 'scripts', 'release-versions.sh'), ...tag], { encoding: 'utf8', cwd: from });
   return [run.status, run.stdout.trim(), run.stderr.split('\n').filter((line) => line !== '')];
 }
 
@@ -169,6 +169,14 @@ it.each<[string, Partial<Versions>, string[], unknown[]]>([
   const v = { ...AGREE, ...change };
 
   expect(check(v.packageJson, chart(v), tag, docs(v))).toStrictEqual(expected);
+});
+
+// The check reads the docs of the repository it sits in, from whatever folder it is run: run from another, it still
+// finds the docs page that installs another chart version.
+it('reads the docs of its own repository when run from another folder', () => {
+  const v = { ...AGREE, docsChart: '1.2.4' };
+
+  expect(check(v.packageJson, chart(v), [], docs(v), tmpdir())).toStrictEqual([1, '', [`::error::docs/findings.md line 1 installs the chart at --version 1.2.4 where ${PACKAGE}`]]);
 });
 
 // A check that finds nothing to compare would pass whatever the release publishes.

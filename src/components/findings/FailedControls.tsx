@@ -5,6 +5,7 @@ import { capitalised } from '@/model/format';
 import type { ScanDetails } from '@/server/findings-details';
 import { DetailNote } from './ContainerFindings';
 import { DocLink } from './FindingsState';
+import { GRANT_THE_ACCESS_AGAIN } from './help-links';
 
 /**
  * A control's paths to fix as `pathLines` splits them. When it holds back some, its last line opens them in
@@ -116,7 +117,7 @@ function ScanBody({ scan, summary }: { scan: ScanDetails; summary: readonly Cont
       return (
         <div className="detail-note">
           <p>netatlas may not read the details of Kubescape&apos;s results here.</p>
-          <DocLink anchor="grant-the-access-again">How to grant the access again</DocLink>
+          <DocLink href={GRANT_THE_ACCESS_AGAIN}>How to grant the access again</DocLink>
         </div>
       );
     case 'too-large':

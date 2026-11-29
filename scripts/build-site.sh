@@ -1,12 +1,25 @@
 #!/usr/bin/env bash
-# Builds the documentation site into the folder named, from the README, the pages under docs/ and the pictures under
-# docs/screenshots/ (site/hugo.toml says how), with the Hugo release pinned in hugo-image beside this script. The
-# repository is mounted read-only, so a build changes nothing in it. Links to files the site does not publish lead to
-# them on GitHub at the commit checked out. scripts/check-site.sh checks what it built.
+# Builds the site into the folder named: the landing page from site/layouts, the pages under docs/, the pictures under
+# docs/screenshots/, the demo videos under docs/demo/, the style sheet, fonts and icon under site/static, and each
+# page's title and description and the demo's lengths from site/data (site/hugo.toml says how), with the Hugo release
+# pinned in hugo-image beside this script. The landing page reads the chart's version and its role's rules from
+# charts/netatlas/, and every footer the README's Made by section. The repository is mounted read-only, so a build
+# changes nothing in it: Hugo keeps the smaller copies of the pictures it makes in its cache in the container. Links to
+# files the site does not publish lead to them on GitHub at the commit checked out. The site's address is baseURL in
+# site/hugo.toml, or the address given after the folder, which every absolute address the build writes then names.
+# scripts/check-site.sh checks what it built, given the same address.
 set -euo pipefail
-if (($# != 1)); then
-  echo "usage: build-site.sh <output folder>" >&2
+if (($# < 1 || $# > 2)); then
+  echo "usage: build-site.sh <output folder> [<site address, https://<host>/<path>/>]" >&2
   exit 2
+fi
+address=()
+if (($# == 2)); then
+  if [[ ! $2 =~ ^https://[^[:space:]/]+/([^[:space:]]*/)?$ ]]; then
+    echo "build-site.sh: the site address must be https://<host>/ or https://<host>/<path>/, not $2" >&2
+    exit 2
+  fi
+  address=(--baseURL "$2")
 fi
 # An empty file would otherwise reach docker run and read as Hugo failing to build.
 pin="$(dirname "$0")/hugo-image"
@@ -16,13 +29,14 @@ if [[ ! $image =~ ^[^[:space:]@]+:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]
   exit 1
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
-# Hugo reads {{< and {{% as the start of its own shortcode anywhere in a page, in a code block too, and the first text
-# of a page as front matter when it starts with -, +, { or #+: it refuses a line that is not its delimiter and drops
-# the text up to the closing one. GitHub shows each as written. The pages are built as they are, so a page that holds
-# one is refused here, before Hugo runs, with the line that holds it.
+# Hugo reads {{< and {{% as the start of its own shortcode anywhere in Markdown it renders, in a code block too, and
+# the first text of a page as front matter when it starts with -, +, { or #+: it refuses a line that is not its
+# delimiter and drops the text up to the closing one. GitHub shows each as written. The pages are built as they are,
+# and every footer renders a section of the README, so a page or a README that holds a shortcode, or a page that would
+# start with front matter, is refused here, before Hugo runs, with the line that holds it.
 found=$(cd "$root" && {
   grep -n -H -F -e '{{<' -e '{{%' README.md docs/*.md | sed 's/^/shortcode:/' || true
-  awk 'FNR == 1 { looking = 1 } looking && /[^[:space:]]/ { looking = 0; if (/^[[:space:]]*([-+{]|#\+)/) print "front matter:" FILENAME ":" FNR ":" $0 }' README.md docs/*.md
+  awk 'FNR == 1 { looking = 1 } looking && /[^[:space:]]/ { looking = 0; if (/^[[:space:]]*([-+{]|#\+)/) print "front matter:" FILENAME ":" FNR ":" $0 }' docs/*.md
 }) || true
 if [[ -n $found ]]; then
   while IFS= read -r line; do
@@ -52,4 +66,4 @@ commit=$(git -C "$root" rev-parse HEAD)
 docker run --rm --user "$(id -u):$(id -g)" --entrypoint hugo --workdir /project \
   --volume "${root}:/project:ro" --volume "${out}:/site" \
   --env HUGO_PARAMS_COMMIT="$commit" --env HUGO_CACHEDIR=/tmp/hugo-cache \
-  "$image" build --config site/hugo.toml --destination /site --panicOnWarning
+  "$image" build --config site/hugo.toml --destination /site --panicOnWarning ${address[@]+"${address[@]}"}

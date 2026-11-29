@@ -2,6 +2,16 @@
 
 The editor changes one NetworkPolicy as a draft in your browser, then shows the change as a line difference before anything is saved. The draft ends in Copy YAML, for the policy's file in git, or in Apply, which writes it to the cluster with your own token.
 
+## Open the editor
+
+A NetworkPolicy's page is its editor. You reach it from:
+
+- **Policies**, under Network in the views column. It lists the policies of each cluster with their namespace, their kind and how many workloads each covers, and a policy's name opens its page. With All clusters chosen it lists every cluster, one table each.
+- **The Policy map.** Choose a workload, and a policy in the list `Selected by <n> policies` in its panel opens its page.
+- **The editor.** `Also covered by` links the other policies that cover the same pods, and the policy picker in the header opens any policy of the cluster.
+
+The name of an Istio AuthorizationPolicy opens its YAML, which you cannot edit ([What netatlas does not edit](istio-authorization-policies.md#what-netatlas-does-not-edit)).
+
 ## The draft
 
 Every edit changes the draft in your browser tab; nothing reaches netatlas or the cluster until you press Copy YAML or Apply with my token. The editor shows the policy as two sides around the pods it covers: who may call in on the left, what they may call on the right.
@@ -54,4 +64,4 @@ When no answer comes back at all, for example because a port-forward broke durin
 
 When both sides are open, the policy blocks nothing. The editor then says `Both sides are open, so this policy blocks nothing. netatlas does not delete policies: remove it with kubectl or from git.` and offers neither Copy YAML nor Apply.
 
-Istio AuthorizationPolicies are shown as their YAML, not edited here. netatlas does not create or delete policies.
+netatlas does not edit [Istio AuthorizationPolicies](istio-authorization-policies.md#what-netatlas-does-not-edit), and it creates and deletes no policy.

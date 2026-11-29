@@ -1,0 +1,21 @@
+{{- /* A picture a docs page shows. One of the repository, written as GitHub reads it, relative to the page's file, is
+shown as the landing page shows its pictures (_partials/shot.html): smaller copies in the widths the docs column
+needs, with its width and height. Every picture after the page's first loads when it comes near. The site asks no
+other host for anything, so a picture of another host stops the build, as a script does. */ -}}
+{{- $url := urls.Parse .Destination -}}
+{{- if or $url.IsAbs $url.Host -}}
+  {{- /* The landing page has no file: the only Markdown it renders is the README's, in the footer. */ -}}
+  {{- $page := "README.md" -}}
+  {{- with .Page.File -}}{{- $page = .Path -}}{{- end -}}
+  {{- errorf "%s shows the picture %s from another host; the site shows only pictures of the repository" $page .Destination -}}
+{{- else if or (strings.HasPrefix .Destination "/") (not .Page.File) -}}
+  <img src="{{ .Destination }}" alt="{{ .PlainText }}"{{ if .Ordinal }} loading="lazy"{{ end }}>
+{{- else -}}
+  {{- partial "shot.html" (dict
+    "path" (path.Join (path.Dir .Page.File.Path) $url.Path)
+    "up" (partial "up.html" .Page)
+    "eager" (eq .Ordinal 0)
+    "sizes" "(min-width: 800px) 736px, 100vw"
+    "alt" .PlainText
+  ) -}}
+{{- end -}}

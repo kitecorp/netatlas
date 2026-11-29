@@ -87,8 +87,9 @@ fi
 # another version's rules. Each hit is file:line:text, from the README, the chart's README and the docs pages.
 docs_hits() {
   local files=() file
-  for file in README.md charts/netatlas/README.md docs/*.md; do
-    [[ -f $root/$file ]] && files+=("$file")
+  # The glob is the repository's, so the check reads the same files from any folder it is run in.
+  for file in "$root"/README.md "$root"/charts/netatlas/README.md "$root"/docs/*.md; do
+    [[ -f $file ]] && files+=("${file#"$root/"}")
   done
   ((${#files[@]} > 0)) || return 0
   (cd "$root" && grep -H -n -o -E "$1" "${files[@]}") || true

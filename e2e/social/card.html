@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- The site's Open Graph picture, 1280 by 640: the name as the site's top bar sets it and one line under it, over the
+     Overview in the frame the landing page gives its pictures, in the site's light colours. The frame is as wide as the
+     card's margins allow, so the Overview's table and its list of what needs attention both show. site/hugo.toml's
+     socialAlt says what the picture shows. e2e/social/social.spec.ts draws it to site/static/social.png. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>netatlas Open Graph picture</title>
+<link rel="stylesheet" href="../../site/static/site.css">
+<style>
+  .card { position: relative; width: 1280px; height: 640px; overflow: hidden; background: var(--bg); }
+  .card .brand { position: absolute; left: 56px; top: 34px; font-size: 40px; }
+  .card__line { position: absolute; left: 56px; top: 82px; color: var(--muted); font-size: 22px; font-weight: 500; line-height: 1.3; }
+  /* The frame runs off the bottom edge, so the picture reads as the app's own screen. */
+  .card__frame {
+    position: absolute; left: 56px; top: 136px; width: 1168px; height: 560px; overflow: hidden;
+    border: 1px solid var(--frame-line); border-radius: 14px; background: var(--term-bg); box-shadow: var(--frame-shadow);
+  }
+  .card__frame img { width: 100%; }
+</style>
+</head>
+<body>
+<div class="card">
+  <p class="brand">netatlas</p>
+  <p class="card__line">Open-source security UI for Kubernetes clusters</p>
+  <div class="card__frame"><img src="../../docs/screenshots/overview.png" alt="The netatlas Overview"></div>
+</div>
+</body>
+</html>

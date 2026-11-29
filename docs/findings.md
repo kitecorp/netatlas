@@ -1,6 +1,8 @@
-# Findings
+# Findings: Kubescape's results per workload
 
 The Findings view shows what Kubescape found in each workload of a cluster: the vulnerabilities in its images and the controls its configuration fails. netatlas starts no scan. It reads the results Kubescape stores in the cluster, with the login it reads that cluster with.
+
+![The Findings view of atlas-b: a row per workload, grouped by namespace with each namespace's totals, with its critical, high, medium and low vulnerabilities and failed controls and the time of each scan, the open workloads marked, not scanned where Kubescape has no result, and the filters above the table](screenshots/findings.png)
 
 ## Install Kubescape
 
@@ -100,6 +102,8 @@ Each row has the workload's name, which opens its page, its kind, an `open` mark
 - Vulnerabilities are those in the images of the workload's own containers.
 - Failed controls are the controls Kubescape checked on the workload's configuration and that failed.
 
+[Open workloads](open-workloads.md) says what the `open` mark means, and what `open and vulnerable` adds.
+
 Where a side has no counts, its cell says `not scanned`, or `cannot read` when the result was there but netatlas could not read it ([When Kubescape cannot be read](#when-kubescape-cannot-be-read)). A group says `none scanned` when none of its rows has counts on that side. Under the scan time of the vulnerabilities, a row adds `1 of 2 containers scanned` when only some of the workload's own containers have a result: its counts then add up those containers alone.
 
 Kubescape leaves out some namespaces by default. The chart's value `excludeNamespaces` is `kubescape,kube-system,kube-public,kube-node-lease,kubeconfig,gmp-system,gmp-public`, so a workload in one of them says `not scanned`. [Why a side has no results](#why-a-side-has-no-results) lists the other causes.
@@ -143,19 +147,6 @@ When the table has no row, it says why. `No resource matches these filters.` mea
 - A workload's counts add up its own containers. One vulnerability in an image that three workloads run counts three times, once in each workload, and the cluster's total adds the three. Kubescape's own sums can differ, for example because they also count Istio's containers, and the results of workloads that are gone until its cleanup removes them.
 - The columns are critical, high, medium and low. Kubescape's grades below low, negligible and unknown, are counted together as `other`, which a workload's page shows and the table does not.
 - A workload with no pod is not a workload for netatlas, for example a Deployment scaled to zero. Kubescape's results about it are neither listed nor counted.
-
-### Open and vulnerable
-
-A workload is open when no NetworkPolicy selects it for ingress and no ALLOW AuthorizationPolicy selects it. A NetworkPolicy that selects it for ingress makes it not open, even one whose rule lets in every caller on every port. Istio then lets in every request that its DENY and CUSTOM policies do not refuse. A workload whose only NetworkPolicy restricts egress is open. netatlas calls no workload open while it may not read the policies that could restrict it ([A kind netatlas may not read](clusters.md#a-kind-netatlas-may-not-read)).
-
-A workload is open and vulnerable when it is open and has a critical or high vulnerability in its own containers. Both maps mark it `open and vulnerable`, its panel on the map shows its findings, and the Overview counts it. When Kubescape stops answering, the marks and the count stay, from the last findings read, and each says when they were read: the panel's state line reads `Kubescape is not answering; findings read at 14:01`, the Overview's item adds `Findings read at 14:01.`, and both maps' legends follow the line for the mark with `Kubescape is not answering; the marks are from the findings read at 14:01.`
-
-While no workload can carry the mark, each legend replaces the line for it with the reason:
-
-- `No workload is marked open and vulnerable yet: netatlas is reading Kubescape.`
-- `No workload is marked open and vulnerable: Kubescape is not installed in this cluster.`
-- `No workload is marked open and vulnerable: netatlas may not read Kubescape's results here.`
-- `No workload is marked open and vulnerable: Kubescape is not answering.`, when no findings were read before it stopped.
 
 ### When Kubescape cannot be read
 

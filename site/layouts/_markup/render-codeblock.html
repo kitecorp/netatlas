@@ -1,4 +1,5 @@
-{{- /* A code block keeps its text, uncoloured, and takes the page's light or dark scheme. Hugo's highlighter would
-write fixed colours into it. It ends with a line end, as Hugo's own code blocks do, so a heading after it starts its
-own line, where scripts/check-site.sh reads the Made by heading. */ -}}
-<pre><code{{ with .Type }} class="language-{{ . }}"{{ end }}>{{ .Inner | htmlEscape | safeHTML }}</code></pre>
+{{- /* A code block keeps its text, uncoloured: Hugo's highlighter would write fixed colours into it, and site.css sets
+the look of every code block. It ends with a line end, as Hugo's own code blocks do, so what follows it starts its own
+line. It is a stop of the keyboard: site.css lets a long line scroll inside the block, and Safari puts no such block
+in the Tab order by itself, so without one its reader could not scroll to the line's end. */ -}}
+<pre tabindex="0"><code{{ with .Type }} class="language-{{ . }}"{{ end }}>{{ .Inner | htmlEscape | safeHTML }}</code></pre>

@@ -143,11 +143,13 @@ jobs:
             playwright-report/
           if-no-files-found: ignore
 
-  # The documentation site, built from the README and the pages under docs/ and checked as pages.yml
-  # publishes it, so a page without the credit or a broken link fails here first.
+  # The site, the landing page and the pages under docs/, built and checked as pages.yml publishes it,
+  # so a page without the credit or a broken link fails here first, then opened in a browser at a
+  # phone's width and a laptop's, in light and dark, in Chromium and in WebKit.
   site:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # apt-get in the Playwright install can hang for hours, as in the checks job.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -156,6 +158,28 @@ jobs:
         run: |
           scripts/build-site.sh "$RUNNER_TEMP/site"
           scripts/check-site.sh "$RUNNER_TEMP/site"
+      # Every absolute address the site writes comes from baseURL in site/hugo.toml: built for another address, it
+      # names that one and no file still names the first.
+      - name: Build and check the site for another address
+        run: |
+          scripts/build-site.sh "$RUNNER_TEMP/site-elsewhere" https://example.com/elsewhere/
+          scripts/check-site.sh "$RUNNER_TEMP/site-elsewhere" https://example.com/elsewhere/
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # WebKit too, Safari's engine, which the site's tests open for what it does its own way.
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run e2e:site
+        env:
+          SITE_DIR: ${{ runner.temp }}/site
+      - uses: actions/upload-artifact@v7.0.2
+        if: failure() || cancelled()
+        with:
+          name: e2e-site
+          path: playwright-report/
+          if-no-files-found: ignore
 
   # The one check the branch rules require. Later jobs join `needs`, so this list is the whole gate.
   Required:

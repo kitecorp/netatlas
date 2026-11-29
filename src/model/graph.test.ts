@@ -146,7 +146,7 @@ describe('marks on a workload', () => {
   });
 });
 
-// Open means nothing restricts who may call the workload: no NetworkPolicy restricts its ingress, and no ALLOW
+// Open means nothing restricts who may call the workload: no NetworkPolicy selects it for ingress, and no ALLOW
 // AuthorizationPolicy selects it, so Istio lets in every request that no CUSTOM or DENY policy refuses (istio/api
 // security/v1beta1/authorization_policy.proto:31 at 97748e4). Those policies are named as the ones that still refuse.
 describe('open', () => {
@@ -160,9 +160,9 @@ describe('open', () => {
     ['no policy selects it', SHOP, recommender, { open: true, refusers: [] }],
     ['only a DENY policy selects it', withPolicies(SHOP, RECOMMENDER_DENY), recommender, { open: true, refusers: ['recommender-deny'] }],
     ['an ALLOW policy selects it', withPolicies(SHOP, recommenderCallers), recommender, { open: false, refusers: [] }],
-    ['a NetworkPolicy restricts its ingress', withPolicies(SHOP, peerless), recommender, { open: false, refusers: [] }],
+    ['a NetworkPolicy selects it for ingress', withPolicies(SHOP, peerless), recommender, { open: false, refusers: [] }],
     // The DENY policy still selects it, but a workload that is not open names no policy as the one that still refuses.
-    ['a NetworkPolicy restricts its ingress and a DENY policy selects it', withPolicies(SHOP, RECOMMENDER_DENY, peerless), recommender, { open: false, refusers: [] }],
+    ['a NetworkPolicy selects it for ingress and a DENY policy selects it', withPolicies(SHOP, RECOMMENDER_DENY, peerless), recommender, { open: false, refusers: [] }],
     ['an ALLOW policy outside the mesh is not enforced', withPolicies(outsideMesh, recommenderCallers), recommender, { open: true, refusers: [] }],
     ['a DENY policy for the whole mesh: recommender is open', withPolicies(SHOP, MESH_DENY_ADMIN), recommender, { open: true, refusers: ['mesh-deny-admin'] }],
     ['a DENY policy for the whole mesh: cart keeps its ALLOW policy', withPolicies(SHOP, MESH_DENY_ADMIN), cart, { open: false, refusers: [] }],

@@ -1,0 +1,25 @@
+{{- /* A table of a docs page, as Hugo writes one, and a stop of the keyboard: site.css lets a wide table scroll inside its
+own box, and Safari puts no such box in the Tab order by itself, so without one its reader could not scroll to the
+right-hand columns. A cell keeps the alignment its Markdown gives. */ -}}
+<table tabindex="0"
+  {{- range $name, $value := .Attributes }}{{ if $value }}{{ printf " %s=%q" $name $value | safeHTMLAttr }}{{ end }}{{ end }}>
+  <thead>
+    {{- range .THead }}
+    <tr>
+      {{- range . }}
+      <th{{ with .Alignment }} style="text-align: {{ . }}"{{ end }}>{{ .Text }}</th>
+      {{- end }}
+    </tr>
+    {{- end }}
+  </thead>
+  <tbody>
+    {{- range .TBody }}
+    <tr>
+      {{- range . }}
+      <td{{ with .Alignment }} style="text-align: {{ . }}"{{ end }}>{{ .Text }}</td>
+      {{- end }}
+    </tr>
+    {{- end }}
+  </tbody>
+</table>
+{{- /* chomp trailing newline */ -}}

@@ -2,17 +2,12 @@ import { LocalTime } from '@/components/frame/LocalTime';
 import type { UnreadBanner, WithoutResultsNote } from '@/model/findings';
 import { lastData, type FindingsSnapshot } from '@/model/findings-status';
 import type { GrantHint } from '@/server/views';
+import { GRANT_THE_ACCESS_AGAIN, INSTALL_KUBESCAPE, WHEN_KUBESCAPE_CANNOT_BE_READ, WHY_A_SIDE_HAS_NO_RESULTS } from './help-links';
 
-/** The findings page of netatlas's docs, which each state links to its part of. */
-const DOCS = 'https://kitecorp.github.io/netatlas/docs/findings.html';
-
-/** The docs section on results netatlas cannot read. */
-const CANNOT_READ_ANCHOR = 'when-kubescape-cannot-be-read';
-
-/** A link out to the docs, marked as leaving netatlas. */
-export function DocLink({ anchor, children }: { anchor: string; children: string }) {
+/** A link out to a section of the docs (./help-links), marked as leaving netatlas. */
+export function DocLink({ href, children }: { href: string; children: string }) {
   return (
-    <a className="doc-link" href={`${DOCS}#${anchor}`}>
+    <a className="doc-link" href={href}>
       {children}
       <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" className="icon-stroke">
         <path d="M5 2.5 H9.5 V7" />
@@ -44,7 +39,7 @@ export function FindingsState({ findings, hints }: FindingsStateProps) {
           <h2 id="findings-state-title" className="findings-state-title">
             Kubescape is not installed in this cluster
           </h2>
-          <DocLink anchor="install-kubescape">How to install Kubescape for netatlas</DocLink>
+          <DocLink href={INSTALL_KUBESCAPE}>How to install Kubescape for netatlas</DocLink>
         </section>
       );
     case 'forbidden':
@@ -61,7 +56,7 @@ export function FindingsState({ findings, hints }: FindingsStateProps) {
               </pre>
             </div>
           ))}
-          <DocLink anchor="grant-the-access-again">How to grant the access again</DocLink>
+          <DocLink href={GRANT_THE_ACCESS_AGAIN}>How to grant the access again</DocLink>
         </section>
       );
     case 'unavailable': {
@@ -83,9 +78,9 @@ export function FindingsState({ findings, hints }: FindingsStateProps) {
 }
 
 /** The docs section that says why a side has no counts, by why it has none. */
-const WITHOUT_RESULTS_LINKS: Readonly<Record<WithoutResultsNote['state'], { readonly anchor: string; readonly text: string }>> = {
-  none: { anchor: 'why-a-side-has-no-results', text: 'Why a side has no results' },
-  'cannot-read': { anchor: CANNOT_READ_ANCHOR, text: 'When Kubescape cannot be read' },
+const WITHOUT_RESULTS_LINKS: Readonly<Record<WithoutResultsNote['state'], { readonly href: string; readonly text: string }>> = {
+  none: { href: WHY_A_SIDE_HAS_NO_RESULTS, text: 'Why a side has no results' },
+  'cannot-read': { href: WHEN_KUBESCAPE_CANNOT_BE_READ, text: 'When Kubescape cannot be read' },
 };
 
 /** Said for a side no workload has a counted result on, where empty cells would read as nothing found. */
@@ -93,7 +88,7 @@ export function WithoutResults({ note }: { note: WithoutResultsNote }) {
   const link = WITHOUT_RESULTS_LINKS[note.state];
   return (
     <p className="banner no-results">
-      {note.text} <DocLink anchor={link.anchor}>{link.text}</DocLink>
+      {note.text} <DocLink href={link.href}>{link.text}</DocLink>
     </p>
   );
 }
@@ -112,7 +107,7 @@ export function Unread({ banner }: { banner: UnreadBanner }) {
           ))}
         </ul>
       </details>
-      <DocLink anchor={CANNOT_READ_ANCHOR}>When Kubescape cannot be read</DocLink>
+      <DocLink href={WHEN_KUBESCAPE_CANNOT_BE_READ}>When Kubescape cannot be read</DocLink>
     </div>
   );
 }
