@@ -1,19 +1,32 @@
-import ELK, { type ElkNode } from 'elkjs/lib/elk.bundled.js';
-import { boxLines, type Flow, type FlowNode } from '@/model/flow';
+import ELK, { type ElkExtendedEdge, type ElkNode } from 'elkjs/lib/elk.bundled.js';
+import { boxLines, type Flow, type FlowEdge, type FlowNode } from '@/model/flow';
+import { placedOnMap, type Point } from '@/model/label-spots';
 import { NAMESPACE_TITLE, NODE_HEIGHT, NODE_WIDTH, textWidth } from '@/model/map-text';
 import { keptPromises } from './kept-promises';
 
 export type PositionedNode = FlowNode & { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
 
+/** A call the Traffic page draws, which the layout routes from its caller to its callee. */
+export type Call = Pick<FlowEdge, 'source' | 'target'>;
+
 export interface PositionedFlow extends Omit<Flow, 'nodes'> {
   readonly nodes: readonly PositionedNode[];
   readonly width: number;
   readonly height: number;
+  /**
+   * Each routed call's line on the whole map, keyed `JSON.stringify([source, target])`; `{}` when no call was given.
+   * The flow's own edges carry their routes on themselves (`FlowEdge.route`), each by its id, since two of them can
+   * join the same two boxes.
+   */
+  readonly routes: Readonly<Record<string, readonly Point[]>>;
 }
+
+/** The key of a call's route in `PositionedFlow.routes`. */
+const routeKey = (c: Call): string => JSON.stringify([c.source, c.target]);
 
 /**
  * The lines a 64 px box holds: inside its 1 px border and 6 px padding (`.map-node`, border-box), 50 px take
- * the 18 px name and two 16 px lines (`.map-node-sub`, `.map-node-mark`).
+ * three 16 px lines (`.map-node-line`) of its name, the line under it and its marks.
  */
 const LINES_IN_BOX = 3;
 const LINE_HEIGHT = 16;
@@ -31,9 +44,10 @@ const SPACING = {
   // Boxes of one layer sit side by side; ELK keeps them this far apart whatever their width.
   'elk.spacing.nodeNode': '32',
   // Room between layers for an edge's label, such as `TCP 8080` or `POST /pay`, on a line running down.
-  // A label takes 24 px of height with its margin, and the label spots nearest the boxes (a fifth of the
-  // way along the curve, components/map/edge-labels.ts) lie a quarter of the gap from each end, so 80
-  // keeps a label at any spot about 8 px clear of both boxes.
+  // A routed line's label is centred at a fraction of the route's length (components/map/edge-labels.ts),
+  // and the spots nearest the boxes are 0.2 and 0.8: on a straight line across an 80 px gap they lie 16 px
+  // from each end, and a label takes 24 px of height with its margin, so it stays 4 px clear of the box.
+  // A line without a route is drawn as a curve, whose nearest spots lie further from the boxes.
   'elk.layered.spacing.nodeNodeBetweenLayers': '80',
 };
 
@@ -63,7 +77,7 @@ const namespaceOptions = (n: FlowNode) => ({
   'elk.nodeSize.minimum': `(0,${Math.ceil(textWidth(n.label) + 2 * NAMESPACE_TITLE.left)})`,
 });
 
-/** The last layouts, by their flow: a map renders again on every probe, and the same flow gives the same layout. */
+/** The last layouts, by their flow and calls: a map renders again on every probe and traffic poll, and the same flow and calls give the same layout. */
 const KEPT_LAYOUTS = 32;
 const laidOut = keptPromises<PositionedFlow>(KEPT_LAYOUTS);
 
@@ -73,43 +87,39 @@ const laidOut = keptPromises<PositionedFlow>(KEPT_LAYOUTS);
  * map is shrunk to fit) and each namespace a box around its workloads. A child's x and y are relative to
  * its namespace box, as React Flow reads them; the order of the nodes is toFlow's, so a parent still
  * comes before its children.
+ *
+ * Each of the flow's own edges, the Policy map's lines, comes back with its route: ELK's orthogonal route
+ * from the caller's box to the callee's, which keeps off every other box, where a curve drawn between the
+ * boxes crossed some. Given calls, the Traffic page's, it lays them out as edges too and returns each one's
+ * route in routes. The Policy map gives none, so its boxes are where they were before calls were laid out.
  */
-export function layoutFlow(f: Flow): Promise<PositionedFlow> {
-  return laidOut.get(JSON.stringify(f), () => place(f));
+export function layoutFlow(f: Flow, calls: readonly Call[] = []): Promise<PositionedFlow> {
+  const ids = new Set(f.nodes.map((n) => n.id));
+  // ELK throws on an edge to a node it does not have, so a call to a node not drawn is left out. Only the
+  // two ends are kept, so the figures in a call's label never start a new layout.
+  const pairs = [...new Map(calls.filter((c) => ids.has(c.source) && ids.has(c.target)).map((c): [string, Call] => [routeKey(c), { source: c.source, target: c.target }])).values()];
+  return laidOut.get(JSON.stringify([f, pairs]), () => place(f, pairs));
 }
 
-/** The room between the laid-out flow and the column of extra nodes, and between two boxes of that column. */
-const EXTRA_GAP_X = 48;
-const EXTRA_GAP_Y = 24;
-
-/**
- * Adds the nodes the traffic view draws that the policy map has none of (callers outside the mesh,
- * workloads not running now) as a column right of the laid-out flow. They are placed beside it, not
- * laid out with it, so the flow keeps the map's positions and `layoutFlow`'s cache serves both pages.
- */
-export function withExtraNodes(p: PositionedFlow, extras: FlowNode[]): PositionedFlow {
-  if (!extras.length) return p;
-  const x = p.width + EXTRA_GAP_X;
-  // Each box starts under the one before it, whose height is its own.
-  let y = 0;
-  const placed = extras.map((n): PositionedNode => {
-    const height = heightOf(n);
-    const box = { ...n, x, y, width: NODE_WIDTH, height };
-    y += height + EXTRA_GAP_Y;
-    return box;
+/** Each edge, with its route from the layout when the layout routed its pair. */
+export function withRoutes(p: PositionedFlow, edges: readonly FlowEdge[]): FlowEdge[] {
+  return edges.map((e) => {
+    const route = p.routes[routeKey(e)];
+    return route ? { ...e, route } : e;
   });
-  const bottom = Math.max(...placed.map((n) => n.y + n.height));
-  return { ...p, nodes: [...p.nodes, ...placed], width: x + NODE_WIDTH, height: Math.max(p.height, bottom) };
 }
 
-async function place(f: Flow): Promise<PositionedFlow> {
+/** The edge id ELK knows the call at `i` by; toFlow's edge ids never start with `call-`. */
+const callId = (i: number): string => `call-${i}`;
+
+async function place(f: Flow, calls: readonly Call[]): Promise<PositionedFlow> {
   const box = (n: FlowNode): ElkNode => ({ id: n.id, width: NODE_WIDTH, height: heightOf(n) });
   const roots = f.nodes.filter((n) => n.parent === undefined);
   const graph: ElkNode = {
     id: 'map',
     layoutOptions: ROOT_OPTIONS,
     children: roots.map((r) => (r.type === 'namespace' ? { id: r.id, layoutOptions: namespaceOptions(r), children: f.nodes.filter((n) => n.parent === r.id).map(box) } : box(r))),
-    edges: f.edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
+    edges: [...f.edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })), ...calls.map((c, i) => ({ id: callId(i), sources: [c.source], targets: [c.target] }))],
   };
   const laid = await elk.layout(graph);
   const placed = new Map<string, ElkNode>();
@@ -117,13 +127,28 @@ async function place(f: Flow): Promise<PositionedFlow> {
     placed.set(r.id, r);
     for (const c of r.children ?? []) placed.set(c.id, c);
   }
-  return {
-    ...f,
-    nodes: f.nodes.map((n) => {
-      const p = placed.get(n.id);
-      return { ...n, x: p?.x ?? 0, y: p?.y ?? 0, width: p?.width ?? NODE_WIDTH, height: p?.height ?? heightOf(n) };
-    }),
-    width: laid.width ?? 0,
-    height: laid.height ?? 0,
+  const nodes = f.nodes.map((n): PositionedNode => {
+    const p = placed.get(n.id);
+    return { ...n, x: p?.x ?? 0, y: p?.y ?? 0, width: p?.width ?? NODE_WIDTH, height: p?.height ?? heightOf(n) };
+  });
+  const onMap = placedOnMap(nodes);
+  const laidEdges = new Map((laid.edges ?? []).map((e): [string, ElkExtendedEdge] => [e.id, e]));
+  /** The route ELK gave the edge it knows by this id, on the whole map; undefined when it gave none. */
+  const routeOf = (id: string): readonly Point[] | undefined => {
+    const e = laidEdges.get(id);
+    if (!e?.sections?.length) return undefined;
+    // A section's points are relative to the edge's container: the map, or the namespace box that holds both ends.
+    const at = (e.container === undefined ? undefined : onMap.get(e.container)) ?? { x: 0, y: 0 };
+    return e.sections.flatMap((s) => [s.startPoint, ...(s.bendPoints ?? []), s.endPoint]).map((p) => ({ x: p.x + at.x, y: p.y + at.y }));
   };
+  const edges = f.edges.map((e) => {
+    const route = routeOf(e.id);
+    return route ? { ...e, route } : e;
+  });
+  const routes: Record<string, readonly Point[]> = {};
+  calls.forEach((c, i) => {
+    const route = routeOf(callId(i));
+    if (route) routes[routeKey(c)] = route;
+  });
+  return { ...f, nodes, edges, width: laid.width ?? 0, height: laid.height ?? 0, routes };
 }

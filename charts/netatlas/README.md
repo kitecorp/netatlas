@@ -25,7 +25,7 @@ clusters:
 Then install the chart and open netatlas on http://localhost:3000:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.3.0 --namespace netatlas --create-namespace -f values.yaml
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.3.1 --namespace netatlas --create-namespace -f values.yaml
 kubectl -n netatlas port-forward svc/netatlas 3000:80
 ```
 

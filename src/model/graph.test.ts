@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { authorizationPolicy, MESH_DENY_ADMIN, networkPolicy, RECOMMENDER_DENY, SHOP, WITH_ISTIOD, withPolicies } from './fixtures/shop';
+import { authorizationPolicy, MESH_DENY_ADMIN, networkPolicy, RECOMMENDER_ANY_CALLER, RECOMMENDER_DENY, SHOP, WITH_ISTIOD, withPolicies } from './fixtures/shop';
 import { clusterGraph, defaultHidden, workloadDetail } from './graph';
 import type { ClusterResources, Mesh, PolicyRef } from './types';
 
@@ -18,6 +18,15 @@ const app = (name: string) => ({ matchLabels: { app: name } });
 const peerless = networkPolicy('shop', 'recommender-in', { podSelector: app('recommender'), policyTypes: ['Ingress'], ingress: [{ ports: [{ protocol: 'TCP', port: 8080 }] }] });
 const outsideMesh: ClusterResources = { ...SHOP, pods: SHOP.pods.map((p) => (p.workload.name === 'recommender' ? { ...p, mesh: 'none' } : p)) };
 const recommenderCallers = authorizationPolicy('shop', 'recommender-callers', { selector: app('recommender'), rules: [{}] });
+const recommenderFrontend = authorizationPolicy('shop', 'recommender-frontend', { selector: app('recommender'), rules: [{ from: [{ source: { principals: ['cluster.local/ns/shop/sa/frontend'] } }] }] });
+const recommenderEvery = authorizationPolicy('shop', 'recommender-every', { selector: app('recommender'), rules: [{}] });
+const recommenderSecondRule = authorizationPolicy('shop', 'recommender-second-rule', { selector: app('recommender'), rules: [{ from: [{ source: { principals: ['cluster.local/ns/shop/sa/frontend'] } }] }, {}] });
+const anyTcp = networkPolicy('shop', 'recommender-tcp', { podSelector: app('recommender'), policyTypes: ['Ingress'], ingress: [{ ports: [{ protocol: 'TCP' }] }] });
+const anyUdpSctp = networkPolicy('shop', 'recommender-udp-sctp', { podSelector: app('recommender'), policyTypes: ['Ingress'], ingress: [{ ports: [{ protocol: 'UDP' }, { protocol: 'SCTP' }] }] });
+const cartWaypoint = authorizationPolicy('shop', 'cart-waypoint', { targetRefs: [{ kind: 'Gateway', group: 'gateway.networking.k8s.io', name: 'waypoint' }], rules: [{}] });
+const shopGateway = authorizationPolicy('shop', 'shop-gateway', { targetRef: { kind: 'Gateway', group: 'gateway.networking.k8s.io', name: 'shop-ingress' }, rules: [{ from: [{ source: { namespaces: ['ingress'] } }] }] });
+/** In SHOP's root namespace, aimed at every waypoint of the class `istio-waypoint`, whichever namespace it serves. */
+const meshWaypoints = authorizationPolicy('istio-system', 'mesh-waypoints', { targetRefs: [{ kind: 'GatewayClass', group: 'gateway.networking.k8s.io', name: 'istio-waypoint' }], rules: [{}] });
 
 it('gives the allowed edges of the shop cluster, sorted by from, to, kind and label', () => {
   const edges = clusterGraph(SHOP).edges.filter((e) => !e.from.startsWith('kube-system/') && !e.to.startsWith('kube-system/'));
@@ -65,6 +74,8 @@ it('groups the workloads by namespace, and marks what no policy restricts', () =
       noPolicy: false,
       open: false,
       openRefusers: [],
+      openedBy: { networkPolicies: [], allow: [] },
+      anyCaller: [],
       istioNotEnforced: false,
       istioEnforced: [ap('shop', 'cart-callers')],
       anyPeer: [],
@@ -84,6 +95,8 @@ it('groups the workloads by namespace, and marks what no policy restricts', () =
       noPolicy: true,
       open: true,
       openRefusers: [],
+      openedBy: { networkPolicies: [], allow: [] },
+      anyCaller: [],
       istioNotEnforced: false,
       istioEnforced: [],
       anyPeer: [],
@@ -103,6 +116,8 @@ it('groups the workloads by namespace, and marks what no policy restricts', () =
       noPolicy: false,
       open: false,
       openRefusers: [],
+      openedBy: { networkPolicies: [], allow: [] },
+      anyCaller: [],
       istioNotEnforced: false,
       istioEnforced: [],
       anyPeer: [],
@@ -146,9 +161,7 @@ describe('marks on a workload', () => {
   });
 });
 
-// Open means nothing restricts who may call the workload: no NetworkPolicy selects it for ingress, and no ALLOW
-// AuthorizationPolicy selects it, so Istio lets in every request that no CUSTOM or DENY policy refuses (istio/api
-// security/v1beta1/authorization_policy.proto:31 at 97748e4). Those policies are named as the ones that still refuse.
+// Open means nothing restricts who may call the workload: no NetworkPolicy selects it for ingress or the ones that do let any caller in on every port, and no ALLOW AuthorizationPolicy selects it or one that does has a rule that matches every request. Istio then lets in every request that no CUSTOM or DENY policy refuses (istio/api security/v1beta1/authorization_policy.proto:31 at 97748e4), and those policies are named as the ones that still refuse.
 describe('open', () => {
   const openOf = (r: ClusterResources, id: string) => {
     const w = clusterGraph(r).namespaces.flatMap((n) => n.workloads).find((x) => x.id === id);
@@ -159,16 +172,30 @@ describe('open', () => {
   it.each<[string, ClusterResources, string, ReturnType<typeof openOf>]>([
     ['no policy selects it', SHOP, recommender, { open: true, refusers: [] }],
     ['only a DENY policy selects it', withPolicies(SHOP, RECOMMENDER_DENY), recommender, { open: true, refusers: ['recommender-deny'] }],
-    ['an ALLOW policy selects it', withPolicies(SHOP, recommenderCallers), recommender, { open: false, refusers: [] }],
-    ['a NetworkPolicy selects it for ingress', withPolicies(SHOP, peerless), recommender, { open: false, refusers: [] }],
+    // recommenderCallers' empty rule opens the Istio layer, so the closed row needs a policy that names its callers.
+    ['an ALLOW policy that names its callers selects it', withPolicies(SHOP, recommenderFrontend), recommender, { open: false, refusers: [] }],
+    // Its NetworkPolicy lets callers in on TCP 8080 alone.
+    ['a NetworkPolicy lets any caller in on TCP 8080 only', withPolicies(SHOP, peerless), recommender, { open: false, refusers: [] }],
     // The DENY policy still selects it, but a workload that is not open names no policy as the one that still refuses.
-    ['a NetworkPolicy selects it for ingress and a DENY policy selects it', withPolicies(SHOP, RECOMMENDER_DENY, peerless), recommender, { open: false, refusers: [] }],
+    ['a NetworkPolicy lets any caller in on TCP 8080 only, and a DENY policy selects it', withPolicies(SHOP, RECOMMENDER_DENY, peerless), recommender, { open: false, refusers: [] }],
     ['an ALLOW policy outside the mesh is not enforced', withPolicies(outsideMesh, recommenderCallers), recommender, { open: true, refusers: [] }],
     ['a DENY policy for the whole mesh: recommender is open', withPolicies(SHOP, MESH_DENY_ADMIN), recommender, { open: true, refusers: ['mesh-deny-admin'] }],
     ['a DENY policy for the whole mesh: cart keeps its ALLOW policy', withPolicies(SHOP, MESH_DENY_ADMIN), cart, { open: false, refusers: [] }],
     // ztunnel does not apply CUSTOM ("ztunnel does not support the CUSTOM action", convertAuthorizationPolicy), so the policy refuses nothing.
     ['ambient: ztunnel applies no CUSTOM policy', withPolicies(ambient, recommenderCustom), recommender, { open: true, refusers: [] }],
-    ['ambient: an ALLOW policy selects it', withPolicies(ambient, recommenderCallers), recommender, { open: false, refusers: [] }],
+    ['ambient: an ALLOW policy that names its callers selects it', withPolicies(ambient, recommenderFrontend), recommender, { open: false, refusers: [] }],
+    ['a NetworkPolicy lets any caller in on every port', withPolicies(SHOP, RECOMMENDER_ANY_CALLER), recommender, { open: true, refusers: [] }],
+    ['two NetworkPolicies together let any caller in on every port', withPolicies(SHOP, anyTcp, anyUdpSctp), recommender, { open: true, refusers: [] }],
+    ['a NetworkPolicy lets any caller in on every TCP port only', withPolicies(SHOP, anyTcp), recommender, { open: false, refusers: [] }],
+    ['an ALLOW policy with a rule that matches every request', withPolicies(SHOP, recommenderCallers), recommender, { open: true, refusers: [] }],
+    // One empty rule among the policy's rules is enough: the rules of one policy add up as the policies do.
+    ['an ALLOW policy whose second rule matches every request', withPolicies(SHOP, recommenderSecondRule), recommender, { open: true, refusers: [] }],
+    ['ALLOW policies add up: one matches every request, one names its callers', withPolicies(SHOP, recommenderCallers, recommenderFrontend), recommender, { open: true, refusers: [] }],
+    ['a DENY policy on a workload an ALLOW policy opens is named', withPolicies(SHOP, recommenderCallers, RECOMMENDER_DENY), recommender, { open: true, refusers: ['recommender-deny'] }],
+    ['every caller on the network, but an ALLOW policy names its callers', withPolicies(SHOP, RECOMMENDER_ANY_CALLER, recommenderFrontend), recommender, { open: false, refusers: [] }],
+    ['ambient: an ALLOW policy with a rule that matches every request', withPolicies(ambient, recommenderCallers), recommender, { open: true, refusers: [] }],
+    // netatlas does not evaluate a policy attached by targetRef, so one that names its callers closes nothing.
+    ['a policy attached by targetRef that names its callers', withPolicies(SHOP, shopGateway), recommender, { open: true, refusers: [] }],
     // A kind netatlas may not read could hold what restricts the workload, so it is never open.
     ['NetworkPolicies may not be read', { ...SHOP, networkPolicies: [], readErrors: [{ kind: 'networkpolicies', reason: 'forbidden' }] }, recommender, { open: false, refusers: [] }],
     ['AuthorizationPolicies may not be read', { ...SHOP, authorizationPolicies: [], readErrors: [{ kind: 'authorizationpolicies', reason: 'forbidden' }] }, recommender, { open: false, refusers: [] }],
@@ -181,7 +208,36 @@ describe('open', () => {
       withPolicies(SHOP, RECOMMENDER_DENY),
       'Open: no NetworkPolicy restricts who may call it, and no ALLOW AuthorizationPolicy selects it, so Istio lets in every request that recommender-deny does not refuse.',
     ],
-    ['an ALLOW policy', withPolicies(SHOP, recommenderCallers), null],
+    ['an ALLOW policy that names its callers', withPolicies(SHOP, recommenderFrontend), null],
+    ['a NetworkPolicy that lets any caller in', withPolicies(SHOP, RECOMMENDER_ANY_CALLER), 'Open: its NetworkPolicy recommender-any lets any caller in on every port, and no ALLOW AuthorizationPolicy selects it.'],
+    ['two NetworkPolicies that together let any caller in', withPolicies(SHOP, anyTcp, anyUdpSctp), 'Open: its NetworkPolicies recommender-tcp and recommender-udp-sctp let any caller in on every port, and no ALLOW AuthorizationPolicy selects it.'],
+    // recommender-in lets any caller in on TCP 8080 only, so changing it would close nothing: it is not named.
+    [
+      'one NetworkPolicy lets any caller in on every port alone, another on one port',
+      withPolicies(SHOP, RECOMMENDER_ANY_CALLER, peerless),
+      'Open: its NetworkPolicy recommender-any lets any caller in on every port, and no ALLOW AuthorizationPolicy selects it.',
+    ],
+    // Each one alone lets any caller in, so both are named: closing the workload means changing both.
+    [
+      'two NetworkPolicies that each let any caller in on every port',
+      withPolicies(SHOP, RECOMMENDER_ANY_CALLER, networkPolicy('shop', 'recommender-any-2', { podSelector: app('recommender'), policyTypes: ['Ingress'], ingress: [{}] })),
+      'Open: its NetworkPolicies recommender-any and recommender-any-2 let any caller in on every port, and no ALLOW AuthorizationPolicy selects it.',
+    ],
+    [
+      'two NetworkPolicies together let any caller in on every port, a third on one port they already cover',
+      withPolicies(SHOP, anyTcp, anyUdpSctp, peerless),
+      'Open: its NetworkPolicies recommender-tcp and recommender-udp-sctp let any caller in on every port, and no ALLOW AuthorizationPolicy selects it.',
+    ],
+    [
+      'two ALLOW policies that each match every request',
+      withPolicies(SHOP, recommenderCallers, recommenderEvery),
+      'Open: no NetworkPolicy restricts who may call it, and its ALLOW AuthorizationPolicies recommender-callers and recommender-every have rules that match every request.',
+    ],
+    [
+      'an ALLOW policy that matches every request beside one that names its callers, and a DENY policy',
+      withPolicies(SHOP, recommenderCallers, recommenderFrontend, RECOMMENDER_DENY),
+      'Open: no NetworkPolicy restricts who may call it, and its ALLOW AuthorizationPolicy recommender-callers has a rule that matches every request, so Istio lets in every request that recommender-deny does not refuse.',
+    ],
   ])("the panel's open line %#: %s", (_name, r, expected) => expect(workloadDetail(clusterGraph(r), recommender, new Set())?.open).toBe(expected));
 });
 
@@ -199,9 +255,8 @@ it.each<[string, ClusterResources, string[]]>([
   expect(clusterGraph(r).unreadable).toStrictEqual(expected);
 });
 
-it('lists the waypoint policies it does not evaluate', () => {
-  const waypoint = authorizationPolicy('shop', 'cart-waypoint', { targetRefs: [{ kind: 'Gateway', group: 'gateway.networking.k8s.io', name: 'waypoint' }], rules: [{}] });
-  expect(clusterGraph(withPolicies(SHOP, waypoint)).notEvaluated).toStrictEqual([ap('shop', 'cart-waypoint')]);
+it('lists the policies attached by targetRef or targetRefs, which it does not evaluate', () => {
+  expect(clusterGraph(withPolicies(SHOP, cartWaypoint)).notEvaluated).toStrictEqual([ap('shop', 'cart-waypoint')]);
 });
 
 it('hides the kube-* namespaces and the Istio root namespace by default', () => {
@@ -224,8 +279,56 @@ it('details cart: what selects it, what may call it and what it may call', () =>
     summary: 'Everything else is blocked in both directions, because cart-allow covers ingress and egress. Istio also decides which requests reach it: cart-callers.',
     needs: [],
     open: null,
+    notEvaluated: null,
   });
 });
+
+// netatlas does not evaluate a policy attached by targetRef or targetRefs, so the panel of each workload in its namespace
+// names it: it may restrict who may call the workload, which can then read as open while it is not.
+it.each<[string, ClusterResources, string, string | null]>([
+  [
+    'one such policy in its namespace, on a workload that reads as open',
+    withPolicies(SHOP, cartWaypoint),
+    recommender,
+    'cart-waypoint in this namespace is attached by targetRef or targetRefs, not by a selector, so netatlas does not evaluate it: it may restrict who may call this workload.',
+  ],
+  [
+    'two, one by targetRefs to a waypoint and one by targetRef to a Gateway that is no waypoint',
+    withPolicies(SHOP, cartWaypoint, shopGateway),
+    recommender,
+    'cart-waypoint and shop-gateway in this namespace are attached by targetRef or targetRefs, not by a selector, so netatlas does not evaluate them: they may restrict who may call this workload.',
+  ],
+  ['a workload of another namespace', withPolicies(SHOP, cartWaypoint), postgres, null],
+  // Istio applies a root-namespace policy aimed at a GatewayClass to every Gateway of that class, so every panel names it.
+  [
+    'a policy of the root namespace aimed at a GatewayClass, on a workload of another namespace',
+    withPolicies(SHOP, meshWaypoints),
+    postgres,
+    "mesh-waypoints in the mesh's root namespace istio-system is attached by targetRef or targetRefs, not by a selector, so netatlas does not evaluate it: it may restrict who may call this workload.",
+  ],
+  [
+    'one in its namespace and one of the root namespace aimed at a GatewayClass',
+    withPolicies(SHOP, cartWaypoint, meshWaypoints),
+    recommender,
+    "cart-waypoint in this namespace and mesh-waypoints in the mesh's root namespace istio-system are attached by targetRef or targetRefs, not by a selector, so netatlas does not evaluate them: they may restrict who may call this workload.",
+  ],
+  // A workload of the root namespace names it once, as a policy of its own namespace.
+  ['a policy of the root namespace aimed at a GatewayClass, on a workload of that namespace', withPolicies(WITH_ISTIOD, meshWaypoints), 'istio-system/Deployment/istiod', 'mesh-waypoints in this namespace is attached by targetRef or targetRefs, not by a selector, so netatlas does not evaluate it: it may restrict who may call this workload.'],
+  [
+    'a policy of the root namespace aimed at a Gateway',
+    withPolicies(SHOP, authorizationPolicy('istio-system', 'root-gateway', { targetRef: { kind: 'Gateway', group: 'gateway.networking.k8s.io', name: 'ingress' }, rules: [{}] })),
+    recommender,
+    null,
+  ],
+  // Istio reads a GatewayClass only from the root namespace.
+  [
+    'a policy of another namespace aimed at a GatewayClass',
+    withPolicies(SHOP, authorizationPolicy('payments', 'payments-waypoints', { targetRefs: [{ kind: 'GatewayClass', group: 'gateway.networking.k8s.io', name: 'istio-waypoint' }], rules: [{}] })),
+    recommender,
+    null,
+  ],
+  ['no such policy', SHOP, recommender, null],
+])("the panel's line on the policies it does not evaluate %#: %s", (_n, r, id, expected) => expect(workloadDetail(clusterGraph(r), id, new Set())?.notEvaluated).toBe(expected));
 
 // recommender's only Istio policy is a DENY, and the mesh-wide DENY keeps frontend from the admin paths. No ALLOW
 // policy selects recommender or postgres, so Istio lets in every request no DENY policy refuses (istio/api
@@ -307,6 +410,19 @@ describe('the detail summary', () => {
     ['a different policy for each direction', withPolicies(SHOP, postgresOut), postgres, 'Everything else is blocked in both directions: postgres-allow covers ingress and postgres-out covers egress.'],
     ['ingress only', SHOP, postgres, 'Everything else is blocked from calling it, because postgres-allow covers ingress. It may call anything.'],
     ['egress only', withPolicies(SHOP, recommenderOut), recommender, 'It may call nothing else, because recommender-out covers egress. Anything may call it.'],
+    // The policy selects recommender for ingress, yet its rule with no peers lets any caller in: nothing is blocked.
+    [
+      'ingress, by a policy that lets any caller in on every port',
+      withPolicies(SHOP, RECOMMENDER_ANY_CALLER),
+      recommender,
+      'Anything may call it, because recommender-any covers ingress and lets any caller in on every port. It may call anything.',
+    ],
+    [
+      'ingress, by a policy that lets any caller in on every port, and egress',
+      withPolicies(SHOP, RECOMMENDER_ANY_CALLER, recommenderOut),
+      recommender,
+      'Anything may call it, because recommender-any covers ingress and lets any caller in on every port. It may call nothing else, because recommender-out covers egress.',
+    ],
     ['neither', SHOP, recommender, 'No NetworkPolicy selects it, so the network lets everything reach it and it may call anything.'],
     [
       'NetworkPolicies netatlas may not read, which never reads as no policy',

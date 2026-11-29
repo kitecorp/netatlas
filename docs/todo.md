@@ -1,6 +1,6 @@
 # What netatlas does not do yet
 
-netatlas 0.3.0 shows the network policies of your clusters, edits NetworkPolicies, shows the traffic Istio records and what leaves each cluster, and shows what Kubescape found in their workloads. This page lists what it does not do yet.
+netatlas 0.3.1 shows the network policies of your clusters, edits NetworkPolicies, shows the traffic Istio records and what leaves each cluster, and shows what Kubescape found in their workloads. This page lists what it does not do yet.
 
 ## Later releases
 
@@ -28,16 +28,17 @@ netatlas 0.3.0 shows the network policies of your clusters, edits NetworkPolicie
 
 ## The map
 
-- Routing lines around boxes. On the Policy map and the Traffic view a line runs directly from a caller to what it calls, across any box in its way, and is drawn over that box: the line ends where its arrowhead is.
 - Moving the map with the keyboard. Zoom In, Zoom Out and Fit View are buttons, and moving is by drag only. After a zoom, a keyboard user cannot reach the part of the map that is out of view, though every workload link on the Policy map still works and opens its panel.
 - The maps on a phone. The map is fitted to a box about 325 px wide, an up or down drag scrolls the page, so a zoomed map moves up and down only by a drag that starts sideways, and the Outbound table is 860 px wide inside its scroll box. At 375 px the journeys check that the page does not scroll sideways and that the map is scaled down to fit its box; the rest was read from the code, not seen on a phone.
 - The journeys' check of the scale of a map at 1440 by 900. The Traffic journey checks that the map fits its box at 60% or more, and Zoom In on both maps then waits for a scale above the one that was read. The read comes once the namespace checks pass, and those pass whether or not the browser has scaled the map, so it can come before the scaling: a read of 1.0 passes the 60% check, and Zoom In then waits for a scale above 1.0. The 375 px checks read no scale: they need every namespace box inside the map box, which holds only once the map is scaled down. Read from the code, not run.
+- A workload whose pods differ: netatlas reads each layer across all the workload's pods, so a workload can read as open when one pod is open on the network and another in Istio.
 
 ## Traffic
 
 - Attributing traffic through waypoints. A call through a waypoint is drawn to the waypoint and not attributed per destination.
 - Recognising gateways by anything but their labels. The Internet edge and the egress note recognise gateways by label (`istio=ingressgateway`, `istio=egressgateway` and the Gateway API labels). A gateway installed under other labels is drawn as an ordinary meshed workload, because a proxy role of `router` cannot tell an ingress gateway from an egress one.
 - A way out to the Internet that a policy allows and no workload used in the last 24 hours is not listed under "Allowed, not used". The Traffic view draws no idle edge to or from the Internet, because the 24-hour history names workloads only.
+- A call to a service no workload answered, or from or to a workload not running now, moves the Traffic map's boxes when it comes or goes on a poll. The map is laid out with the calls of the 24-hour query, which groups by the two workloads only: it does not name such a service, and cannot tell a workload not running now from one of another cluster of the mesh.
 - A search box on the Traffic view. The Policy map and the Outbound view have one in the header, and the Traffic view has none.
 - A text form of every edge of the Traffic view. The edges are images with a spoken label that cannot take focus, and on the Traffic view the boxes hold no link, so inside the map only the three buttons take focus. The Policy map names a text form beside it, the Traffic view has none, and What stands out lists only the edges that need a look.
 - The 24-hour pairs carry no cluster label, so a call to or from the workload of the same name in another cluster of the mesh still counts as a recent call of the local pair. The pair then reads `no traffic, 5 min` and is not listed under Allowed, not used. A caller in another cluster is told apart in the 5-minute figures only.
@@ -66,6 +67,7 @@ netatlas 0.3.0 shows the network policies of your clusters, edits NetworkPolicie
 - The Calico, Cilium and AdminNetworkPolicy kinds.
 - kindnet as an enforcer. The example kind clusters run kindnet (`kindest/kindnetd:v20260820`), which blocks what NetworkPolicies do not admit, but netatlas recognises only Calico, Cilium and the AWS VPC CNI, so its Overview says `none found: policies may not be enforced` for them.
 - Services.
+- Evaluating an AuthorizationPolicy attached by `targetRef` or `targetRefs`. netatlas evaluates the policies that select pods by label; one attached by `targetRef` or `targetRefs`, to a waypoint or a Gateway, is listed, not evaluated, because that needs the reader role to read Gateways and Services. It is named on the panels of its namespace's workloads, and on every panel when it is in the mesh's root namespace and names a GatewayClass. Until then a workload such a policy restricts can read as open, and a workload that uses a waypoint of another namespace (`istio.io/use-waypoint-namespace`) is not told about that waypoint's policies.
 
 ## The test setup
 
@@ -81,5 +83,5 @@ netatlas 0.3.0 shows the network policies of your clusters, edits NetworkPolicie
 
 ## The release
 
-- The release workflow (`.github/workflows/release.yml`) names each action by version tag, for example `docker/login-action@v4.7.0`. The owner of an action can move a tag, and in this workflow the job token may write packages, and in the `github-release` job contents. Naming each action by commit is not done.
+- The builder that builds and pushes the image is started from a BuildKit image named by a tag, not a digest: `docker/setup-buildx-action` starts it from `moby/buildkit:buildx-stable-1`, a tag that can move, in a job whose token can push packages. Naming it by digest takes `driver-opts: image=moby/buildkit:<version>@sha256:<digest>` on that step, in `release.yml` and in `ci.yml`.
 - A failed run of the `github-release` job, or of the `artifacthub-metadata` job that pushes the Artifact Hub metadata, is repeated with Re-run failed jobs: a full re-run stops at the check that the version is not published yet.

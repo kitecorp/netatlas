@@ -25,6 +25,11 @@ export interface NetpolResult {
   readonly covered: ReadonlyMap<string, { readonly ingress: readonly PolicyRef[]; readonly egress: readonly PolicyRef[] }>;
   readonly edges: readonly NetpolEdge[];
   readonly anyPeer: readonly AnyPeerRule[];
+  /**
+   * Each workload whose ingress rules with no peers together cover every port, with the policies that let any caller in
+   * (`anyCallerPolicies`).
+   */
+  readonly anyCaller: ReadonlyMap<string, readonly PolicyRef[]>;
 }
 
 /** What one side of a call lets through. `restrictedBy` empty: no policy restricts the side, so `ports` is ALL. */
@@ -196,7 +201,31 @@ export function evaluateNetworkPolicies(r: ClusterResources): NetpolResult {
     const ports = intersect(out.ports, inn.ports);
     if (!isEmpty(ports)) edges.push({ from: a.workloadId, to: b.workloadId, ports, via: [...out.via, ...inn.via] });
   }
-  return { covered: coveredMap(of), edges: mergeEdges(edges), anyPeer: mergeAnyPeer(anyPeer) };
+  return { covered: coveredMap(of), edges: mergeEdges(edges), anyPeer: mergeAnyPeer(anyPeer), anyCaller: anyCallerPolicies(anyPeer) };
+}
+
+/**
+ * The policies to name for each workload whose ingress rules with no peers cover every port: those that do so alone when
+ * any does; otherwise those whose rules together do, leaving out, in name order, each one the rest cover without it. A
+ * policy that lets any caller in on some ports only is not named where it changes nothing, since changing it would not
+ * close the workload.
+ */
+function anyCallerPolicies(marks: readonly AnyPeerRule[]): Map<string, readonly PolicyRef[]> {
+  // One entry per workload and policy, its ports joined across its rules and the workload's pods.
+  const perPolicy = merge(
+    marks.filter((m) => m.side === 'ingress'),
+    (m) => [m.workload, ...m.via.flatMap((r) => [r.namespace, r.name])],
+  );
+  const covers = (list: readonly AnyPeerRule[]) => list.reduce<PortSet>((ports, m) => union(ports, m.ports), NONE) === ALL;
+  const result = new Map<string, readonly PolicyRef[]>();
+  for (const [workload, list] of Map.groupBy(perPolicy, (m) => m.workload)) {
+    if (!covers(list)) continue;
+    const alone = list.filter((m) => m.ports === ALL);
+    let named = alone.length ? alone : list;
+    if (!alone.length) for (const m of list) if (covers(named.filter((n) => n !== m))) named = named.filter((n) => n !== m);
+    result.set(workload, uniqueRefs(named.flatMap((m) => m.via)));
+  }
+  return result;
 }
 
 function coveredMap(of: PolicyIndex['of']): NetpolResult['covered'] {

@@ -24,14 +24,17 @@ it.each<[string, ClusterConfig, ('token' | 'eks' | 'inCluster')[]]>([
 ])("grant hint order %#: %s, this cluster's way first", (_n, c, order) => expect(grantHint(c).map((h) => h.login)).toStrictEqual(order));
 
 // The registry says only how netatlas logs in, not how its access was granted, so each way is worded as a
-// condition. The file and the chart are this release's: a checkout's copy may hold other rules, and a newer
-// netatlas reading this hint would be told to install an older chart.
+// condition. The file, the example's tag and the chart are this release's: a checkout's copy may hold other
+// rules, and a newer netatlas reading this hint would be told to install an older chart.
 it('grant hints: each way as a condition, with the file and the chart of the release that runs', () =>
   expect(grantHint(tokenCluster('atlas-b')).map(({ text, command }) => [text, command])).toStrictEqual([
     [
       'If netatlas reads atlas-b with a token, apply the reader access of this release again:',
       `kubectl --context <cluster-to-read> apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v${packageJson.version}/deploy/reader-access.yaml`,
     ],
-    ['If netatlas reads atlas-b through an EKS access entry, apply the Terraform example again, in examples/terraform/eks-access:', 'terraform apply'],
+    [
+      "If netatlas reads atlas-b through an EKS access entry, apply the Terraform example of this release again, in examples/terraform/eks-access of that cluster's checkout, where Terraform keeps its state:",
+      'git fetch https://github.com/kitecorp/netatlas.git tag v0.3.1 && git checkout v0.3.1 && terraform init && terraform apply',
+    ],
     ['If netatlas runs in atlas-b, upgrade its chart to give its role the new read rules:', `helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version ${packageJson.version} --namespace netatlas --reuse-values`],
   ]));

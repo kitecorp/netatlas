@@ -35,6 +35,17 @@ An access entry that you set up before 0.3.0 has a ClusterRole without the rules
 
 The AWS provider takes its region and credentials from the environment, as the AWS CLI does. Apply it once per cluster, with an identity that may create access entries and ClusterRoles there. Access entries work across accounts, so netatlas can read clusters in other accounts than its own.
 
+Use the example at the tag of the netatlas version you run: it reads the ClusterRole's rules from the chart in the same checkout, so the tag decides which version's rules the role holds. Clone it into a folder named after the cluster:
+
+```sh
+git clone --branch v0.3.1 --depth 1 https://github.com/kitecorp/netatlas.git netatlas-prod-eu-1
+cd netatlas-prod-eu-1/examples/terraform/eks-access
+terraform init
+terraform apply -var 'cluster_name=prod-eu-1' -var 'netatlas_role_arn=arn:aws:iam::111122223333:role/netatlas'
+```
+
+Terraform keeps what it created in a state file in that folder, so keep the checkout: a later version is applied by checking its tag out in it ([Grant the access again](findings.md#grant-the-access-again)). Use one checkout per cluster: each holds that cluster's state. Applied in one checkout with another `cluster_name`, Terraform would replace the first cluster's access entry with one in the second cluster, and netatlas could no longer read the first.
+
 ## The cluster's entry
 
 An EKS cluster's entry in `clusters` ([Clusters](clusters.md) lists every field) names its API server and CA, which `aws eks describe-cluster` prints:

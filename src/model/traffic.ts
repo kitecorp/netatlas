@@ -85,6 +85,11 @@ export interface StandsOutGroup {
 export interface TrafficModel {
   readonly edges: readonly TrafficEdge[];
   readonly extraNodes: readonly ExtraNode[];
+  /**
+   * The calls of the last 24 hours whose ends the 24-hour query names (`recentCalls`), which the Traffic map is laid out
+   * with so that a call that comes and goes moves no box.
+   */
+  readonly recentCalls: readonly { readonly from: string; readonly to: string }[];
   /** The groups that have items, in the order the groups are listed. */
   readonly standsOut: readonly StandsOutGroup[];
   readonly notes: readonly string[];
@@ -457,7 +462,17 @@ const RECENT_PAIRS_LAST_MS = 30 * 60_000;
 /** The pairs of the 24-hour query, keyed as the traffic edges are; undefined until it has answered once, and while its last answer is too old to say what was not called. */
 function recentPairs(t: TrafficSnapshot, w: WorkloadIndex): ReadonlySet<string> | undefined {
   if (!t.recent || (t.figures && t.figures.at.getTime() - t.recent.at.getTime() > RECENT_PAIRS_LAST_MS)) return undefined;
-  return new Set(t.recent.pairs.map((p) => pairKey(callerEnd(callerOf(p, w)).id, destinationEnd(destinationOf(p, w, t.clusterDomain)).id)));
+  return new Set(recentCalls(t, w).map((e) => pairKey(e.from, e.to)));
+}
+
+/**
+ * The calls of the 24-hour query, their ends read as a call's are. The query groups by the two workloads only (promql.ts
+ * `PAIR`), so a call to a service no workload answered reads as one to the Internet node, and a workload not running
+ * now, which cannot be told from one of another cluster of the mesh, gets no box from it: the layout leaves out a call
+ * to a box it does not have. The calls only lay the map out and claim nothing, so an answer of any age serves.
+ */
+function recentCalls(t: TrafficSnapshot, w: WorkloadIndex): { from: string; to: string }[] {
+  return (t.recent?.pairs ?? []).map((p) => ({ from: callerEnd(callerOf(p, w)).id, to: destinationEnd(destinationOf(p, w, t.clusterDomain)).id }));
 }
 
 /** How one way of writing figures writes each of its parts. */
@@ -605,6 +620,7 @@ export function trafficModel(r: ClusterResources, t: TrafficSnapshot): TrafficMo
   return {
     edges,
     extraNodes: [...extras.values()].sort(byOrder((n) => n.id)),
+    recentCalls: recentCalls(t, w),
     standsOut: standsOut(drafts, (id) => nameOf(c, id)),
     notes: modelNotes(edges, c),
   };

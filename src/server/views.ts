@@ -61,9 +61,11 @@ export interface GrantHint {
  * How to give netatlas the read rules for Kubescape's results again, for each way it can log in to `c`: the
  * three rules of reader-rules.yaml that grant each of Kubescape's kinds only the verbs netatlas uses on it.
  * The registry says only how netatlas logs in, not how its access was granted, so each way is worded as a
- * condition, this cluster's way first and the other two after it. The file and the chart are those of the
- * release running, whose version the release check holds package.json to: a checkout's copy of the file may
- * hold other rules, and a fixed version would one day be an older one.
+ * condition, this cluster's way first and the other two after it. The file, the chart and the tag the
+ * Terraform example is checked out at are those of the release running, whose version the release check holds
+ * package.json to: a checkout's copy of the file may hold other rules, and a fixed version would one day be an
+ * older one. The tag is fetched by the repository's address, because the checkout's origin may be a fork made
+ * before the tag, and terraform init runs before the apply, because a later tag may need other providers.
  */
 export function grantHint(c: ClusterConfig): readonly GrantHint[] {
   const hints: Readonly<Record<LoginType, GrantHint>> = {
@@ -74,8 +76,8 @@ export function grantHint(c: ClusterConfig): readonly GrantHint[] {
     },
     eks: {
       login: 'eks',
-      text: `If netatlas reads ${c.name} through an EKS access entry, apply the Terraform example again, in examples/terraform/eks-access:`,
-      command: 'terraform apply',
+      text: `If netatlas reads ${c.name} through an EKS access entry, apply the Terraform example of this release again, in examples/terraform/eks-access of that cluster's checkout, where Terraform keeps its state:`,
+      command: `git fetch https://github.com/kitecorp/netatlas.git tag v${packageJson.version} && git checkout v${packageJson.version} && terraform init && terraform apply`,
     },
     inCluster: {
       login: 'inCluster',

@@ -12,9 +12,9 @@ import { firstValue, mapState, toFlow } from '@/model/flow';
 import { clusterGraph, defaultHidden } from '@/model/graph';
 import { readableNames } from '@/model/readable-names';
 import { trafficModel } from '@/model/traffic';
-import { extraFlowNodes, trafficEdges, trafficNodes } from '@/model/traffic-flow';
+import { extraFlowNodes, trafficEdges, trafficLayout, trafficNodes } from '@/model/traffic-flow';
 import { trafficNote } from '@/model/traffic-status';
-import { layoutFlow, withExtraNodes } from '@/server/layout';
+import { layoutFlow, withRoutes } from '@/server/layout';
 import { getStore } from '@/server/store';
 import { snapshotOf } from '@/server/views';
 
@@ -22,12 +22,13 @@ export const dynamic = 'force-dynamic';
 
 type Params = Record<string, string | string[] | undefined>;
 
-/** The map's default toggles: the traffic view lays out the map's own flow, so the positions are the map's. */
+/** The Policy map's default kinds, whose edges the Traffic map lays out with its calls. */
 const BOTH_KINDS = { networkpolicy: true, istio: true } as const;
 
 /**
- * The traffic of one cluster, drawn on the policy map's layout. Its namespaces and whether it compares
- * with the policies live in the URL; each traffic poll renders it again.
+ * The traffic of one cluster: the Policy map's boxes, laid out with the calls of the last 24 hours as well as those
+ * measured now, so that each line goes around the boxes in its way and a call that comes or goes moves no box. Its
+ * namespaces and whether it compares with the policies live in the URL; each traffic poll renders it again.
  */
 export default async function ClusterTraffic({ params, searchParams }: { params: Promise<{ cluster: string }>; searchParams: Promise<Params> }) {
   const { cluster } = await params;
@@ -51,16 +52,24 @@ export default async function ClusterTraffic({ params, searchParams }: { params:
   const state = mapState(query, all, defaultHidden(c.resources));
   const findings = lastFindings(c);
   const vulnerable = findings ? openAndVulnerableIds(findings) : new Set<string>();
-  const layout = await layoutFlow(toFlow(g, { hidden: state.hidden, show: BOTH_KINDS, outside: c.traffic !== undefined, vulnerable }));
+  const flow = toFlow(g, { hidden: state.hidden, show: BOTH_KINDS, outside: c.traffic !== undefined, vulnerable });
   const m = c.traffic && trafficModel(c.resources, c.traffic);
-  const placed = m ? withExtraNodes(layout, extraFlowNodes(m)) : layout;
-  const nodes = trafficNodes(placed.nodes, g);
+  // The model's extra nodes (callers outside the mesh, workloads not running now) are drawn with the rest.
+  const shown = m ? { ...flow, nodes: [...flow.nodes, ...extraFlowNodes(m)] } : flow;
   const compare = firstValue(query.compare) !== '0';
   // Every node drawn but the namespace boxes: the workloads by name, as What stands out names them, the
-  // Internet, and the model's extra nodes by their labels.
+  // Internet, and the model's extra nodes by their labels. trafficNodes keeps each label, so the names are
+  // read before the layout, which needs the calls.
   const workloadNames = readableNames(g.namespaces.flatMap((n) => n.workloads));
-  const names = new Map(nodes.filter((n) => n.type !== 'namespace').map((n) => [n.id, workloadNames.get(n.id) ?? n.label]));
-  const edges = m ? trafficEdges(m, { compare, visible: new Set(names.keys()), names }) : [];
+  const names = new Map(shown.nodes.filter((n) => n.type !== 'namespace').map((n) => [n.id, workloadNames.get(n.id) ?? n.label]));
+  const visible = new Set(names.keys());
+  // The calls of both modes and of the last 24 hours (trafficLayout), so turning Compare with policies off, or a call
+  // that comes or goes on a poll, moves no box. The layout may hold a box the map does not draw now, which keeps its place.
+  const laid = m ? trafficLayout(flow, m) : { flow, calls: [] };
+  const placed = await layoutFlow(laid.flow, laid.calls);
+  const drawn = new Set(shown.nodes.map((n) => n.id));
+  const nodes = trafficNodes(placed.nodes.filter((n) => drawn.has(n.id)), g);
+  const edges = m ? withRoutes(placed, trafficEdges(m, { compare, visible, names })) : [];
   return (
     <Frame {...frame} findings>
       <div className="frame-body">

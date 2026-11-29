@@ -21,12 +21,12 @@ function kubescapeObjects(): number {
   }
 }
 
-/** The namespaces journeys 07 and 08 make in atlas-b for the length of their rows. */
-const JOURNEY_NAMESPACES = ['outbound-block', 'mesh-egress'];
+/** The namespaces journeys 07, 08 and 16 make in atlas-b for the length of their rows. */
+const JOURNEY_NAMESPACES = ['outbound-block', 'mesh-egress', 'target-ref'];
 
 /**
  * Puts back, before the first journey, what a run stopped inside a journey leaves behind, so that a rerun
- * starts from the clusters as scripts/e2e/up.sh leaves them: the namespaces journeys 07 and 08 make in
+ * starts from the clusters as scripts/e2e/up.sh leaves them: the namespaces journeys 07, 08 and 16 make in
  * atlas-b, which journey 01 would count, journey 05's change to cart-allow in atlas-a, journey 09's
  * Prometheus at zero replicas, journey 10's DENY policy in atlas-b's shop, which journey 01 would count
  * too, and journey 15's Kubescape record netatlas cannot read, which journey 11 would see as recommender's

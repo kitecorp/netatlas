@@ -1,6 +1,6 @@
 # Policy map: which workload may call which
 
-The Policy map is a viewer for your NetworkPolicies and Istio AuthorizationPolicies: it shows them as a picture, not as YAML. It draws one cluster's workloads in boxes by namespace, with a line from a caller to each workload that a NetworkPolicy or an [Istio AuthorizationPolicy](istio-authorization-policies.md) lets it call. You see which pods may talk to which, and which workloads nothing protects, the [open workloads](open-workloads.md). It reads policies, not traffic: [Traffic](traffic.md) draws the same layout with the calls Istio measured.
+The Policy map is a viewer for your NetworkPolicies and Istio AuthorizationPolicies: it shows them as a picture, not as YAML. It draws one cluster's workloads in boxes by namespace, with a line from a caller to each workload that a NetworkPolicy or an [Istio AuthorizationPolicy](istio-authorization-policies.md) lets it call. You see which pods may talk to which, and which workloads nothing protects, the [open workloads](open-workloads.md). It reads policies, not traffic: [Traffic](traffic.md) draws the same workloads with the calls Istio measured.
 
 ![The Policy map of atlas-b: its workloads in namespace boxes, the Internet as one node, and a line for each call a NetworkPolicy or an Istio AuthorizationPolicy allows, with the open workloads marked and the one with high vulnerabilities marked open and vulnerable](screenshots/map.png)
 
@@ -24,7 +24,7 @@ A rule that names no peer allows anything on its ports, so the map draws no line
 
 ## Open workloads on the map
 
-An open workload's box is drawn as open, and the legend says what that means: `open: no NetworkPolicy restricts who may call it, and no ALLOW AuthorizationPolicy selects it`. Its mark names the DENY and CUSTOM policies that still refuse some callers, for example `any caller recommender-deny does not refuse`. An open workload with a critical or high vulnerability in its own containers is also marked `open and vulnerable`. The count of open workloads is above the map, and the workload panel says why a workload is open.
+An open workload's box is drawn as open, and the legend says what that means: `open: no NetworkPolicy or ALLOW AuthorizationPolicy restricts who may call it`. Its mark names the DENY and CUSTOM policies that still refuse some callers, for example `any caller recommender-deny does not refuse`, or `any caller on every port that recommender-deny does not refuse` where a NetworkPolicy's rules with no peers let any caller in. An open workload with a critical or high vulnerability in its own containers is also marked `open and vulnerable`. The count of open workloads is above the map, and the workload panel says why a workload is open.
 
 ## Moving around the map
 
@@ -39,7 +39,7 @@ The Policy map and the Traffic view draw a cluster the same way:
 
 ## What the map does not show yet
 
-- Routing lines around boxes, moving the map with the keyboard, and the map on a phone: [The map](todo.md#the-map).
+- Moving the map with the keyboard, and the map on a phone: [The map](todo.md#the-map).
 - The Calico, Cilium and AdminNetworkPolicy kinds, and Services: [Other kinds and enforcers](todo.md#other-kinds-and-enforcers).
-- An AuthorizationPolicy attached to a waypoint by `targetRef` or `targetRefs`. The page lists it as `<namespace> / <name>: Not evaluated: attached to a waypoint.` and draws no line for it.
+- An AuthorizationPolicy attached by `targetRef` or `targetRefs`. The page lists it as `<namespace> / <name>: Not evaluated: attached by targetRef or targetRefs, not by a selector.`, draws no line for it, and names it on the panel of each workload in its namespace, or on every panel when it is in the mesh's root namespace and names a GatewayClass ([Other kinds and enforcers](todo.md#other-kinds-and-enforcers)).
 - A verdict for a kind netatlas may not read. The page says `Cannot read <kind>: netatlas's role does not allow it.` and does not call a workload open ([A kind netatlas may not read](clusters.md#a-kind-netatlas-may-not-read)).

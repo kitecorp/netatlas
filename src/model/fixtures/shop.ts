@@ -170,6 +170,9 @@ export const MESH_DENY_ADMIN: AuthorizationPolicyObject = authorizationPolicy('i
   rules: [{ from: [{ source: { principals: ['cluster.local/ns/shop/sa/frontend'] } }], to: [{ operation: { paths: ['/admin*'] } }] }],
 });
 
+// Lets any caller in on every port: its one ingress rule names no peer and no port.
+export const RECOMMENDER_ANY_CALLER: NetworkPolicyObject = networkPolicy('shop', 'recommender-any', { podSelector: { matchLabels: { app: 'recommender' } }, policyTypes: ['Ingress'], ingress: [{}] });
+
 /** A pod's ReplicaSet is its name without the last part, as Kubernetes names a Deployment's pods. */
 const replicaSetOf = (pod: PodInfo) => pod.name.slice(0, pod.name.lastIndexOf('-'));
 

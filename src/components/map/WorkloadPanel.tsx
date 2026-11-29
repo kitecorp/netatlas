@@ -79,6 +79,7 @@ export function WorkloadPanel({ cluster, node, detail, findings }: { cluster: st
           {node.istioNotEnforced ? ' · Istio not enforced' : ''}
         </div>
         {detail.open ? <p className="open-text">{detail.open}</p> : null}
+        {detail.notEvaluated ? <p className="panel-note">{detail.notEvaluated}</p> : null}
       </div>
       <Findings cluster={cluster} node={node} findings={findings} />
       <section className="panel-section" aria-labelledby="panel-policies">

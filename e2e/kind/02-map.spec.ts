@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { edgeLabelsOn, expectFitsPhone, expectMapFits, expectMapFitsAndZooms, titlesUnderLines, WIDE } from './map';
+import { edgeLabelsOn, expectFitsPhone, expectMapFits, expectMapFitsAndZooms, linesOverBoxes, titlesUnderLines, WIDE } from './map';
 
 test('opening a cluster from the overview shows its map', async ({ page }) => {
   await page.goto('/');
@@ -49,6 +49,14 @@ test('at 1440 by 900 no edge line is drawn over a namespace title', async ({ pag
   await expectMapFits(page, '/map/atlas-b');
 
   expect(await titlesUnderLines(page)).toStrictEqual([]);
+});
+
+// Drawn as curves, the line from recommender to postgres ran across api, over its text.
+test('at 1440 by 900 no line of the policy map passes over a box it does not start or end at', async ({ page }) => {
+  await page.setViewportSize(WIDE);
+  await page.goto('/map/atlas-b');
+
+  expect(await linesOverBoxes(page)).toStrictEqual([]);
 });
 
 test('on a 375 pixel screen the policy map page scrolls no wider than the screen, and its map is scaled down to fit', async ({ page }) => {

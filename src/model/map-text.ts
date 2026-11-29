@@ -18,35 +18,39 @@ export const NODE_HEIGHT = 64;
 /** The width a box's lines wrap at: its width less its 1 px border and 8 px padding each side (globals.css `.map-node`). */
 export const NODE_INNER_WIDTH = NODE_WIDTH - 2 * (1 + 8);
 
-/** The dot before the open and vulnerable mark, 8 px with 4 px after it (globals.css `.map-node-mark-vulnerable::before`). */
+/** The dot before the open and vulnerable mark, 8 px with 4 px after it (globals.css, before the mark's first line). */
 export const MARK_DOT_WIDTH = 12;
 
 /**
- * The lines a small text takes at `width`, as the browser wraps it: a line breaks at a space, and a word
- * longer than a line starts a line of its own and breaks across lines (`overflow-wrap: anywhere`). `indent`
- * is taken from the first line only. The browser may also break after a hyphen, so it never needs more lines
- * than this, at most fewer.
+ * The lines a small text is drawn on at `width`: the server counts them to size a box, and the box draws them as
+ * given, each a line that does not wrap, so the two agree. Left to wrap a text, the browser also breaks after a
+ * hyphen, and drew `argocd-applicationset-controller` on three lines where a count at spaces gave two.
+ * A line breaks after a space or a hyphen when the next piece does not fit; a hyphen before a digit breaks like any
+ * other, where the browser would not break, since these lines are ours. A piece longer than a whole line is cut at
+ * the width. A space a line breaks at stays at that line's end, where it is not drawn, so the lines joined are the
+ * text. `indent` is taken from the first line only.
  */
-export function wrappedLines(text: string, width: number, indent = 0): number {
+export function wrappedLines(text: string, width: number, indent = 0): readonly string[] {
   const full = Math.max(1, Math.floor(width / CHAR_WIDTH));
   const first = Math.max(1, Math.floor((width - indent) / CHAR_WIDTH));
-  let lines = 0;
-  let used = 0;
-  const room = () => (lines === 1 ? first : full);
-  for (const word of text.split(' ').filter(Boolean)) {
-    if (lines > 0 && used + 1 + word.length <= room()) {
-      used += 1 + word.length;
+  const lines: string[] = [];
+  let line = '';
+  const room = () => (lines.length === 0 ? first : full);
+  for (let piece of text.split(/(?<=[ -])/).filter(Boolean)) {
+    if ((line + piece).trimEnd().length <= room()) {
+      line += piece;
       continue;
     }
-    lines += 1;
-    let rest = word.length;
-    while (rest > room()) {
-      rest -= room();
-      lines += 1;
+    if (line) lines.push(line);
+    while (piece.trimEnd().length > room()) {
+      // Read once: the push makes the next line the first no more, and the cut must be where the line ended.
+      const width = room();
+      lines.push(piece.slice(0, width));
+      piece = piece.slice(width);
     }
-    used = rest;
+    line = piece;
   }
-  return lines;
+  return line ? [...lines, line] : lines;
 }
 
 /**

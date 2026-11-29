@@ -12,7 +12,7 @@ import wcssRbac from './fixtures/kubescape/workloadconfigurationscansummaries.rb
 import wcssCart from './fixtures/kubescape/workloadconfigurationscansummaries.shop-cart.get.json';
 import wcssRec from './fixtures/kubescape/workloadconfigurationscansummaries.shop-recommender.get.json';
 import wcssRecListItem from './fixtures/kubescape/workloadconfigurationscansummaries.shop-recommender.list-item.json';
-import { SHOP, WITH_ISTIOD } from './fixtures/shop';
+import { RECOMMENDER_ANY_CALLER, SHOP, WITH_ISTIOD, withPolicies } from './fixtures/shop';
 import {
   clusterFindings,
   containersScanned,
@@ -408,6 +408,12 @@ describe('findingsGroups', () => {
     // cart's 8 high and 197 medium add up to more findings than recommender's 9 high and 3 medium.
     ['by critical, then high, medium and low, not by their sum', {}, ['recommender', 'cart', 'frontend'], findingsData([recApp, withLabel(about(recProxy, 'shop', 'cart'), CONTAINER, 'app')], [])],
   ])('shop rows %#: %s', (_n, params, expected, data = DATA) => expect(shopRows(findingsGroups(clusterFindings(SHOP, data), findingsFilter(params)))).toStrictEqual(expected));
+
+  // A NetworkPolicy whose rule lets any caller in on every port restricts no caller, so recommender stays open.
+  it('keeps a workload a NetworkPolicy lets any caller into in Open only, and open and vulnerable', () => {
+    const f = clusterFindings(withPolicies(SHOP, RECOMMENDER_ANY_CALLER), DATA);
+    expect([shopRows(findingsGroups(f, findingsFilter({ open: '1' }))), [...openAndVulnerableIds(f)]]).toStrictEqual([['recommender'], [REC]]);
+  });
 
   type GroupSums = [string, number, number, Counts | null, Counts | null, string[]];
 

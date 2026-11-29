@@ -2,8 +2,8 @@ apiVersion: v2
 name: netatlas
 description: "Free, open-source security UI for all your Kubernetes clusters: NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings."
 type: application
-version: 0.3.0
-appVersion: "0.3.0"
+version: 0.3.1
+appVersion: "0.3.1"
 home: https://github.com/kitecorp/netatlas
 sources:
   - https://github.com/kitecorp/netatlas
@@ -41,28 +41,28 @@ annotations:
       url: https://github.com/kitecorp/netatlas/releases
   artifacthub.io/images: |
     - name: netatlas
-      image: ghcr.io/kitecorp/netatlas:0.3.0
+      image: ghcr.io/kitecorp/netatlas:0.3.1
       platforms:
         - linux/amd64
         - linux/arm64
   artifacthub.io/screenshots: |
     - title: "Traffic: the calls Istio measured in the last 5 minutes, each marked against the policies"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.0/docs/screenshots/traffic.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.1/docs/screenshots/traffic.png
     - title: "Overview: every cluster in one table, and what needs attention in each"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.0/docs/screenshots/overview.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.1/docs/screenshots/overview.png
     - title: "Policy map: which workload may call which, by NetworkPolicy and by Istio"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.0/docs/screenshots/map.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.1/docs/screenshots/map.png
     - title: "Outbound: each destination outside the cluster, who may call it and who does"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.0/docs/screenshots/outbound.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.1/docs/screenshots/outbound.png
     - title: "Findings: each workload's vulnerabilities and failed controls from Kubescape, the most severe first in each namespace"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.0/docs/screenshots/findings.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.1/docs/screenshots/findings.png
   artifacthub.io/changes: |
-    - Adds the Findings view, which counts by severity the vulnerabilities in the images of each workload's own containers and the controls its configuration fails, as Kubescape stores them in the cluster.
-    - Adds a page for each workload that lists each image's vulnerabilities with the version that fixes them, and each failed control with the paths to change.
-    - The Overview shows the critical and high vulnerabilities and failed controls Kubescape found in each cluster's workloads, and its list of what needs attention names the open workloads that have a critical or high vulnerability.
-    - The Policy map and the Traffic view mark an open workload with a critical or high vulnerability in its own containers as open and vulnerable, and the workload panel shows its findings.
-    - A workload is open when no NetworkPolicy selects it for ingress and no ALLOW AuthorizationPolicy selects it, where earlier versions counted the workloads that no policy selects.
-    - The mark of an open workload names the DENY and CUSTOM policies that still refuse some callers.
-    - "The reader role of the chart also reads Kubescape's results, with only the verbs netatlas uses: list on the two kinds of summaries, get and list on the images' lists of vulnerabilities, and get on the full configuration scans. It still grants nothing on Secrets."
+    - "A workload also counts as open when a policy selects it but lets every caller in: NetworkPolicies whose rules let any caller in on every port no longer count as restricting it, and neither does an ALLOW AuthorizationPolicy with an empty rule."
+    - "The workload panel names the AuthorizationPolicies attached by targetRef or targetRefs, which netatlas does not evaluate yet: those of its namespace, and those of the mesh's root namespace that name a GatewayClass. The Policy map and the Policies list say such a policy is not evaluated because it is attached by targetRef or targetRefs, no longer that it is attached to a waypoint."
+    - "The Policy map and the Traffic view draw each line around the boxes in its way, instead of across them."
+    - "A long workload name wraps onto more lines, and its box grows to hold it, instead of being cut short."
+    - "The EKS docs and the Findings page's hint give the Terraform example at the tag of the release that runs, and the release check reads that tag."
+    - "A page opened just after a change in a cluster shows that change, where it could show the old state for up to 15 seconds."
+    - "The workflows name each GitHub Action by its commit, and Dependabot moves those pins."
   artifacthub.io/recommendations: |
     - url: https://artifacthub.io/packages/helm/kubescape/kubescape-operator

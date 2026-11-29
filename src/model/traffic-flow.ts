@@ -1,6 +1,7 @@
-import { meshSub, trafficMarks, type FlowEdge, type FlowNode } from './flow';
+import { compareText } from './classes';
+import { meshSub, trafficMarks, type Flow, type FlowEdge, type FlowNode } from './flow';
 import type { ClusterGraph } from './graph';
-import { allowedText, figureLabel, figureWords, type TrafficEdge, type TrafficMark, type TrafficModel } from './traffic';
+import { allowedText, figureLabel, figureWords, OUTSIDE_MESH, OUTSIDE_MESH_NODE, type ExtraNode, type TrafficEdge, type TrafficMark, type TrafficModel } from './traffic';
 
 /** What `trafficEdges` needs from the page: the mode, the ids of the nodes drawn, and the name of each. */
 export interface TrafficEdgeOptions {
@@ -10,9 +11,9 @@ export interface TrafficEdgeOptions {
 }
 
 /**
- * The policy map's nodes as the traffic view draws them, at the same places: each workload says
- * whether it is in the mesh, and loses the marks of what its policies leave open, which speak about
- * the policies, not the traffic. The open and vulnerable mark is about the workload, so it stays.
+ * The policy map's nodes as the traffic view draws them: each workload says whether it is in the mesh,
+ * and loses the marks of what its policies leave open, which speak about the policies, not the traffic.
+ * The open and vulnerable mark is about the workload, so it stays.
  */
 export function trafficNodes<N extends FlowNode>(nodes: readonly N[], g: ClusterGraph): N[] {
   const workloads = new Map(g.namespaces.flatMap((n) => n.workloads).map((w) => [w.id, w]));
@@ -24,7 +25,34 @@ export function trafficNodes<N extends FlowNode>(nodes: readonly N[], g: Cluster
 
 /** The model's nodes that are not workloads of the graph, drawn as the Internet node is. */
 export function extraFlowNodes(m: TrafficModel): FlowNode[] {
-  return m.extraNodes.map((n) => ({ id: n.id, type: 'outside', label: n.label, sub: n.sub, tone: 'normal' }));
+  return m.extraNodes.map(extraFlowNode);
+}
+
+const extraFlowNode = (n: ExtraNode): FlowNode => ({ id: n.id, type: 'outside', label: n.label, sub: n.sub, tone: 'normal' });
+
+/** What the Traffic map is laid out with: its boxes, and the calls the layout routes between them. */
+export interface TrafficLayout {
+  readonly flow: Flow;
+  readonly calls: readonly Pick<FlowEdge, 'source' | 'target'>[];
+}
+
+/**
+ * What the Traffic map is laid out with, so that a call that comes or goes on a traffic poll moves no box for 24 hours:
+ * the Policy map's flow, whose edges are the policy pairs, every pair of the model's edges (the calls of the last
+ * 5 minutes and the idle policy pairs), and the calls of the 24-hour query (`TrafficModel.recentCalls`). The model's extra
+ * nodes are laid out after the Policy map's, by id, with the callers outside the mesh among them while the 24-hour query
+ * names one, whether or not one called in the last 5 minutes. Each call is given once, in id order, since ELK places the
+ * boxes by the order of its edges too. The layout leaves out a call to a node it does not have, such as one in a
+ * namespace not shown.
+ */
+export function trafficLayout(policyMap: Flow, m: TrafficModel): TrafficLayout {
+  const extras = new Map(extraFlowNodes(m).map((n) => [n.id, n]));
+  if (m.recentCalls.some((c) => c.from === OUTSIDE_MESH) && !extras.has(OUTSIDE_MESH)) extras.set(OUTSIDE_MESH, extraFlowNode(OUTSIDE_MESH_NODE));
+  const pairs = new Map([...m.edges, ...m.recentCalls].map((c) => [JSON.stringify([c.from, c.to]), { source: c.from, target: c.to }]));
+  return {
+    flow: { ...policyMap, nodes: [...policyMap.nodes, ...[...extras.values()].sort((a, b) => compareText(a.id, b.id))] },
+    calls: [...pairs].sort(([a], [b]) => compareText(a, b)).map(([, c]) => c),
+  };
 }
 
 /** The marks of a call the policies let in, whose spoken label says first what lets it in (`allowedText`). */

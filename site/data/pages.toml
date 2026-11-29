@@ -16,7 +16,7 @@ description = "See which callers Istio's ALLOW policies let in, which workloads 
 
 ['docs/open-workloads.html']
 title = 'Find Kubernetes pods no network policy protects · netatlas'
-description = 'Lists each workload no policy restricts: no NetworkPolicy selects it for ingress and no Istio ALLOW policy selects it. The Overview counts vulnerable ones.'
+description = 'Lists each workload no policy restricts: no NetworkPolicy and no Istio ALLOW policy limits who may call it. The Overview counts vulnerable ones.'
 
 ['docs/traffic.html']
 title = 'Check network policies against real Istio traffic · netatlas'

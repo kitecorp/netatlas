@@ -48,7 +48,7 @@ In ambient mode without a waypoint, ztunnel enforces a callee's policies, and it
 - A DENY rule keeps its L4 attributes and loses its L7 ones. A DENY rule with only L7 attributes denies nothing, and one that mixes both can deny more than it says.
 - In ambient mode the same holds for a callee with only CUSTOM policies, which ztunnel ignores.
 
-A policy attached to a waypoint with `targetRef` or `targetRefs` is not evaluated. The Policy map says `Not evaluated: attached to a waypoint.` and draws no line for it ([What the map does not show yet](policy-map.md#what-the-map-does-not-show-yet)).
+A policy attached by `targetRef` or `targetRefs`, to a waypoint or to a Gateway that is no waypoint, is not evaluated: finding what it restricts needs the Gateways and Services it names, which netatlas's role does not read. The Policy map lists it as `<namespace> / <name>: Not evaluated: attached by targetRef or targetRefs, not by a selector.`, draws no line for it, and names it on the panel of each workload in its namespace, because it may restrict who may call them. One in the mesh's root namespace that names a GatewayClass applies to every Gateway of that class, waypoints of every namespace included, so every panel names it ([What the map does not show yet](policy-map.md#what-the-map-does-not-show-yet)).
 
 ## What netatlas does not edit
 

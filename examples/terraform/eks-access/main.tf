@@ -7,6 +7,11 @@
 #
 # The AWS provider takes its region and credentials from the environment, as the AWS CLI does. The
 # identity that applies this needs to create access entries and ClusterRoles in the cluster.
+#
+# Apply it from a checkout of the tag of the netatlas version you run (docs/eks.md gives the commands): reader_rules
+# below is read from the chart in the same checkout, so the checkout's tag decides which version's rules the role holds.
+# Terraform keeps its state in this folder, so each cluster gets its own checkout, and a later version is applied by
+# checking its tag out in that cluster's checkout.
 
 provider "aws" {}
 
@@ -27,8 +32,9 @@ provider "kubernetes" {
 
 locals {
   group = "netatlas-readers"
-  # The same rules the chart grants: read on the kinds that netatlas watches, and on Kubescape's results only
-  # the verbs netatlas uses, with no watch; no Secrets. Copying this example elsewhere means copying that file with it.
+  # The same rules the chart grants, read from the chart of this checkout: read on the kinds that netatlas watches, and on
+  # Kubescape's results only the verbs netatlas uses, with no watch; no Secrets. Copying this example elsewhere means
+  # copying that file with it.
   reader_rules = yamldecode(file("${path.module}/../../../charts/netatlas/files/reader-rules.yaml"))
 }
 

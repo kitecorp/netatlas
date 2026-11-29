@@ -3,6 +3,7 @@ import { count } from './format';
 import { MARK_DOT_WIDTH, NODE_INNER_WIDTH, wrappedLines } from './map-text';
 import type { ClusterGraph, GraphEdge, WorkloadNode } from './graph';
 import { noAllowPolicyText, refusersPhrase } from './istio';
+import type { Point } from './label-spots';
 import { readableNames } from './readable-names';
 import type { TrafficMark } from './traffic';
 
@@ -27,6 +28,8 @@ export interface FlowEdge {
   readonly ariaLabel: string;
   /** How a traffic edge compares with the policies; absent while the comparison is off. */
   readonly mark?: TrafficMark;
+  /** The line the layout routed for this edge, on the whole map, from the caller's box to the callee's (`layoutFlow`, `withRoutes`). */
+  readonly route?: readonly Point[];
 }
 
 export interface Flow {
@@ -55,12 +58,24 @@ export const VULNERABLE_TITLE = 'open, with critical or high vulnerabilities';
 /** What the legends of both maps say about that mark. */
 export const VULNERABLE_LEGEND = 'open and vulnerable: open, with critical or high vulnerabilities in its own containers';
 
+/** What a box says, line by line: its name, the line under it and each mark. */
+export type BoxText = { readonly name: readonly string[]; readonly sub: readonly string[]; readonly marks: readonly (readonly string[])[] };
+
 /**
- * The lines a box shows: its name, which stays on one line, then the line under it and each mark, as they
- * wrap at the box's inner width. The open and vulnerable mark's dot shortens that mark's first line.
+ * The lines of a box's name, the line under it and each mark at the box's inner width: the server counts them
+ * (boxLines) and the box draws them (WorkloadNode). The open and vulnerable mark's dot shortens that mark's first line.
  */
-export const boxLines = (n: Pick<FlowNode, 'sub' | 'marks'>): number =>
-  1 + wrappedLines(n.sub, NODE_INNER_WIDTH) + (n.marks ?? []).reduce((lines, m) => lines + wrappedLines(m, NODE_INNER_WIDTH, m === VULNERABLE_MARK ? MARK_DOT_WIDTH : 0), 0);
+export const boxText = (n: Pick<FlowNode, 'label' | 'sub' | 'marks'>): BoxText => ({
+  name: wrappedLines(n.label, NODE_INNER_WIDTH),
+  sub: wrappedLines(n.sub, NODE_INNER_WIDTH),
+  marks: (n.marks ?? []).map((m) => wrappedLines(m, NODE_INNER_WIDTH, m === VULNERABLE_MARK ? MARK_DOT_WIDTH : 0)),
+});
+
+/** The lines a box shows, which the layout makes it tall enough for. */
+export const boxLines = (n: Pick<FlowNode, 'label' | 'sub' | 'marks'>): number => {
+  const t = boxText(n);
+  return t.name.length + t.sub.length + t.marks.reduce((lines, m) => lines + m.length, 0);
+};
 
 /** The marks a workload keeps on the traffic view: the open and vulnerable one, which is about the workload; the others speak about its policies. */
 export const trafficMarks = (marks: readonly string[] | undefined): readonly string[] | undefined => {
@@ -89,15 +104,19 @@ function subOf(w: WorkloadNode): string {
  * drawing an edge to everything. A side no policy restricts allows anything on every port, so it gets
  * the same mark without ports. A workload no policy selects says so in its tone, so it gets none.
  * The ingress mark speaks about the network: where an enforced Istio policy also decides which
- * requests get in, it says so, since the Istio edges beside it admit fewer callers. An open workload
- * has no ALLOW policy to decide that, so Istio lets in every caller its CUSTOM and DENY policies do not
- * refuse: the mark names them, and no Istio line is drawn for those callers.
+ * requests get in, it says so, since the Istio edges beside it admit fewer callers. On an open workload
+ * no ALLOW policy decides who gets in, or one lets every request in, so Istio lets in every caller its
+ * CUSTOM and DENY policies do not refuse, and the mark names them. With no ALLOW policy no Istio line is
+ * drawn for those callers; an ALLOW policy that lets every request in draws its lines as any ALLOW policy does.
  */
 function marksOf(w: WorkloadNode): string[] {
   if (w.noPolicy) return [];
-  const caller = w.open ? (w.openRefusers.length ? `any caller ${refusersPhrase(w.openRefusers)}` : 'any caller') : w.istioEnforced.length ? 'any caller on the network' : 'any caller';
+  const refusers = w.open && w.openRefusers.length ? refusersPhrase(w.openRefusers) : undefined;
+  const caller = w.open ? 'any caller' : w.istioEnforced.length ? 'any caller on the network' : 'any caller';
   const peerless = (side: 'ingress' | 'egress', text: string) => w.anyPeer.filter((m) => m.side === side).map((m) => `${text} on ${m.ports}`);
-  return [...(w.ingressOpen ? [caller] : peerless('ingress', caller)), ...(w.egressOpen ? ['may call anything'] : peerless('egress', 'may call anything'))];
+  // After the ports the refusing policies follow with `that`, so the mark does not read as if they refused on some ports only.
+  const ingress = w.ingressOpen ? [refusers ? `${caller} ${refusers}` : caller] : peerless('ingress', caller).map((m) => (refusers ? `${m} that ${refusers}` : m));
+  return [...ingress, ...(w.egressOpen ? ['may call anything'] : peerless('egress', 'may call anything'))];
 }
 
 /**
@@ -124,8 +143,8 @@ export function toFlow(g: ClusterGraph, o: FlowOptions): Flow {
     ...n.workloads.map((w): FlowNode => {
       const marks = [...marksOf(w), ...(o.vulnerable?.has(w.id) ? [VULNERABLE_MARK] : [])];
       const sub = subOf(w);
-      // The traffic view draws this layout, so the box holds the lines of whichever view shows more.
-      const lines = Math.max(boxLines({ sub, marks }), boxLines({ sub: meshSub(w), marks: trafficMarks(marks) }));
+      // The Traffic page lays out these boxes too and writes its own lines in them, so a box holds the lines of whichever view shows more.
+      const lines = Math.max(boxLines({ label: w.name, sub, marks }), boxLines({ label: w.name, sub: meshSub(w), marks: trafficMarks(marks) }));
       return { id: w.id, type: 'workload', parent: namespaceNodeId(n.name), label: w.name, sub, tone: w.open ? 'open' : 'normal', ...(marks.length ? { marks } : {}), lines };
     }),
   ]);
@@ -136,7 +155,7 @@ export function toFlow(g: ClusterGraph, o: FlowOptions): Flow {
     edges: drawn.map((e, i) => ({ id: `edge-${i}`, source: e.from, target: e.to, kind: e.kind, label: e.label, ariaLabel: ariaLabel(e) })),
     counts: {
       workloads: workloads.length,
-      // Waypoint policies select no workload, so they are counted by their namespace.
+      // Policies attached by targetRef or targetRefs select no workload, so they are counted by their namespace.
       policies: uniqueRefs([...workloads.flatMap((w) => w.policies), ...g.notEvaluated.filter((r) => shownNamespaces.has(r.namespace))]).length,
       open: workloads.filter((w) => w.open).length,
     },

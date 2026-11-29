@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { linesOf } from './lines';
-import { edgeLabelsOn, expectFitsPhone, expectMapFitsAndZooms, namespaceTitles, WIDE } from './map';
+import { edgeLabelsOn, expectFitsPhone, expectMapFitsAndZooms, linesOverBoxes, namespaceTitles, WIDE } from './map';
 import { FIGURES_WAIT, IDLE_EDGE } from './traffic';
 
 // atlas-b's client calls server (which server-allow covers), the shop's recommender (which no policy
@@ -63,6 +63,11 @@ test('at 1440 by 900 no edge label lies on a workload box', async ({ page }) => 
 test('at 1440 by 900 no edge label lies on a namespace title', async ({ page }) => {
   await openWithFigures(page);
   expect((await edgeLabelsOn(page, EDGE_LABEL)).titles).toStrictEqual([]);
+});
+
+test('at 1440 by 900 no line of the traffic map passes over a box it does not start or end at', async ({ page }) => {
+  await openWithFigures(page);
+  expect(await linesOverBoxes(page)).toStrictEqual([]);
 });
 
 test('at 1440 by 900 every namespace title is on one line', async ({ page }) => {

@@ -30,7 +30,7 @@ site is built. */ -}}
             <li id="step-overview">The Overview: both clusters in one table, and the list of what needs attention, which starts with atlas-b's open workload with high vulnerabilities and names cart-allow as the policy that keeps cart from istiod.</li>
             <li id="step-policy-map">The Policy map of atlas-b: recommender is marked open and vulnerable, and its panel says no policy restricts who may call it and counts its vulnerabilities and failed controls.</li>
             <li id="step-editor">cart-allow in the editor: an egress rule to istiod on TCP 15012 is added as a draft, the review shows the added lines, and Copy YAML copies the policy. Nothing is applied.</li>
-            <li id="step-traffic">The Traffic map: the same layout with the calls Istio measured, recommender's mark, and the list of what stands out.</li>
+            <li id="step-traffic">The Traffic map: the calls Istio measured, each line drawn around the boxes in its way, recommender's mark, and the list of what stands out.</li>
             <li id="step-outbound">The Outbound view: outside-http.example and the TCP calls Istio cannot name, each with the workloads that may call it and the one that does.</li>
             <li id="step-findings">The Findings view: atlas-b's workloads with what Kubescape found, then recommender's page with its vulnerabilities and its failed controls.</li>
           </ol>
