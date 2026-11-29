@@ -1,6 +1,7 @@
 // The objects netatlas reads from a cluster. Policy objects mirror networking.k8s.io/v1 and
 // security.istio.io/v1, and each carries `[k: string]: unknown` so that keys netatlas does not
 // know (newer API fields, vendor annotations) survive a round trip through the editor.
+import type { FindingsSnapshot } from './findings-status';
 import type { ClusterStatus } from './status';
 import type { TrafficSnapshot } from './traffic-status';
 
@@ -48,6 +49,8 @@ export interface PodInfo {
   readonly phase: string;
   readonly ports: readonly ContainerPort[];
   readonly mesh: Mesh;
+  /** The names of the pod's containers, then of its init containers, in the order of its spec. */
+  readonly containers: readonly string[];
   readonly istioRevision?: string;
   readonly proxyRole?: ProxyRole;
   /**
@@ -277,4 +280,6 @@ export interface ClusterSnapshot {
   readonly synced: boolean;
   /** The cluster's traffic source; absent when its registry entry names no Prometheus. */
   readonly traffic?: TrafficSnapshot;
+  /** The cluster's findings source, Kubescape. */
+  readonly findings?: FindingsSnapshot;
 }

@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef, type ReactNode } from 'react';
-import { LinkPicker, type PickerChoice } from './LinkPicker';
 import { LiveStatus, type LiveProps } from './LiveStatus';
 import { useReplaceParam } from './useReplaceParam';
 
@@ -10,21 +9,19 @@ const SEARCH_WAIT_MS = 250;
 
 export interface HeaderProps {
   readonly title: string;
-  readonly cluster: string;
-  readonly choices: readonly PickerChoice[];
   /** Absent on the editor, which has no search. */
   readonly search?: { readonly value: string; readonly placeholder: string };
   readonly live: LiveProps;
-  /** Controls after the cluster picker, such as the editor's policy picker. */
+  /** Controls after the title, such as the editor's policy picker. */
   readonly children?: ReactNode;
 }
 
 /**
- * The page's title, the cluster picker, the search and the live status. The search is the `q`
+ * The page's title, the search and the live status. The search is the `q`
  * parameter of the URL, so the server filters what it renders and a link keeps it; the other
  * parameters stay as they are.
  */
-export function Header({ title, cluster, choices, search, live, children }: HeaderProps) {
+export function Header({ title, search, live, children }: HeaderProps) {
   const replaceParam = useReplaceParam();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -35,15 +32,6 @@ export function Header({ title, cluster, choices, search, live, children }: Head
   return (
     <header className="header">
       <h1 className="header-title">{title}</h1>
-      <LinkPicker
-        summary={
-          <>
-            Cluster: <b className={cluster === 'All clusters' ? undefined : 'mono'}>{cluster}</b>
-          </>
-        }
-        menu="Clusters"
-        choices={choices}
-      />
       {children}
       {search ? (
         <label className="search">

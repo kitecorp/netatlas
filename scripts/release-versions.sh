@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks that every place naming the version a release publishes names the same one: package.json, the chart's
 # version and appVersion, each image of its artifacthub.io/images annotation, which must be the one the release pushes,
-# and the tag in each address of its artifacthub.io/screenshots annotation. A release publishes the image and the
+# the tag in each address of its artifacthub.io/screenshots annotation, and the version in the docs' commands: each
+# `--version` of the chart and each file address on raw.githubusercontent.com. A release publishes the image and the
 # chart under one version, and Artifact Hub does not read a version of the chart again once it has indexed it, so a
 # place left behind stays wrong there.
 # Given the git tag (v<version>), it compares every place with the tag; without one, with package.json, so CI finds a
@@ -78,6 +79,39 @@ else
     address=${entry#- }
     [[ $address =~ $at_tag && ${BASH_REMATCH[1]} == "v$version" ]] ||
       fail "Chart.yaml artifacthub.io/screenshots names ${address:-an entry with no url} where $against: each address must be a file at the tag v$version on raw.githubusercontent.com"
+  done <<<"$addresses"
+fi
+
+# The docs' commands name the release too: the chart a person installs or upgrades to, and the files a person applies
+# from the repository, such as the reader access. A command left behind installs another version's chart or applies
+# another version's rules. Each hit is file:line:text, from the README, the chart's README and the docs pages.
+docs_hits() {
+  local files=() file
+  for file in README.md charts/netatlas/README.md docs/*.md; do
+    [[ -f $root/$file ]] && files+=("$file")
+  done
+  ((${#files[@]} > 0)) || return 0
+  (cd "$root" && grep -H -n -o -E "$1" "${files[@]}") || true
+}
+installs=$(docs_hits 'oci://ghcr\.io/kitecorp/charts/netatlas --version [^[:space:]`]+')
+if [[ -z $installs ]]; then
+  fail "the docs name no chart version to install"
+else
+  while IFS= read -r hit; do
+    file=${hit%%:*} rest=${hit#*:}
+    line=${rest%%:*} named=${rest##* }
+    [[ $named == "$version" ]] || fail "$file line $line installs the chart at --version $named where $against"
+  done <<<"$installs"
+fi
+addresses=$(docs_hits 'https://raw\.githubusercontent\.com/kitecorp/netatlas/[^[:space:])`"]+')
+if [[ -z $addresses ]]; then
+  fail "the docs name no file at a release tag"
+else
+  while IFS= read -r hit; do
+    file=${hit%%:*} rest=${hit#*:}
+    line=${rest%%:*} address=${rest#*:}
+    [[ $address =~ $at_tag && ${BASH_REMATCH[1]} == "v$version" ]] ||
+      fail "$file line $line names $address where $against: each address must be a file at the tag v$version on raw.githubusercontent.com"
   done <<<"$addresses"
 fi
 

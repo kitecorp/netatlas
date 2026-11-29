@@ -26,9 +26,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      # pages.yml and release.yml never run on a pull request, so a mistake in them shows here first.
+      # pages.yml and release.yml never run on a pull request, so a mistake in them shows here first. The image is
+      # pinned by digest, which cannot move.
       - name: Lint the workflows
-        run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.12 -color
+        run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
       - uses: actions/setup-node@v7.1.0
         with:
           node-version-file: .nvmrc
@@ -82,6 +83,13 @@ jobs:
           # write fails nothing (https://docs.docker.com/build/ci/github-actions/cache/).
           cache-from: type=gha
           cache-to: type=gha,mode=max,ignore-error=true
+      # The release runs the same two checks before it pushes; here a vulnerability that has a fix is found before a tag
+      # exists. The scan reads the Alpine and npm packages, not node, which the second check compares with nodejs.org's
+      # releases. The script builds each platform again from the cache of the build above.
+      - name: The image's Alpine and npm packages have no high or critical vulnerability that has a fix
+        run: scripts/scan-image.sh
+      - name: Node.js has no newer security release of the image's node line
+        run: scripts/node-security-release.sh
       - uses: hashicorp/setup-terraform@v4.0.1
         with:
           terraform_version: 1.17.1
@@ -114,6 +122,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: bash scripts/e2e/up.sh
+      - run: bash scripts/e2e/kubescape.sh
       - run: bash scripts/e2e/install.sh
       - run: bash scripts/e2e/wait-traffic.sh
       - run: npm run e2e:kind

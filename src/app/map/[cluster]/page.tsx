@@ -8,6 +8,7 @@ import { PolicyMap } from '@/components/map/PolicyMap';
 import { WorkloadPanel } from '@/components/map/WorkloadPanel';
 import { cannotReadLines } from '@/model/cannot-read';
 import { OUTSIDE } from '@/model/classes';
+import { lastFindings, legendFindings, openAndVulnerableIds, panelFindings } from '@/model/findings';
 import { firstValue, mapState, toFlow } from '@/model/flow';
 import { clusterGraph, defaultHidden, workloadDetail } from '@/model/graph';
 import { internetShortList, outboundRows } from '@/model/outbound';
@@ -47,8 +48,11 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
   const g = clusterGraph(c.resources);
   const all = g.namespaces.map((n) => n.name);
   const state = mapState(query, all, defaultHidden(c.resources));
+  // Marked from the last findings read, as the Overview counts them, so a Kubescape that stops answering keeps the marks.
+  const findings = lastFindings(c);
+  const vulnerable = findings ? openAndVulnerableIds(findings) : new Set<string>();
   // A cluster with a traffic source always has the Internet node, so the traffic view lays out this same flow.
-  const flow = await layoutFlow(toFlow(g, { ...state, outside: c.traffic !== undefined }));
+  const flow = await layoutFlow(toFlow(g, { ...state, outside: c.traffic !== undefined, vulnerable }));
   const workloads = g.namespaces.flatMap((n) => n.workloads);
   // The side panel opens through the URL, keeping the namespaces, kinds and search as they are.
   const hrefOf = (id: string) => {
@@ -72,7 +76,7 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
     ...g.notEvaluated.filter((r) => !state.hidden.has(r.namespace)).map((r) => `${r.namespace} / ${r.name}: ${NOT_EVALUATED}`),
   ];
   return (
-    <Frame {...frame} traffic={internet}>
+    <Frame {...frame} traffic={internet} findings>
       <div className="frame-body">
         <main className="page">
           <ClusterNote c={c} renderedAt={renderedAt} />
@@ -85,7 +89,7 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
           {/* The drawn edges cannot be reached by a screen reader, so the text form beside the map is named here. */}
           <p className="muted">Choose a workload on the map to list what may call it and what it may call beside the map.</p>
           <PolicyMap name={`Policy map of ${cluster}`} flow={flow} hrefs={hrefs} highlighted={highlighted} {...(selected ? { selected } : {})} />
-          <Legend />
+          <Legend findings={legendFindings(c)} />
         </main>
         {internet ? (
           <InternetPanel
@@ -97,7 +101,7 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
           />
         ) : node && detail ? (
           // A panel of its own for each workload, so that choosing another one moves the focus to its heading.
-          <WorkloadPanel key={node.id} cluster={cluster} node={node} detail={detail} />
+          <WorkloadPanel key={node.id} cluster={cluster} node={node} detail={detail} findings={panelFindings(c, node.id)} />
         ) : (
           <aside className="side">
             <p className="empty">Choose a workload to see what may call it and what it may call.</p>

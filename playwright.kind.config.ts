@@ -24,7 +24,8 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: { ...devices['Desktop Chrome'], baseURL: `http://127.0.0.1:${PORT}`, trace: 'retain-on-failure' },
   projects: [
-    { name: 'kind', testMatch: /\/0[^/]*\.spec\.ts$/ },
+    // Journeys 01 to 89; 99 stops atlas-b, so it runs in the project after this one.
+    { name: 'kind', testMatch: /\/[0-8]\d-[^/]*\.spec\.ts$/ },
     { name: 'kind-last', testMatch: /\/99-[^/]*\.spec\.ts$/, dependencies: ['kind'] },
   ],
   webServer: {

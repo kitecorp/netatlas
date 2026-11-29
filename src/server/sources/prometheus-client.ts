@@ -1,9 +1,9 @@
-import { request as httpRequest, type OutgoingHttpHeaders } from 'node:http';
-import { request as httpsRequest } from 'node:https';
+import type { OutgoingHttpHeaders } from 'node:http';
 import { readAnswer, type Answer } from '@/model/prometheus-answer';
 import { PROBE_TIMEOUT_CODE, unreachableReason } from '@/model/status';
 import type { PrometheusAuth, PrometheusConfig } from '../registry';
 import { bearerHeader, secretFileReader } from '../secret-file';
+import { streamedGet } from '../streamed-get';
 
 export interface PrometheusClient {
   /** Asks one instant query. Never throws: a failure is an answer with its reason. */
@@ -70,61 +70,25 @@ export function prometheusClient(cfg: PrometheusConfig, opts: { timeoutMs?: numb
   }
 
   return {
-    query(promql, signal) {
+    async query(promql, signal) {
       const options = mountedOptions();
-      if (typeof options === 'string') return Promise.resolve({ ok: false, reason: options });
-      return new Promise<Answer>((resolve) => {
-        const url = new URL(endpoint);
-        url.searchParams.set('query', promql);
-        let settled = false;
-        // Why netatlas ended the request itself (the timeout, or the caller's abort), which names the failure.
-        let ended: unknown;
-        let req: ReturnType<typeof httpRequest>;
-        try {
-          req = (https ? httpsRequest : httpRequest)(url, options, (res) => {
-            const chunks: Buffer[] = [];
-            let bytes = 0;
-            res.on('data', (chunk: Buffer) => {
-              bytes += chunk.length;
-              if (bytes <= LARGEST_ANSWER_BYTES) chunks.push(chunk);
-              else {
-                settle({ ok: false, reason: TOO_LARGE });
-                req.destroy();
-              }
-            });
-            res.on('end', () => settle(readAnswer(res.statusCode ?? 0, Buffer.concat(chunks).toString('utf8'))));
-            // An answer cut off before its end closes without `end`.
-            res.on('error', fail);
-            res.on('close', () => fail(res.errored));
-          });
-        } catch (err) {
-          // Node checks the headers as it makes the request, and a query never throws: a failure is an answer.
-          resolve({ ok: false, reason: unreachableReason(err, 'Prometheus') });
-          return;
-        }
-        const end = (err: Error) => {
-          ended = err;
-          req.destroy(err);
-        };
-        // A Prometheus that takes the connection and never answers would hold the poll for ever.
-        const timer = setTimeout(() => end(Object.assign(new Error('Prometheus did not answer in time'), { code: PROBE_TIMEOUT_CODE })), timeoutMs);
-        timer.unref();
-        const onAbort = () => end(new Error('the query was aborted'));
-        function settle(answer: Answer) {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          signal?.removeEventListener('abort', onAbort);
-          resolve(answer);
-        }
-        function fail(err: unknown) {
-          settle({ ok: false, reason: unreachableReason(ended ?? err, 'Prometheus') });
-        }
-        req.on('error', fail);
-        if (signal?.aborted) onAbort();
-        else signal?.addEventListener('abort', onAbort, { once: true });
-        req.end();
+      if (typeof options === 'string') return { ok: false, reason: options };
+      const url = new URL(endpoint);
+      url.searchParams.set('query', promql);
+      const answer = await streamedGet(url, options, {
+        maxBytes: LARGEST_ANSWER_BYTES,
+        timeoutMs,
+        signal,
+        timeoutError: () => Object.assign(new Error('Prometheus did not answer in time'), { code: PROBE_TIMEOUT_CODE }),
       });
+      switch (answer.type) {
+        case 'body':
+          return readAnswer(answer.status, answer.text);
+        case 'too-large':
+          return { ok: false, reason: TOO_LARGE };
+        case 'failed':
+          return { ok: false, reason: unreachableReason(answer.error, 'Prometheus') };
+      }
     },
   };
 }

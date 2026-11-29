@@ -1,0 +1,29 @@
+# Kubescape's chart with its storage alone, for atlas-b in the kind battery (scripts/e2e/kubescape.sh).
+# Storage serves the API netatlas reads, and every capability that scans is off, so nothing runs a scan:
+# CI downloads no vulnerability database (210 MB per run), and the journeys read the fixed results that
+# kubescape.sh writes into it from src/model/fixtures/kubescape/.
+clusterName: atlas-b
+capabilities:
+  operator: disable
+  configurationScan: disable
+  vulnerabilityScan: disable
+  continuousScan: disable
+  nodeScan: disable
+  nodeSbomGeneration: disable
+  relevancy: disable
+  runtimeObservability: disable
+  networkPolicyService: disable
+  networkEventsStreaming: disable
+  runtimeDetection: disable
+  malwareDetection: disable
+  nodeProfileService: disable
+  admissionController: disable
+  httpDetection: disable
+  seccompProfileService: disable
+  sandboxSeccomp: disable
+  prometheusExporter: disable
+  autoUpgrading: disable
+  kubescapeOffline: enable
+alertCRD:
+  scopeClustered: false
+  scopeNamespaced: false

@@ -2,7 +2,7 @@
 
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
 import Link from 'next/link';
-import type { FlowEdge } from '@/model/flow';
+import { VULNERABLE_MARK, VULNERABLE_TITLE, type FlowEdge } from '@/model/flow';
 
 export type WorkloadNodeData = {
   label: string;
@@ -27,17 +27,18 @@ export type WorkloadFlowNode = Node<WorkloadNodeData, 'workload' | 'outside'>;
 export const HANDLE_OFFSET: Readonly<Record<FlowEdge['kind'], number>> = { networkpolicy: -44, istio: 44, traffic: 0 };
 export const EDGE_KINDS: readonly FlowEdge['kind'][] = ['networkpolicy', 'istio', 'traffic'];
 
-/** A workload's box, or the Internet's: its name, what covers it, and the marks of what it leaves open (rules with no peers, sides no policy restricts). */
+/** A workload's box, or the Internet's: its name, what covers it, the marks of what it leaves open (rules with no peers, sides no policy restricts), and whether it is open and vulnerable. */
 export function WorkloadNode({ data, type }: NodeProps<WorkloadFlowNode>) {
   const className = ['map-node', `map-node-${type === 'outside' ? 'outside' : data.tone}`, data.selected ? 'map-node-selected' : '', data.highlighted ? 'map-node-match' : '']
     .filter(Boolean)
     .join(' ');
   const body = (
     <>
-      <b>{data.label}</b>
+      {/* The name is not monospace, so its width is not known on the server: it keeps one line, its full name in its title. */}
+      <b title={data.label}>{data.label}</b>
       <span className="map-node-sub">{data.sub}</span>
       {data.marks.map((m) => (
-        <span key={m} className="map-node-mark">
+        <span key={m} {...(m === VULNERABLE_MARK ? { className: 'map-node-mark map-node-mark-vulnerable', title: VULNERABLE_TITLE } : { className: 'map-node-mark' })}>
           {m}
         </span>
       ))}

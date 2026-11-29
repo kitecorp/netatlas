@@ -7,5 +7,8 @@ import kind from './playwright.kind.config';
 export default defineConfig({
   ...kind,
   testDir: 'e2e/screenshots',
+  // A picture waits for the traffic figures (up to 60 s each) and then for the first Kubescape read (up to 90 s), so
+  // one test can need more than the journeys' 90 s.
+  timeout: 180_000,
   projects: [{ name: 'screenshots' }],
 });

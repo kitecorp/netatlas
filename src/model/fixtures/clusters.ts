@@ -18,6 +18,7 @@ const pod = (namespace: string, app: string): PodInfo => ({
   phase: 'Running',
   ports: [],
   mesh: 'none',
+  containers: ['app'],
 });
 
 /** `open` workloads no policy selects, and one workload `web` that `policies` NetworkPolicies select. */

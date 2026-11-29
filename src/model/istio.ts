@@ -36,6 +36,8 @@ export interface IstioResult {
    * lets in every request to it that they do not refuse. A workload with any pod an ALLOW policy selects is left out.
    */
   readonly withoutAllow: ReadonlyMap<string, readonly PolicyRef[]>;
+  /** The workloads in the mesh that an ALLOW policy selects: a workload outside the mesh has no proxy to enforce one. */
+  readonly allowSelected: ReadonlySet<string>;
 }
 
 type Match = 'yes' | 'no' | 'depends';
@@ -215,7 +217,7 @@ const add = (m: Map<string, PolicyRef[]>, key: string, refs: readonly PolicyRef[
 export function evaluateAuthorizationPolicies(r: ClusterResources): IstioResult {
   const applied = new Map<string, PolicyRef[]>(), notEnforced = new Map<string, PolicyRef[]>(), notEvaluated: PolicyRef[] = [], edges: IstioEdge[] = [];
   const refusersOnly = new Map<string, PolicyRef[]>(), allowed = new Set<string>();
-  if (r.authorizationPolicies === 'not-installed') return { applied, notEnforced, notEvaluated, edges, denied: [], withoutAllow: refusersOnly };
+  if (r.authorizationPolicies === 'not-installed') return { applied, notEnforced, notEvaluated, edges, denied: [], withoutAllow: refusersOnly, allowSelected: allowed };
   const { rootNamespace, trustDomain } = r.istioSettings;
   const classes = podClasses(r.pods);
   // The class pairs refused, counted per pair of workloads: the workloads' pair is refused only when all are.
@@ -303,6 +305,7 @@ export function evaluateAuthorizationPolicies(r: ClusterResources): IstioResult 
     edges: mergeIstioEdges(edges),
     denied: refusedPairs,
     withoutAllow: byWorkload(new Map([...refusersOnly].filter(([id]) => !allowed.has(id)))),
+    allowSelected: allowed,
   };
 }
 
@@ -333,5 +336,10 @@ function mergeIstioEdges(edges: readonly IstioEdge[]): IstioEdge[] {
  * only as not refusing the call. `callee` is how the text names the workload called.
  */
 export function noAllowPolicyText(callee: string, refusers: readonly PolicyRef[]): string {
-  return `no ALLOW policy selects ${callee}, so Istio lets in every request that ${joinNames(refusers.map((r) => r.name))} ${refusers.length === 1 ? 'does' : 'do'} not refuse`;
+  return `no ALLOW policy selects ${callee}, so Istio lets in every request that ${refusersPhrase(refusers)}`;
+}
+
+/** The CUSTOM and DENY policies named as not refusing, with the verb agreeing: `mesh-deny-admin and recommender-deny do not refuse`. */
+export function refusersPhrase(refusers: readonly PolicyRef[]): string {
+  return `${joinNames(refusers.map((r) => r.name))} ${refusers.length === 1 ? 'does' : 'do'} not refuse`;
 }

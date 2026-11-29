@@ -75,7 +75,7 @@ describe('layoutFlow', () => {
 
 it('puts the extra nodes in a column right of the flow, 88 apart, and widens and heightens the flow to fit', () => {
   const cartBox: PositionedNode = { id: 'shop/Deployment/cart', type: 'workload', label: 'cart', sub: '3 pods · in the mesh', tone: 'normal', x: 24, y: 24, width: 176, height: 64 };
-  const flow: PositionedFlow = { nodes: [cartBox], edges: [], counts: { workloads: 1, policies: 0, noPolicy: 0 }, width: 400, height: 100 };
+  const flow: PositionedFlow = { nodes: [cartBox], edges: [], counts: { workloads: 1, policies: 0, open: 0 }, width: 400, height: 100 };
   const extras: FlowNode[] = [
     { id: 'outside-mesh', type: 'outside', label: 'Callers outside the mesh', sub: 'no proxy, so no workload name', tone: 'normal' },
     { id: 'unseen:shop/search', type: 'outside', label: 'search', sub: 'shop · not running now', tone: 'normal' },
@@ -92,6 +92,44 @@ it('puts the extra nodes in a column right of the flow, 88 apart, and widens and
     width: 624,
     height: 152,
   });
+});
+
+/** A workload's box on its own, as the layout places it: its name, `sub` and `marks`, and the lines of both views when given. */
+const workload = (sub: string, marks: readonly string[], lines?: number): FlowNode => ({
+  id: 'shop/Deployment/recommender',
+  type: 'workload',
+  label: 'recommender',
+  sub,
+  tone: 'normal',
+  ...(marks.length ? { marks } : {}),
+  ...(lines === undefined ? {} : { lines }),
+});
+
+// A box keeps 64 px while its name, the line under it and one mark fit, and grows by one 16 px line for each line
+// more. A workload's box holds the lines of whichever view shows more: the Traffic map draws this layout.
+it.each<[string, FlowNode, number]>([
+  ['lines that fit', workload('1 pod · 1 policy', ['may call anything']), 64],
+  ['one line more', workload('1 pod · 1 policy', ['may call anything', 'any caller']), 80],
+  ['three lines more', workload('1 pod · 1 policy', ['a', 'b', 'c', 'd']), 112],
+  // Three lines on the Policy map (`2 pods · not in the mesh` wraps onto two), four on the Traffic map.
+  ['the Traffic view shows more lines', workload('2 pods · not in the mesh', [], 4), 80],
+])("a box's height from the lines it shows %#: %s", async (_n, node, expected) => {
+  const f = await layoutFlow({ nodes: [node], edges: [], counts: { workloads: 1, policies: 0, open: 0 } });
+  expect(f.nodes[0]?.height).toBe(expected);
+});
+
+it('stacks extra nodes of different heights without overlap', () => {
+  const flow: PositionedFlow = { nodes: [], edges: [], counts: { workloads: 0, policies: 0, open: 0 }, width: 400, height: 100 };
+  const extras: FlowNode[] = [
+    { id: 'unseen:shop/search', type: 'outside', label: 'search', sub: 'shop · not running now', tone: 'normal', marks: ['a mark'] },
+    { id: 'outside-mesh', type: 'outside', label: 'Callers outside the mesh', sub: 'no proxy, so no workload name', tone: 'normal' },
+  ];
+  // The first box shows four lines (its name, `shop · not running now` wrapped onto two, and its mark), so it is
+  // 80 px tall, and the second starts 24 px under it.
+  expect(withExtraNodes(flow, extras).nodes.map((n) => [n.id, n.y, n.height])).toStrictEqual([
+    ['unseen:shop/search', 0, 80],
+    ['outside-mesh', 104, 64],
+  ]);
 });
 
 // Each probe renders an open map again; the same flow is laid out once.

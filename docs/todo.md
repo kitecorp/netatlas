@@ -1,12 +1,17 @@
-# What 0.2.0 leaves out
+# What 0.3.0 leaves out
 
-netatlas 0.2.0 shows the network policies of your clusters, edits NetworkPolicies, and shows the traffic Istio records and what leaves each cluster. This page lists what it does not do yet.
+netatlas 0.3.0 shows the network policies of your clusters, edits NetworkPolicies, shows the traffic Istio records and what leaves each cluster, and shows what Kubescape found in their workloads. This page lists what it does not do yet.
 
 ## Later releases
 
-- A workload that only DENY or CUSTOM AuthorizationPolicies select. netatlas counts it as having a policy, so the Overview does not count it under workloads no policy selects and the map does not mark it open, and the Policy map draws Istio lines to it only from callers a rule may match (`src/model/istio.ts`, where a workload with no ALLOW policy gets an edge only when a DENY or CUSTOM rule may match the caller). Istio lets in every request those policies do not refuse, because its evaluation rules say "If there are no ALLOW policies for the workload, allow the request." (istio/api `security/v1beta1/authorization_policy.proto`). A cluster with a DENY policy for the whole mesh therefore shows no workload as "no policy". This is the first thing planned after 0.2.0, the first item of 0.3.0: it changes what "open" means on the Overview, the map, the panel and the legend, so it is its own designed task.
-- Findings from StackRox and Falco (0.3.0).
 - The agent (0.4.0), which adds every domain and IP a workload calls, read from DNS answers and connections.
+
+## Findings
+
+- Compliance framework scores. Kubescape stores none in the cluster: they appear only in its scanner's log, so netatlas has none to show.
+- Relevancy, network connections and suggested NetworkPolicies. Kubescape produces them only with its node agent, which netatlas does not read yet (0.4.0).
+- Runtime alerts. Kubescape's runtime detection is off by default, and it stores no alert in the cluster.
+- Starting a scan from netatlas. netatlas only reads: starting a scan is a write to Kubescape, which its read-only role does not allow.
 
 ## Reading more sources
 

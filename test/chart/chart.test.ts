@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { parseAllDocuments } from 'yaml';
+import { parse, parseAllDocuments } from 'yaml';
 import { parseRegistry } from '@/server/registry';
 import { grants, READ_ONLY, type Rule } from '@/server/sources/reader-kinds.fixture';
 
@@ -39,6 +40,15 @@ function pod(docs: Manifest[]) {
 const istio = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
 
 describe('the netatlas chart', () => {
+  // Artifact Hub reads this annotation as YAML inside a string and refuses an entry that parses as anything but a string,
+  // for example one whose words hold ': '. helm lint does not read it, so only this test and CI's ah lint see it.
+  it('lists each change in the Artifact Hub annotation as a plain string', () => {
+    const chart = parse(readFileSync(`${root}charts/netatlas/Chart.yaml`, 'utf8')) as { annotations: Record<string, string> };
+    const changes = parse(chart.annotations['artifacthub.io/changes'] ?? '') as unknown[];
+
+    expect(changes.map((entry) => typeof entry)).toStrictEqual(['string', 'string', 'string', 'string', 'string', 'string', 'string']);
+  });
+
   it('renders a registry netatlas parses into the clusters in the values', () => {
     const registry = find(render(), 'ConfigMap')?.data?.['clusters.yaml'] ?? '';
 
@@ -87,7 +97,7 @@ describe('the netatlas chart', () => {
     ]);
   });
 
-  it('grants its reader role read on exactly the watched kinds', () => {
+  it('grants its reader role read on exactly the kinds netatlas reads', () => {
     const role = render().find((d) => d.kind === 'ClusterRole' && d.metadata.name === 't-reader');
 
     expect(grants(role?.rules ?? [])).toStrictEqual(READ_ONLY);
@@ -107,7 +117,7 @@ describe('the netatlas chart', () => {
     const { container } = pod(render());
 
     expect([container.image, container.env, container.ports, container.readinessProbe, container.livenessProbe, container.resources]).toStrictEqual([
-      'ghcr.io/kitecorp/netatlas:0.2.1',
+      'ghcr.io/kitecorp/netatlas:0.3.0',
       [
         { name: 'NETATLAS_CLUSTERS_FILE', value: '/etc/netatlas/clusters.yaml' },
         { name: 'PORT', value: '3000' },
@@ -234,20 +244,25 @@ describe('the netatlas chart', () => {
     expect([docs.map((d) => d.kind).sort(), (pod(docs).spec as { automountServiceAccountToken?: boolean }).automountServiceAccountToken]).toStrictEqual([kinds, automount]);
   });
 
+  // The warning names everything an unauthenticated visitor sees, the findings among it: the list of open workloads with a
+  // critical or high vulnerability is a list of targets.
+  const EXPOSED =
+    "Anyone who can reach netatlas.example.com sees every cluster's policies, the traffic measured between their workloads and the outside hosts they call, and the vulnerabilities and failed controls Kubescape found in each workload, with a list of the open workloads that have a critical or high vulnerability. netatlas has no login of its own, so protect this ingress. Apply sends a Kubernetes token: serve it over TLS only.";
+
   it.each<[string, string[], string[]]>([
     ['no ingress', [], []],
     [
       'an ingress without TLS',
       ['--set', 'ingress.enabled=true', '--set', 'ingress.host=netatlas.example.com'],
       [
-        'Anyone who can reach netatlas.example.com sees every cluster\'s policies, the traffic measured between their workloads and the outside hosts they call. netatlas has no login of its own, so protect this ingress. Apply sends a Kubernetes token: serve it over TLS only.',
+        EXPOSED,
         'This ingress names no TLS secret. netatlas offers Apply only over HTTPS, so unless TLS ends in front of the ingress, Apply stays off there and Copy YAML still works.',
       ],
     ],
     [
       'an ingress with TLS',
       ['--set', 'ingress.enabled=true', '--set', 'ingress.host=netatlas.example.com', '--set', 'ingress.tls.secretName=netatlas-tls'],
-      ['Anyone who can reach netatlas.example.com sees every cluster\'s policies, the traffic measured between their workloads and the outside hosts they call. netatlas has no login of its own, so protect this ingress. Apply sends a Kubernetes token: serve it over TLS only.'],
+      [EXPOSED],
     ],
   ])('notes for %s give the port-forward line and the ingress warnings', (_name, args, warnings) => {
     const run = helm('install', [...CI_VALUES, ...args, '--dry-run=client']);

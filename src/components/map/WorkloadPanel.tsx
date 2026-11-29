@@ -1,4 +1,6 @@
 import { FocusHeading } from '@/components/frame/FocusHeading';
+import { LocalTime } from '@/components/frame/LocalTime';
+import { workloadFindingsHref, type PanelFindings } from '@/model/findings';
 import { count, POLICY_KIND_TEXT } from '@/model/format';
 import type { DetailLine, WorkloadDetail, WorkloadNode } from '@/model/graph';
 import { policyHref } from '@/model/policies';
@@ -28,8 +30,42 @@ function Lines({ id, title, lines }: { id: string; title: string; lines: readonl
   );
 }
 
-/** The side panel of one workload: the policies that select it, what may call it, what it may call, what its egress keeps it from, and the summary. */
-export function WorkloadPanel({ cluster, node, detail }: { cluster: string; node: WorkloadNode; detail: WorkloadDetail }) {
+/**
+ * The workload's critical and high findings on each side, or the state of Kubescape, and the link to its findings
+ * page. While Kubescape does not answer, the lines are from an earlier read, so the state line gives its time.
+ */
+function Findings({ cluster, node, findings }: { cluster: string; node: WorkloadNode; findings: PanelFindings }) {
+  return (
+    <section className="panel-section" aria-labelledby="panel-findings">
+      <h3 className="section-title" id="panel-findings">
+        Findings
+      </h3>
+      {findings.state ? (
+        <p className="muted panel-state">
+          {findings.state}
+          {findings.readAt ? (
+            <>
+              ; findings read at <LocalTime iso={findings.readAt} />
+            </>
+          ) : null}
+        </p>
+      ) : null}
+      {findings.lines.length ? (
+        <ul className="panel-lines">
+          {findings.lines.map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+      ) : null}
+      <a className="panel-policy" href={workloadFindingsHref(cluster, node)}>
+        {`All findings of ${node.name}`}
+      </a>
+    </section>
+  );
+}
+
+/** The side panel of one workload: whether it is open, its findings, the policies that select it, what may call it, what it may call, what its egress keeps it from, and the summary. */
+export function WorkloadPanel({ cluster, node, detail, findings }: { cluster: string; node: WorkloadNode; detail: WorkloadDetail; findings: PanelFindings }) {
   const n = detail.selectedBy.length;
   return (
     <aside className="side" aria-labelledby="panel-title">
@@ -42,7 +78,9 @@ export function WorkloadPanel({ cluster, node, detail }: { cluster: string; node
           {node.kind} · {count(node.pods, 'pod', 'pods')}
           {node.istioNotEnforced ? ' · Istio not enforced' : ''}
         </div>
+        {detail.open ? <p className="open-text">{detail.open}</p> : null}
       </div>
+      <Findings cluster={cluster} node={node} findings={findings} />
       <section className="panel-section" aria-labelledby="panel-policies">
         <h3 className="section-title" id="panel-policies">
           {n ? `Selected by ${count(n, 'policy', 'policies')}` : 'Selected by no policy'}

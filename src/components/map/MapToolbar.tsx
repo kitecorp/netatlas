@@ -33,7 +33,7 @@ export function MapToolbar({ counts, namespaces, show }: MapToolbarProps) {
           <b>{counts.policies}</b> {counts.policies === 1 ? 'policy' : 'policies'}
         </span>
         <span>
-          <b className="open-text">{counts.noPolicy}</b> {counts.noPolicy === 1 ? 'workload' : 'workloads'} with no policy
+          <b className="open-text">{counts.open}</b> {counts.open === 1 ? 'open workload' : 'open workloads'}
         </span>
       </div>
       <div className="map-controls">

@@ -55,8 +55,8 @@ a:hover { color: var(--link-hover); }
 
 /* The views column. */
 .nav { flex: 1 1 224px; min-width: 0; padding: 20px 12px; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; gap: 24px; }
-.nav-brand { display: flex; flex-direction: column; gap: 2px; padding: 0 12px; }
-.nav-name { font-family: var(--display); font-size: 20px; line-height: 28px; font-weight: 600; }
+.nav-brand { display: flex; flex-direction: column; gap: 8px; }
+.nav-name { padding: 0 12px; font-family: var(--display); font-size: 20px; line-height: 28px; font-weight: 600; }
 .nav-sub { font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--muted); }
 .nav-links { display: flex; flex-direction: column; gap: 4px; }
 .nav-link { display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 8px; color: var(--muted); text-decoration: none; }
@@ -65,6 +65,12 @@ a:hover { color: var(--link-hover); }
 .nav-group { padding: 12px 12px 4px; }
 .nav-sources { display: flex; flex-direction: column; gap: 8px; margin-top: auto; padding: 16px 12px 0; border-top: 1px solid var(--line); }
 .dot-line { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+/* The cluster dropdown under the name fills the column's width, and its menu opens inside the column, so
+   neither covers the page. A cluster's name longer than the column is cut, with its end shown as an ellipsis. */
+.nav .picker summary { justify-content: space-between; }
+.nav .picker summary b, .nav .picker-menu a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav .picker-menu { right: 0; min-width: 0; }
+.nav .picker-menu a { display: block; line-height: 40px; }
 
 /* The header row. */
 .header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 12px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
@@ -72,14 +78,14 @@ a:hover { color: var(--link-hover); }
 .search { display: flex; align-items: center; gap: 8px; color: var(--muted); flex: 1 1 220px; min-width: 0; }
 .search input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border: 1px solid var(--outside-line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
 
-/* The cluster picker, a disclosure with one link per choice. */
+/* A picker, a disclosure with one link per choice: the clusters in the views column, a policy in the editor's header. */
 .picker { position: relative; }
 .picker summary { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border: 1px solid var(--link); border-radius: 8px; background: var(--button); color: var(--text); cursor: pointer; list-style: none; }
 .picker summary::-webkit-details-marker { display: none; }
 .picker-menu { position: absolute; z-index: 20; top: 48px; left: 0; min-width: 220px; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
 .picker-menu a { display: flex; align-items: center; min-height: 40px; padding: 0 12px; border-radius: 6px; color: var(--text); text-decoration: none; }
 .picker-menu a[aria-current='page'] { background: var(--selected); font-weight: 600; }
-.chevron { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.chevron { flex: none; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
 /* The overview. */
 .cards { display: flex; flex-wrap: wrap; gap: 12px; }
@@ -93,6 +99,10 @@ a:hover { color: var(--link-hover); }
 .table-box { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
 .table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 14px; }
 .table th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 600; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+/* A column name with a line under it, such as `critical · high`, keeps the one-line names level with its last
+   line; the line itself stays whole, because broken at its dot it reads as two column names. */
+.table thead th { vertical-align: bottom; }
+.table th .th-line { display: block; font-weight: 400; white-space: nowrap; }
 .table td { padding: 10px 12px; border-bottom: 1px solid var(--line); }
 .table tbody { font-variant-numeric: tabular-nums; }
 /* Only the body's last row loses its line: the head is a last row too, and keeps the line under the column names. */
@@ -102,18 +112,22 @@ a:hover { color: var(--link-hover); }
 .table th:first-child, .table td:first-child { padding-left: 16px; }
 .table th:last-child, .table td:last-child { padding-right: 16px; }
 .table .num { text-align: right; }
-.table td.name { padding-top: 0; padding-bottom: 0; }
+.table td.name, .table th.name { padding-top: 0; padding-bottom: 0; }
 /* A cluster's name stays on one line: broken at its hyphen, atlas-b reads as two words. A long name widens
    the table, which then scrolls sideways in its box. */
-.table td.name a { display: flex; align-items: center; min-height: 44px; font-family: var(--mono); font-size: 13px; white-space: nowrap; }
+.table td.name a, .table th.name a { display: flex; align-items: center; min-height: 44px; font-family: var(--mono); font-size: 13px; white-space: nowrap; }
 /* An age stays on one line too: `10 s ago` broken after its number reads as two cells. */
 .table td.age { white-space: nowrap; }
+/* `0 · 9` broken at its dot reads as two figures. */
+.table td.figures { white-space: nowrap; }
 .table tr.row-down { background: var(--open-bg); }
 .table tr.row-down td, .table tr.row-down a { color: var(--open); }
 .side-title { margin: 0; font-family: var(--display); font-size: 20px; line-height: 28px; font-weight: 600; }
 .notice { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); }
 .notice h3 { margin: 0; font-size: 13px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .notice ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+/* A linked item is as tall as the views' links, so a finger finds it. */
+.notice li a { display: flex; align-items: center; min-height: 44px; }
 .notice-warn { border-color: var(--warn-line); background: var(--warn-bg); }
 .notice-warn h3 { color: var(--warn); }
 .notice-open { border: 1px dashed var(--open); background: var(--open-bg); }
@@ -139,6 +153,7 @@ fieldset.picker-menu { display: flex; flex-direction: column; gap: 2px; padding:
 .line-networkpolicy { stroke: var(--link); }
 .line-istio { stroke: var(--warn-line); stroke-dasharray: 5 5; }
 .legend-open { fill: none; stroke: var(--open); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.legend-vulnerable { fill: var(--open); }
 .line-text-networkpolicy { color: var(--link-hover); }
 .line-text-istio { color: var(--warn); }
 /* The map is scaled to fit its box, so the box never scrolls; the person zooms and pans inside it. */
@@ -163,8 +178,14 @@ fieldset.picker-menu { display: flex; flex-direction: column; gap: 2px; padding:
 .map-namespace-label { display: block; width: max-content; white-space: nowrap; font-family: var(--mono); font-size: 12px; color: var(--muted); background: var(--card); }
 .map-node { width: 100%; height: 100%; padding: 6px 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; border-radius: 10px; background: var(--raised); border: 1px solid var(--line-strong); color: var(--text); text-decoration: none; font-size: 14px; line-height: 18px; }
 a.map-node:hover { color: var(--text); border-color: var(--link); }
-.map-node-sub, .map-node-mark { font-size: 12px; line-height: 16px; color: var(--muted); }
+/* The name keeps one line. The line under it and the marks are set in the map's monospace small text, so the
+   server knows how many lines each wraps to and sizes the box for them (src/model/map-text.ts, wrappedLines). */
+.map-node b { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.map-node-sub, .map-node-mark { max-width: 100%; font-family: var(--mono); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; color: var(--muted); }
 .map-node-mark { color: var(--warn); }
+/* The open and vulnerable mark carries the dot its legend line shows. */
+.map-node-mark-vulnerable { color: var(--open); }
+.map-node-mark-vulnerable::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: var(--open); }
 .map-node-open { background: var(--open-bg); border: 1px dashed var(--open); }
 .map-node-open .map-node-sub { color: var(--open); }
 .map-node-outside { background: var(--bg-deep); border: 1px dashed var(--outside-line); }
@@ -219,6 +240,7 @@ a.map-node:hover { color: var(--text); border-color: var(--link); }
 .panel-lines li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .panel-note { font-size: 12px; color: var(--muted); }
 .panel-summary { margin: 0; }
+.panel-state { margin: 0; }
 
 /* The policy list. */
 .cluster-title { margin: 0; font-family: var(--mono); font-size: 16px; line-height: 24px; font-weight: 600; }
@@ -236,7 +258,7 @@ a.map-node:hover { color: var(--text); border-color: var(--link); }
 .apply-note { font-size: 13px; max-width: 360px; }
 .editor-intro { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; }
 .editor-intro-text { display: flex; flex-direction: column; gap: 4px; }
-.editor-title { margin: 0; font-family: var(--display); font-size: 28px; line-height: 36px; font-weight: 600; }
+.editor-title, .workload-title { margin: 0; font-family: var(--display); font-size: 28px; line-height: 36px; font-weight: 600; }
 .canvas-box { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-deep); }
 .canvas { min-width: 1112px; padding: 20px 24px 28px; display: flex; flex-direction: column; gap: 12px; }
 .canvas-heads, .canvas-row { display: flex; }
@@ -323,3 +345,91 @@ section.yaml-pane > pre.yaml { padding: 12px 16px; }
 .dialog-title { margin: 0; font-family: var(--display); font-size: 22px; line-height: 28px; font-weight: 600; }
 .dialog-info { padding: 10px 12px; border: 1px solid var(--link); border-radius: 8px; background: var(--button); }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* Findings: the tabs, the filters, the table of workloads grouped by namespace, and Kubescape's states. */
+.findings-scan { white-space: nowrap; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
+.tab { display: flex; align-items: center; height: 44px; padding: 0 16px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--muted); text-decoration: none; }
+.tab:hover { color: var(--text); }
+.tab[aria-current='page'] { border-bottom-color: var(--link); color: var(--text); font-weight: 600; }
+.findings-lead { margin: 0; }
+.findings-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.findings-filters .picker summary { white-space: nowrap; }
+.picker-check input, .check-toggle input { margin: 0; accent-color: var(--link); }
+.check-toggle { color: var(--text); }
+.check-toggle:has(input:checked) { border-color: var(--link); background: var(--button); }
+.findings-table { min-width: 1100px; }
+.findings-table .side-start { border-left: 1px solid var(--line); }
+.findings-table thead th.side-group { padding-bottom: 2px; border-bottom: none; color: var(--text); }
+.findings-table thead tr:last-child th { padding-top: 4px; }
+.findings-table .num { padding-left: 8px; padding-right: 8px; }
+.findings-table .num-severe { color: var(--open); }
+.findings-table tr.group-sums { background: var(--panel); }
+.findings-table tr.group-sums th[scope='rowgroup'] { color: var(--text); font-size: inherit; }
+.findings-table tr.group-sums .num { font-weight: 600; }
+.group-note { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.group-open { font-size: 13px; white-space: nowrap; }
+/* The rows under a group's sums are set in from it. */
+.findings-table .findings-name { padding-left: 28px; }
+/* How many of a workload's containers its counts add up, under the time of its scan. */
+.scan-note { display: block; font-size: 12px; }
+.badge-open { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border: 1px dashed var(--open); border-radius: 11px; background: var(--open-bg); color: var(--open); font-size: 12px; line-height: 16px; }
+.banner-warn { border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn); }
+.findings-state { display: flex; flex-direction: column; gap: 12px; padding: 24px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); }
+.findings-state-warn { border-color: var(--warn-line); background: var(--warn-bg); }
+.findings-state-title { margin: 0; font-family: var(--display); font-size: 20px; line-height: 28px; font-weight: 600; }
+.findings-state-warn .findings-state-title { color: var(--warn); }
+.grant-hint { display: flex; flex-direction: column; gap: 8px; }
+.grant-hint p { margin: 0; }
+.command { margin: 0; padding: 12px 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-deep); font-family: var(--mono); font-size: 13px; line-height: 20px; color: var(--text); }
+.doc-link { display: inline-flex; align-self: flex-start; align-items: center; gap: 6px; min-height: 44px; }
+.no-results .doc-link { min-height: 0; }
+/* The records netatlas could not read, under the banner that counts them. */
+.unread { display: flex; flex-direction: column; gap: 4px; }
+.unread p { margin: 0; }
+.unread summary { display: flex; align-items: center; min-height: 44px; color: var(--link); cursor: pointer; }
+.unread ul { margin: 0 0 4px; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-family: var(--mono); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+
+/* A workload's findings: its head, its containers each with its image's list, and its failed controls. */
+.workload-head { display: flex; flex-direction: column; gap: 6px; }
+.back-link { display: inline-flex; align-self: flex-start; align-items: center; gap: 6px; min-height: 44px; text-decoration: none; }
+.workload-line { font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--muted); }
+.workload-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.workload-open { margin: 0; }
+.section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.container-list { display: flex; flex-direction: column; gap: 16px; }
+/* Istio's containers run the same image, so their cards sit side by side where there is room. */
+.container-list-istio { flex-direction: row; flex-wrap: wrap; }
+.container-list-istio > .container-card { flex: 1 1 420px; min-width: 0; }
+.container-card { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.container-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; padding: 16px; }
+.container-id { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.container-name { margin: 0; font-family: var(--mono); font-size: 15px; line-height: 20px; font-weight: 500; }
+.container-image { font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--muted); overflow-wrap: anywhere; }
+.counts-line { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-variant-numeric: tabular-nums; }
+.detail-list { border-top: 1px solid var(--line); }
+.section > .detail-list { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.detail-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+a.toggle { color: var(--text); text-decoration: none; }
+.toggle-on { border-color: var(--link); background: var(--button); }
+.detail-scroll { overflow-x: auto; }
+.detail-table { min-width: 720px; }
+.controls-table { min-width: 900px; }
+.table td.severity { font-family: var(--sans); font-size: 14px; }
+.table td.severity.open-text { font-weight: 600; }
+.controls-table td { vertical-align: top; }
+.table td.control-id { padding-top: 0; padding-bottom: 0; }
+.control-link { display: flex; width: max-content; align-items: center; gap: 6px; min-height: 44px; font-family: var(--mono); font-size: 13px; }
+.path-lines { display: flex; flex-direction: column; gap: 4px; font-family: var(--mono); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.more-paths > summary { display: flex; align-items: center; min-height: 44px; color: var(--link); font-family: var(--sans); font-size: 13px; cursor: pointer; }
+.more-paths[open] > summary { min-height: 0; margin-bottom: 4px; }
+.more-controls { border-top: 1px solid var(--line); }
+.more-controls > summary { align-self: flex-start; width: max-content; margin: 8px 16px; color: var(--text); list-style: none; }
+.more-controls > summary::-webkit-details-marker { display: none; }
+.more-controls[open] > summary .chevron { transform: rotate(180deg); }
+.detail-empty { margin: 0; padding: 12px 16px; border-top: 1px solid var(--line); color: var(--muted); }
+.detail-note { display: flex; flex-direction: column; gap: 4px; margin: 0 16px 16px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); }
+.detail-note p { margin: 0; font-size: 13px; color: var(--muted); }
+.detail-note-title { margin: 0; font-size: 14px; font-weight: 600; }
+.section > .detail-note { margin: 0; }
+.summary-table { min-width: 0; }

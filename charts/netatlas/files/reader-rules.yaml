@@ -1,6 +1,7 @@
-# The rules of netatlas's read-only ClusterRole: read access to exactly the kinds the direct source
-# watches, and nothing else. No Secrets, and no verb that changes anything. A test compares this file
-# with the list the source watches, so the two change together.
+# The rules of netatlas's read-only ClusterRole: read access to the kinds the direct source
+# watches, and to Kubescape's results, which netatlas lists and reads but never watches, because a
+# watch of them carries emptied bodies. Nothing else: no Secrets, and no verb that changes anything.
+# A test compares this file with the list the source watches, so the two change together.
 #
 # The one ConfigMap netatlas reads is Istio's mesh config, named istio. RBAC lets a list or watch
 # read a ConfigMap named in resourceNames only when it selects metadata.name=istio, so no other
@@ -27,3 +28,14 @@
 - apiGroups: [security.istio.io]
   resources: [authorizationpolicies]
   verbs: [get, list, watch]
+# Kubescape's results, each kind with only the verbs netatlas uses: it lists the summaries, lists an image's
+# list by name for its version and then gets it, and gets a workload's full configuration scan by name.
+- apiGroups: [spdx.softwarecomposition.kubescape.io]
+  resources: [vulnerabilitymanifestsummaries, workloadconfigurationscansummaries]
+  verbs: [list]
+- apiGroups: [spdx.softwarecomposition.kubescape.io]
+  resources: [vulnerabilitymanifests]
+  verbs: [get, list]
+- apiGroups: [spdx.softwarecomposition.kubescape.io]
+  resources: [workloadconfigurationscans]
+  verbs: [get]

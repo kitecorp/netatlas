@@ -1,6 +1,8 @@
 {{- if include "netatlas.inCluster" . }}
-# Read access to the cluster netatlas runs in, for an inCluster login, and only then. The rules live in
-# one file, which deploy/reader-access.yaml and the Terraform example repeat for the clusters read from outside.
+# Read access to the cluster netatlas runs in, for an inCluster login, and only then: the kinds the
+# direct source watches, and Kubescape's results, which netatlas lists and reads but never watches; no
+# Secrets. The rules live in one file, which deploy/reader-access.yaml and the Terraform example repeat
+# for the clusters read from outside.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

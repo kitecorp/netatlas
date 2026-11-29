@@ -77,6 +77,7 @@ export function trimPod(p: V1Pod): RawPod {
       })),
     ),
     mesh: meshOf(p),
+    containers: [...(p.spec?.containers ?? []), ...(p.spec?.initContainers ?? [])].map((c) => c.name),
     ...(istioRevision && { istioRevision }),
     ...(proxyRole && { proxyRole }),
     ...(sharedMeshConfig && { sharedMeshConfig }),

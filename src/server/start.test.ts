@@ -1,8 +1,10 @@
+import type { ServerResponse } from 'node:http';
+import { createServer as createTlsServer } from 'node:https';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { ONE_SAMPLE } from '@/model/fixtures/prometheus';
 import type { ClusterConfig } from './registry';
-import { fakePrometheus, secretFile } from './sources/fake-prometheus.fixture';
+import { fakePrometheus, secretFile, testCertificates } from './sources/fake-prometheus.fixture';
 import { startCluster } from './start';
 import { createStore } from './store';
 
@@ -11,6 +13,8 @@ const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
+
+const ISTIO = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
 
 it('the traffic source keeps running when the cluster reader fails', async () => {
   const fake = await fakePrometheus(() => ({ status: 200, body: ONE_SAMPLE }));
@@ -21,7 +25,7 @@ it('the traffic source keeps running when the cluster reader fails', async () =>
     server: 'https://127.0.0.1:2',
     ca: { data: 'LS0t' },
     login: { type: 'token', tokenFile: secretFile('token', 'cluster-token-fixture\n') },
-    istio: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' },
+    istio: ISTIO,
     prometheus: { url: fake.url, auth: { type: 'none' } },
   };
   const store = createStore({ clusters: [c] });
@@ -39,4 +43,54 @@ it('the traffic source keeps running when the cluster reader fails', async () =>
     'reachable',
     true,
   ]);
+});
+
+const KUBESCAPE_API = '/apis/spdx.softwarecomposition.kubescape.io/v1beta1';
+
+/**
+ * An API server over TLS on 127.0.0.1, with `tls`'s certificate, that answers the probe, serves no API
+ * group, lists no object of any kind and holds each watch open, and answers 503 for Kubescape's API, as
+ * the aggregated API does while Kubescape's storage is down. Resolves with its address.
+ */
+async function fakeApiServer(tls: { cert: string; key: string }): Promise<string> {
+  const watches: ServerResponse[] = [];
+  const server = createTlsServer(tls, (req, res) => {
+    const url = new URL(req.url ?? '/', 'https://127.0.0.1');
+    const json = (status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    if (url.pathname === '/version') return json(200, { major: '1', minor: '34', gitVersion: 'v1.34.0', platform: 'linux/amd64' });
+    if (url.pathname === '/apis') return json(200, { kind: 'APIGroupList', apiVersion: 'v1', groups: [] });
+    if (url.pathname === KUBESCAPE_API) return json(503, { kind: 'Status', apiVersion: 'v1', status: 'Failure', reason: 'ServiceUnavailable', code: 503 });
+    if (url.searchParams.get('watch') === 'true') {
+      res.writeHead(200, { 'content-type': 'application/json' }).flushHeaders();
+      watches.push(res);
+      return;
+    }
+    json(200, { kind: 'List', apiVersion: 'v1', metadata: { resourceVersion: '1' }, items: [] });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  cleanups.push(() => {
+    for (const w of watches) w.destroy();
+    server.closeAllConnections();
+    return new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  return `https://127.0.0.1:${(server.address() as { port: number }).port}`;
+}
+
+it('a cluster whose Kubescape storage does not answer stays reachable, its findings unavailable', async () => {
+  const certs = testCertificates();
+  const c: ClusterConfig = {
+    name: 'b',
+    server: await fakeApiServer(certs),
+    ca: { data: Buffer.from(certs.ca).toString('base64') },
+    login: { type: 'token', tokenFile: secretFile('token', 'cluster-token-fixture\n') },
+    istio: ISTIO,
+  };
+  const store = createStore({ clusters: [c] });
+
+  const cluster = startCluster(c, store);
+  cleanups.push(() => cluster.stop());
+  const entry = () => store.clusters.get('b');
+  await vi.waitFor(() => expect([entry()?.status.state, entry()?.findings?.state].includes('connecting')).toBe(false), { timeout: 5000 });
+
+  expect({ status: entry()?.status.state, findings: entry()?.findings?.state }).toStrictEqual({ status: 'reachable', findings: 'unavailable' });
 });

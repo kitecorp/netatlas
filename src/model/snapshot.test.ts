@@ -11,6 +11,7 @@ const istiodPod = {
   phase: 'Running',
   ports: [{ name: 'grpc-xds', port: 15010, protocol: 'TCP' }],
   mesh: 'none',
+  containers: ['discovery'],
 } as const satisfies Omit<PodInfo, 'workload'>;
 
 it('names each pod by its workload and finds the enforcer and Istio from what the caches hold', () =>

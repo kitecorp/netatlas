@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 import type { FrameData } from '@/server/views';
+import { LinkPicker, type PickerChoice } from './LinkPicker';
+import { StateDot } from './StateDot';
 
-export type View = 'overview' | 'map' | 'policies' | 'traffic' | 'outbound';
+export type View = 'overview' | 'map' | 'policies' | 'traffic' | 'outbound' | 'findings';
 
 export interface NavProps {
   readonly view: View;
@@ -10,6 +12,9 @@ export interface NavProps {
   readonly clusters: number;
   readonly reachable: number;
   readonly trafficSources: FrameData['trafficSources'];
+  readonly findingsSources: FrameData['findingsSources'];
+  /** The cluster dropdown's choices, which open the same view for another cluster. */
+  readonly choices: readonly PickerChoice[];
 }
 
 const href = (view: View, cluster?: string) => (view === 'overview' ? '/' : cluster ? `/${view}/${encodeURIComponent(cluster)}` : `/${view}`);
@@ -18,16 +23,14 @@ const href = (view: View, cluster?: string) => (view === 'overview' ? '/' : clus
 function Source({ live, children }: { live: boolean; children: ReactNode }) {
   return (
     <div className="dot-line">
-      <svg aria-hidden="true" width="8" height="8" viewBox="0 0 8 8">
-        {live ? <circle cx="4" cy="4" r="4" fill="var(--ok)" /> : <circle cx="4" cy="4" r="3.25" fill="none" stroke="var(--muted)" strokeWidth="1.5" />}
-      </svg>
+      <StateDot live={live} size={8} />
       {children}
     </div>
   );
 }
 
-/** The views column: the views, and where the data comes from. */
-export function Nav({ view, cluster, clusters, reachable, trafficSources }: NavProps) {
+/** The views column: the cluster dropdown under the name, the views, and where the data comes from. */
+export function Nav({ view, cluster, clusters, reachable, trafficSources, findingsSources, choices }: NavProps) {
   const link = (to: View, label: string) => (
     <a className="nav-link" href={href(to, cluster)} aria-current={to === view ? 'page' : undefined}>
       {label}
@@ -37,7 +40,8 @@ export function Nav({ view, cluster, clusters, reachable, trafficSources }: NavP
     <nav aria-label="Views" className="nav">
       <div className="nav-brand">
         <div className="nav-name">netatlas</div>
-        <div className="nav-sub">{cluster ? `cluster ${cluster}` : `${clusters} ${clusters === 1 ? 'cluster' : 'clusters'}`}</div>
+        {/* Its text is only a cluster's name, so its label says that it picks the cluster. */}
+        <LinkPicker summary={cluster ? <b className="mono">{cluster}</b> : <b>All clusters</b>} menu="Clusters" choices={choices} label={`Cluster: ${cluster ?? 'All clusters'}`} />
       </div>
       <div className="nav-links">
         {link('overview', 'Overview')}
@@ -46,6 +50,8 @@ export function Nav({ view, cluster, clusters, reachable, trafficSources }: NavP
         {link('policies', 'Policies')}
         {link('traffic', 'Traffic')}
         {link('outbound', 'Outbound')}
+        <div className="nav-group">Security</div>
+        {link('findings', 'Findings')}
       </div>
       <div className="nav-sources">
         <div className="eyebrow">Data sources</div>
@@ -53,6 +59,7 @@ export function Nav({ view, cluster, clusters, reachable, trafficSources }: NavP
           Kubernetes API, {reachable} of {clusters}
         </Source>
         {trafficSources ? <Source live={trafficSources.live}>{trafficSources.label}</Source> : null}
+        <Source live={findingsSources.live}>{findingsSources.label}</Source>
       </div>
     </nav>
   );

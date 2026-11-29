@@ -1,16 +1,21 @@
 import { kubeConfigFor } from './logins/kubeconfig';
 import { loadRegistry, type ClusterConfig } from './registry';
+import { findingsSink } from './findings';
+import { detailsReader, registerDetails } from './findings-details';
 import { createRunner } from './runner';
 import { directSource } from './sources/direct';
+import { kubeGetter } from './sources/kube-get';
+import { kubescapeSource } from './sources/kubescape';
 import { prometheusSource, type Every } from './sources/prometheus';
 import { prometheusClient } from './sources/prometheus-client';
 import { initStore, type Store } from './store';
 import { trafficSink } from './traffic';
 
 /**
- * Starts the cluster's runner and, when its registry entry names a Prometheus, its traffic source
- * beside it. The traffic source does not wait for the runner's probe, and the runner losing its
- * cluster never stops it: the traffic shows even while the API server does not answer.
+ * Starts the cluster's runner, its Kubescape source and, when its registry entry names a Prometheus, its
+ * traffic source beside it. Neither source waits for the runner's probe, and the runner losing its
+ * cluster never stops them: the traffic shows even while the API server does not answer, and Kubescape
+ * not answering never stops the policies from updating.
  */
 export function startCluster(c: ClusterConfig, store: Store, every?: Every): { stop(): Promise<void> } {
   const kc = kubeConfigFor(c);
@@ -18,9 +23,14 @@ export function startCluster(c: ClusterConfig, store: Store, every?: Every): { s
   runner.start();
   const traffic = c.prometheus && prometheusSource(c, prometheusClient(c.prometheus), every);
   void traffic?.start(trafficSink(store, c.name));
+  const get = kubeGetter(kc);
+  const findings = kubescapeSource(c, get);
+  void findings.start(findingsSink(store, c.name));
+  registerDetails(c.name, detailsReader(get));
   return {
     async stop() {
-      await Promise.all([runner.stop(), traffic?.stop()]);
+      registerDetails(c.name, null);
+      await Promise.all([runner.stop(), traffic?.stop(), findings.stop()]);
     },
   };
 }
