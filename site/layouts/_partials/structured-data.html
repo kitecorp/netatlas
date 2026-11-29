@@ -1,8 +1,8 @@
 {{- /* The landing page's JSON-LD, which says to a search engine what netatlas is and what its demo video shows. A script
 element of this type is a data block, which no browser runs; it is the one script element the site publishes, and
 scripts/check-site.sh refuses any other. The version is the chart's appVersion and the platforms are those of the
-image its artifacthub.io/images annotation names, read when the site is built. The one offer is netatlas for 0, as the
-page says it is free; the check refuses any other price. No author or publisher: the only company credit is the
+image its artifacthub.io/images annotation names, read when the site is built. The block names no price and no offer,
+as the page names none, and the check refuses a block that does. No author or publisher: the only company credit is the
 README's Made by line. The video's file, poster, length and the day it was recorded are site/data/demo.toml's, which
 scripts/encode-demo.sh writes. */ -}}
 {{- $base := site.BaseURL -}}
@@ -28,11 +28,9 @@ scripts/encode-demo.sh writes. */ -}}
       "softwareRequirements" "Kubernetes, with Helm to install; Istio and Prometheus for the Traffic view and for the calls the Outbound view measures; Kubescape for findings"
       "softwareVersion" (partial "chart.html" "appVersion")
       "license" (printf "%s/%s" site.Params.repository site.Params.licence)
-      "isAccessibleForFree" true
       "installUrl" site.Params.artifactHub
       "screenshot" (printf "%sdocs/screenshots/overview.png" $base)
       "sameAs" (slice site.Params.repository site.Params.artifactHub)
-      "offers" (slice (dict "@type" "Offer" "price" "0" "priceCurrency" "USD"))
     )
     (dict
       "@type" "VideoObject"

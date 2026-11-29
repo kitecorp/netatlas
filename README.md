@@ -5,7 +5,7 @@
 [![Licence: Apache-2.0](https://img.shields.io/github/license/kitecorp/netatlas)](LICENSE)
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/netatlas)](https://artifacthub.io/packages/search?repo=netatlas)
 
-netatlas is a free, open-source, self-hosted security UI for the Kubernetes clusters you run, installed in one of them with Helm. It maps NetworkPolicies and Istio AuthorizationPolicies, checks them against the traffic Istio records, shows what calls outside each cluster, and lists Kubescape's vulnerabilities and failed controls for each workload. Its Overview lists first the workloads that no policy restricts and that have critical or high vulnerabilities.
+netatlas is an open-source, self-hosted security UI for the Kubernetes clusters you run, installed in one of them with Helm. It maps NetworkPolicies and Istio AuthorizationPolicies, checks them against the traffic Istio records, shows what calls outside each cluster, and lists Kubescape's vulnerabilities and failed controls for each workload. Its Overview lists first the workloads that no policy restricts and that have critical or high vulnerabilities.
 
 It is for platform and security engineers who run Kubernetes, one cluster or several, and want to see which workloads may call which, and which workloads no policy restricts. The Policy map works with NetworkPolicies alone. Traffic needs Istio and a Prometheus that scrapes it, and Findings need Kubescape.
 
