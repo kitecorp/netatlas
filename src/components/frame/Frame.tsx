@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { allClustersLabel, clusterLabel } from '@/model/freshness';
-import { getStore } from '@/server/store';
+import { getStore, renderedVersion } from '@/server/store';
 import { frameOf, snapshotOf } from '@/server/views';
 import { Header } from './Header';
 import { clusterChoices, Nav, type View } from './Nav';
@@ -25,6 +25,8 @@ export interface FrameProps {
 /** Every page's frame: the views column with the cluster dropdown under the name, and the header with the search and the live status. */
 export function Frame({ view, title, cluster, traffic, findings, search, picker, renderedAt, children }: FrameProps) {
   const store = getStore();
+  // The version taken at the request's first read of the store, before the page read any of what it shows.
+  const since = renderedVersion();
   const { names, reachable, trafficSources, findingsSources } = frameOf(store);
   const c = cluster === undefined || !store ? undefined : snapshotOf(store, cluster);
   const label = c ? clusterLabel(c) : allClustersLabel(reachable, names.length);
@@ -32,6 +34,7 @@ export function Frame({ view, title, cluster, traffic, findings, search, picker,
     ...(cluster === undefined ? {} : { cluster }),
     ...(traffic ? { traffic } : {}),
     ...(findings ? { findings } : {}),
+    ...(since === undefined ? {} : { since }),
     state: label.state,
     ...(label.age ? { age: { lead: label.age.lead, at: label.age.at.toISOString() } } : {}),
     renderedAt,

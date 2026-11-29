@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest';
 import type { FindingsPoll } from '@/model/findings-status';
+import type { TrafficSnapshot } from '@/model/traffic-status';
 import page1 from '@/model/fixtures/kubescape/vulnerabilitymanifestsummaries.fullspec-list-page1.raw.json';
 import wcssRec from '@/model/fixtures/kubescape/workloadconfigurationscansummaries.shop-recommender.get.json';
 import { findingsSink } from './findings';
-import { createStore, type ChangeKind, type ClusterEntry } from './store';
+import { createStore, type ChangeKind, type ClusterEntry, type Store } from './store';
 
 const ISTIO = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
 
@@ -65,3 +66,34 @@ function stateAfterPatch(): string | undefined {
 }
 
 it('a cluster patch keeps the findings', () => expect(stateAfterPatch()).toBe('read'));
+
+// A page passes the version it was rendered from to its change stream, which sends a change at once when the
+// store's version differs: so the version must move on every change the listeners hear, and only then.
+const TRAFFIC_UP: TrafficSnapshot = { status: { state: 'reachable', since: t1, lastSeen: t1 }, clusterDomain: 'cluster.local' };
+
+/** Whether the version read before `change` equals the one read after it. */
+function sameVersionAround(change: (store: Store) => void): boolean {
+  const store = createStore({ clusters: [{ name: 'b', login: { type: 'inCluster' }, istio: ISTIO, prometheus: { url: 'http://127.0.0.1:9090', auth: { type: 'none' } } }] });
+  store.updateTraffic('b', TRAFFIC_UP);
+  findingsSink(store, 'b').update({ kind: 'findings', poll: READ });
+  const before = store.version();
+  change(store);
+  return before === store.version();
+}
+
+it.each<[string, (store: Store) => void, boolean]>([
+  ['stays the same over two reads with no change between them', () => {}, true],
+  ['moves on a cluster change', (store) => store.update('b', { synced: true }), false],
+  ['moves on a traffic change', (store) => store.updateTraffic('b', { ...TRAFFIC_UP, status: { state: 'reachable', since: t1, lastSeen: t2 } }), false],
+  ['moves when a traffic source changes its state, a cluster change', (store) => store.updateTraffic('b', { ...TRAFFIC_UP, status: { state: 'connecting' } }), false],
+  ['moves on a findings change', (store) => findingsSink(store, 'b').update({ kind: 'findings', poll: { ...READ, at: t2, vulnerabilities: page1.items.slice(1) } }), false],
+  ['stays the same after a findings poll that read the same records, which no listener hears', (store) => findingsSink(store, 'b').update({ kind: 'findings', poll: { ...READ, at: t2 } }), true],
+])('the version %#: %s', (_n, change, expected) => expect(sameVersionAround(change)).toBe(expected));
+
+// A restarted pod makes a new store, and a page rendered before the restart must not read as current.
+it('two stores made one after the other never share a version', () => {
+  const registry = { clusters: [{ name: 'b', login: { type: 'inCluster' as const }, istio: ISTIO }] };
+  const first = createStore(registry);
+  const second = createStore(registry);
+  expect(first.version() === second.version()).toBe(false);
+});
