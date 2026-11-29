@@ -27,7 +27,8 @@ provider "kubernetes" {
 
 locals {
   group = "netatlas-readers"
-  # The same rules the chart grants. Copying this example elsewhere means copying that file with it.
+  # The same rules the chart grants: read on the kinds that netatlas watches, and on Kubescape's results only
+  # the verbs netatlas uses, with no watch; no Secrets. Copying this example elsewhere means copying that file with it.
   reader_rules = yamldecode(file("${path.module}/../../../charts/netatlas/files/reader-rules.yaml"))
 }
 

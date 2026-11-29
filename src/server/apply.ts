@@ -1,8 +1,10 @@
 import { ApiException } from '@kubernetes/client-node';
-import { CANNOT_APPLY } from '@/model/format';
+import { CANNOT_APPLY, count } from '@/model/format';
 import { isRecord } from '@/model/is-record';
+import { codeOf, PROBE_TIMEOUT_CODE } from '@/model/status';
 import type { NetworkPolicyObject, NetworkPolicySpec } from '@/model/types';
 import type { ClusterConfig } from './registry';
+import { APPLY_TIMEOUT_MS } from './replace-policy';
 import { TOKEN_CHARACTERS } from './secret-file';
 import { trimPolicy } from './sources/trim';
 import type { ClusterEntry } from './store';
@@ -29,7 +31,7 @@ export interface ApplyDeps {
   log(line: string): void;
 }
 
-type ApplyRefusal = { status: 400 | 401 | 403 | 404 | 409 | 422 | 503; message: string };
+type ApplyRefusal = { status: 400 | 401 | 403 | 404 | 409 | 422 | 503 | 504; message: string };
 export type ApplyResult = { status: 200; policy: NetworkPolicyObject } | ApplyRefusal;
 
 const TYPE = { apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy' };
@@ -41,6 +43,10 @@ const TOO_LONG = 'The token is longer than any Kubernetes token.';
 const GONE = 'This policy is no longer in the cluster.';
 const CHANGED = "The policy changed in the cluster after you opened it, so nothing was written. Copy your YAML, then reload to start from the cluster's version.";
 const NOT_JSON = 'netatlas takes the policy as application/json.';
+/** The write may or may not have reached the cluster before the time limit `timeoutMs`, so the message claims neither. */
+export const noAnswerInTime = (timeoutMs: number): string =>
+  `The cluster did not answer within ${count(timeoutMs / 1000, 'second', 'seconds')}, so netatlas cannot tell whether the change was applied. Copy your YAML, then reload to see the cluster's version.`;
+const NO_ANSWER_IN_TIME = noAnswerInTime(APPLY_TIMEOUT_MS);
 /** Used when a refusal carries no Status message. */
 const REASONS: Record<number, string> = { 400: 'Bad Request', 403: 'Forbidden', 422: 'Unprocessable Entity' };
 
@@ -68,6 +74,7 @@ function statusMessage(body: unknown): string | undefined {
 
 /** What Kubernetes' answer means for the person; an error that is not an answer is a cluster netatlas cannot reach. */
 function refusal(err: unknown, cluster: string, token: string): ApplyRefusal {
+  if (codeOf(err) === PROBE_TIMEOUT_CODE) return { status: 504, message: NO_ANSWER_IN_TIME };
   if (!(err instanceof ApiException)) return { status: 503, message: CANNOT_APPLY };
   const code: number = err.code;
   switch (code) {

@@ -1,0 +1,10 @@
+# The Dockerfile pins each node image by digest, so the image the release scans is the one it pushes. Dependabot moves
+# those pins: to a newer node release, and to a new digest when the node image's maintainers rebuild the same tag with
+# Alpine's fixes. It reads only the FROM lines, so the syntax line and the tool images the scripts and workflows pin move
+# by hand.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

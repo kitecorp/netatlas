@@ -19,9 +19,13 @@ interface Versions {
   lastImage?: string;
   /** A last screenshots entry with this address, when set. */
   lastScreenshot?: string;
+  /** The version the docs' helm command installs. */
+  docsChart: string;
+  /** The tag in the address of the grant file the docs give. */
+  grantTag: string;
 }
 
-const AGREE: Versions = { packageJson: '1.2.3', version: '1.2.3', appVersion: '1.2.3', image: 'ghcr.io/kitecorp/netatlas:1.2.3', screenshot: 'v1.2.3' };
+const AGREE: Versions = { packageJson: '1.2.3', version: '1.2.3', appVersion: '1.2.3', image: 'ghcr.io/kitecorp/netatlas:1.2.3', screenshot: 'v1.2.3', docsChart: '1.2.3', grantTag: 'v1.2.3' };
 
 /** A Chart.yaml written as the chart's is, with the annotations as YAML inside a string. */
 function chart(v: Versions) {
@@ -48,11 +52,25 @@ function chart(v: Versions) {
   ].join('\n');
 }
 
-/** Runs a copy of the check in a folder laid out as the repository is, holding the package.json and Chart.yaml given. */
-function check(packageVersion: string, chartYaml: string, ...tag: string[]) {
+/** A docs page with the two commands that name the release: the chart to install, and the grant file to apply. */
+function docs(v: Pick<Versions, 'docsChart' | 'grantTag'>) {
+  return [
+    `helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version ${v.docsChart} --namespace netatlas --reuse-values`,
+    `kubectl --context <cluster-to-read> apply -f https://raw.githubusercontent.com/kitecorp/netatlas/${v.grantTag}/deploy/reader-access.yaml`,
+    '',
+  ].join('\n');
+}
+
+/**
+ * Runs a copy of the check in a folder laid out as the repository is, holding the package.json, Chart.yaml and
+ * docs/findings.md given.
+ */
+function check(packageVersion: string, chartYaml: string, tag: string[] = [], docsPage: string = docs(AGREE)) {
   const root = mkdtempSync(join(tmpdir(), 'netatlas-versions-'));
   mkdirSync(join(root, 'scripts'));
   mkdirSync(join(root, 'charts', 'netatlas'), { recursive: true });
+  mkdirSync(join(root, 'docs'));
+  writeFileSync(join(root, 'docs', 'findings.md'), docsPage);
   copyFileSync(script, join(root, 'scripts', 'release-versions.sh'));
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'netatlas', version: packageVersion }, null, 2));
   writeFileSync(join(root, 'charts', 'netatlas', 'Chart.yaml'), chartYaml);
@@ -65,6 +83,7 @@ const PUSHES = 'the release pushes ghcr.io/kitecorp/netatlas:1.2.3';
 const AT_TAG = 'each address must be a file at the tag v1.2.3 on raw.githubusercontent.com';
 const TRAFFIC = 'https://raw.githubusercontent.com/kitecorp/netatlas/v1.2.3/docs/screenshots/traffic.png';
 const OVERVIEW = 'https://raw.githubusercontent.com/kitecorp/netatlas/v1.2.3/docs/screenshots/overview.png';
+const GRANT = 'https://raw.githubusercontent.com/kitecorp/netatlas/v1.2.3/deploy/reader-access.yaml';
 
 // The release publishes the image and the chart under one version, so every place that names it must agree before a tag
 // is pushed (CI runs the check with no tag) and with the tag itself (the release runs it with the tag).
@@ -108,6 +127,25 @@ it.each<[string, Partial<Versions>, string[], unknown[]]>([
     [],
     [1, '', [`::error::Chart.yaml artifacthub.io/screenshots names an entry with no url where ${PACKAGE}: ${AT_TAG}`]],
   ],
+  // A person copies these commands: one left behind installs an older chart, or applies rules of another version.
+  [
+    'the docs install another chart version',
+    { docsChart: '1.2.4' },
+    [],
+    [1, '', [`::error::docs/findings.md line 1 installs the chart at --version 1.2.4 where ${PACKAGE}`]],
+  ],
+  [
+    'the docs give the grant file at another tag',
+    { grantTag: 'v1.2.4' },
+    [],
+    [1, '', [`::error::docs/findings.md line 2 names https://raw.githubusercontent.com/kitecorp/netatlas/v1.2.4/deploy/reader-access.yaml where ${PACKAGE}: ${AT_TAG}`]],
+  ],
+  [
+    'the docs give the grant file on a branch',
+    { grantTag: 'master' },
+    [],
+    [1, '', [`::error::docs/findings.md line 2 names https://raw.githubusercontent.com/kitecorp/netatlas/master/deploy/reader-access.yaml where ${PACKAGE}: ${AT_TAG}`]],
+  ],
   [
     'the tag differs from every place',
     {},
@@ -122,13 +160,15 @@ it.each<[string, Partial<Versions>, string[], unknown[]]>([
         '::error::Chart.yaml artifacthub.io/images names ghcr.io/kitecorp/netatlas:1.2.3 where the tag is v1.2.4: the release pushes ghcr.io/kitecorp/netatlas:1.2.4',
         `::error::Chart.yaml artifacthub.io/screenshots names ${TRAFFIC} where the tag is v1.2.4: each address must be a file at the tag v1.2.4 on raw.githubusercontent.com`,
         `::error::Chart.yaml artifacthub.io/screenshots names ${OVERVIEW} where the tag is v1.2.4: each address must be a file at the tag v1.2.4 on raw.githubusercontent.com`,
+        '::error::docs/findings.md line 1 installs the chart at --version 1.2.3 where the tag is v1.2.4',
+        `::error::docs/findings.md line 2 names ${GRANT} where the tag is v1.2.4: each address must be a file at the tag v1.2.4 on raw.githubusercontent.com`,
       ],
     ],
   ],
 ])('%s', (_name, change, tag, expected) => {
   const v = { ...AGREE, ...change };
 
-  expect(check(v.packageJson, chart(v), ...tag)).toStrictEqual(expected);
+  expect(check(v.packageJson, chart(v), tag, docs(v))).toStrictEqual(expected);
 });
 
 // A check that finds nothing to compare would pass whatever the release publishes.
@@ -147,4 +187,13 @@ it('says which annotation it cannot read, rather than passing it', () => {
   const [status, stdout, stderr] = check('1.2.3', chart(AGREE).replace('    - name: netatlas\n', '    - name: [netatlas\n'));
 
   expect([status, stdout, (stderr as string[])[0]]).toStrictEqual([1, '', '::error::yq could not read Chart.yaml artifacthub.io/images:']);
+});
+
+// A docs check that finds no command would pass whatever the docs name, for example after the commands are reworded.
+it('refuses docs that name no chart version to install and no file at a release tag', () => {
+  expect(check('1.2.3', chart(AGREE), [], 'helm install netatlas ./charts/netatlas\n')).toStrictEqual([
+    1,
+    '',
+    ['::error::the docs name no chart version to install', '::error::the docs name no file at a release tag'],
+  ]);
 });

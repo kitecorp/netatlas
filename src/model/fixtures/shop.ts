@@ -39,6 +39,7 @@ export const deployment = (namespace: string, name: string, podNames: readonly s
     phase: 'Running',
     ports,
     mesh: MESHED.has(namespace) ? 'sidecar' : 'none',
+    containers: MESHED.has(namespace) ? ['app', 'istio-init', 'istio-proxy'] : ['app'],
   }));
 
 const inNamespace = (ns: string) => ({ matchLabels: { 'kubernetes.io/metadata.name': ns } });
@@ -186,6 +187,7 @@ export const SHOP_LISTED: { readonly pods: readonly RawPod[]; readonly replicaSe
     phase: p.phase,
     ports: p.ports,
     mesh: p.mesh,
+    containers: p.containers,
   })),
   replicaSets: [...new Map(SHOP.pods.map((p) => [`${p.namespace}/${replicaSetOf(p)}`, { namespace: p.namespace, name: replicaSetOf(p), owner: p.workload }])).values()],
   daemonSets: [{ namespace: 'calico-system', name: 'calico-node', containers: [{ name: 'calico-node', args: [] }] }],

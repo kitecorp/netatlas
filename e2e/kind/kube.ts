@@ -13,6 +13,15 @@ export function applyObject(context: string, object: object): string {
   return execFileSync('kubectl', ['--context', context, 'apply', '-f', '-'], { encoding: 'utf8', input: JSON.stringify(object), stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
+/**
+ * Creates one object, written as a plain object in the journey, as scripts/e2e/kubescape.sh writes Kubescape's
+ * records: create, because storage gives a written object its own uid; --validate=false, because storage's
+ * published schema refuses its own records.
+ */
+export function createObject(context: string, object: object): string {
+  return execFileSync('kubectl', ['--context', context, 'create', '--validate=false', '-f', '-'], { encoding: 'utf8', input: JSON.stringify(object), stdio: ['pipe', 'pipe', 'pipe'] });
+}
+
 /** A short-lived token for a ServiceAccount, as a person would paste it into Apply. It is never printed. */
 export function createToken(context: string, namespace: string, account: string): string {
   return kubectl(context, '--namespace', namespace, 'create', 'token', account, '--duration', '15m').trim();

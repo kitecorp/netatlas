@@ -46,6 +46,8 @@ Apply writes nothing, keeps your draft and says why when:
 - Kubernetes refuses the change, for example because the token may not update the policy: `Kubernetes refused the change:` followed by Kubernetes' own message.
 - netatlas cannot reach the cluster: `netatlas cannot reach this cluster now, so it cannot apply. Copy YAML still works.` Apply is not offered until the cluster answers again.
 
+Apply gives up after 10 seconds when the cluster does not answer. The change may or may not have reached the cluster by then, so the editor keeps your draft and says `The cluster did not answer within 10 seconds, so netatlas cannot tell whether the change was applied. Copy your YAML, then reload to see the cluster's version.`
+
 When no answer comes back at all, for example because a port-forward broke during the request, the editor says `netatlas did not answer, so it cannot tell whether the change was applied. Reload to see the cluster's version.`
 
 ## What the editor does not do

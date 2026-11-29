@@ -12,32 +12,43 @@ export interface FrameProps {
   readonly cluster?: string;
   /** Whether the page shows traffic: only then does a traffic poll render it again. */
   readonly traffic?: boolean;
+  /** Whether the page shows findings: only then does a findings change render it again. */
+  readonly findings?: boolean;
   readonly search?: { readonly value: string; readonly placeholder: string };
-  /** Controls after the cluster picker, such as the policy picker. */
+  /** Controls after the page's title, such as the policy picker. */
   readonly picker?: ReactNode;
   /** When the server rendered the page, which every age on it counts from. */
   readonly renderedAt: string;
   readonly children: ReactNode;
 }
 
-/** Every page's frame: the views column, the header with the cluster picker, the search and the live status. */
-export function Frame({ view, title, cluster, traffic, search, picker, renderedAt, children }: FrameProps) {
+/** Every page's frame: the views column with the cluster dropdown under the name, and the header with the search and the live status. */
+export function Frame({ view, title, cluster, traffic, findings, search, picker, renderedAt, children }: FrameProps) {
   const store = getStore();
-  const { names, reachable, trafficSources } = frameOf(store);
+  const { names, reachable, trafficSources, findingsSources } = frameOf(store);
   const c = cluster === undefined || !store ? undefined : snapshotOf(store, cluster);
   const label = c ? clusterLabel(c) : allClustersLabel(reachable, names.length);
   const live = {
     ...(cluster === undefined ? {} : { cluster }),
     ...(traffic ? { traffic } : {}),
+    ...(findings ? { findings } : {}),
     state: label.state,
     ...(label.age ? { age: { lead: label.age.lead, at: label.age.at.toISOString() } } : {}),
     renderedAt,
   };
   return (
     <div className="frame">
-      <Nav view={view} {...(cluster === undefined ? {} : { cluster })} clusters={names.length} reachable={reachable} trafficSources={trafficSources} />
+      <Nav
+        view={view}
+        {...(cluster === undefined ? {} : { cluster })}
+        clusters={names.length}
+        reachable={reachable}
+        trafficSources={trafficSources}
+        findingsSources={findingsSources}
+        choices={clusterChoices(view, names, cluster)}
+      />
       <div className="frame-main">
-        <Header title={title} cluster={cluster ?? 'All clusters'} choices={clusterChoices(view, names, cluster)} {...(search ? { search } : {})} live={live}>
+        <Header title={title} {...(search ? { search } : {})} live={live}>
           {picker}
         </Header>
         {children}

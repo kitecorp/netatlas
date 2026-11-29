@@ -1,23 +1,13 @@
-import { Observable, VersionApi, type KubeConfig, type ObservableMiddleware } from '@kubernetes/client-node';
+import { VersionApi, type KubeConfig } from '@kubernetes/client-node';
 import { reduceSync, type SyncEvent } from '@/model/freshness';
 import { codeOf, nextRetryDelay, PROBE_INTERVAL_MS, PROBE_TIMEOUT_CODE, PROBE_TIMEOUT_MS, UNCARRIABLE_TOKEN_CODE, unreachableReason, type ProbeEvent } from '@/model/status';
 import type { ClusterResources } from '@/model/types';
+import { abortOn } from './abort';
 import { messageOf } from './message-of';
 import type { ClusterConfig } from './registry';
 import { UNCARRIABLE_TOKEN } from './secret-file';
 import type { Source, SourceSink } from './sources/source';
 import type { Store } from './store';
-
-/** Hands the probe's signal to the request, so an abort ends a request the server never answers. */
-function abortOn(signal: AbortSignal): ObservableMiddleware {
-  return {
-    pre: (ctx) => {
-      ctx.setSignal(signal);
-      return new Observable(Promise.resolve(ctx));
-    },
-    post: (ctx) => new Observable(Promise.resolve(ctx)),
-  };
-}
 
 export interface Runner {
   start(): void;

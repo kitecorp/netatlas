@@ -5,28 +5,25 @@ import { WIDE } from './map';
 // Each cluster runs the 6 shop workloads plus kind's own (coredns, kube-proxy, kindnet,
 // local-path-provisioner and the 4 control-plane pods), and netatlas in atlas-a or istiod in atlas-b:
 // 15 workloads, of which only the 5 the shop's NetworkPolicies select have a policy. atlas-b also runs
-// the traffic namespace's client and server and Istio's sample Prometheus, 18 workloads, and has the
-// NetworkPolicy server-allow and the 2 AuthorizationPolicies: 8 policies, with 12 workloads that no
-// policy selects. kind's own enforcer is not one netatlas names.
+// the traffic namespace's client and server, Istio's sample Prometheus and Kubescape's storage, 19 workloads,
+// and has the NetworkPolicies server-allow and storage (Kubescape's chart restricts who may call storage) and
+// the 2 AuthorizationPolicies: 9 policies, with 12 open workloads, which no NetworkPolicy restricts who may call
+// and no ALLOW AuthorizationPolicy selects. kind's own enforcer is not one netatlas names. atlas-a has no
+// Kubescape; atlas-b's results (scripts/e2e/kubescape.sh) count 0 critical and 9 high vulnerabilities and
+// 0 critical and 25 high failed controls in its workloads. The first Kubescape read can take up to 90 s.
 const UPDATED = /^\d+ s ago$/;
 
 test('the overview lists both clusters with their counts', async ({ page }) => {
   await page.goto('/');
 
   await expect(page.getByRole('row', { name: /^atlas-a/ }).getByRole('cell')).toHaveText(
-    ['atlas-a', '1.37', '15', '5', '10', 'none found: policies may not be enforced', 'none', UPDATED],
-    { timeout: 30_000 },
+    ['atlas-a', '1.37', '15', '5', '10', 'none found: policies may not be enforced', 'none', 'Kubescape is not installed', UPDATED],
+    { timeout: 90_000 },
   );
-  await expect(page.getByRole('row', { name: /^atlas-b/ }).getByRole('cell')).toHaveText([
-    'atlas-b',
-    '1.37',
-    '18',
-    '8',
-    '12',
-    'none found: policies may not be enforced',
-    'sidecars',
-    UPDATED,
-  ]);
+  await expect(page.getByRole('row', { name: /^atlas-b/ }).getByRole('cell')).toHaveText(
+    ['atlas-b', '1.37', '19', '9', '12', 'none found: policies may not be enforced', 'sidecars', '0 · 9', '0 · 25', UPDATED],
+    { timeout: 90_000 },
+  );
   await expect(page.getByRole('navigation', { name: 'Views' })).toContainText('Kubernetes API, 2 of 2');
 });
 
@@ -35,7 +32,7 @@ test('the overview says where policies may do nothing', async ({ page }) => {
 
   await expect(page.getByRole('region', { name: 'Policies not enforced' }).getByRole('listitem')).toHaveText([
     'atlas-a has 5 NetworkPolicies, but no enforcer was found, so they may do nothing.',
-    'atlas-b has 6 NetworkPolicies, but no enforcer was found, so they may do nothing.',
+    'atlas-b has 7 NetworkPolicies, but no enforcer was found, so they may do nothing.',
   ]);
 });
 

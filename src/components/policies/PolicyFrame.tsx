@@ -6,7 +6,7 @@ import { compareText } from '@/model/classes';
 import { policyHref } from '@/model/policies';
 import type { ClusterSnapshot, PolicyRef } from '@/model/types';
 
-/** The frame of one policy's page: the views, the header with the cluster and policy pickers (no search), and the cluster's note when it is not live. */
+/** The frame of one policy's page: the views, the header with the policy picker (no search), and the cluster's note when it is not live. */
 export function PolicyFrame({ c, current, renderedAt, children }: { c: ClusterSnapshot; current: PolicyRef; renderedAt: string; children: ReactNode }) {
   const r = c.resources;
   const refs: PolicyRef[] = r

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { authorizationPolicy, deployment, RECOMMENDER_DENY, SHOP, withPolicies } from './fixtures/shop';
-import { mapState, toFlow, type FlowNode } from './flow';
+import { boxLines, mapState, toFlow, type Flow, type FlowNode } from './flow';
 import { clusterGraph, defaultHidden } from './graph';
 import type { ClusterResources } from './types';
 
@@ -8,21 +8,26 @@ const BOTH = { networkpolicy: true, istio: true };
 const shop = (show = BOTH, hidden = defaultHidden(SHOP)) => toFlow(clusterGraph(SHOP), { hidden, show });
 
 describe('toFlow', () => {
-  it('counts the workloads, the policies and the open workloads it shows', () => {
-    expect(shop().counts).toStrictEqual({ workloads: 6, policies: 7, noPolicy: 1 });
+  it.each<[string, ClusterResources, Flow['counts']]>([
+    ['the shop', SHOP, { workloads: 6, policies: 7, open: 1 }],
+    // The DENY policy selects recommender, which stays open: no ALLOW policy selects it.
+    ['a DENY policy on recommender', withPolicies(SHOP, RECOMMENDER_DENY), { workloads: 6, policies: 8, open: 1 }],
+  ])('counts the workloads, the policies and the open workloads it shows %#: %s', (_name, r, expected) => {
+    expect(toFlow(clusterGraph(r), { hidden: defaultHidden(SHOP), show: BOTH }).counts).toStrictEqual(expected);
   });
 
   it('puts each shown namespace before its workloads, and the Internet as one node', () => {
     expect(shop().nodes).toStrictEqual([
       { id: 'namespace:ingress', type: 'namespace', label: 'namespace ingress', sub: '', tone: 'normal' },
-      { id: 'ingress/Deployment/gateway', type: 'workload', parent: 'namespace:ingress', label: 'gateway', sub: '2 pods · 1 policy', tone: 'normal' },
+      // gateway is not in the mesh: the traffic view's `2 pods · not in the mesh` takes two lines, so its box holds three.
+      { id: 'ingress/Deployment/gateway', type: 'workload', parent: 'namespace:ingress', label: 'gateway', sub: '2 pods · 1 policy', tone: 'normal', lines: 3 },
       { id: 'namespace:payments', type: 'namespace', label: 'namespace payments', sub: '', tone: 'normal' },
-      { id: 'payments/Deployment/api', type: 'workload', parent: 'namespace:payments', label: 'api', sub: '2 pods · 2 policies', tone: 'normal' },
-      { id: 'payments/Deployment/postgres', type: 'workload', parent: 'namespace:payments', label: 'postgres', sub: '1 pod · 1 policy', tone: 'normal', marks: ['may call anything'] },
+      { id: 'payments/Deployment/api', type: 'workload', parent: 'namespace:payments', label: 'api', sub: '2 pods · 2 policies', tone: 'normal', lines: 2 },
+      { id: 'payments/Deployment/postgres', type: 'workload', parent: 'namespace:payments', label: 'postgres', sub: '1 pod · 1 policy', tone: 'normal', marks: ['may call anything'], lines: 3 },
       { id: 'namespace:shop', type: 'namespace', label: 'namespace shop', sub: '', tone: 'normal' },
-      { id: 'shop/Deployment/cart', type: 'workload', parent: 'namespace:shop', label: 'cart', sub: '3 pods · 2 policies', tone: 'normal' },
-      { id: 'shop/Deployment/frontend', type: 'workload', parent: 'namespace:shop', label: 'frontend', sub: '2 pods · 1 policy', tone: 'normal' },
-      { id: 'shop/Deployment/recommender', type: 'workload', parent: 'namespace:shop', label: 'recommender', sub: '1 pod · no policy', tone: 'open' },
+      { id: 'shop/Deployment/cart', type: 'workload', parent: 'namespace:shop', label: 'cart', sub: '3 pods · 2 policies', tone: 'normal', lines: 2 },
+      { id: 'shop/Deployment/frontend', type: 'workload', parent: 'namespace:shop', label: 'frontend', sub: '2 pods · 1 policy', tone: 'normal', lines: 2 },
+      { id: 'shop/Deployment/recommender', type: 'workload', parent: 'namespace:shop', label: 'recommender', sub: '1 pod · no policy', tone: 'open', lines: 2 },
       { id: 'outside', type: 'outside', label: 'Internet', sub: 'outside the cluster', tone: 'normal' },
     ]);
   });
@@ -75,7 +80,7 @@ describe('toFlow', () => {
     expect([f.nodes.map((n) => n.id).filter((id) => !id.startsWith('shop/') && !id.startsWith('payments/')), f.edges.length, f.counts]).toStrictEqual([
       ['namespace:payments', 'namespace:shop'],
       6,
-      { workloads: 5, policies: 6, noPolicy: 1 },
+      { workloads: 5, policies: 6, open: 1 },
     ]);
   });
 
@@ -140,13 +145,34 @@ describe('toFlow open marks', () => {
     expect(marksAfter(anyIn)).toStrictEqual({ tone: 'normal', marks: ['any caller on TCP 8080', 'may call anything'] });
   });
 
-  it('marks the open ingress side of a workload whose policy restricts only egress', () => {
+  // Open is about who may call it: a policy that restricts only egress leaves the workload open.
+  it('marks the open ingress side of a workload whose policy restricts only egress, and gives it the open tone', () => {
     const outOnly = { apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy', metadata: { name: 'recommender-out', namespace: 'shop' }, spec: { podSelector: { matchLabels: { app: 'recommender' } }, policyTypes: ['Egress' as const], egress: [{ to: [{ podSelector: { matchLabels: { app: 'cart' } } }], ports: [{ protocol: 'TCP' as const, port: 8080 }] }] } };
-    expect(marksAfter(outOnly)).toStrictEqual({ tone: 'normal', marks: ['any caller'] });
+    expect(marksAfter(outOnly)).toStrictEqual({ tone: 'open', marks: ['any caller'] });
   });
 
   it('gives a workload no policy selects its open tone and no marks', () => {
     expect(marksAfter()).toStrictEqual({ tone: 'open', marks: undefined });
+  });
+
+  // No ALLOW policy selects recommender, so every caller the DENY policy does not refuse gets in: the mark names that policy.
+  it('marks an open workload only a DENY policy selects with the policy that still refuses some callers', () => {
+    expect(marksAfter(RECOMMENDER_DENY)).toStrictEqual({ tone: 'open', marks: ['any caller recommender-deny does not refuse', 'may call anything'] });
+  });
+
+  // The open and vulnerable mark comes last, after the marks of what the policies leave open.
+  it.each<[string, ClusterResources, { tone: FlowNode['tone']; marks: readonly string[] }]>([
+    // No policy selects recommender, so it has no other mark.
+    ['a workload no policy selects', SHOP, { tone: 'open', marks: ['open and vulnerable'] }],
+    [
+      'after the marks of what its policies leave open',
+      withPolicies(SHOP, RECOMMENDER_DENY),
+      { tone: 'open', marks: ['any caller recommender-deny does not refuse', 'may call anything', 'open and vulnerable'] },
+    ],
+  ])('marks a workload of the open and vulnerable %#: %s', (_n, r, expected) => {
+    const f = toFlow(clusterGraph(r), { hidden: new Set(), show: BOTH, vulnerable: new Set(['shop/Deployment/recommender']) });
+    const node = f.nodes.find((n) => n.id === 'shop/Deployment/recommender');
+    expect({ tone: node?.tone, marks: node?.marks }).toStrictEqual(expected);
   });
 });
 
@@ -167,4 +193,34 @@ describe('mapState', () => {
   ])('reads %s', (_name, params, expected) => {
     expect(state(params)).toStrictEqual(expected);
   });
+});
+
+// A box's name takes one line; the line under it and each mark take the lines they wrap to at the box's inner
+// width, 21 characters of 12 px JetBrains Mono; the layout makes the box as tall as they need.
+it.each<[string, FlowNode, number]>([
+  ['a workload with its name and the line under it only', { id: 'shop/Deployment/cart', type: 'workload', label: 'cart', sub: '3 pods · 2 policies', tone: 'normal' }, 2],
+  ['a workload with one mark', { id: 'payments/Deployment/postgres', type: 'workload', label: 'postgres', sub: '1 pod · 1 policy', tone: 'normal', marks: ['may call anything'] }, 3],
+  [
+    'a workload with a mark that wraps onto two lines',
+    { id: 'shop/Deployment/recommender', type: 'workload', label: 'recommender', sub: '1 pod · 1 policy', tone: 'normal', marks: ['any caller on TCP 8443, TCP 8080'] },
+    4,
+  ],
+  // The open and vulnerable mark's dot takes 12 px of its first line, and its 19 characters still fit.
+  [
+    'a workload with three marks that each fit',
+    { id: 'shop/Deployment/recommender', type: 'workload', label: 'recommender', sub: '1 pod · 1 policy', tone: 'open', marks: ['any caller', 'may call anything', 'open and vulnerable'] },
+    5,
+  ],
+  ['a namespace box, with its name only', { id: 'namespace:shop', type: 'namespace', label: 'namespace shop', sub: '', tone: 'normal' }, 1],
+])('counts the lines a box shows %#: %s', (_n, node, expected) => expect(boxLines(node)).toBe(expected));
+
+// The traffic view draws the map's layout, so a workload's box holds the lines of whichever view shows more.
+it.each<[string, ClusterResources, string, number]>([
+  // The map: the name, `1 pod · 1 policy`, the DENY mark on three lines, `may call anything` and the open and vulnerable mark.
+  ['the map shows more: recommender with recommender-deny', withPolicies(SHOP, RECOMMENDER_DENY), 'shop/Deployment/recommender', 7],
+  // The traffic view: the name, `2 pods · not in the mesh` on two lines and the open and vulnerable mark.
+  ['the traffic view shows more: gateway, outside the mesh', SHOP, 'ingress/Deployment/gateway', 4],
+])("a workload box's lines on both views %#: %s", (_n, r, id, expected) => {
+  const f = toFlow(clusterGraph(r), { hidden: new Set(), show: BOTH, vulnerable: new Set([id]) });
+  expect(f.nodes.find((n) => n.id === id)?.lines).toBe(expected);
 });

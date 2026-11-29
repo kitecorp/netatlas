@@ -1,6 +1,5 @@
-import { count } from './format';
-import type { FlowEdge, FlowNode } from './flow';
-import type { ClusterGraph, WorkloadNode } from './graph';
+import { meshSub, trafficMarks, type FlowEdge, type FlowNode } from './flow';
+import type { ClusterGraph } from './graph';
 import { allowedText, figureLabel, figureWords, type TrafficEdge, type TrafficMark, type TrafficModel } from './traffic';
 
 /** What `trafficEdges` needs from the page: the mode, the ids of the nodes drawn, and the name of each. */
@@ -10,23 +9,16 @@ export interface TrafficEdgeOptions {
   readonly names: ReadonlyMap<string, string>;
 }
 
-/** What a workload's box says on the traffic view: whether its traffic is measured from both sides, and whether no policy selects it. */
-function meshSub(w: WorkloadNode): string {
-  const pods = count(w.pods, 'pod', 'pods');
-  if (w.mesh === 'none') return w.noPolicy ? `${pods} · not in the mesh · no policy` : `${pods} · not in the mesh`;
-  return w.noPolicy ? `${pods} · no policy` : `${pods} · in the mesh`;
-}
-
 /**
  * The policy map's nodes as the traffic view draws them, at the same places: each workload says
  * whether it is in the mesh, and loses the marks of what its policies leave open, which speak about
- * the policies, not the traffic.
+ * the policies, not the traffic. The open and vulnerable mark is about the workload, so it stays.
  */
 export function trafficNodes<N extends FlowNode>(nodes: readonly N[], g: ClusterGraph): N[] {
   const workloads = new Map(g.namespaces.flatMap((n) => n.workloads).map((w) => [w.id, w]));
   return nodes.map((n) => {
     const w = n.type === 'workload' ? workloads.get(n.id) : undefined;
-    return w ? { ...n, sub: meshSub(w), marks: undefined } : n;
+    return w ? { ...n, sub: meshSub(w), marks: trafficMarks(n.marks) } : n;
   });
 }
 

@@ -1,0 +1,38 @@
+import { expect, test } from '@playwright/test';
+import { applyRecommenderDeny, deleteRecommenderDeny } from './recommender-deny';
+
+// recommender-deny is recommender's only Istio policy, a DENY policy, so recommender stays open (recommender-deny.ts).
+test.beforeAll(() => {
+  applyRecommenderDeny();
+});
+
+test.afterAll(() => {
+  deleteRecommenderDeny();
+});
+
+test('a workload only a DENY policy selects stays open on the map, its panel and the Overview', async ({ page }) => {
+  await page.goto('/map/atlas-b');
+  const node = page.getByRole('link', { name: /^recommender\b/ });
+  // The reader sees the new policy a moment after it is applied.
+  await expect(node).toContainText('any caller recommender-deny does not refuse', { timeout: 30_000 });
+  await node.click();
+  await expect(
+    page.getByText('Open: no NetworkPolicy restricts who may call it, and no ALLOW AuthorizationPolicy selects it, so Istio lets in every request that recommender-deny does not refuse.'),
+  ).toBeVisible();
+
+  await page.goto('/');
+  // atlas-b's 9 policies and this one; its 12 open workloads of 01-overview.spec.ts, recommender among them, where
+  // counting the workloads no policy selects would give 11.
+  await expect(page.getByRole('row', { name: /^atlas-b/ }).getByRole('cell')).toHaveText([
+    'atlas-b',
+    '1.37',
+    '19',
+    '10',
+    '12',
+    'none found: policies may not be enforced',
+    'sidecars',
+    '0 · 9',
+    '0 · 25',
+    /^\d+ s ago$/,
+  ]);
+});

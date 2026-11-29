@@ -7,6 +7,7 @@ import { TrafficLegend } from '@/components/traffic/TrafficLegend';
 import { TrafficNote } from '@/components/traffic/TrafficNote';
 import { TrafficToolbar } from '@/components/traffic/TrafficToolbar';
 import { cannotReadLines } from '@/model/cannot-read';
+import { lastFindings, legendFindings, openAndVulnerableIds } from '@/model/findings';
 import { firstValue, mapState, toFlow } from '@/model/flow';
 import { clusterGraph, defaultHidden } from '@/model/graph';
 import { readableNames } from '@/model/readable-names';
@@ -48,7 +49,9 @@ export default async function ClusterTraffic({ params, searchParams }: { params:
   const g = clusterGraph(c.resources);
   const all = g.namespaces.map((n) => n.name);
   const state = mapState(query, all, defaultHidden(c.resources));
-  const layout = await layoutFlow(toFlow(g, { hidden: state.hidden, show: BOTH_KINDS, outside: c.traffic !== undefined }));
+  const findings = lastFindings(c);
+  const vulnerable = findings ? openAndVulnerableIds(findings) : new Set<string>();
+  const layout = await layoutFlow(toFlow(g, { hidden: state.hidden, show: BOTH_KINDS, outside: c.traffic !== undefined, vulnerable }));
   const m = c.traffic && trafficModel(c.resources, c.traffic);
   const placed = m ? withExtraNodes(layout, extraFlowNodes(m)) : layout;
   const nodes = trafficNodes(placed.nodes, g);
@@ -59,7 +62,7 @@ export default async function ClusterTraffic({ params, searchParams }: { params:
   const names = new Map(nodes.filter((n) => n.type !== 'namespace').map((n) => [n.id, workloadNames.get(n.id) ?? n.label]));
   const edges = m ? trafficEdges(m, { compare, visible: new Set(names.keys()), names }) : [];
   return (
-    <Frame {...frame}>
+    <Frame {...frame} findings>
       <div className="frame-body">
         <main className="page">
           <ClusterNote c={c} renderedAt={renderedAt} />
@@ -72,7 +75,7 @@ export default async function ClusterTraffic({ params, searchParams }: { params:
           <TrafficToolbar namespaces={all.map((name) => ({ name, shown: !state.hidden.has(name) }))} compare={compare} />
           <TrafficNote note={trafficNote(cluster, c.traffic)} renderedAt={renderedAt} />
           <PolicyMap name={`Traffic map of ${cluster}`} flow={{ ...placed, nodes, edges }} hrefs={{}} highlighted={[]} />
-          <TrafficLegend compare={compare} />
+          <TrafficLegend compare={compare} findings={legendFindings(c)} />
         </main>
         {m ? <StandsOut groups={m.standsOut} notes={m.notes} /> : null}
       </div>

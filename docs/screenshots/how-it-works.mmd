@@ -1,0 +1,26 @@
+%%{init: {'theme': 'base', 'htmlLabels': false, 'handDrawnSeed': 1, 'themeVariables': {'fontSize': '18px', 'primaryColor': '#E3F2FD', 'primaryTextColor': '#0D1B2A', 'primaryBorderColor': '#1565C0', 'lineColor': '#455A64', 'secondaryColor': '#ECEFF1', 'tertiaryColor': '#FAFAFA', 'clusterBkg': '#FAFAFA', 'clusterBorder': '#9E9E9E', 'edgeLabelBackground': '#FFFFFF', 'noteBkgColor': '#ECEFF1', 'noteBorderColor': '#455A64', 'noteTextColor': '#0D1B2A'}, 'themeCSS': '.edgeLabel rect { opacity: 1 !important; }', 'flowchart': {'htmlLabels': false, 'nodeSpacing': 80, 'rankSpacing': 45, 'wrappingWidth': 400}}}%%
+flowchart TB
+    you(["You, in a browser"])
+
+    subgraph home["Cluster A"]
+        netatlas["netatlas<br/>one install, one pod"]
+        apiA["Kubernetes API"]
+        ksA["Kubescape operator<br/>scans images<br/>and settings, optional"]
+        promA["Prometheus<br/>Istio's metrics, optional"]
+    end
+
+    subgraph other["Clusters B, C and so on"]
+        apiB["Kubernetes API"]
+        ksB["Kubescape operator<br/>scans images<br/>and settings, optional"]
+        promB["Prometheus<br/>Istio's metrics, optional"]
+    end
+
+    you -->|"opens the views,<br/>gets live updates"| netatlas
+    netatlas -->|"reads policies,<br/>workloads and findings,<br/>read-only"| apiA
+    netatlas -->|"reads Istio's<br/>call rates"| promA
+    ksA -->|"publishes its findings as<br/>Kubernetes resources"| apiA
+    netatlas -->|"the same reads in every<br/>other cluster you list,<br/>with a token<br/>or an EKS login"| apiB
+    netatlas ==>|"the only write,<br/>to any cluster:<br/>a NetworkPolicy<br/>you apply with<br/>your own token"| apiB
+    netatlas -->|"reads Istio's<br/>call rates"| promB
+    apiB ~~~ ksB
+    ksB -->|"publishes its findings as<br/>Kubernetes resources"| apiB

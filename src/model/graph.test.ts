@@ -15,6 +15,10 @@ const ap = (namespace: string, name: string): PolicyRef => ({ kind: 'Authorizati
 
 const app = (name: string) => ({ matchLabels: { app: name } });
 
+const peerless = networkPolicy('shop', 'recommender-in', { podSelector: app('recommender'), policyTypes: ['Ingress'], ingress: [{ ports: [{ protocol: 'TCP', port: 8080 }] }] });
+const outsideMesh: ClusterResources = { ...SHOP, pods: SHOP.pods.map((p) => (p.workload.name === 'recommender' ? { ...p, mesh: 'none' } : p)) };
+const recommenderCallers = authorizationPolicy('shop', 'recommender-callers', { selector: app('recommender'), rules: [{}] });
+
 it('gives the allowed edges of the shop cluster, sorted by from, to, kind and label', () => {
   const edges = clusterGraph(SHOP).edges.filter((e) => !e.from.startsWith('kube-system/') && !e.to.startsWith('kube-system/'));
   expect(edges.map((e) => [e.from, e.to, e.kind, e.label])).toStrictEqual([
@@ -59,6 +63,8 @@ it('groups the workloads by namespace, and marks what no policy restricts', () =
       ingressOpen: false,
       egressOpen: false,
       noPolicy: false,
+      open: false,
+      openRefusers: [],
       istioNotEnforced: false,
       istioEnforced: [ap('shop', 'cart-callers')],
       anyPeer: [],
@@ -76,6 +82,8 @@ it('groups the workloads by namespace, and marks what no policy restricts', () =
       ingressOpen: true,
       egressOpen: true,
       noPolicy: true,
+      open: true,
+      openRefusers: [],
       istioNotEnforced: false,
       istioEnforced: [],
       anyPeer: [],
@@ -93,6 +101,8 @@ it('groups the workloads by namespace, and marks what no policy restricts', () =
       ingressOpen: false,
       egressOpen: true,
       noPolicy: false,
+      open: false,
+      openRefusers: [],
       istioNotEnforced: false,
       istioEnforced: [],
       anyPeer: [],
@@ -116,9 +126,6 @@ describe('marks on a workload', () => {
     const w = clusterGraph(r).namespaces.flatMap((n) => n.workloads).find((x) => x.id === recommender);
     return w && { ingressOpen: w.ingressOpen, egressOpen: w.egressOpen, noPolicy: w.noPolicy, istioNotEnforced: w.istioNotEnforced, anyPeer: w.anyPeer };
   };
-  const peerless = networkPolicy('shop', 'recommender-in', { podSelector: app('recommender'), policyTypes: ['Ingress'], ingress: [{ ports: [{ protocol: 'TCP', port: 8080 }] }] });
-  const outsideMesh: ClusterResources = { ...SHOP, pods: SHOP.pods.map((p) => (p.workload.name === 'recommender' ? { ...p, mesh: 'none' } : p)) };
-  const recommenderCallers = authorizationPolicy('shop', 'recommender-callers', { selector: app('recommender'), rules: [{}] });
   it.each<[string, ClusterResources, ReturnType<typeof recommenderNode>]>([
     ['a rule with no peers is a mark, not an edge', withPolicies(SHOP, peerless), { ingressOpen: false, egressOpen: true, noPolicy: false, istioNotEnforced: false, anyPeer: [{ side: 'ingress', ports: 'TCP 8080' }] }],
     ['an Istio policy on a workload outside the mesh is not enforced, so it still has no policy', withPolicies(outsideMesh, recommenderCallers), { ingressOpen: true, egressOpen: true, noPolicy: true, istioNotEnforced: true, anyPeer: [] }],
@@ -137,6 +144,45 @@ describe('marks on a workload', () => {
   ])('mark %#: %s', (_name, r, expected) => {
     expect(recommenderNode(r)).toStrictEqual(expected);
   });
+});
+
+// Open means nothing restricts who may call the workload: no NetworkPolicy restricts its ingress, and no ALLOW
+// AuthorizationPolicy selects it, so Istio lets in every request that no CUSTOM or DENY policy refuses (istio/api
+// security/v1beta1/authorization_policy.proto:31 at 97748e4). Those policies are named as the ones that still refuse.
+describe('open', () => {
+  const openOf = (r: ClusterResources, id: string) => {
+    const w = clusterGraph(r).namespaces.flatMap((n) => n.workloads).find((x) => x.id === id);
+    return w && { open: w.open, refusers: w.openRefusers.map((p) => p.name) };
+  };
+  const recommenderCustom = authorizationPolicy('shop', 'recommender-ext', { selector: app('recommender'), action: 'CUSTOM', provider: { name: 'ext' }, rules: [{}] });
+  const ambient: ClusterResources = { ...SHOP, pods: SHOP.pods.map((p) => (p.workload.name === 'recommender' ? { ...p, mesh: 'ambient' } : p)) };
+  it.each<[string, ClusterResources, string, ReturnType<typeof openOf>]>([
+    ['no policy selects it', SHOP, recommender, { open: true, refusers: [] }],
+    ['only a DENY policy selects it', withPolicies(SHOP, RECOMMENDER_DENY), recommender, { open: true, refusers: ['recommender-deny'] }],
+    ['an ALLOW policy selects it', withPolicies(SHOP, recommenderCallers), recommender, { open: false, refusers: [] }],
+    ['a NetworkPolicy restricts its ingress', withPolicies(SHOP, peerless), recommender, { open: false, refusers: [] }],
+    // The DENY policy still selects it, but a workload that is not open names no policy as the one that still refuses.
+    ['a NetworkPolicy restricts its ingress and a DENY policy selects it', withPolicies(SHOP, RECOMMENDER_DENY, peerless), recommender, { open: false, refusers: [] }],
+    ['an ALLOW policy outside the mesh is not enforced', withPolicies(outsideMesh, recommenderCallers), recommender, { open: true, refusers: [] }],
+    ['a DENY policy for the whole mesh: recommender is open', withPolicies(SHOP, MESH_DENY_ADMIN), recommender, { open: true, refusers: ['mesh-deny-admin'] }],
+    ['a DENY policy for the whole mesh: cart keeps its ALLOW policy', withPolicies(SHOP, MESH_DENY_ADMIN), cart, { open: false, refusers: [] }],
+    // ztunnel does not apply CUSTOM ("ztunnel does not support the CUSTOM action", convertAuthorizationPolicy), so the policy refuses nothing.
+    ['ambient: ztunnel applies no CUSTOM policy', withPolicies(ambient, recommenderCustom), recommender, { open: true, refusers: [] }],
+    ['ambient: an ALLOW policy selects it', withPolicies(ambient, recommenderCallers), recommender, { open: false, refusers: [] }],
+    // A kind netatlas may not read could hold what restricts the workload, so it is never open.
+    ['NetworkPolicies may not be read', { ...SHOP, networkPolicies: [], readErrors: [{ kind: 'networkpolicies', reason: 'forbidden' }] }, recommender, { open: false, refusers: [] }],
+    ['AuthorizationPolicies may not be read', { ...SHOP, authorizationPolicies: [], readErrors: [{ kind: 'authorizationpolicies', reason: 'forbidden' }] }, recommender, { open: false, refusers: [] }],
+  ])('open %#: %s', (_name, r, id, expected) => expect(openOf(r, id)).toStrictEqual(expected));
+
+  it.each<[string, ClusterResources, string | null]>([
+    ['no policy', SHOP, 'Open: no NetworkPolicy restricts who may call it, and no ALLOW AuthorizationPolicy selects it.'],
+    [
+      'a DENY policy',
+      withPolicies(SHOP, RECOMMENDER_DENY),
+      'Open: no NetworkPolicy restricts who may call it, and no ALLOW AuthorizationPolicy selects it, so Istio lets in every request that recommender-deny does not refuse.',
+    ],
+    ['an ALLOW policy', withPolicies(SHOP, recommenderCallers), null],
+  ])("the panel's open line %#: %s", (_name, r, expected) => expect(workloadDetail(clusterGraph(r), recommender, new Set())?.open).toBe(expected));
 });
 
 // Without the namespaces' labels a namespaceSelector selects nothing, so edges would vanish with no word.
@@ -177,6 +223,7 @@ it('details cart: what selects it, what may call it and what it may call', () =>
     ],
     summary: 'Everything else is blocked in both directions, because cart-allow covers ingress and egress. Istio also decides which requests reach it: cart-callers.',
     needs: [],
+    open: null,
   });
 });
 
@@ -209,7 +256,6 @@ it('details the gateway: the Internet as its caller, with the address block', ()
 
 it('marks a plain-text caller and a rule with no peers in the detail', () => {
   const anyGet = authorizationPolicy('shop', 'recommender-get', { selector: app('recommender'), rules: [{ to: [{ operation: { methods: ['GET'] } }] }] });
-  const peerless = networkPolicy('shop', 'recommender-in', { podSelector: app('recommender'), policyTypes: ['Ingress'], ingress: [{ ports: [{ protocol: 'TCP', port: 8080 }] }] });
   const lines = workloadDetail(clusterGraph(withPolicies(SHOP, anyGet, peerless)), recommender, new Set())?.mayCallIt;
   expect(lines?.filter((l) => l.note !== undefined)).toStrictEqual([
     { peer: 'ingress / gateway', label: 'GET', kind: 'istio', note: 'accepted unless mutual TLS is STRICT' },
@@ -233,8 +279,6 @@ describe('the detail summary', () => {
   const postgresOut = networkPolicy('payments', 'postgres-out', { podSelector: app('postgres'), policyTypes: ['Egress'] });
   const recommenderOut = networkPolicy('shop', 'recommender-out', { podSelector: app('recommender'), policyTypes: ['Egress'] });
   const recommenderZeta = authorizationPolicy('shop', 'recommender-zeta', { selector: app('recommender'), rules: [{}] });
-  const recommenderCallers = authorizationPolicy('shop', 'recommender-callers', { selector: app('recommender'), rules: [{}] });
-  const outsideMesh: ClusterResources = { ...SHOP, pods: SHOP.pods.map((p) => (p.workload.name === 'recommender' ? { ...p, mesh: 'none' } : p)) };
   it.each<[string, ClusterResources, string, string]>([
     [
       'the same policy covers both directions, and an Istio policy decides the requests',

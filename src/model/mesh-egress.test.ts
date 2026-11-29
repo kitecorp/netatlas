@@ -29,6 +29,7 @@ const lookalike: PodInfo = {
   phase: 'Running',
   ports: [{ name: 'grpc-xds', port: 15012, protocol: 'TCP' }],
   mesh: 'none',
+  containers: ['discovery'],
 };
 
 /** Closes CoreDNS's egress, so only the rule that a target's own pods are not checked keeps it off the list. */

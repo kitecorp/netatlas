@@ -158,26 +158,39 @@ it('explains every look of the comparison in eight lines, the grey one last', ()
 
 describe('trafficNodes', () => {
   // kube-system, which holds coredns, is hidden by default, so every namespace is shown here.
-  const shop = () => {
-    const g = clusterGraph(SHOP);
-    const nodes = toFlow(g, { hidden: new Set(), show: BOTH }).nodes;
+  const shop = (r: ClusterResources = SHOP, vulnerable: ReadonlySet<string> = new Set()) => {
+    const g = clusterGraph(r);
+    const nodes = toFlow(g, { hidden: new Set(), show: BOTH, vulnerable }).nodes;
     return { nodes, drawn: trafficNodes(nodes, g) };
   };
 
-  it.each<[string, string]>([
+  it.each<[string, string, ClusterResources?]>([
     ['frontend', '2 pods · in the mesh'],
     ['gateway', '2 pods · not in the mesh'],
-    ['coredns', '2 pods · not in the mesh · no policy'],
-    ['recommender', '1 pod · no policy'],
-  ])('says whether %s is in the mesh, and when no policy selects it: %s', (label, expected) => {
-    expect(shop().drawn.find((n) => n.label === label)?.sub).toBe(expected);
+    ['coredns', '2 pods · not in the mesh · open'],
+    ['recommender', '1 pod · open'],
+    // A DENY policy alone leaves recommender open: no ALLOW policy selects it.
+    ['recommender', '1 pod · open', withPolicies(SHOP, RECOMMENDER_DENY)],
+  ])('says whether the workload is in the mesh, and whether it is open %#: %s, %s', (label, expected, r) => {
+    expect(shop(r).drawn.find((n) => n.label === label)?.sub).toBe(expected);
   });
 
-  it("drops the marks of what a workload's policies leave open", () => {
-    const { nodes, drawn } = shop();
-    const postgresMarks = (list: typeof nodes) => list.find((n) => n.label === 'postgres')?.marks;
+  // The map's marks, then the traffic view's, of one workload.
+  it.each<[string, string, ClusterResources, ReadonlySet<string>, [readonly string[] | undefined, readonly string[] | undefined]]>([
     // The map marks postgres's open egress; the traffic view does not.
-    expect([postgresMarks(nodes), postgresMarks(drawn)]).toStrictEqual([['may call anything'], undefined]);
+    ['postgres, whose policy leaves its egress open', 'postgres', SHOP, new Set(), [['may call anything'], undefined]],
+    // Being open and vulnerable is about the workload, not its policies, so that mark stays.
+    [
+      'recommender, open and vulnerable',
+      'recommender',
+      withPolicies(SHOP, RECOMMENDER_DENY),
+      new Set([recommender]),
+      [['any caller recommender-deny does not refuse', 'may call anything', 'open and vulnerable'], ['open and vulnerable']],
+    ],
+  ])("drops the marks of what a workload's policies leave open %#: %s", (_n, label, r, vulnerable, expected) => {
+    const { nodes, drawn } = shop(r, vulnerable);
+    const marksOf = (list: typeof nodes) => list.find((n) => n.label === label)?.marks;
+    expect([marksOf(nodes), marksOf(drawn)]).toStrictEqual(expected);
   });
 });
 

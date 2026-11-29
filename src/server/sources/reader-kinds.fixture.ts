@@ -22,11 +22,27 @@ export interface Rule {
 export const grants = (rules: Rule[]): [string, string[], string[]][] =>
   rules.flatMap((r) => r.apiGroups.flatMap((g) => r.resources.map((res): [string, string[], string[]] => [`${g}/${res}`, r.verbs, r.resourceNames ?? []])));
 
+/**
+ * Kubescape's results, each kind with only the verbs netatlas uses, and never watch: a watch of them
+ * carries emptied bodies. netatlas lists the summaries, gets an image's list by name after a list of it by
+ * name gives its version, and gets a workload's full configuration scan by name.
+ */
+export const KUBESCAPE_RESULTS: Rule[] = [
+  { apiGroups: ['spdx.softwarecomposition.kubescape.io'], resources: ['vulnerabilitymanifestsummaries', 'workloadconfigurationscansummaries'], verbs: ['list'] },
+  { apiGroups: ['spdx.softwarecomposition.kubescape.io'], resources: ['vulnerabilitymanifests'], verbs: ['get', 'list'] },
+  { apiGroups: ['spdx.softwarecomposition.kubescape.io'], resources: ['workloadconfigurationscans'], verbs: ['get'] },
+];
+
 /** The objects every reader role may read by name only: the mesh config, the ConfigMap `istio`. */
 export const NAMED: [string, string[], string[]][] = [['/configmaps', ['get', 'list', 'watch'], ['istio']]];
 
 /**
  * Every reader role grants exactly these, in its rules' order: no write verb, the ConfigMap `istio` by
- * name, and no kind beyond EXPECTED (so no Secrets and no other ConfigMap).
+ * name, the watched kinds with watch, Kubescape's results without it, and no other kind (so no Secrets
+ * and no other ConfigMap).
  */
-export const READ_ONLY: [string, string[], string[]][] = [...NAMED, ...EXPECTED.map((k): [string, string[], string[]] => [k, ['get', 'list', 'watch'], []])];
+export const READ_ONLY: [string, string[], string[]][] = [
+  ...NAMED,
+  ...EXPECTED.map((k): [string, string[], string[]] => [k, ['get', 'list', 'watch'], []]),
+  ...grants(KUBESCAPE_RESULTS),
+];

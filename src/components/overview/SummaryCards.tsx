@@ -21,9 +21,9 @@ export function SummaryCards({ totals }: { totals: OverviewTotals }) {
         <span className="card-note">{totalNote(totals.policies, 'NetworkPolicy and Istio')}</span>
       </div>
       <div className="card card-open">
-        <span className="card-label">No policy</span>
-        <b className="card-value">{totals.noPolicy.value}</b>
-        <span className="card-note">{totalNote(totals.noPolicy, 'workloads open both ways')}</span>
+        <span className="card-label">Open</span>
+        <b className="card-value">{totals.open.value}</b>
+        <span className="card-note">{totalNote(totals.open, 'nothing restricts who may call them')}</span>
       </div>
     </div>
   );

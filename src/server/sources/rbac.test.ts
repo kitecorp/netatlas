@@ -9,11 +9,11 @@ const repoFile = (path: string): string => readFileSync(new URL(`../../../${path
 
 const accessManifest = () => parseAllDocuments(repoFile('deploy/reader-access.yaml')).map((d) => d.toJS() as { kind: string; type?: string; metadata: { name: string; namespace?: string; annotations?: Record<string, string> }; rules?: Rule[] });
 
-it('the reader role grants read on exactly the watched kinds', () => expect(grants(parse(repoFile('charts/netatlas/files/reader-rules.yaml')))).toEqual(READ_ONLY));
+it('the reader role grants read on exactly the kinds netatlas reads', () => expect(grants(parse(repoFile('charts/netatlas/files/reader-rules.yaml')))).toEqual(READ_ONLY));
 
 it('the direct source watches exactly those kinds', () => expect(WATCHED.map((w) => `${w.group}/${w.resource}`)).toEqual(EXPECTED));
 
-it("the reader access manifest's ClusterRole grants read on exactly the watched kinds", () =>
+it("the reader access manifest's ClusterRole grants read on exactly the kinds netatlas reads", () =>
   expect(grants(accessManifest().find((d) => d.kind === 'ClusterRole')?.rules ?? [])).toEqual(READ_ONLY));
 
 it('the reader access manifest makes the account, its binding and its long-lived token', () =>

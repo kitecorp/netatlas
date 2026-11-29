@@ -1,5 +1,6 @@
 import { cannotReadLine, count, forbidden, installedPolicyKinds, joinNames, kindName, workloadText } from './format';
 import { freshness } from './freshness';
+import { findingsCells, findingsReadAt, openAndVulnerable, type FindingsCells } from './findings';
 import { clusterGraph } from './graph';
 import { meshEgressText } from './mesh-egress';
 import type { ClusterResources, ClusterSnapshot, IstioMode, WatchedKind } from './types';
@@ -19,7 +20,7 @@ export type OverviewRow =
       readonly workloads: number | null;
       readonly policies: PolicyCount;
       readonly networkPolicies: number | null;
-      readonly noPolicy: number | null;
+      readonly open: number | null;
       readonly enforcer: string;
       readonly istio: IstioMode | typeof CANNOT_READ;
       /** The cluster answers, but its reader is starting again, so the data is as old as `dataAt`. */
@@ -28,6 +29,11 @@ export type OverviewRow =
       readonly cannotRead: readonly string[];
       /** One line for each pod the mesh needs that a workload's egress policies keep it from. */
       readonly meshEgress: readonly string[];
+      readonly findings: FindingsCells;
+      /** The open workloads with a critical or high vulnerability; null while no findings were read. */
+      readonly openAndVulnerable: number | null;
+      /** The ISO time `openAndVulnerable` was read, while Kubescape is not answering (`findingsReadAt`); null otherwise. */
+      readonly findingsReadAt: string | null;
     }
   | {
       readonly kind: 'unreachable';
@@ -50,12 +56,16 @@ export interface OverviewTotals {
   readonly unreachable: number;
   readonly workloads: Total;
   readonly policies: Total;
-  readonly noPolicy: Total;
+  readonly open: Total;
 }
 
 export interface Attention {
   readonly title: string;
   readonly text: string;
+  /** The page that shows what the item is about. */
+  readonly href?: string;
+  /** The ISO time the item's findings were read, on an Open and vulnerable item while Kubescape is not answering. */
+  readonly readAt?: string;
 }
 
 export const NO_ENFORCER = 'none found: policies may not be enforced';
@@ -92,8 +102,8 @@ function counts(r: ClusterResources) {
     workloads: podsRead ? nodes.length : null,
     policies,
     networkPolicies: forbidden(r, 'networkpolicies') ? null : r.networkPolicies.length,
-    // A kind netatlas may not read is "cannot read", never "no policy".
-    noPolicy: podsRead && !policies.cannotRead.length ? nodes.filter((n) => n.noPolicy).length : null,
+    // A kind netatlas may not read is "cannot read", never open.
+    open: podsRead && !policies.cannotRead.length ? nodes.filter((n) => n.open).length : null,
   };
 }
 
@@ -128,6 +138,9 @@ export function overviewRows(clusters: readonly ClusterSnapshot[]): OverviewRow[
       dataAt: f.at,
       cannotRead: r.readErrors.map((e) => cannotReadLine(e.kind)),
       meshEgress: meshEgressLines(r),
+      findings: findingsCells(c),
+      openAndVulnerable: openAndVulnerable(c),
+      findingsReadAt: findingsReadAt(c),
     };
   });
 }
@@ -144,35 +157,46 @@ export function overviewTotals(rows: readonly OverviewRow[]): OverviewTotals {
     unreachable: rows.filter((r) => r.kind === 'unreachable').length,
     workloads: total((r) => ({ value: r.workloads, whole: r.workloads !== null })),
     policies: total((r) => ({ value: r.policies.read, whole: !r.policies.cannotRead.length })),
-    noPolicy: total((r) => ({ value: r.noPolicy, whole: r.noPolicy !== null })),
+    open: total((r) => ({ value: r.open, whole: r.open !== null })),
   };
 }
 
-/** What the overview asks someone to look at, across the reachable clusters, the kinds netatlas may not read last. */
+/**
+ * What the overview asks someone to look at, across the reachable clusters: the open workloads with critical
+ * or high vulnerabilities first, the kinds netatlas may not read last.
+ */
 export function needsAttention(rows: readonly OverviewRow[]): Attention[] {
   const reachable = rows.flatMap((r) => (r.kind === 'reachable' ? [r] : []));
+  const vulnerable = reachable
+    .filter((r) => (r.openAndVulnerable ?? 0) > 0)
+    .map((r): Attention => ({
+      title: 'Open and vulnerable',
+      text: `${r.name}: ${count(r.openAndVulnerable ?? 0, 'open workload', 'open workloads')} with critical or high vulnerabilities`,
+      href: `/findings/${encodeURIComponent(r.name)}?open=1&severity=high&side=vulnerabilities`,
+      ...(r.findingsReadAt ? { readAt: r.findingsReadAt } : {}),
+    }));
   const unenforced = reachable
     .filter((r) => r.enforcer === NO_ENFORCER && (r.networkPolicies ?? 0) > 0)
     .map((r): Attention => {
       const n = r.networkPolicies ?? 0;
       return { title: 'Policies not enforced', text: `${r.name} has ${count(n, 'NetworkPolicy', 'NetworkPolicies')}, but no enforcer was found, so ${n === 1 ? 'it' : 'they'} may do nothing.` };
     });
-  const open = reachable.filter((r) => (r.noPolicy ?? 0) > 0);
-  const total = open.reduce((n, r) => n + (r.noPolicy ?? 0), 0);
-  const most = open.reduce<(typeof open)[number] | undefined>((m, r) => (!m || (r.noPolicy ?? 0) > (m.noPolicy ?? 0) ? r : m), undefined);
+  const open = reachable.filter((r) => (r.open ?? 0) > 0);
+  const total = open.reduce((n, r) => n + (r.open ?? 0), 0);
+  const most = open.reduce<(typeof open)[number] | undefined>((m, r) => (!m || (r.open ?? 0) > (m.open ?? 0) ? r : m), undefined);
   const openItems: Attention[] = most
     ? [
         {
           title: 'Open workloads',
           text:
-            `${count(total, 'workload', 'workloads')} in ${count(open.length, 'cluster', 'clusters')} ${total === 1 ? 'has' : 'have'} no policy, so anything may call ${total === 1 ? 'it' : 'them'}.` +
-            (open.length > 1 ? ` Most are in ${most.name} (${most.noPolicy}).` : ''),
+            `${count(total, 'workload', 'workloads')} in ${count(open.length, 'cluster', 'clusters')} ${total === 1 ? 'is' : 'are'} open: nothing restricts who may call ${total === 1 ? 'it' : 'them'}.` +
+            (open.length > 1 ? ` Most are in ${most.name} (${most.open}).` : ''),
         },
       ]
     : [];
   const meshEgress = reachable.flatMap((r) => r.meshEgress.map((line): Attention => ({ title: 'Egress the mesh needs', text: `${r.name}: ${line}` })));
   const cannotRead = reachable.flatMap((r) => r.cannotRead.map((line): Attention => ({ title: 'Cannot read', text: `${r.name}: ${line}` })));
-  const items = [...unenforced, ...openItems, ...meshEgress, ...cannotRead];
+  const items = [...vulnerable, ...unenforced, ...openItems, ...meshEgress, ...cannotRead];
   return items.length ? items : [{ title: '', text: 'Nothing needs attention.' }];
 }
 

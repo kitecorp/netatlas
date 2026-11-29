@@ -1,9 +1,13 @@
+import { createServer, type Socket } from 'node:net';
 import { ApiException } from '@kubernetes/client-node';
 import { describe, expect, it } from 'vitest';
 import { SHOP } from '@/model/fixtures/shop';
 import type { ClusterStatus } from '@/model/status';
 import type { NetworkPolicyObject, NetworkPolicySpec } from '@/model/types';
-import { applyPolicy, applyResponse, parseApplyRequest, type ApplyDeps, type ApplyRequest } from './apply';
+import { applyPolicy, applyResponse, noAnswerInTime, parseApplyRequest, type ApplyDeps, type ApplyRequest } from './apply';
+import { kubeConfigWithToken } from './logins/kubeconfig';
+import type { ClusterConfig } from './registry';
+import { replacePolicy } from './replace-policy';
 import type { ClusterEntry } from './store';
 
 const istio = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
@@ -40,6 +44,7 @@ const entry = (status: ClusterStatus = REACHABLE, policy: NetworkPolicyObject = 
   resources: { ...SHOP, networkPolicies: [policy] },
   syncedAt: new Date('2026-11-27T10:05:00Z'),
   synced: true,
+  findings: { state: 'connecting' },
 });
 
 const v1Status = (code: number, message: string) => JSON.stringify({ kind: 'Status', apiVersion: 'v1', status: 'Failure', message, reason: 'Forbidden', code });
@@ -123,6 +128,26 @@ describe('applyPolicy', () => {
     expect([await applyPolicy(t, request(), deps), calls.length]).toStrictEqual([expected, 0]);
   });
 
+  it('answers 504 with its message when the cluster accepts the request and never answers', async () => {
+    // Accepts the connection and never writes. Over https the TLS handshake never completes, so only
+    // Apply's time limit can end the request; an http address is refused before it connects.
+    const sockets: Socket[] = [];
+    const silent = createServer((socket) => void sockets.push(socket));
+    await new Promise<void>((r) => silent.listen(0, '127.0.0.1', r));
+    const silentCluster: ClusterConfig = { name: 'atlas-a', server: `https://127.0.0.1:${(silent.address() as { port: number }).port}`, login: { type: 'token', tokenFile: '/var/run/netatlas/atlas-a/token' }, istio };
+    const { deps, log } = fake();
+
+    try {
+      const result = await applyPolicy(target, request(), { ...deps, replace: (_c, token, body) => replacePolicy(kubeConfigWithToken(silentCluster, token), body, { timeoutMs: 200 }) });
+
+      expect(result).toStrictEqual({ status: 504, message: "The cluster did not answer within 10 seconds, so netatlas cannot tell whether the change was applied. Copy your YAML, then reload to see the cluster's version." });
+      expect(log.join('\n')).not.toContain('person-token');
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((r) => silent.close(() => r()));
+    }
+  });
+
   it("shows Kubernetes' message when the token may not write", async () => {
     const { deps } = fake({ fails: apiError(403, FORBIDDEN) });
 
@@ -195,3 +220,9 @@ it('keeps a name with a newline on one log line', async () => {
   await applyResponse(new Request('http://netatlas.local/', { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: 'x' }), forged, deps);
   expect(log).toStrictEqual(['apply {"cluster":"x: 404\\napply atlas-a/shop/cart-allow: 200\\napply y","namespace":"z","name":"w","status":415}']);
 });
+
+// The sentence is built from the time limit, so a limit changed alone cannot leave it naming the old one.
+it.each<[number, string]>([
+  [10_000, "The cluster did not answer within 10 seconds, so netatlas cannot tell whether the change was applied. Copy your YAML, then reload to see the cluster's version."],
+  [1_000, "The cluster did not answer within 1 second, so netatlas cannot tell whether the change was applied. Copy your YAML, then reload to see the cluster's version."],
+])('no answer within %i ms', (ms, expected) => expect(noAnswerInTime(ms)).toBe(expected));

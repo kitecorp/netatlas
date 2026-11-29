@@ -1,16 +1,35 @@
 import { describe, expect, it } from 'vitest';
-import { ago, DEV, EDGE, EDGE_SINCE, PROD } from './fixtures/clusters';
-import { WITH_ISTIOD } from './fixtures/shop';
-import { matchesSearch, needsAttention, overviewRows, overviewTotals, policyCountText, totalNote } from './overview';
+import { ago, DEV, EDGE, EDGE_SINCE, NOW, PROD } from './fixtures/clusters';
+import { about, DATA, withStatus } from './fixtures/findings';
+import recApp from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.get.json';
+import recAppListItem from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.list-item.json';
+import wcssRbac from './fixtures/kubescape/workloadconfigurationscansummaries.rbac-record.get.json';
+import wcssRec from './fixtures/kubescape/workloadconfigurationscansummaries.shop-recommender.get.json';
+import { RECOMMENDER_DENY, SHOP, WITH_ISTIOD, withPolicies } from './fixtures/shop';
+import { findingsCells, type FindingsCells } from './findings';
+import type { FindingsSnapshot } from './findings-status';
+import { findingsData, type FindingsData } from './kubescape';
+import { matchesSearch, needsAttention, overviewRows, overviewTotals, policyCountText, totalNote, type Attention, type OverviewTotals } from './overview';
 import type { ClusterResources, ClusterSnapshot } from './types';
 
 const CONNECTING: ClusterSnapshot = { name: 'new-1', status: { state: 'connecting' }, synced: false };
+
+const t1 = NOW;
+
+/** A reachable cluster holding `r`, read as prod-eu-1 is. */
+const snapshotOf = (r: ClusterResources, name = PROD.name): ClusterSnapshot => ({ ...PROD, name, resources: r });
+
+/** Kubescape's results, read at t1. */
+const readOf = (data: FindingsData): FindingsSnapshot => ({ state: 'read', at: t1, data });
 
 /** `s` with its resources changed by `change`. */
 const withResources = (s: ClusterSnapshot, change: (r: ClusterResources) => ClusterResources): ClusterSnapshot => {
   if (!s.resources) throw new Error(`${s.name} has no resources`);
   return { ...s, resources: change(s.resources) };
 };
+
+/** prod-eu-1 with a DENY policy as recommender's only Istio policy: recommender has a policy, and no ALLOW policy selects it, so it is still open. */
+const ONLY_A_DENY = withResources(PROD, (r) => withPolicies(r, RECOMMENDER_DENY));
 
 it('gives one row per cluster', () => {
   expect(overviewRows([PROD, EDGE, CONNECTING])).toStrictEqual([
@@ -21,13 +40,16 @@ it('gives one row per cluster', () => {
       workloads: 7,
       policies: { read: 7, cannotRead: [] },
       networkPolicies: 5,
-      noPolicy: 2,
+      open: 2,
       enforcer: 'Calico',
       istio: 'sidecars',
       reading: false,
       dataAt: ago(4_000),
       cannotRead: [],
       meshEgress: [],
+      findings: { kind: 'state', text: 'reading Kubescape' },
+      openAndVulnerable: null,
+      findingsReadAt: null,
     },
     {
       kind: 'unreachable',
@@ -44,10 +66,17 @@ it('gives one row per cluster', () => {
 
 it.each<[string, ClusterSnapshot, Record<string, unknown>]>([
   ['an EKS version gives its major.minor', DEV, { kubernetes: '1.37' }],
-  ['no enforcer found', DEV, { enforcer: 'none found: policies may not be enforced', noPolicy: 31, workloads: 32 }],
+  ['no enforcer found', DEV, { enforcer: 'none found: policies may not be enforced', open: 31, workloads: 32 }],
   ['a reachable cluster not read yet is still connecting', { ...PROD, resources: undefined, syncedAt: undefined, synced: false }, { kind: 'connecting', name: 'prod-eu-1' }],
   // The data age has one source, the time the reader last held the cluster's state, on every page.
   ['a reachable cluster whose reader starts again shows how old its data is', { ...PROD, syncedAt: ago(180_000), synced: false }, { reading: true, dataAt: ago(180_000) }],
+  ['a workload only a DENY policy selects is counted open', ONLY_A_DENY, { policies: { read: 8, cannotRead: [] }, open: 2 }],
+  ['a cluster whose Kubescape was read shows its critical and high totals', { ...PROD, findings: readOf(DATA) }, { findings: { kind: 'sides', vulnerabilities: '0 · 9', controls: '0 · 25' } }],
+  [
+    'while Kubescape is not answering, the open and vulnerable of the last findings read',
+    { ...PROD, findings: { state: 'unavailable', since: t1, reason: "Kubescape's storage did not answer", last: { at: t1, data: DATA } } },
+    { findings: { kind: 'state', text: 'Kubescape is not answering' }, openAndVulnerable: 1, findingsReadAt: t1.toISOString() },
+  ],
 ])('reachable row %#: %s', (_name, snapshot, expected) => {
   const [row] = overviewRows([snapshot]);
   expect(Object.fromEntries(Object.keys(expected).map((k) => [k, (row as Record<string, unknown> | undefined)?.[k]]))).toStrictEqual(expected);
@@ -68,12 +97,12 @@ it.each<[string, ClusterSnapshot, Record<string, unknown>]>([
   expect(overviewRows([snapshot])).toStrictEqual([expected]);
 });
 
-describe('a kind netatlas may not read says so and never counts as no policy', () => {
+describe('a kind netatlas may not read says so and never counts as open', () => {
   it.each<[string, ClusterSnapshot, Record<string, unknown>]>([
     [
       'a 403 on AuthorizationPolicies',
       withResources(PROD, (r) => ({ ...r, authorizationPolicies: [], readErrors: [{ kind: 'authorizationpolicies', reason: 'forbidden' }] })),
-      { policies: { read: 5, cannotRead: ['authorizationpolicies'] }, noPolicy: null, cannotRead: ["Cannot read AuthorizationPolicies: netatlas's role does not allow it."] },
+      { policies: { read: 5, cannotRead: ['authorizationpolicies'] }, open: null, cannotRead: ["Cannot read AuthorizationPolicies: netatlas's role does not allow it."] },
     ],
     [
       'a 403 on NetworkPolicies and pods',
@@ -90,14 +119,14 @@ describe('a kind netatlas may not read says so and never counts as no policy', (
         workloads: null,
         policies: { read: 2, cannotRead: ['networkpolicies'] },
         networkPolicies: null,
-        noPolicy: null,
+        open: null,
         cannotRead: ["Cannot read Pods: netatlas's role does not allow it.", "Cannot read NetworkPolicies: netatlas's role does not allow it."],
       },
     ],
     [
       'a 403 on NetworkPolicies where Istio is not installed reads no policy at all',
       withResources(DEV, (r) => ({ ...r, networkPolicies: [], readErrors: [{ kind: 'networkpolicies', reason: 'forbidden' }] })),
-      { policies: { read: null, cannotRead: ['networkpolicies'] }, networkPolicies: null, noPolicy: null },
+      { policies: { read: null, cannotRead: ['networkpolicies'] }, networkPolicies: null, open: null },
     ],
     [
       'a 403 on DaemonSets says the enforcer and the Istio mode cannot be read',
@@ -110,14 +139,15 @@ describe('a kind netatlas may not read says so and never counts as no policy', (
   });
 });
 
-it('totals the reachable clusters and counts the unreachable', () => {
-  expect(overviewTotals(overviewRows([PROD, DEV, EDGE]))).toStrictEqual({
-    clusters: 3,
-    unreachable: 1,
-    workloads: { value: 39, missing: [] },
-    policies: { value: 10, missing: [] },
-    noPolicy: { value: 33, missing: [] },
-  });
+it.each<[string, ClusterSnapshot[], OverviewTotals]>([
+  ['prod, dev and edge', [PROD, DEV, EDGE], { clusters: 3, unreachable: 1, workloads: { value: 39, missing: [] }, policies: { value: 10, missing: [] }, open: { value: 33, missing: [] } }],
+  [
+    'a workload only a DENY policy selects is counted open',
+    [ONLY_A_DENY, DEV, EDGE],
+    { clusters: 3, unreachable: 1, workloads: { value: 39, missing: [] }, policies: { value: 11, missing: [] }, open: { value: 33, missing: [] } },
+  ],
+])('totals the reachable clusters and counts the unreachable %#: %s', (_name, snapshots, expected) => {
+  expect(overviewTotals(overviewRows(snapshots))).toStrictEqual(expected);
 });
 
 it('never adds a count netatlas could not read to a total as nothing', () => {
@@ -127,7 +157,7 @@ it('never adds a count netatlas could not read to a total as nothing', () => {
     unreachable: 0,
     workloads: { value: 39, missing: [] },
     policies: { value: 8, missing: ['prod-eu-1'] },
-    noPolicy: { value: 31, missing: ['prod-eu-1'] },
+    open: { value: 31, missing: ['prod-eu-1'] },
   });
 });
 
@@ -156,7 +186,7 @@ it.each<[string, ClusterSnapshot[], { title: string; text: string }[]]>([
     [PROD, DEV, EDGE],
     [
       { title: 'Policies not enforced', text: 'dev-eu has 3 NetworkPolicies, but no enforcer was found, so they may do nothing.' },
-      { title: 'Open workloads', text: '33 workloads in 2 clusters have no policy, so anything may call them. Most are in dev-eu (31).' },
+      { title: 'Open workloads', text: '33 workloads in 2 clusters are open: nothing restricts who may call them. Most are in dev-eu (31).' },
     ],
   ],
   [
@@ -164,7 +194,7 @@ it.each<[string, ClusterSnapshot[], { title: string; text: string }[]]>([
     [ONE_OPEN],
     [
       { title: 'Policies not enforced', text: 'dev-eu has 1 NetworkPolicy, but no enforcer was found, so it may do nothing.' },
-      { title: 'Open workloads', text: '1 workload in 1 cluster has no policy, so anything may call it.' },
+      { title: 'Open workloads', text: '1 workload in 1 cluster is open: nothing restricts who may call it.' },
     ],
   ],
   [
@@ -172,7 +202,7 @@ it.each<[string, ClusterSnapshot[], { title: string; text: string }[]]>([
     [DEV, EDGE],
     [
       { title: 'Policies not enforced', text: 'dev-eu has 3 NetworkPolicies, but no enforcer was found, so they may do nothing.' },
-      { title: 'Open workloads', text: '31 workloads in 1 cluster have no policy, so anything may call them.' },
+      { title: 'Open workloads', text: '31 workloads in 1 cluster are open: nothing restricts who may call them.' },
     ],
   ],
   ['nothing left', [EDGE, CONNECTING], [{ title: '', text: 'Nothing needs attention.' }]],
@@ -195,6 +225,72 @@ const FRONTEND_GAP: ClusterSnapshot = {
     readErrors: [{ kind: 'daemonsets', reason: 'forbidden' }],
   },
 };
+
+it.each<[string, FindingsSnapshot | undefined, FindingsCells]>([
+  ['no Kubescape source yet', undefined, { kind: 'state', text: 'reading Kubescape' }],
+  ['connecting', { state: 'connecting' }, { kind: 'state', text: 'reading Kubescape' }],
+  ['not installed', { state: 'not-installed', since: t1 }, { kind: 'state', text: 'Kubescape is not installed' }],
+  ['forbidden', { state: 'forbidden', since: t1 }, { kind: 'state', text: "may not read Kubescape's results" }],
+  ['not answering', { state: 'unavailable', since: t1, reason: "Kubescape's storage did not answer", last: null }, { kind: 'state', text: 'Kubescape is not answering' }],
+  ['read', readOf(DATA), { kind: 'sides', vulnerabilities: '0 · 9', controls: '0 · 25' }],
+  ['read, no vulnerability record', readOf(findingsData([], [wcssRec])), { kind: 'sides', vulnerabilities: 'no results yet', controls: '0 · 9' }],
+  ['read, no configuration record', readOf(findingsData([recApp], [])), { kind: 'sides', vulnerabilities: '0 · 9', controls: 'no results yet' }],
+  // A side whose records could not be read counts nothing: 0 · 0 would read as no critical and no high, and no
+  // results yet would send a person to wait for a scan that cannot help.
+  ['read, only an emptied vulnerability record', readOf(findingsData([recAppListItem], [wcssRec])), { kind: 'sides', vulnerabilities: 'cannot read', controls: '0 · 9' }],
+  // Records read, none counted in the totals: a result Kubescape could not scan, and an RBAC record (an Other resource).
+  [
+    'read, nothing counted on either side',
+    readOf(findingsData([withStatus(recApp, 'unsupported-schema')], [wcssRbac])),
+    { kind: 'sides', vulnerabilities: 'no results yet', controls: 'no results yet' },
+  ],
+])('findings cells %#: %s', (_n, f, expected) => expect(findingsCells({ ...snapshotOf(SHOP), findings: f })).toStrictEqual(expected));
+
+it('a cluster whose pods cannot be read says cannot read in both findings cells', () =>
+  expect(findingsCells({ ...snapshotOf({ ...SHOP, pods: [], readErrors: [{ kind: 'pods', reason: 'forbidden' }] }), findings: readOf(DATA) })).toStrictEqual({
+    kind: 'sides',
+    vulnerabilities: 'cannot read',
+    controls: 'cannot read',
+  }));
+
+it('puts the open and vulnerable first, with a link', () =>
+  expect(needsAttention(overviewRows([{ ...snapshotOf(SHOP, 'atlas-b'), findings: readOf(DATA) }]))[0]).toStrictEqual({
+    title: 'Open and vulnerable',
+    text: 'atlas-b: 1 open workload with critical or high vulnerabilities',
+    href: '/findings/atlas-b?open=1&severity=high&side=vulnerabilities',
+  }));
+
+// recommender and coredns, both open, each with recommender's 9 high vulnerabilities in its own container.
+const TWO = findingsData([recApp, about(recApp, 'kube-system', 'coredns')], []);
+
+it.each<[string, ClusterSnapshot[], Attention[]]>([
+  // recommender is open with 9 high failed controls and no vulnerability record.
+  ['none while no open workload has a critical or high vulnerability', [{ ...snapshotOf(SHOP, 'atlas-b'), findings: readOf(findingsData([], [wcssRec])) }], []],
+  [
+    'one item for each cluster, workloads for more than one',
+    [
+      { ...snapshotOf(SHOP, 'atlas-a'), findings: readOf(DATA) },
+      { ...snapshotOf(SHOP, 'atlas-b'), findings: readOf(TWO) },
+    ],
+    [
+      { title: 'Open and vulnerable', text: 'atlas-a: 1 open workload with critical or high vulnerabilities', href: '/findings/atlas-a?open=1&severity=high&side=vulnerabilities' },
+      { title: 'Open and vulnerable', text: 'atlas-b: 2 open workloads with critical or high vulnerabilities', href: '/findings/atlas-b?open=1&severity=high&side=vulnerabilities' },
+    ],
+  ],
+  // The count comes from the last findings read, which may be old, so the item carries when they were read.
+  [
+    'while Kubescape is not answering, with the time the findings were read',
+    [{ ...snapshotOf(SHOP, 'atlas-b'), findings: { state: 'unavailable', since: t1, reason: "Kubescape's storage did not answer", last: { at: new Date('2026-11-28T14:01:00.000Z'), data: DATA } } }],
+    [
+      {
+        title: 'Open and vulnerable',
+        text: 'atlas-b: 1 open workload with critical or high vulnerabilities',
+        href: '/findings/atlas-b?open=1&severity=high&side=vulnerabilities',
+        readAt: '2026-11-28T14:01:00.000Z',
+      },
+    ],
+  ],
+])('open and vulnerable %#: %s', (_n, snapshots, expected) => expect(needsAttention(overviewRows(snapshots)).filter((i) => i.title === 'Open and vulnerable')).toStrictEqual(expected));
 
 it('names what keeps a workload from istiod after the open workloads and before what cannot be read', () => {
   const items = needsAttention(overviewRows([FRONTEND_GAP]));

@@ -22,7 +22,9 @@ The role needs no AWS permission of its own: EKS trusts the token because the ro
 
 Each cluster gives the role an access entry of type `STANDARD` that maps it to the Kubernetes group `netatlas-readers`, with no access policy, and binds that group to netatlas's own read-only ClusterRole.
 
-No EKS access policy fits: `AmazonEKSViewPolicy` cannot read Istio's AuthorizationPolicies, and `AmazonEKSAdminViewPolicy` can read Secrets, which netatlas must not read. The ClusterRole reads exactly the kinds netatlas watches and nothing else.
+No EKS access policy fits: `AmazonEKSViewPolicy` cannot read Istio's AuthorizationPolicies, and `AmazonEKSAdminViewPolicy` can read Secrets, which netatlas must not read. The ClusterRole grants get, list and watch on what netatlas watches, and, on Kubescape's results, which netatlas lists and reads but never watches, only the verbs it uses: list on the two kinds of summaries, get and list on the images' lists of vulnerabilities and get on the full configuration scans. It grants nothing else ([The role](traffic.md#the-role)).
+
+An access entry that you set up before 0.3.0 has a ClusterRole without the rules for Kubescape's results. Apply the Terraform example again in that cluster to update it ([Grant the access again](findings.md#grant-the-access-again)).
 
 ## The Terraform example
 

@@ -59,6 +59,7 @@ it('keeps only what the model reads from a pod', () =>
     phase: 'Running',
     ports: [{ name: 'http', port: 8080, protocol: 'TCP' }],
     mesh: 'sidecar',
+    containers: ['cart', 'istio-init', 'istio-proxy'],
   }));
 
 const withMesh = (change: (p: V1Pod) => V1Pod) => trimPod(change(cartPod())).mesh;

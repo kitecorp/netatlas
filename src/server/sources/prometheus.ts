@@ -3,6 +3,7 @@ import { trafficQueries, type TrafficQueries } from '@/model/promql';
 import { messageOf } from '../message-of';
 import type { ClusterConfig } from '../registry';
 import type { PrometheusClient } from './prometheus-client';
+import { repeatAfter } from './repeat';
 import type { Source, SourceSink } from './source';
 
 export const TRAFFIC_INTERVAL_MS = 30_000;
@@ -30,17 +31,15 @@ const isFailed = (a: Answer): a is Extract<Answer, { ok: false }> => !a.ok;
 export function prometheusSource(c: ClusterConfig, client: PrometheusClient, every: Every = EVERY): Source {
   const queries = trafficQueries(c.prometheus?.clusterLabel);
   const warn = (text: string) => console.warn(`netatlas: traffic for ${c.name}: ${text}`);
-  let timer: NodeJS.Timeout | undefined;
-  let abort: AbortController | undefined;
-  let polling: Promise<void> | undefined;
-  let stopped = true;
+  let loop: { stop(): Promise<void> } | undefined;
   /** When the 24-hour query is next due: at once at first, then after its wait for success or failure. */
   let recentDue = 0;
 
+  // An aborted signal means stop came while the queries were out: their answers are sent nowhere.
   async function askFigures(sink: SourceSink, at: Date, signal: AbortSignal) {
     const ask = (k: keyof TrafficQueries) => client.query(queries[k], signal);
     const [requests, requestBytes, responseBytes, closed] = await Promise.all([ask('requests'), ask('requestBytes'), ask('responseBytes'), ask('closed')]);
-    if (stopped) return;
+    if (signal.aborted) return;
     if (requests.ok && requestBytes.ok && responseBytes.ok && closed.ok) {
       const figures = { at, requests: requests.samples, requestBytes: requestBytes.samples, responseBytes: responseBytes.samples, closed: closed.samples };
       sink.update({ kind: 'traffic', poll: { type: 'ok', figures } });
@@ -55,40 +54,29 @@ export function prometheusSource(c: ClusterConfig, client: PrometheusClient, eve
 
   async function askRecent(sink: SourceSink, at: Date, signal: AbortSignal) {
     const answer = await client.query(queries.recent, signal);
-    if (stopped) return;
+    if (signal.aborted) return;
     recentDue = Date.now() + (answer.ok ? every.recent : every.recentRetry);
     // A failed 24-hour query sends nothing, so the pairs already shown stay.
     if (!answer.ok) warn(`the 24-hour query failed: ${answer.reason}`);
     else sink.update({ kind: 'traffic', poll: { type: 'recent', recent: { at, pairs: answer.samples } } });
   }
 
-  function poll(sink: SourceSink) {
-    const controller = new AbortController();
-    abort = controller;
+  async function poll(sink: SourceSink, signal: AbortSignal) {
     const at = new Date();
-    const parts = [askFigures(sink, at, controller.signal)];
-    if (at.getTime() >= recentDue) parts.push(askRecent(sink, at, controller.signal));
+    const parts = [askFigures(sink, at, signal)];
+    if (at.getTime() >= recentDue) parts.push(askRecent(sink, at, signal));
     // Settled, not all: the next poll waits for both parts to end even when one throws (a listener
-    // of the sink), and a throw is logged instead of ending the polling for good.
-    polling = Promise.allSettled(parts).then((results) => {
-      for (const r of results) if (r.status === 'rejected') warn(`the poll failed: ${messageOf(r.reason)}`);
-      if (stopped) return;
-      timer = setTimeout(() => poll(sink), every.traffic);
-      timer.unref();
-    });
+    // of the sink), and a throw is logged with the cluster's name.
+    for (const r of await Promise.allSettled(parts)) if (r.status === 'rejected') warn(`the poll failed: ${messageOf(r.reason)}`);
   }
 
   return {
     label: 'Prometheus',
     async start(sink) {
-      stopped = false;
-      poll(sink);
+      loop = repeatAfter(every.traffic, (signal) => poll(sink, signal));
     },
     async stop() {
-      stopped = true;
-      clearTimeout(timer);
-      abort?.abort();
-      await polling;
+      await loop?.stop();
     },
   };
 }

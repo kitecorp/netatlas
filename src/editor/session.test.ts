@@ -64,9 +64,12 @@ it('keeps the applied version when a late render brings the version it replaced'
   expect([applyBody(s).resourceVersion, specOf(s.draft), s.latest]).toStrictEqual(['48250', WITH_RECOMMENDER, null]);
 });
 
-it("keeps the draft and shows Kubernetes' message when refused", () => {
-  const s = reduce(reviewing(), { type: 'refused', message: 'Kubernetes refused the change: denied' });
-  expect([s.phase, s.message, s.token, specOf(s.draft)]).toStrictEqual(['reviewing', { tone: 'warn', text: 'Kubernetes refused the change: denied' }, '', WITH_RECOMMENDER]);
+it.each<[string, string]>([
+  ["Kubernetes' refusal", 'Kubernetes refused the change: denied'],
+  ['no answer in time', "The cluster did not answer within 10 seconds, so netatlas cannot tell whether the change was applied. Copy your YAML, then reload to see the cluster's version."],
+])('keeps the draft and shows the message when refused: %s', (_name, message) => {
+  const s = reduce(reviewing(), { type: 'refused', message });
+  expect([s.phase, s.message, s.token, specOf(s.draft)]).toStrictEqual(['reviewing', { tone: 'warn', text: message }, '', WITH_RECOMMENDER]);
 });
 
 it("sends the token, the draft's resourceVersion and its spec", () => {
