@@ -2,7 +2,10 @@
 # videos under docs/demo/, built from the commit the workflow runs on by scripts/build-site.sh and checked by
 # scripts/check-site.sh, so a site with a missing page, a page without the credit or a broken link is never published. The repository's Pages source must be "GitHub Actions";
 # until it is, the build job still builds and checks the site, and the deploy job fails with a message that points to
-# the Pages settings.
+# the Pages settings. The site is served at the root of its own domain, the custom domain set in the Pages settings; a
+# workflow that publishes needs no CNAME file. Once deployed, the deploy job checks that the home page answers at the
+# address the deployment reports and names that address as its canonical one, and that the project's old address and
+# one docs page under it redirect there with their paths kept.
 name: Pages
 on:
   push:
@@ -51,3 +54,46 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      # Proves the publish from outside, written here because the job runs no code of the repository. The home page
+      # answers 200 over HTTPS at the address the deployment reports and names that same address as its canonical
+      # one, so the build was made for the address Pages serves: the site's address is written once, as baseURL in
+      # site/hugo.toml, and a deployment that reports another fails here. The address GitHub gives a project site, and
+      # docs/findings.html under it, redirect to the reported address with the path kept, so the deep links in released
+      # versions of the app and the chart still lead to their page. docs/findings.html is the page the app's help links
+      # name, and check-site.sh refuses a build without it, so every build has it. GitHub's redirect has been seen
+      # naming http://, which the domain then sends to https://, so either scheme passes there. Pages' CDN can answer
+      # with the previous copy for a moment, so the checks are tried again for up to 2 minutes.
+      - name: Check the site answers at its domain
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          old="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
+          deep=docs/findings.html
+          site=${PAGE_URL%/}/
+          # Each round takes at most 15 seconds of requests and 10 of waiting, so the last one ends by 2 minutes.
+          deadline=$((SECONDS + 105))
+          while :; do
+            problems=()
+            rm -f "$RUNNER_TEMP/home.html"
+            if [[ $PAGE_URL != https://* ]]; then
+              problems+=("the deployment reports $PAGE_URL, which is not an https address")
+            else
+              code=$(curl -sS -o "$RUNNER_TEMP/home.html" -w '%{http_code}' --max-time 5 "$site") || code="no answer"
+              canonical=$(grep -o -E '<link rel="canonical" href="[^"]*">' "$RUNNER_TEMP/home.html" 2>/dev/null | sed -E 's/.*href="([^"]*)">/\1/') || true
+              [[ $code == 200 ]] || problems+=("$site answers $code, want 200")
+              [[ $canonical == "$site" ]] || problems+=("$site names the canonical address '$canonical', want the address the deployment reports, $site")
+            fi
+            for path in "" "$deep"; do
+              answer=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 5 "$old$path") || answer="no answer"
+              [[ $answer =~ ^3[0-9][0-9]\ https?://"${site#https://}$path"$ ]] || problems+=("$old$path answers '$answer', want a redirect to http(s)://${site#https://}$path")
+            done
+            if ((${#problems[@]} == 0)); then
+              echo "$site answers 200 and names itself as its canonical address; $old and $old$deep redirect to it with their paths kept"
+              exit 0
+            fi
+            if ((SECONDS + 10 > deadline)); then
+              printf '%s\n' "${problems[@]}" >&2
+              exit 1
+            fi
+            sleep 10
+          done

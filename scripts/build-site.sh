@@ -6,11 +6,12 @@
 # charts/netatlas/, and every footer the README's Made by section. The repository is mounted read-only, so a build
 # changes nothing in it: Hugo keeps the smaller copies of the pictures it makes in its cache in the container. Links to
 # files the site does not publish lead to them on GitHub at the commit checked out. The site's address is baseURL in
-# site/hugo.toml, or the address given after the folder, which every absolute address the build writes then names.
+# site/hugo.toml, the root of the site's domain, or the address given after the folder, which every absolute address
+# the build writes then names; that one may be under a path, since every link between pages is relative.
 # scripts/check-site.sh checks what it built, given the same address.
 set -euo pipefail
 if (($# < 1 || $# > 2)); then
-  echo "usage: build-site.sh <output folder> [<site address, https://<host>/<path>/>]" >&2
+  echo "usage: build-site.sh <output folder> [<site address, https://<host>/ or https://<host>/<path>/>]" >&2
   exit 2
 fi
 address=()

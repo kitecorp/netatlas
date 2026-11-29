@@ -68,9 +68,11 @@ while IFS= read -r drawing; do
   drawings+=("$drawing")
 done < <(cd "$site" && find . -type f -name '*.svg' | sed 's|^\./||' | LC_ALL=C sort)
 
-# The site's address: site/hugo.toml's baseURL, or the one the folder was built for.
+# The site's address: site/hugo.toml's baseURL, or the one the folder was built for. The published site is at the root
+# of its host, since crawlers read robots.txt and its sitemap line only there. A folder built for another address may be
+# under a path: every link between pages is relative, and CI builds one there to prove it.
 configured=$(sed -n "s/^baseURL = '\(.*\)'\$/\1/p" "$root/site/hugo.toml")
-[[ $configured == https://*/ ]] || fail "page head: site/hugo.toml has no line baseURL = 'https://<host>/<path>/'"
+[[ $configured =~ ^https://[^/[:space:]]+/$ ]] || fail "address: site/hugo.toml has no line baseURL = 'https://<host>/', the root of a host, where crawlers read robots.txt"
 base=${2:-$configured}
 [[ $base == https://*/ ]] || fail "address: $base is not an https address that ends in /"
 # Every absolute address the build writes comes from that one value, so a folder built for another address names
@@ -180,8 +182,8 @@ if ((${#pages[@]} > 0)); then
   else
     fail "sitemap: no sitemap.xml"
   fi
-  # robots.txt names the sitemap and speaks to every crawler, and shuts none out of any path. On kitecorp.github.io it
-  # is not read, since it is not at the host's root; on a domain of the site's own it is.
+  # robots.txt names the sitemap and speaks to every crawler, and shuts none out of any path. Crawlers read it, since
+  # the site is at the root of its host (above), so a line here decides what search engines may index.
   grep -q -F -x "Sitemap: ${base}sitemap.xml" "$site/robots.txt" 2>/dev/null || fail "robots: robots.txt does not name ${base}sitemap.xml"
   grep -q -F -x 'User-agent: *' "$site/robots.txt" 2>/dev/null || fail "robots: robots.txt has no line User-agent: *"
   while IFS= read -r line; do
@@ -657,12 +659,12 @@ LC_ALL=C awk -F '\t' '
 ' "$work/tracked" "$work/files" "$work/ids" "$root/README.md" || status=1
 
 # The app's pages, the README and the chart's README, which Artifact Hub shows, link to the site: each such link, at the
-# site's address in site/hugo.toml or at the one the site has today, names a file the build wrote and, with a fragment,
-# an id that file holds. The app writes each as a whole address, so it is found here. The README links the demo video
-# there, since GitHub plays no video a README names (README.md's Development section says why).
+# site's address in site/hugo.toml, names a file the build wrote and, with a fragment, an id that file holds. The app
+# writes each as a whole address, so it is found here. The README links the demo video there, since GitHub plays no
+# video a README names (README.md's Development section says why).
 site_videos=0
 site_links() { # <what links>, then the paths grep reads
-  local what=$1 checked=0 found file url shown fragment prefix
+  local what=$1 checked=0 found file url shown fragment
   shift
   site_videos=0
   # Each line grep prints starts with its file, split off at the first colon. -H asks for it: GNU grep, CI's, names the
@@ -672,7 +674,7 @@ site_links() { # <what links>, then the paths grep reads
     url=${found#*:}
     checked=$((checked + 1))
     shown=$url
-    for prefix in "$configured" 'https://kitecorp.github.io/netatlas/'; do shown=${shown#"$prefix"}; done
+    shown=${shown#"$configured"}
     fragment=""
     [[ $shown == *'#'* ]] && fragment=${shown#*#}
     shown=${shown%%#*}
@@ -684,7 +686,7 @@ site_links() { # <what links>, then the paths grep reads
     elif [[ -n $fragment ]] && ! grep -q -x -F "$shown"$'\t'"$fragment" "$work/ids"; then
       fail "$what link: $file links $url, and $shown has no id $fragment"
     fi
-  done < <(cd "$root" && grep -H -r -o -E "($(sed 's/[.]/\\./g' <<<"$configured")|https://kitecorp\\.github\\.io/netatlas/)[^\"'\`[:space:]<>)]*" "$@" 2>/dev/null | LC_ALL=C sort -u || true)
+  done < <(cd "$root" && grep -H -r -o -E "$(sed 's/[.]/\\./g' <<<"$configured")[^\"'\`[:space:]<>)]*" "$@" 2>/dev/null | LC_ALL=C sort -u || true)
   echo "checked $checked links of the $what to the site"
 }
 site_links app src
