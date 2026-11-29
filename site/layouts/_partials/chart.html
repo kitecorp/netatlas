@@ -1,0 +1,6 @@
+{{- /* A field of charts/netatlas/Chart.yaml, named by the context, such as "version" or "appVersion", read when the site
+is built so a release moves what the pages say. Its text is read as written, so 1.10 stays 1.10 where YAML would read a
+number. A chart without the field stops the build. */ -}}
+{{- $found := findRESubmatch (printf `(?m)^%s:[ \t]*"?([^"\s]+)"?[ \t]*$` .) (os.ReadFile "charts/netatlas/Chart.yaml") 1 -}}
+{{- if not $found -}}{{- errorf "charts/netatlas/Chart.yaml has no %s line, which the site names" . -}}{{- end -}}
+{{- return index $found 0 1 -}}

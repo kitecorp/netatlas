@@ -1,0 +1,5 @@
+{{- /* A link to a view's clip of the demo, which plays in the browser as an MP4: "Watch the <what>, <n> seconds", its
+length read from site/data/demo.toml, which scripts/encode-demo.sh writes. The clip has no sound, so the link is
+described by the steps of the demo's list under the hero video that the clip shows. Takes the clip's name, what it
+shows, and the ids of those steps. */ -}}
+<p><a href="docs/demo/{{ .clip }}.mp4" aria-describedby="{{ .steps }}">Watch the {{ .what }}, {{ (index hugo.Data.demo .clip).seconds }} seconds</a></p>

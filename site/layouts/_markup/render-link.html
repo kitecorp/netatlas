@@ -6,10 +6,12 @@ site is served. */ -}}
 {{- $url := urls.Parse .Destination -}}
 {{- $href := .Destination -}}
 {{- if and (not $url.IsAbs) $url.Path -}}
-  {{- $page := cond .Page.IsHome "README.md" .Page.File.Path -}}
+  {{- /* The landing page has no file: the only Markdown it renders is the README's, in the footer. */ -}}
+  {{- $page := "README.md" -}}
+  {{- with .Page.File -}}{{- $page = .Path -}}{{- end -}}
   {{- $target := path.Join (path.Dir $page) $url.Path -}}
   {{- $fragment := cond (eq $url.Fragment "") "" (printf "#%s" $url.Fragment) -}}
-  {{- $up := strings.Repeat (len (findRE "/" $page)) "../" -}}
+  {{- $up := partial "up.html" .Page -}}
   {{- if eq $target "README.md" -}}
     {{- /* The folder, not index.html, so the first page has one address. */ -}}
     {{- $href = printf "%s%s" (cond (eq $up "") "./" $up) $fragment -}}

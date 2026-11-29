@@ -1,11 +1,14 @@
-# The documentation site, built by scripts/build-site.sh from the README and the pages under docs/ as they are: no page
-# carries front matter or is copied, and each built page keeps its file's place, docs/<name>.md as docs/<name>.html and
-# the README as index.html, so a relative link between pages keeps its meaning. Every link between pages is relative,
-# so it works wherever the site is served. The project root is the repository's, so the link render hook can tell a
-# folder from a file anywhere in it.
+# The site, built by scripts/build-site.sh. Its first page is the landing page, written in site/layouts/home.html. Each
+# page under docs/ is built as it is, with no front matter and no copy, at its file's place: docs/<name>.md as
+# docs/<name>.html, so a relative link between pages keeps its meaning. Every link between pages is relative, so the
+# site works wherever it is served. The README is GitHub's first page and is not built; the site reads its Made by
+# section for every footer and its Documentation list for the order and the short names of the docs pages there. The
+# project root is the repository's, so the link render hook can tell a folder from a file anywhere in it, and the
+# landing page reads the chart's version and its role's rules from charts/netatlas/ when it is built.
 title = 'netatlas'
-# The site's address, the one line to change when it is served at another: only the canonical address, the Open Graph
-# address of each page, the sitemap and robots.txt name it.
+# The site's address, the one line to change when it is served at another: every absolute address the build writes
+# comes from it (the canonical address and the Open Graph addresses of each page, the sitemap, robots.txt and the
+# landing page's JSON-LD). build-site.sh can build for another address, which check-site.sh then checks.
 baseURL = 'https://kitecorp.github.io/netatlas/'
 uglyURLs = true
 # A page whose file name holds a capital is built under that name, so the links GitHub follows to it work here too.
@@ -13,12 +16,28 @@ disablePathToLower = true
 # The pages and the sitemap alone: no list of the docs folder, no feed and no 404 page that no page links.
 disableKinds = ['section', 'taxonomy', 'term', 'rss', '404']
 enableRobotsTXT = true
-# The repository is mounted read-only, so the build writes nothing into it.
+# The repository is mounted read-only, so the build writes nothing into it: the pictures it makes smaller and the files
+# it processes are kept in its cache, outside the repository, which build-site.sh names.
 noBuildLock = true
+[caches.images]
+dir = ':cacheDir/images'
+[caches.assets]
+dir = ':cacheDir/assets'
 
 [params]
 # Links to files outside the site lead here, at the commit built, which build-site.sh passes as HUGO_PARAMS_COMMIT.
 repository = 'https://github.com/kitecorp/netatlas'
+# The licence's file in the repository, on its default branch, which the footer and the landing page's JSON-LD link.
+licence = 'blob/master/LICENSE'
+# The chart's page, which the footer and the landing page's JSON-LD link.
+artifactHub = 'https://artifacthub.io/packages/helm/netatlas/netatlas'
+# Where release.yml pushes the chart, which the install command names.
+chart = 'oci://ghcr.io/kitecorp/charts/netatlas'
+# What site/static/social.png shows, for a reader who cannot see it. e2e/social/social.spec.ts draws the picture.
+socialAlt = 'netatlas, open-source security UI for Kubernetes clusters, over its Overview: two example clusters in one table, with their workloads, policies, open workloads, vulnerabilities and failed controls, and the list of what needs attention.'
+# The landing page's headline and the line under it. Each page's title and description are in site/data/pages.toml.
+headline = 'See what can reach what in every Kubernetes cluster you run, and which open workloads are vulnerable.'
+subhead = 'netatlas is a free, open-source security UI for all your Kubernetes clusters: NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings. Self-hosted and read-only, in one pod installed with Helm.'
 
 # The pages are written for GitHub's renderer, so the extensions it lacks are off: they would read a line that starts
 # with ": " as a definition, a heading that ends in {...} as attributes, and turn ' and -- into other characters.
@@ -27,21 +46,36 @@ definitionList = false
 typographer = false
 [markup.goldmark.parser.attribute]
 title = false
-# A page's own HTML shows as it does on GitHub; site/layouts/all.html refuses a page that writes a script, a frame or a
-# base element, so what GitHub would not run is never published either.
+# A page's own HTML shows as it does on GitHub; site/layouts/baseof.html refuses a page that writes a script, a frame or
+# a base element, so what GitHub would not run is never published either.
 [markup.goldmark.renderer]
 unsafe = true
-[[module.mounts]]
-source = 'README.md'
-target = 'content/_index.md'
 [[module.mounts]]
 source = 'docs'
 target = 'content/docs'
 files = ['*.md']
-# The README's pictures, published at the same place, so its relative links to them show them on the site as on GitHub.
+# The pictures under docs/screenshots/, published as they are at the place the README shows them from, so the address
+# the landing page's JSON-LD names and a docs page's relative link to one lead to the file. The pages show smaller
+# copies (site/layouts/_partials/shot.html), which the build makes from the same files read as assets.
 [[module.mounts]]
 source = 'docs/screenshots'
 target = 'static/docs/screenshots'
+[[module.mounts]]
+source = 'docs/screenshots'
+target = 'assets/docs/screenshots'
+# The demo video, its clips and the video's poster, which scripts/encode-demo.sh writes, published as they are; the
+# README shows the video's poster from the same place and links the video here.
+[[module.mounts]]
+source = 'docs/demo'
+target = 'static/docs/demo'
+# Each page's title and description.
+[[module.mounts]]
+source = 'site/data'
+target = 'data'
+# The style sheet and the fonts with their licences.
+[[module.mounts]]
+source = 'site/static'
+target = 'static'
 [[module.mounts]]
 source = 'site/layouts'
 target = 'layouts'

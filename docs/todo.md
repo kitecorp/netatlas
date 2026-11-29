@@ -1,4 +1,4 @@
-# What 0.3.0 leaves out
+# What netatlas does not do yet
 
 netatlas 0.3.0 shows the network policies of your clusters, edits NetworkPolicies, shows the traffic Istio records and what leaves each cluster, and shows what Kubescape found in their workloads. This page lists what it does not do yet.
 
@@ -51,7 +51,7 @@ netatlas 0.3.0 shows the network policies of your clusters, edits NetworkPolicie
 
 ## Outbound
 
-- Evaluating Sidecar `~` hosts, a mesh `serviceEntryVisibility` that sets `applyToSidecars` to anything but `false`, and other Istio revisions. Each reads "depends" today ([What "depends" means](traffic.md#what-depends-means)).
+- Evaluating Sidecar `~` hosts, a mesh `serviceEntryVisibility` that sets `applyToSidecars` to anything but `false`, and other Istio revisions. Each reads "depends" today ([What "depends" means](outbound.md#what-depends-means)).
 - A mesh config that istiod gets through `SHARED_MESH_CONFIG` given by `valueFrom` (a ConfigMap or Secret reference) is not read: only a literal value is. netatlas then reads the mesh config as if no second one existed, and does not say `depends`.
 - netatlas reads the ConfigMap `istio` from the root namespace, and istiod reads it from the namespace it runs in. Where the two differ, every workload with a sidecar reads `depends: the ConfigMap istio is missing`, and no setting of netatlas can help.
 - Any pod labelled `app: istiod`, in any namespace, can turn every sidecar's Istio line to "depends", and its `SHARED_MESH_CONFIG` text is shown in that line. The verdict only moves to "depends", never to a false "allowed".

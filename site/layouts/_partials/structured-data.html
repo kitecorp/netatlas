@@ -1,0 +1,49 @@
+{{- /* The landing page's JSON-LD, which says to a search engine what netatlas is and what its demo video shows. A script
+element of this type is a data block, which no browser runs; it is the one script element the site publishes, and
+scripts/check-site.sh refuses any other. The version is the chart's appVersion and the platforms are those of the
+image its artifacthub.io/images annotation names, read when the site is built. The one offer is netatlas for 0, as the
+page says it is free; the check refuses any other price. No author or publisher: the only company credit is the
+README's Made by line. The video's file, poster, length and the day it was recorded are site/data/demo.toml's, which
+scripts/encode-demo.sh writes. */ -}}
+{{- $base := site.BaseURL -}}
+{{- $chart := os.ReadFile "charts/netatlas/Chart.yaml" | transform.Unmarshal -}}
+{{- $platforms := slice -}}
+{{- range transform.Unmarshal (index $chart.annotations "artifacthub.io/images") -}}
+  {{- $platforms = $platforms | append .platforms -}}
+{{- end -}}
+{{- if not $platforms -}}{{- errorf "charts/netatlas/Chart.yaml: its artifacthub.io/images annotation names no platform, which the landing page's JSON-LD gives" -}}{{- end -}}
+{{- $demo := index hugo.Data.demo "netatlas-demo" -}}
+{{- $data := dict
+  "@context" "https://schema.org"
+  "@graph" (slice
+    (dict "@type" "WebSite" "@id" (printf "%s#website" $base) "name" site.Title "url" $base)
+    (dict
+      "@type" "SoftwareApplication"
+      "@id" (printf "%s#software" $base)
+      "name" site.Title
+      "description" .description
+      "url" $base
+      "applicationCategory" "SecurityApplication"
+      "operatingSystem" (printf "Kubernetes (%s)" (delimit (uniq $platforms) ", "))
+      "softwareRequirements" "Kubernetes, with Helm to install; Istio and Prometheus for the Traffic view and for the calls the Outbound view measures; Kubescape for findings"
+      "softwareVersion" (partial "chart.html" "appVersion")
+      "license" (printf "%s/%s" site.Params.repository site.Params.licence)
+      "isAccessibleForFree" true
+      "installUrl" site.Params.artifactHub
+      "screenshot" (printf "%sdocs/screenshots/overview.png" $base)
+      "sameAs" (slice site.Params.repository site.Params.artifactHub)
+      "offers" (slice (dict "@type" "Offer" "price" "0" "priceCurrency" "USD"))
+    )
+    (dict
+      "@type" "VideoObject"
+      "@id" (printf "%s#demo" $base)
+      "name" "The netatlas demo"
+      "description" (printf "A %d-second walk with no sound through netatlas on two example clusters: the Overview, the Policy map, a NetworkPolicy drafted in the editor, Traffic, Outbound and Findings." $demo.seconds)
+      "contentUrl" (printf "%sdocs/demo/netatlas-demo.mp4" $base)
+      "thumbnailUrl" (printf "%sdocs/demo/netatlas-demo.webp" $base)
+      "duration" (printf "PT%dM%dS" (div $demo.seconds 60) (mod $demo.seconds 60))
+      "uploadDate" hugo.Data.demo.recorded
+    )
+  )
+-}}
+<script type="application/ld+json">{{ $data | jsonify | safeJS }}</script>

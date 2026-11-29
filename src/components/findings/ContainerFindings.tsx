@@ -6,6 +6,7 @@ import { capitalised } from '@/model/format';
 import type { Counts } from '@/model/kubescape';
 import type { ManifestDetails } from '@/server/findings-details';
 import { DocLink } from './FindingsState';
+import { GRANT_THE_ACCESS_AGAIN } from './help-links';
 
 /** `0 critical 9 high 3 medium 0 low 0 other`, every grade named, a zero too. */
 function CountsLine({ counts }: { counts: Counts }) {
@@ -97,7 +98,7 @@ function Details({ details, fixedOnly, base }: { details: ManifestDetails; fixed
       return (
         <div className="detail-note">
           <p>netatlas may not read the details of Kubescape&apos;s results here.</p>
-          <DocLink anchor="grant-the-access-again">How to grant the access again</DocLink>
+          <DocLink href={GRANT_THE_ACCESS_AGAIN}>How to grant the access again</DocLink>
         </div>
       );
     case 'gone':

@@ -1,0 +1,5 @@
+{{- /* The path that climbs from a page's folder to the site's, "" for the landing page and "../" for a page under docs/,
+so every address of the site is written relative to the page. */ -}}
+{{- $up := "" -}}
+{{- with .File -}}{{- $up = strings.Repeat (len (findRE "/" .Path)) "../" -}}{{- end -}}
+{{- return $up -}}

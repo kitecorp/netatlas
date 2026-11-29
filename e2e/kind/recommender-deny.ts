@@ -1,6 +1,6 @@
 import { applyObject, kubectl } from './kube';
 
-// recommender in atlas-b's shop: no NetworkPolicy restricts its ingress, and this DENY policy is its only Istio
+// recommender in atlas-b's shop: no NetworkPolicy selects it for ingress, and this DENY policy is its only Istio
 // policy. A DENY policy allows nothing, so Istio still lets in every request the policy does not refuse, and
 // recommender stays open. A journey that applies it removes it at its end, so the journeys after it count the
 // shop alone.

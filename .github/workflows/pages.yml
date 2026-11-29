@@ -1,6 +1,6 @@
-# Publishes the documentation site, the README and the pages under docs/, to GitHub Pages: built from the commit the
-# workflow runs on by scripts/build-site.sh and checked by scripts/check-site.sh, so a site with a missing page, a page
-# without the credit or a broken link is never published. The repository's Pages source must be "GitHub Actions";
+# Publishes the site to GitHub Pages: the home page under site/, the pages under docs/ with their pictures, and the demo
+# videos under docs/demo/, built from the commit the workflow runs on by scripts/build-site.sh and checked by
+# scripts/check-site.sh, so a site with a missing page, a page without the credit or a broken link is never published. The repository's Pages source must be "GitHub Actions";
 # until it is, the build job still builds and checks the site, and the deploy job fails with a message that points to
 # the Pages settings.
 name: Pages

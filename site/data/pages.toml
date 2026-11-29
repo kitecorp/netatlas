@@ -1,0 +1,55 @@
+# The search title (60 characters at most) and description (155 at most) of each page of the site, keyed by the page's
+# path on the site. The pages carry no front matter, so GitHub shows them as written; their search words live here.
+# site/layouts/baseof.html fails the build of a page that has no row, and scripts/check-site.sh fails a row that names
+# no built page, two pages that share a title or a description, and a title or a description of another length.
+['index.html']
+title = 'netatlas: open-source security UI for Kubernetes clusters'
+description = 'See the NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings of all your Kubernetes clusters in one place. Free to self-host.'
+
+['docs/policy-map.html']
+title = 'Kubernetes network policy viewer and map · netatlas'
+description = 'See which workload may call which, by NetworkPolicy and by Istio AuthorizationPolicy, on one map per cluster, with the workloads nothing protects marked.'
+
+['docs/istio-authorization-policies.html']
+title = 'Istio AuthorizationPolicy viewer: who gets in · netatlas'
+description = "See which callers Istio's ALLOW policies let in, which workloads no ALLOW policy selects, and which calls Istio refused, in sidecar and ambient mode."
+
+['docs/open-workloads.html']
+title = 'Find Kubernetes pods no network policy protects · netatlas'
+description = 'Lists each workload no policy restricts: no NetworkPolicy selects it for ingress and no Istio ALLOW policy selects it. The Overview counts vulnerable ones.'
+
+['docs/traffic.html']
+title = 'Check network policies against real Istio traffic · netatlas'
+description = 'Connect netatlas to Prometheus and see each call between workloads marked: allowed, covered by no policy, refused, or allowed and unused for 24 hours.'
+
+['docs/outbound.html']
+title = 'Kubernetes egress: what calls outside the cluster · netatlas'
+description = "List every destination outside each cluster, which workloads may call it by NetworkPolicy and by Istio, and which ones did, from Istio's metrics."
+
+['docs/mesh-egress.html']
+title = 'Egress policies that block istiod or DNS · netatlas'
+description = 'An egress NetworkPolicy that blocks istiod on TCP 15012 keeps new pods from becoming ready, and one that blocks UDP 53 stops DNS. netatlas lists both.'
+
+['docs/findings.html']
+title = 'A UI for Kubescape: vulnerabilities per workload · netatlas'
+description = "Read Kubescape's vulnerability and configuration results for each workload of each cluster you connect, with the most severe first in each namespace."
+
+['docs/clusters.html']
+title = 'Connect several Kubernetes clusters to one UI · netatlas'
+description = 'List each cluster netatlas reads and how it logs in: its own ServiceAccount, a read-only token, or an EKS IAM role. One cluster down stops nothing else.'
+
+['docs/eks.html']
+title = 'Read EKS clusters with an IAM role, no kubeconfig · netatlas'
+description = "Give netatlas's pod an IAM role, map it to a read-only group with an EKS access entry, and read EKS clusters across accounts. Terraform example included."
+
+['docs/install.html']
+title = 'Install netatlas with Helm on any Kubernetes cluster'
+description = 'One pod, one Helm chart: what the chart creates, its values, the read-only role it grants, and how to reach netatlas with port-forward or an ingress.'
+
+['docs/editing.html']
+title = 'NetworkPolicy editor with a diff before Apply · netatlas'
+description = 'Change one NetworkPolicy as a draft, see the line difference, then copy the YAML for git or apply it with your own token. netatlas never stores the token.'
+
+['docs/todo.html']
+title = 'What netatlas does not do yet'
+description = 'What the current release of netatlas does not read, draw or measure yet, and what it leaves out.'

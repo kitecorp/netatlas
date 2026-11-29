@@ -54,7 +54,7 @@ annotations:
       url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.0/docs/screenshots/map.png
     - title: "Outbound: each destination outside the cluster, who may call it and who does"
       url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.0/docs/screenshots/outbound.png
-    - title: "Findings: each workload's vulnerabilities and failed controls from Kubescape, the open and vulnerable first"
+    - title: "Findings: each workload's vulnerabilities and failed controls from Kubescape, the most severe first in each namespace"
       url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.0/docs/screenshots/findings.png
   artifacthub.io/changes: |
     - Adds the Findings view, which counts by severity the vulnerabilities in the images of each workload's own containers and the controls its configuration fails, as Kubescape stores them in the cluster.

@@ -59,7 +59,7 @@ test("outbound.png: atlas-b's destinations outside the cluster with their caller
   await take(page, 'outbound.png');
 });
 
-test("findings.png: atlas-b's workloads with what Kubescape found, the open and vulnerable first", async ({ page }) => {
+test("findings.png: Findings: each workload's vulnerabilities and failed controls from Kubescape, the most severe first in each namespace", async ({ page }) => {
   await page.goto('/findings/atlas-b');
   await expect(page.getByText('Kubescape · newest scan 14:53')).toBeVisible({ timeout: KUBESCAPE_WAIT });
   // The workload's name heads its row, so the open mark is its second cell.

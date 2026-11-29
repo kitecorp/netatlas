@@ -1,0 +1,58 @@
+{{- /* Every page of the site: the landing page (home.html) and each page under docs/ (page.html), with one top bar, one
+footer and one style sheet. Every address of the site is written relative to the page, so $up climbs from the page's
+folder to the site's; the absolute ones, which search engines and link previews read, are under site.BaseURL. */ -}}
+{{- $up := partial "up.html" . -}}
+{{- /* GitHub never runs a script a page writes, in a script element or an attribute such as onload, where the site
+would; a frame, an object or an embed brings in another page or program, and a base element moves every relative link.
+The build refuses such a page rather than publish it. */ -}}
+{{- with findRE `(?i)<(?:script|iframe|frame|object|embed|applet|base)[\s/>]|<[a-z][^>]*\son[a-z]+\s*=` .Content 1 -}}
+  {{- errorf "%s: the page writes %s, and the site publishes no script, on... attribute, frame, object, embed or base a page writes" $.File.Path (index . 0) -}}
+{{- end -}}
+{{- /* The page's title and description are its row in site/data/pages.toml, keyed by its path on the site. */ -}}
+{{- $path := strings.TrimPrefix site.BaseURL .Permalink | default "index.html" -}}
+{{- $row := index hugo.Data.pages $path -}}
+{{- if not (and $row.title $row.description) -}}
+  {{- errorf "%s has no row with a title and a description in site/data/pages.toml" $path -}}
+{{- end -}}
+{{- $address := partial "address.html" . -}}
+{{- $social := images.Config "site/static/social.png" -}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{ $row.title }}</title>
+<meta name="description" content="{{ $row.description }}">
+<link rel="canonical" href="{{ $address }}">
+<meta property="og:title" content="{{ $row.title }}">
+<meta property="og:description" content="{{ $row.description }}">
+<meta property="og:type" content="{{ cond .IsHome "website" "article" }}">
+<meta property="og:url" content="{{ $address }}">
+<meta property="og:site_name" content="{{ site.Title }}">
+{{- /* The picture a link to any page shows, drawn by e2e/social/social.spec.ts; its size is read from the file. */}}
+<meta property="og:image" content="{{ "social.png" | absURL }}">
+<meta property="og:image:width" content="{{ $social.Width }}">
+<meta property="og:image:height" content="{{ $social.Height }}">
+<meta property="og:image:alt" content="{{ site.Params.socialAlt }}">
+{{- /* X reads the Open Graph names above, but only this one says to show the picture large. */}}
+<meta name="twitter:card" content="summary_large_image">
+{{- /* The site's icon: the name's first letter in the accent colour of the reader's scheme. */}}
+<link rel="icon" href="{{ $up }}favicon.svg" type="image/svg+xml">
+{{- if .IsHome }}
+{{ partial "structured-data.html" $row }}
+{{- end }}
+{{- /* The two faces the first screen sets its text in, fetched with the style sheet rather than after it. */}}
+<link rel="preload" href="{{ $up }}fonts/inter/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="{{ $up }}fonts/space-grotesk/space-grotesk-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ $up }}site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+{{ partial "topbar.html" (dict "page" . "up" $up) }}
+<main id="main">
+{{ block "main" . }}{{ end }}
+</main>
+{{ partial "footer.html" (dict "page" . "up" $up) }}
+</body>
+</html>
