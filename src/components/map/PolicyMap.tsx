@@ -21,11 +21,12 @@ const COLOURS = { networkpolicy: '#6cb6ff', istio: '#ffb454' } as const;
 
 /**
  * The drawing order, set by hand (`zIndexMode="manual"`): namespace boxes, then the workload boxes, then
- * edge lines and labels, then the namespace boxes' titles. A line runs directly to its end across any box in
- * its way, and is drawn over that box, so it is seen crossing it: drawn under, it would seem to end at the
- * box, a call the policies may not allow. Each label sits on its own line, and its spot keeps it off the
- * boxes and the titles (`edgeLabelSpots`). A title is drawn above the lines on its box's background, so a
- * line that enters a box from above passes behind the title instead of striking its text through.
+ * edge lines and labels, then the namespace boxes' titles. The lines of both maps follow the routes the layout
+ * gives them, around the boxes. A line the layout gave no route is drawn as a curve between its two boxes, over
+ * any box between them, so it is seen passing that box: drawn under, it would seem to end at a box it does not
+ * reach. Each label sits on its own line, and its spot keeps it off the boxes and the titles
+ * (`edgeLabelSpots`). A title is drawn above the lines on its box's background, so a line that enters a box
+ * from above passes behind the title instead of striking its text through.
  */
 const LAYER = { namespace: 0, box: 1, edge: 2, title: 3 } as const;
 
@@ -180,7 +181,7 @@ function DrawnMap({ name, flow, hrefs, selected, highlighted }: PolicyMapProps) 
     ariaLabel: e.ariaLabel,
     ...edgeLook(e),
     type: 'map',
-    data: { spot: spots.get(e.id) ?? 0.5 },
+    data: { spot: spots.get(e.id) ?? 0.5, ...(e.route ? { route: e.route } : {}) },
     zIndex: LAYER.edge,
   }));
   return (

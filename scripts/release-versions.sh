@@ -2,9 +2,9 @@
 # Checks that every place naming the version a release publishes names the same one: package.json, the chart's
 # version and appVersion, each image of its artifacthub.io/images annotation, which must be the one the release pushes,
 # the tag in each address of its artifacthub.io/screenshots annotation, and the version in the docs' commands: each
-# `--version` of the chart and each file address on raw.githubusercontent.com. A release publishes the image and the
-# chart under one version, and Artifact Hub does not read a version of the chart again once it has indexed it, so a
-# place left behind stays wrong there.
+# `--version` of the chart and each file address on raw.githubusercontent.com, and each tag the docs fetch the Terraform
+# example at. A release publishes the image and the chart under one version, and Artifact Hub does not read a version
+# of the chart again once it has indexed it, so a place left behind stays wrong there.
 # Given the git tag (v<version>), it compares every place with the tag; without one, with package.json, so CI finds a
 # disagreement before anyone pushes a tag. It prints the version when every place agrees, and otherwise one error for
 # each value that disagrees, on stderr, where GitHub Actions reads ::error:: lines too.
@@ -85,14 +85,14 @@ fi
 # The docs' commands name the release too: the chart a person installs or upgrades to, and the files a person applies
 # from the repository, such as the reader access. A command left behind installs another version's chart or applies
 # another version's rules. Each hit is file:line:text, from the README, the chart's README and the docs pages.
+docs_files=()
+# The glob is the repository's, so the check reads the same files from any folder it is run in.
+for file in "$root"/README.md "$root"/charts/netatlas/README.md "$root"/docs/*.md; do
+  if [[ -f $file ]]; then docs_files+=("${file#"$root/"}"); fi
+done
 docs_hits() {
-  local files=() file
-  # The glob is the repository's, so the check reads the same files from any folder it is run in.
-  for file in "$root"/README.md "$root"/charts/netatlas/README.md "$root"/docs/*.md; do
-    [[ -f $file ]] && files+=("${file#"$root/"}")
-  done
-  ((${#files[@]} > 0)) || return 0
-  (cd "$root" && grep -H -n -o -E "$1" "${files[@]}") || true
+  ((${#docs_files[@]} > 0)) || return 0
+  (cd "$root" && grep -H -n -o -E "$1" "${docs_files[@]}") || true
 }
 installs=$(docs_hits 'oci://ghcr\.io/kitecorp/charts/netatlas --version [^[:space:]`]+')
 if [[ -z $installs ]]; then
@@ -115,6 +115,84 @@ else
       fail "$file line $line names $address where $against: each address must be a file at the tag v$version on raw.githubusercontent.com"
   done <<<"$addresses"
 fi
+
+# A person applies the Terraform example as the docs fetch it: a clone of the repository at a tag, or that tag fetched
+# and checked out in the clone that holds the example's state. At another tag the role gets another version's rules,
+# and a branch moves after the release. A command is read whole, whichever order its options are in and over as many
+# lines as it is continued on, and named by the line it starts on. Each kind must be named on some page, so a page that
+# loses its command fails even while another page keeps the other kind.
+# Each line of the docs pages as the shell reads it, file:line:text, with a line that ends in a backslash joined to the
+# next.
+docs_commands() {
+  local file text n start continued
+  ((${#docs_files[@]} > 0)) || return 0
+  for file in "${docs_files[@]}"; do
+    n=0 continued=''
+    while IFS= read -r text || [[ -n $text ]]; do
+      n=$((n + 1))
+      [[ -n $continued ]] || start=$n
+      if [[ $text == *\\ ]]; then
+        continued+="${text%\\} "
+        continue
+      fi
+      printf '%s:%s:%s\n' "$file" "$start" "$continued$text"
+      continued=''
+    done <"$root/$file"
+  done
+}
+example_at() {
+  local file=$1 line=$2 named=${3%%\`*}
+  [[ $named == "v$version" ]] || fail "$file line $line fetches the Terraform example at $named where $against: the example must be the one at the tag v$version"
+}
+clones=0 fetches=0
+commands=$(docs_commands | grep -E 'git (clone|fetch) ' || true)
+while IFS= read -r command; do
+  [[ -n $command ]] || continue
+  file=${command%%:*} rest=${command#*:}
+  line=${rest%%:*} text=${rest#*:}
+  # Each command of the line on its own line, so a word is read only in the command it belongs to.
+  parts=${text//&&/$'\n'}
+  while IFS= read -r part; do
+    read -r -a words <<<"$part"
+    if [[ $part == *'git clone '* && $part == *kitecorp/netatlas* ]]; then
+      tags=0
+      for ((i = 0; i < ${#words[@]}; i++)); do
+        case ${words[i]} in
+          --branch=*) example_at "$file" "$line" "${words[i]#--branch=}" ;;
+          --branch | -b) example_at "$file" "$line" "${words[i + 1]-}" ;;
+          *) continue ;;
+        esac
+        tags=$((tags + 1))
+      done
+      # A clone that names no tag has its own error, so it counts as a clone named.
+      clones=$((clones + 1))
+      ((tags > 0)) || fail "$file line $line clones kitecorp/netatlas with no tag where $against: the example must be the one at the tag v$version"
+    # A checkout or switch is read only on a line that fetches: elsewhere it is a person's own work, such as a branch
+    # for a change. Its last word is what it checks out.
+    elif [[ $text == *'git fetch '* ]]; then
+      if [[ $part == *'git fetch '* ]]; then
+        for ((i = 0; i < ${#words[@]}; i++)); do
+          [[ ${words[i]} == tag ]] || continue
+          example_at "$file" "$line" "${words[i + 1]-}"
+          fetches=$((fetches + 1))
+        done
+      elif [[ $part == *'git checkout '* || $part == *'git switch '* ]]; then
+        example_at "$file" "$line" "${words[${#words[@]} - 1]}"
+        fetches=$((fetches + 1))
+      fi
+    fi
+  done <<<"$parts"
+done <<<"$commands"
+# The example's path at a ref, as terraform init -from-module takes it, is read too, so it cannot name another tag. It
+# counts as neither kind: main.tf reads the chart's rules from the repository around the example, so the docs give it
+# in a clone.
+while IFS= read -r hit; do
+  [[ -n $hit ]] || continue
+  file=${hit%%:*} rest=${hit#*:}
+  example_at "$file" "${rest%%:*}" "${hit##*ref=}"
+done <<<"$(docs_hits 'examples/terraform/eks-access\?ref=[^[:space:]"&`]+')"
+((clones > 0)) || fail "the docs name no tag to clone the Terraform example at"
+((fetches > 0)) || fail "the docs name no tag to fetch the Terraform example at"
 
 ((status == 0)) && echo "$version"
 exit "$status"

@@ -74,7 +74,7 @@ it.each<[string, ClusterSnapshot[], { cluster?: string; query?: string }, [strin
 });
 
 it.each<[string, ClusterResources, string, { covers: string[]; notes: string[] }]>([
-  ['a waypoint policy is not evaluated', withPolicies(SHOP, waypoint), 'cart-waypoint', { covers: [], notes: ['Not evaluated: attached to a waypoint.'] }],
+  ['a policy attached by targetRefs is not evaluated', withPolicies(SHOP, waypoint), 'cart-waypoint', { covers: [], notes: ['Not evaluated: attached by targetRef or targetRefs, not by a selector.'] }],
   ['an Istio policy on a workload outside the mesh is not enforced', withPolicies(SHOP, gatewayCallers), 'gateway-callers', { covers: ['Deployment gateway'], notes: ['Istio not enforced'] }],
 ])('policy notes %#: %s', (_name, r, name, expected) => {
   const row = policyRows([withShop(r)], { query: name })[0]?.rows.find((x) => x.name === name);

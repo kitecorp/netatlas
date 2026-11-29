@@ -11,6 +11,7 @@ import { OUTSIDE } from '@/model/classes';
 import { lastFindings, legendFindings, openAndVulnerableIds, panelFindings } from '@/model/findings';
 import { firstValue, mapState, toFlow } from '@/model/flow';
 import { clusterGraph, defaultHidden, workloadDetail } from '@/model/graph';
+import { NOT_EVALUATED } from '@/model/istio';
 import { internetShortList, outboundRows } from '@/model/outbound';
 import { trafficNote } from '@/model/traffic-status';
 import { layoutFlow } from '@/server/layout';
@@ -20,8 +21,6 @@ import { snapshotOf } from '@/server/views';
 export const dynamic = 'force-dynamic';
 
 type Params = Record<string, string | string[] | undefined>;
-
-const NOT_EVALUATED = 'Not evaluated: attached to a waypoint.';
 
 /**
  * The policy map of one cluster. Its namespaces, kinds, chosen node and search live in the URL. Choosing
@@ -51,7 +50,7 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
   // Marked from the last findings read, as the Overview counts them, so a Kubescape that stops answering keeps the marks.
   const findings = lastFindings(c);
   const vulnerable = findings ? openAndVulnerableIds(findings) : new Set<string>();
-  // A cluster with a traffic source always has the Internet node, so the traffic view lays out this same flow.
+  // A cluster with a traffic source always has the Internet node, whose panel holds the short list of what leaves the cluster.
   const flow = await layoutFlow(toFlow(g, { ...state, outside: c.traffic !== undefined, vulnerable }));
   const workloads = g.namespaces.flatMap((n) => n.workloads);
   // The side panel opens through the URL, keeping the namespaces, kinds and search as they are.

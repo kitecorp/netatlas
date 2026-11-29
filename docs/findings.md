@@ -8,7 +8,7 @@ The Findings view shows what Kubescape found in each workload of a cluster: the 
 
 Kubescape is a separate project. You install it in each cluster you want findings for. A cluster without it shows `Kubescape is not installed in this cluster` on its Findings page, with a link to this section.
 
-netatlas 0.3.0 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
+netatlas 0.3.1 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
 
 ### The values
 
@@ -102,7 +102,7 @@ Each row has the workload's name, which opens its page, its kind, an `open` mark
 - Vulnerabilities are those in the images of the workload's own containers.
 - Failed controls are the controls Kubescape checked on the workload's configuration and that failed.
 
-[Open workloads](open-workloads.md) says what the `open` mark means, and what `open and vulnerable` adds.
+A workload is open when no NetworkPolicy and no ALLOW AuthorizationPolicy restricts who may call it: none selects it for ingress, or the ones that do let every caller in. [Open workloads](open-workloads.md) says what the `open` mark means, and what `open and vulnerable` adds.
 
 Where a side has no counts, its cell says `not scanned`, or `cannot read` when the result was there but netatlas could not read it ([When Kubescape cannot be read](#when-kubescape-cannot-be-read)). A group says `none scanned` when none of its rows has counts on that side. Under the scan time of the vulnerabilities, a row adds `1 of 2 containers scanned` when only some of the workload's own containers have a result: its counts then add up those containers alone.
 
@@ -191,19 +191,27 @@ Apply them the way you set the access up. The page shows the three ways, with th
 - A cluster read with a token (`login.type: token`): apply the reader access again, as this release's tag holds it, so the rules are the ones this version reads with.
 
   ```sh
-  kubectl --context <cluster-to-read> apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.0/deploy/reader-access.yaml
+  kubectl --context <cluster-to-read> apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.1/deploy/reader-access.yaml
   ```
 
-- A cluster read with an EKS access entry (`login.type: eks`): apply the Terraform example again, in `examples/terraform/eks-access`, with the inputs you gave it the first time ([EKS](eks.md#the-terraform-example)).
+- A cluster read with an EKS access entry (`login.type: eks`): apply the Terraform example of this release again, in `examples/terraform/eks-access` of that cluster's checkout, where Terraform keeps its state, with the inputs you gave it the first time ([EKS](eks.md#the-terraform-example)).
 
   ```sh
-  terraform apply
+  git fetch https://github.com/kitecorp/netatlas.git tag v0.3.1 && git checkout v0.3.1 && terraform init && terraform apply
+  ```
+
+  A new clone holds no state, so Terraform there would try to create the access entry, the ClusterRole and the ClusterRoleBinding again, and fail because they exist. Without that cluster's checkout, clone this release's tag as [EKS](eks.md#the-terraform-example) shows, run `terraform init` in the example's folder, and import the three with the inputs you gave the first time before you apply:
+
+  ```sh
+  terraform import -var 'cluster_name=<cluster_name>' -var 'netatlas_role_arn=<netatlas_role_arn>' aws_eks_access_entry.netatlas '<cluster_name>:<netatlas_role_arn>'
+  terraform import -var 'cluster_name=<cluster_name>' -var 'netatlas_role_arn=<netatlas_role_arn>' kubernetes_cluster_role_v1.netatlas_reader netatlas-reader
+  terraform import -var 'cluster_name=<cluster_name>' -var 'netatlas_role_arn=<netatlas_role_arn>' kubernetes_cluster_role_binding_v1.netatlas_readers netatlas-readers
   ```
 
 - The cluster netatlas runs in (`login.type: inCluster`): upgrade its chart.
 
   ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.3.0 --namespace netatlas --reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.3.1 --namespace netatlas --reuse-values
   ```
 
 The rules are the same for all three. They are the last three rules of [reader-rules.yaml](../charts/netatlas/files/reader-rules.yaml), and [The role](traffic.md#the-role) lists everything the role grants.

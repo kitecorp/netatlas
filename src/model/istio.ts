@@ -22,8 +22,13 @@ export interface IstioResult {
   readonly applied: ReadonlyMap<string, readonly PolicyRef[]>;
   /** The policies of workloads outside the mesh, which have no proxy to enforce them. */
   readonly notEnforced: ReadonlyMap<string, readonly PolicyRef[]>;
-  /** Policies attached to a waypoint by targetRef or targetRefs, which netatlas shows as text and does not evaluate. */
+  /** Policies attached by targetRef or targetRefs, which netatlas lists and does not evaluate. */
   readonly notEvaluated: readonly PolicyRef[];
+  /**
+   * Those of them in the mesh's root namespace whose targetRef or targetRefs name a GatewayClass: Istio applies such a
+   * policy to every Gateway of the class, a waypoint of any namespace among them, so it may restrict any workload.
+   */
+  readonly notEvaluatedMeshWide: readonly PolicyRef[];
   readonly edges: readonly IstioEdge[];
   /**
    * The pairs of workloads whose every call Istio refuses, whichever pods make and serve it, sorted by
@@ -38,6 +43,12 @@ export interface IstioResult {
   readonly withoutAllow: ReadonlyMap<string, readonly PolicyRef[]>;
   /** The workloads in the mesh that an ALLOW policy selects: a workload outside the mesh has no proxy to enforce one. */
   readonly allowSelected: ReadonlySet<string>;
+  /**
+   * Each workload in the mesh with any pod an ALLOW policy with an empty rule selects, with those ALLOW policies and the
+   * CUSTOM and DENY policies that select any of its pods. ALLOW policies add up, so such a rule lets every request in
+   * whatever the others say, and Istio lets in every request that the CUSTOM and DENY policies do not refuse.
+   */
+  readonly allowEvery: ReadonlyMap<string, { readonly allow: readonly PolicyRef[]; readonly refusers: readonly PolicyRef[] }>;
 }
 
 type Match = 'yes' | 'no' | 'depends';
@@ -200,8 +211,18 @@ function ruleMatch(written: IstioRule, src: Source, dst: PodClass, policyNs: str
   };
 }
 
-/** A policy attached to a waypoint by targetRef or targetRefs, which netatlas shows as text and does not evaluate. */
-export const attachedToWaypoint = (p: AuthorizationPolicyObject): boolean => !!p.spec.targetRef || !!p.spec.targetRefs?.length;
+/**
+ * A policy attached by targetRef or targetRefs, to a waypoint or to a Gateway that is no waypoint, instead of by a selector:
+ * netatlas lists it and does not evaluate it, because finding what it restricts needs the Gateways and Services it names,
+ * which the reader role does not read.
+ */
+export const attachedByTarget = (p: AuthorizationPolicyObject): boolean => !!p.spec.targetRef || !!p.spec.targetRefs?.length;
+
+/** Whether its targetRef or targetRefs name a GatewayClass, which Istio reads only from the root namespace. */
+const targetsGatewayClass = (p: AuthorizationPolicyObject): boolean => [...(p.spec.targetRef ? [p.spec.targetRef] : []), ...(p.spec.targetRefs ?? [])].some((t) => t.kind === 'GatewayClass');
+
+/** The note the policy list and the Policy map give such a policy. */
+export const NOT_EVALUATED = 'Not evaluated: attached by targetRef or targetRefs, not by a selector.';
 
 /**
  * Whether a selector policy applies to pods of this namespace and labels: one in the root namespace
@@ -213,11 +234,13 @@ export function appliesTo(p: AuthorizationPolicyObject, rootNamespace: string, p
 
 const add = (m: Map<string, PolicyRef[]>, key: string, refs: readonly PolicyRef[]) => m.set(key, [...(m.get(key) ?? []), ...refs]);
 
-/** Istio's order: CUSTOM, then DENY, then ALLOW. AUDIT only logs; waypoint policies are not evaluated. */
+/** Istio's order: CUSTOM, then DENY, then ALLOW. AUDIT only logs; a policy attached by targetRef or targetRefs is not evaluated. */
 export function evaluateAuthorizationPolicies(r: ClusterResources): IstioResult {
   const applied = new Map<string, PolicyRef[]>(), notEnforced = new Map<string, PolicyRef[]>(), notEvaluated: PolicyRef[] = [], edges: IstioEdge[] = [];
   const refusersOnly = new Map<string, PolicyRef[]>(), allowed = new Set<string>();
-  if (r.authorizationPolicies === 'not-installed') return { applied, notEnforced, notEvaluated, edges, denied: [], withoutAllow: refusersOnly, allowSelected: allowed };
+  // The ALLOW policies with an empty rule, and the CUSTOM and DENY policies of every class in the mesh, per workload.
+  const everyRequest = new Map<string, PolicyRef[]>(), refusing = new Map<string, PolicyRef[]>();
+  if (r.authorizationPolicies === 'not-installed') return { applied, notEnforced, notEvaluated, notEvaluatedMeshWide: [], edges, denied: [], withoutAllow: refusersOnly, allowSelected: allowed, allowEvery: new Map() };
   const { rootNamespace, trustDomain } = r.istioSettings;
   const classes = podClasses(r.pods);
   // The class pairs refused, counted per pair of workloads: the workloads' pair is refused only when all are.
@@ -227,7 +250,7 @@ export function evaluateAuthorizationPolicies(r: ClusterResources): IstioResult 
     refused.set(k, { from: a.workloadId, to: b.workloadId, classes: (refused.get(k)?.classes ?? 0) + 1 });
   };
   const policies = r.authorizationPolicies.filter((p) => {
-    if (attachedToWaypoint(p)) {
+    if (attachedByTarget(p)) {
       notEvaluated.push(refOf(p));
       return false;
     }
@@ -246,6 +269,9 @@ export function evaluateAuthorizationPolicies(r: ClusterResources): IstioResult 
     const custom = of('CUSTOM'), deny = of('DENY'), allow = of('ALLOW');
     if (allow.length) allowed.add(b.workloadId);
     else add(refusersOnly, b.workloadId, [...custom, ...deny].map(refOf));
+    add(refusing, b.workloadId, [...custom, ...deny].map(refOf));
+    const matchEvery = allow.filter((p) => rulesOf(p).some(isEmpty));
+    if (matchEvery.length) add(everyRequest, b.workloadId, matchEvery.map(refOf));
     for (const a of classes) {
       if (a.workloadId === b.workloadId) continue;
       // `principals`, `namespaces`, `serviceAccounts` and `trustDomains` are "derived from the peer
@@ -302,10 +328,14 @@ export function evaluateAuthorizationPolicies(r: ClusterResources): IstioResult 
     applied: byWorkload(applied),
     notEnforced: byWorkload(notEnforced),
     notEvaluated: uniqueRefs(notEvaluated),
+    notEvaluatedMeshWide: uniqueRefs(r.authorizationPolicies.filter((p) => attachedByTarget(p) && p.metadata.namespace === rootNamespace && targetsGatewayClass(p)).map(refOf)),
     edges: mergeIstioEdges(edges),
     denied: refusedPairs,
     withoutAllow: byWorkload(new Map([...refusersOnly].filter(([id]) => !allowed.has(id)))),
     allowSelected: allowed,
+    allowEvery: new Map(
+      [...byWorkload(everyRequest)].map(([id, allow]) => [id, { allow, refusers: uniqueRefs(refusing.get(id) ?? []) }] as const),
+    ),
   };
 }
 

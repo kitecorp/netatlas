@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { authorizationPolicy, deployment, RECOMMENDER_DENY, SHOP, withPolicies } from './fixtures/shop';
-import { boxLines, mapState, toFlow, type Flow, type FlowNode } from './flow';
+import { authorizationPolicy, deployment, RECOMMENDER_ANY_CALLER, RECOMMENDER_DENY, SHOP, withPolicies } from './fixtures/shop';
+import { boxLines, boxText, mapState, toFlow, VULNERABLE_MARK, type Flow, type FlowNode } from './flow';
 import { clusterGraph, defaultHidden } from './graph';
 import type { ClusterResources } from './types';
 
@@ -160,6 +160,22 @@ describe('toFlow open marks', () => {
     expect(marksAfter(RECOMMENDER_DENY)).toStrictEqual({ tone: 'open', marks: ['any caller recommender-deny does not refuse', 'may call anything'] });
   });
 
+  // The rule with no peer and no port lets every caller in, so the workload is open and keeps the mark of that rule.
+  it('marks a workload a NetworkPolicy lets any caller into on every port as open', () => {
+    expect(marksAfter(RECOMMENDER_ANY_CALLER)).toStrictEqual({ tone: 'open', marks: ['any caller on every port', 'may call anything'] });
+  });
+
+  // The ports come before the DENY policy, so the mark does not read as if that policy refused on some ports only.
+  it('marks a workload a NetworkPolicy lets any caller into on every port, and a DENY policy selects, with the ports first', () => {
+    expect(marksAfter(RECOMMENDER_ANY_CALLER, RECOMMENDER_DENY)).toStrictEqual({ tone: 'open', marks: ['any caller on every port that recommender-deny does not refuse', 'may call anything'] });
+  });
+
+  // An empty ALLOW rule lets every request in, so the mark no longer says the network alone lets callers through.
+  it('marks a workload an ALLOW policy with a rule that matches every request selects as open', () => {
+    const recommenderCallers = authorizationPolicy('shop', 'recommender-callers', { selector: { matchLabels: { app: 'recommender' } }, rules: [{}] });
+    expect(marksAfter(recommenderCallers)).toStrictEqual({ tone: 'open', marks: ['any caller', 'may call anything'] });
+  });
+
   // The open and vulnerable mark comes last, after the marks of what the policies leave open.
   it.each<[string, ClusterResources, { tone: FlowNode['tone']; marks: readonly string[] }]>([
     // No policy selects recommender, so it has no other mark.
@@ -195,8 +211,8 @@ describe('mapState', () => {
   });
 });
 
-// A box's name takes one line; the line under it and each mark take the lines they wrap to at the box's inner
-// width, 21 characters of 12 px JetBrains Mono; the layout makes the box as tall as they need.
+// A box's name, the line under it and each mark take the lines they are drawn on at the box's inner width, 21
+// characters of 12 px JetBrains Mono (wrappedLines); the layout makes the box as tall as they need.
 it.each<[string, FlowNode, number]>([
   ['a workload with its name and the line under it only', { id: 'shop/Deployment/cart', type: 'workload', label: 'cart', sub: '3 pods · 2 policies', tone: 'normal' }, 2],
   ['a workload with one mark', { id: 'payments/Deployment/postgres', type: 'workload', label: 'postgres', sub: '1 pod · 1 policy', tone: 'normal', marks: ['may call anything'] }, 3],
@@ -212,9 +228,21 @@ it.each<[string, FlowNode, number]>([
     5,
   ],
   ['a namespace box, with its name only', { id: 'namespace:shop', type: 'namespace', label: 'namespace shop', sub: '', tone: 'normal' }, 1],
+  // 32 characters: the name takes three lines, one after each hyphen.
+  [
+    'a workload whose name breaks after each hyphen',
+    { id: 'argocd/Deployment/argocd-applicationset-controller', type: 'workload', label: 'argocd-applicationset-controller', sub: '1 pod · 1 policy', tone: 'normal', marks: ['may call anything'] },
+    5,
+  ],
 ])('counts the lines a box shows %#: %s', (_n, node, expected) => expect(boxLines(node)).toBe(expected));
 
-// The traffic view draws the map's layout, so a workload's box holds the lines of whichever view shows more.
+// The box draws the lines the server counts: recommender with recommender-deny, open and vulnerable.
+it('gives the lines of a box: its name, the line under it and each mark', () =>
+  expect(
+    boxText({ label: 'recommender', sub: '1 pod · 1 policy', marks: ['any caller recommender-deny does not refuse', 'may call anything', VULNERABLE_MARK] }),
+  ).toStrictEqual({ name: ['recommender'], sub: ['1 pod · 1 policy'], marks: [['any caller ', 'recommender-deny does ', 'not refuse'], ['may call anything'], ['open and vulnerable']] }));
+
+// The Traffic page lays out the same boxes with its own lines in them, so a workload's box holds the lines of whichever view shows more.
 it.each<[string, ClusterResources, string, number]>([
   // The map: the name, `1 pod · 1 policy`, the DENY mark on three lines, `may call anything` and the open and vulnerable mark.
   ['the map shows more: recommender with recommender-deny', withPolicies(SHOP, RECOMMENDER_DENY), 'shop/Deployment/recommender', 7],

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { labelSpots, type Point, type Rect } from './label-spots';
+import { labelSpots, placedOnMap, type Point, type Rect } from './label-spots';
 
 type Label = { candidates: Point[]; width: number; height: number };
 
@@ -30,4 +30,18 @@ it.each<[string, Label[], Rect[], Point[]]>([
   ['no labels: no spots', [], [BOX], []],
 ])('places each label at its first free spot %#: %s', (_name, labels, boxes, expected) => {
   expect(labelSpots(labels, boxes)).toStrictEqual(expected);
+});
+
+it('places a child on the whole map: its x and y added to its namespace box', () => {
+  expect([
+    ...placedOnMap([
+      { id: 'namespace:shop', x: 24, y: 387, width: 416, height: 268 },
+      { id: 'shop/Deployment/cart', parent: 'namespace:shop', x: 16, y: 188, width: 176, height: 64 },
+      { id: 'outside', x: 40, y: 24, width: 176, height: 64 },
+    ]),
+  ]).toStrictEqual([
+    ['namespace:shop', { x: 24, y: 387, width: 416, height: 268 }],
+    ['shop/Deployment/cart', { x: 40, y: 575, width: 176, height: 64 }],
+    ['outside', { x: 40, y: 24, width: 176, height: 64 }],
+  ]);
 });

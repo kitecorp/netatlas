@@ -9,7 +9,7 @@ export function OpenLegend() {
       <svg aria-hidden="true" width="20" height="14" viewBox="0 0 20 14" className="legend-open">
         <rect x="1" y="1" width="18" height="12" rx="3" />
       </svg>
-      open: no NetworkPolicy restricts who may call it, and no ALLOW AuthorizationPolicy selects it
+      open: no NetworkPolicy or ALLOW AuthorizationPolicy restricts who may call it
     </span>
   );
 }

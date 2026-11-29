@@ -7,8 +7,8 @@ import { WIDE } from './map';
 // 15 workloads, of which only the 5 the shop's NetworkPolicies select have a policy. atlas-b also runs
 // the traffic namespace's client and server, Istio's sample Prometheus and Kubescape's storage, 19 workloads,
 // and has the NetworkPolicies server-allow and storage (Kubescape's chart restricts who may call storage) and
-// the 2 AuthorizationPolicies: 9 policies, with 12 open workloads, which no NetworkPolicy restricts who may call
-// and no ALLOW AuthorizationPolicy selects. kind's own enforcer is not one netatlas names. atlas-a has no
+// the 2 AuthorizationPolicies: 9 policies, with 12 open workloads, which no NetworkPolicy and no ALLOW
+// AuthorizationPolicy restricts who may call. kind's own enforcer is not one netatlas names. atlas-a has no
 // Kubescape; atlas-b's results (scripts/e2e/kubescape.sh) count 0 critical and 9 high vulnerabilities and
 // 0 critical and 25 high failed controls in its workloads. The first Kubescape read can take up to 90 s.
 const UPDATED = /^\d+ s ago$/;

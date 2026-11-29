@@ -2,7 +2,7 @@
 
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
 import Link from 'next/link';
-import { VULNERABLE_MARK, VULNERABLE_TITLE, type FlowEdge } from '@/model/flow';
+import { boxText, VULNERABLE_MARK, VULNERABLE_TITLE, type FlowEdge } from '@/model/flow';
 
 export type WorkloadNodeData = {
   label: string;
@@ -32,16 +32,25 @@ export function WorkloadNode({ data, type }: NodeProps<WorkloadFlowNode>) {
   const className = ['map-node', `map-node-${type === 'outside' ? 'outside' : data.tone}`, data.selected ? 'map-node-selected' : '', data.highlighted ? 'map-node-match' : '']
     .filter(Boolean)
     .join(' ');
+  // The server sized the box for these lines (boxLines), so the box draws them as given, none of them wrapping.
+  const text = boxText(data);
+  // Each drawn line is a block, so the text a screen reader builds from them puts a space where a line breaks
+  // (`local-path- provisioner`). The box gives its whole text once for assistive technology and hides the drawn lines
+  // from it, so a link is named by that text too.
   const body = (
     <>
-      {/* The name is not monospace, so its width is not known on the server: it keeps one line, its full name in its title. */}
-      <b title={data.label}>{data.label}</b>
-      <span className="map-node-sub">{data.sub}</span>
-      {data.marks.map((m) => (
-        <span key={m} {...(m === VULNERABLE_MARK ? { className: 'map-node-mark map-node-mark-vulnerable', title: VULNERABLE_TITLE } : { className: 'map-node-mark' })}>
-          {m}
+      <b title={data.label} aria-hidden="true">
+        <TextLines lines={text.name} />
+      </b>
+      <span className="map-node-sub" aria-hidden="true">
+        <TextLines lines={text.sub} />
+      </span>
+      {data.marks.map((m, i) => (
+        <span key={m} aria-hidden="true" {...(m === VULNERABLE_MARK ? { className: 'map-node-mark map-node-mark-vulnerable', title: VULNERABLE_TITLE } : { className: 'map-node-mark' })}>
+          <TextLines lines={text.marks[i] ?? []} />
         </span>
       ))}
+      <span className="visually-hidden">{[data.label, data.sub, ...data.marks].join(' ')}</span>
     </>
   );
   return (
@@ -61,4 +70,13 @@ export function WorkloadNode({ data, type }: NodeProps<WorkloadFlowNode>) {
       ))}
     </>
   );
+}
+
+/** A text on the lines boxText gives it, each a block of its own that does not wrap. Two lines may hold the same text, so each is keyed by its place. */
+function TextLines({ lines }: { readonly lines: readonly string[] }) {
+  return lines.map((line, i) => (
+    <span key={i} className="map-node-line">
+      {line}
+    </span>
+  ));
 }

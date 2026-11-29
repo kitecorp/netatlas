@@ -47,7 +47,7 @@ netatlas reads a `token` cluster with a ServiceAccount that only reads. [deploy/
 1. Apply it in the cluster to read, as this release's tag holds it, and wait until Kubernetes has filled in the token:
 
    ```sh
-   kubectl --context <cluster-to-read> apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.0/deploy/reader-access.yaml
+   kubectl --context <cluster-to-read> apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.1/deploy/reader-access.yaml
    until [ -n "$(kubectl --context <cluster-to-read> -n netatlas-access get secret netatlas-reader-token -o go-template='{{if .data}}{{if .data.token}}filled{{end}}{{end}}')" ]; do
      sleep 1
    done

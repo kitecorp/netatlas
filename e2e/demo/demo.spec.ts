@@ -254,7 +254,7 @@ test('the demo: Overview, Policy map and editor, Traffic, Outbound and Findings'
   await bringIntoView(page, page.locator('pre').getByText('app: istiod'));
   await recording.step("the YAML's added lines", 2500);
 
-  // The Traffic map of atlas-b: the same layout with the calls Istio measured on its lines.
+  // The Traffic map of atlas-b: the calls Istio measured, each line drawn around the boxes in its way.
   await nav(page, 'Traffic').click();
   await expect(page).toHaveURL(/\/traffic\/atlas-b$/);
   await expect(page.getByLabel(IDLE_EDGE, { exact: true })).toBeVisible({ timeout: FIGURES_WAIT });

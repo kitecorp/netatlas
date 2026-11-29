@@ -305,7 +305,7 @@ describe('a field netatlas does not know makes the rule depend on the request, n
   });
 });
 
-it('does not evaluate a policy attached to a waypoint by targetRefs', () => {
+it('does not evaluate a policy attached by targetRefs', () => {
   const waypoint = authorizationPolicy('shop', 'cart-waypoint', {
     targetRefs: [{ group: 'gateway.networking.k8s.io', kind: 'Gateway', name: 'waypoint' }],
     action: 'ALLOW',

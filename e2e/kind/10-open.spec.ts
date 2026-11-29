@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { drawnTextsOf } from './lines';
 import { applyRecommenderDeny, deleteRecommenderDeny } from './recommender-deny';
 
 // recommender-deny is recommender's only Istio policy, a DENY policy, so recommender stays open (recommender-deny.ts).
@@ -13,8 +14,10 @@ test.afterAll(() => {
 test('a workload only a DENY policy selects stays open on the map, its panel and the Overview', async ({ page }) => {
   await page.goto('/map/atlas-b');
   const node = page.getByRole('link', { name: /^recommender\b/ });
-  // The reader sees the new policy a moment after it is applied.
-  await expect(node).toContainText('any caller recommender-deny does not refuse', { timeout: 30_000 });
+  // The reader sees the new policy a moment after it is applied. The mark is read as drawn, on its three lines.
+  await expect
+    .poll(() => drawnTextsOf(node), { timeout: 30_000 })
+    .toEqual(expect.arrayContaining([['any caller recommender-deny does not refuse', ['any caller', 'recommender-deny does', 'not refuse']]]));
   await node.click();
   await expect(
     page.getByText('Open: no NetworkPolicy restricts who may call it, and no ALLOW AuthorizationPolicy selects it, so Istio lets in every request that recommender-deny does not refuse.'),

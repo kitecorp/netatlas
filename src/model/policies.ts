@@ -1,6 +1,6 @@
 import { compareText, refOf, uniqueRefs, workloadIdOf } from './classes';
 import { cannotReadLine, count, forbidden, installedPolicyKinds, joinNames, kindName, notReadYet } from './format';
-import { appliesTo, attachedToWaypoint } from './istio';
+import { appliesTo, attachedByTarget, NOT_EVALUATED } from './istio';
 import { matchesSelector } from './selectors';
 import type { AuthorizationPolicyObject, ClusterResources, ClusterSnapshot, LabelSelector, NetworkPolicyObject, PodInfo, PolicyRef } from './types';
 
@@ -22,19 +22,18 @@ export interface Coverage {
   readonly alsoCoveredBy: readonly PolicyRef[];
 }
 
-const NOT_EVALUATED = 'Not evaluated: attached to a waypoint.';
 const NOT_ENFORCED = 'Istio not enforced';
 
 type AnyPolicy = NetworkPolicyObject | AuthorizationPolicyObject;
 
-/** The pods a policy selects now. A waypoint policy selects none by label: it is attached to a waypoint instead. */
+/** The pods a policy selects now. One attached by targetRef or targetRefs selects none by label. */
 function podsOf(p: AnyPolicy, r: ClusterResources): PodInfo[] {
   if (refOf(p).kind === 'NetworkPolicy') {
     const np = p as NetworkPolicyObject;
     return r.pods.filter((pod) => pod.namespace === np.metadata.namespace && matchesSelector(np.spec.podSelector, pod.labels));
   }
   const ap = p as AuthorizationPolicyObject;
-  return attachedToWaypoint(ap) ? [] : r.pods.filter((pod) => appliesTo(ap, r.istioSettings.rootNamespace, pod));
+  return attachedByTarget(ap) ? [] : r.pods.filter((pod) => appliesTo(ap, r.istioSettings.rootNamespace, pod));
 }
 
 const policiesOf = (r: ClusterResources): AnyPolicy[] => [...r.networkPolicies, ...(r.authorizationPolicies === 'not-installed' ? [] : r.authorizationPolicies)];
@@ -56,7 +55,7 @@ function rowOf(cluster: string, p: AnyPolicy, r: ClusterResources): PolicyRow {
   const ref = refOf(p), pods = podsOf(p, r);
   const ap = ref.kind === 'AuthorizationPolicy' ? (p as AuthorizationPolicyObject) : undefined;
   const notes = [
-    ...(ap && attachedToWaypoint(ap) ? [NOT_EVALUATED] : []),
+    ...(ap && attachedByTarget(ap) ? [NOT_EVALUATED] : []),
     // An Istio policy needs a proxy beside the pod to enforce it.
     ...(ap && pods.some((pod) => pod.mesh === 'none') ? [NOT_ENFORCED] : []),
   ];

@@ -216,3 +216,46 @@ export async function titlesUnderLines(page: Page): Promise<readonly string[]> {
   expect(read.crossed, 'some line of the map crosses a namespace title, so the check has a point to read').not.toStrictEqual([]);
   return read.over;
 }
+
+/**
+ * Each line of the map that passes over a box it does not start or end at, as `<the line's spoken label> over <the box's
+ * test id>`. A line is read as it is drawn, every pixel of its path in the page's coordinates, and a box as its rectangle
+ * less 2 px each side, so a line that starts or ends on a box's edge, as a routed line does, is not over it. The read
+ * fails when it finds no line, reads fewer lines than it finds, or misses one of atlas-b's boxes, so an empty answer is
+ * never an empty read.
+ */
+export async function linesOverBoxes(page: Page): Promise<readonly string[]> {
+  const map = page.getByRole('application');
+  const lines = map.getByLabel(/^From /);
+  const seen = await map
+    .getByTestId(/^rf__node-(?!namespace:)/)
+    .or(lines)
+    .evaluateAll((els) => {
+      const boxes = els
+        .filter((e) => e.getAttribute('role') !== 'img' && !(e.textContent ?? '').startsWith('namespace '))
+        .map((e) => {
+          const r = e.getBoundingClientRect();
+          return { name: e.getAttribute('data-testid') ?? '', left: r.left + 2, top: r.top + 2, right: r.right - 2, bottom: r.bottom - 2 };
+        });
+      // Found and read in one step: a traffic poll can draw the map again between two steps.
+      const found = els.filter((e) => e.getAttribute('role') === 'img');
+      const over: string[] = [];
+      let read = 0;
+      for (const g of found) {
+        const line = g.querySelector('path'), toScreen = line?.getScreenCTM();
+        if (!line || !toScreen) continue;
+        read += 1;
+        const crossed = new Set<string>();
+        for (let at = 0, length = line.getTotalLength(); at <= length; at += 1) {
+          const p = line.getPointAtLength(at).matrixTransform(toScreen);
+          for (const b of boxes) if (p.x > b.left && p.x < b.right && p.y > b.top && p.y < b.bottom) crossed.add(b.name);
+        }
+        for (const name of crossed) over.push(`${g.getAttribute('aria-label')} over ${name}`);
+      }
+      return { boxes: boxes.map((b) => b.name), found: found.length, read, over: over.sort() };
+    });
+  expect(seen.found, 'the map draws lines to read').toBeGreaterThan(0);
+  expect(seen.read, 'every line found is read').toBe(seen.found);
+  expect(seen.boxes).toEqual(expect.arrayContaining(ATLAS_B_BOXES));
+  return seen.over;
+}
