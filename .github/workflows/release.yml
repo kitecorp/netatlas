@@ -8,9 +8,10 @@ permissions:
   contents: read
   packages: write
 
+# Every job runs on the maintainer's own runners, as every job of this repository does (ci.yml says what they are).
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: netatlas-arm64
     timeout-minutes: 30
     steps:
       # The whole history, so the tag can be checked against master. The token stays out of the git
@@ -19,6 +20,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      # scripts/release-versions.sh reads the chart with yq (mikefarah's, which the runners' Linux packages), which is
+      # not installed by itself.
+      - name: Install yq
+        timeout-minutes: 5
+        run: rpm -q yq >/dev/null || sudo dnf install -y yq
 
       # Only code that passed Required on master is published; a tag on any other commit stops here.
       - name: The tagged commit is on master
@@ -45,7 +52,20 @@ jobs:
           version=$(scripts/release-versions.sh "$TAG")
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # The buildx of GitHub's Ubuntu 24.04 image, as in CI's package job: the runners' docker carries buildx 0.12. The
+      # image is built for both platforms without QEMU: its last stage runs nothing. The release downloads buildx from
+      # its release each time and never from GitHub's cache: a tag run restores master's entries, which code in any
+      # master run can write, and this job then pushes with a token that may write packages.
+      # The builder is a BuildKit container, which runs privileged and builds the image this job pushes, so its image is
+      # named by version and digest, BuildKit v0.35.1, as every other tool image here is: without this input buildx
+      # starts the stable tag it names by default, which can be moved to other code. Dependabot reads only the action's
+      # commit and the version comment on that line, not this step's inputs, so the BuildKit pin moves by hand, like the
+      # buildx version and the other tool images.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+          cache-binary: false
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
       # Before the login and before anything is pushed: the scan runs another project's container and needs no
       # credential, so none is on the runner yet. The push below builds from the same builder, so it takes the layers
       # scanned here from its cache. The scan reads the Alpine and npm packages, not node, which the second check
@@ -90,26 +110,31 @@ jobs:
   # so that a failure here cannot stop the image and the chart, which the job above has already published.
   github-release:
     needs: release
-    runs-on: ubuntu-latest
+    runs-on: netatlas-arm64
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      # --verify-tag refuses a tag that is not on GitHub, rather than creating one from the default branch.
+      # The tag's commit, for the script below, which the release job's checks passed. The token stays out of the git
+      # config: the job creates a release with it, never commits.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The runners carry no gh, so the script makes the release through GitHub's REST API with curl and jq. It refuses
+      # a tag that is not on GitHub, rather than creating one from the default branch.
       - name: Create the GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --verify-tag --generate-notes
+        run: scripts/release-github.sh "$TAG"
 
   # The repository's metadata for Artifact Hub, pushed beside the chart under the tag artifacthub.io, where Artifact Hub
   # reads it (https://artifacthub.io/docs/topics/repositories/helm-charts/). A job of its own, so that a failure here
   # cannot stop the image and the chart, which the job above has already published.
   artifacthub-metadata:
     needs: release
-    runs-on: ubuntu-latest
+    runs-on: netatlas-arm64
     timeout-minutes: 10
     permissions:
       contents: read

@@ -19,9 +19,10 @@ permissions: {}
 concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: false
+# Both jobs run on the maintainer's own runners, as every job of this repository does (ci.yml says what they are).
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: netatlas-arm64
     timeout-minutes: 10
     permissions:
       contents: read
@@ -32,8 +33,9 @@ jobs:
           persist-credentials: false
       - name: Build the site
         run: scripts/build-site.sh "$RUNNER_TEMP/site"
+      # The check reads Ubuntu's grep, mawk and file, so it runs in Ubuntu's image, as CI's site job runs it.
       - name: Check its pages, the credit and every link
-        run: scripts/check-site.sh "$RUNNER_TEMP/site"
+        run: scripts/check-site-linux.sh "$RUNNER_TEMP/site"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: ${{ runner.temp }}/site
@@ -42,7 +44,7 @@ jobs:
   deploy:
     needs: build
     if: github.ref == 'refs/heads/master'
-    runs-on: ubuntu-24.04
+    runs-on: netatlas-arm64
     timeout-minutes: 10
     permissions:
       pages: write

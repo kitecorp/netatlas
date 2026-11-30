@@ -3,15 +3,21 @@
 # node image's maintainers rebuild the same tag with Alpine's fixes. It reads only the FROM lines, so the syntax line and
 # the tool images the scripts and workflows pin move by hand. The workflows name each action by commit, because the owner
 # of an action can move a tag to other code, with the action's version in a comment on the same line, which Dependabot
-# updates with the commit (GitHub's "Supported ecosystems and repositories", GitHub Actions).
+# updates with the commit (GitHub's "Supported ecosystems and repositories", GitHub Actions). Each entry waits 7 days
+# after a release before it proposes it, because its pull request runs on the maintainer's own runners as soon as it
+# opens, and a release that was published to attack is mostly found and withdrawn within that time.
 version: 2
 updates:
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   # The directory must be / for Dependabot to read the workflows in .github/workflows.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7

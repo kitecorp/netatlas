@@ -15,12 +15,17 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job runs on the maintainer's own runners, asked for by their one label: arm64 machines with Amazon Linux 2023
+# and docker, each of which runs one job and is then destroyed, so nothing is kept from one job to the next but what
+# GitHub's cache holds. They boot with the libraries Playwright's Chromium needs, which Playwright installs only with
+# apt. test/ci/runners.test.ts fails a job that asks for another runner.
+#
 # No job pushes, so every checkout leaves the token out of the git config, where the install scripts
 # npm ci runs could otherwise read it.
 jobs:
   checks:
-    runs-on: ubuntu-latest
-    # The default is six hours; apt-get in the Playwright install can hang that long.
+    runs-on: netatlas-arm64
+    # The default is six hours, which a download that stops answering would hold the runner for.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,6 +35,10 @@ jobs:
       # pinned by digest, which cannot move.
       - name: Lint the workflows
         run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+      # Node 26 for linux arm64 links libatomic, which the runners' Linux does not install by itself.
+      - name: Install libatomic
+        timeout-minutes: 5
+        run: rpm -q libatomic >/dev/null || sudo dnf install -y libatomic
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -39,7 +48,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install chromium
       - run: npm run e2e:standalone
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() || cancelled()
@@ -50,12 +59,17 @@ jobs:
 
   # The image, the chart and the access example: what a release publishes, built without publishing.
   package:
-    runs-on: ubuntu-latest
+    runs-on: netatlas-arm64
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Node 26 for linux arm64 links libatomic, and scripts/release-versions.sh reads the chart with yq (mikefarah's,
+      # which the runners' Linux packages); neither is installed by itself.
+      - name: Install libatomic and yq
+        timeout-minutes: 5
+        run: rpm -q libatomic yq >/dev/null || sudo dnf install -y libatomic yq
       # The release runs the same check against its tag; here it finds a place left behind before a tag exists.
       - name: Every place names the same version
         run: scripts/release-versions.sh
@@ -69,11 +83,55 @@ jobs:
           version: v4.3.1
       - run: helm lint charts/netatlas --values charts/netatlas/ci/two-clusters-values.yaml
       # helm lint does not read the artifacthub.io annotations; Artifact Hub's own linter does. Its image is
-      # pinned by digest, which cannot move, and is built for linux/amd64 only.
+      # pinned by digest, which cannot move, and is built for linux/amd64 only, so on these arm64 runners it runs under
+      # QEMU. The image that installs QEMU for amd64 is pinned by digest too, rather than the action's default, latest,
+      # and is pulled each time: with a copy in GitHub's cache, a failed pull would run that copy, privileged.
+      #
+      # Since Linux 6.7 the kernel drops every binfmt_misc registration when the last binfmt_misc mount goes away
+      # (commit 1c5976ef0f7a, "binfmt_misc: cleanup on filesystem umount"). That image registers QEMU from a container
+      # that mounts binfmt_misc itself and unmounts it when it ends, so on a host with none mounted the emulator is
+      # gone before the next step, as the first run on these runners showed. A mount on the host keeps it. A systemd
+      # automount that nothing has used yet shows in /proc/mounts as autofs, so the check reads the type, not the path.
+      - name: Keep binfmt_misc mounted on the host
+        timeout-minutes: 1
+        run: |
+          if awk '$3 == "binfmt_misc" { found = 1 } END { exit !found }' /proc/mounts; then
+            echo "binfmt_misc was already mounted on this host."
+          else
+            sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+            echo "binfmt_misc was not mounted on this host, so this step mounted it."
+          fi
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: amd64
+          cache-image: false
+      # With the emulator missing the linter fails only with "exec format error", so this step names the cause first.
+      # It runs the Ubuntu image scripts/check-site-linux.sh already pins, whose index carries linux/amd64.
+      - name: An amd64 container runs here
+        timeout-minutes: 5
+        run: |
+          if ! machine=$(docker run --rm --platform linux/amd64 "$(cat scripts/ubuntu-image)" uname -m); then
+            echo "::error::An amd64 container did not run. With exec format error above, QEMU for amd64 is not registered here."
+            exit 1
+          fi
+          if [ "$machine" != x86_64 ]; then
+            echo "::error::An amd64 container reports $machine, not x86_64."
+            exit 1
+          fi
+          echo "An amd64 container runs here and reports $machine."
       - name: Lint the chart for Artifact Hub
         run: docker run --rm --platform linux/amd64 -v "$PWD:/repo:ro" --workdir /repo artifacthub/ah:v1.24.0@sha256:97a90dba76f9cf550f0f93187222505ba104e3af72ab4a7bbe63b370aebaa6e7 ah lint --kind helm --path charts/netatlas
       - run: npm run test:package
+      # The runners' docker carries buildx 0.12, and the cache GitHub serves since April 2025 answers buildx 0.21 and
+      # later (docs.docker.com, "Cache management with GitHub Actions"). 0.39.1 is the buildx of GitHub's Ubuntu 24.04
+      # image, which this job ran on before. The image build needs no QEMU: its last stage runs nothing.
+      # The builder runs BuildKit v0.35.1, named by version and digest (release.yml says why). Dependabot does not read
+      # this step's inputs, so the pin moves by hand.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -103,7 +161,7 @@ jobs:
 
   # The journeys against netatlas installed by its chart in two kind clusters, one with Istio.
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: netatlas-arm64
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,12 +173,25 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.1
+      # install.sh builds the image with buildx and loads it into docker. The BuildKit inside the runners' docker,
+      # 0.12.5, fails on the Dockerfile's COPY --exclude of / ("/proc/mounts": not found), so the build runs in the
+      # BuildKit container this action starts, with the buildx the package job uses. That container runs BuildKit
+      # v0.35.1, named by version and digest (release.yml says why). Dependabot does not read this step's inputs, so the
+      # pin moves by hand.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      # Node 26 for linux arm64 links libatomic, which the runners' Linux does not install by itself.
+      - name: Install libatomic
+        timeout-minutes: 5
+        run: rpm -q libatomic >/dev/null || sudo dnf install -y libatomic
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install chromium
       - run: bash scripts/e2e/up.sh
       - run: bash scripts/e2e/kubescape.sh
       - run: bash scripts/e2e/install.sh
@@ -147,34 +218,39 @@ jobs:
   # so a page without the credit or a broken link fails here first, then opened in a browser at a
   # phone's width and a laptop's, in light and dark, in Chromium and in WebKit.
   site:
-    runs-on: ubuntu-latest
-    # apt-get in the Playwright install can hang for hours, as in the checks job.
+    runs-on: netatlas-arm64
+    # The default is six hours, which a download that stops answering would hold the runner for.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The check reads Ubuntu's grep, mawk and file, so it runs in Ubuntu's image, as pages.yml runs it.
       - name: Build and check the site
         run: |
           scripts/build-site.sh "$RUNNER_TEMP/site"
-          scripts/check-site.sh "$RUNNER_TEMP/site"
+          scripts/check-site-linux.sh "$RUNNER_TEMP/site"
       # Every absolute address the site writes comes from baseURL in site/hugo.toml: built for another address, it
       # names that one and no file still names the first. The address is under a path, where the published site is at
       # its domain's root, so this build also proves every link between pages is relative.
       - name: Build and check the site for another address
         run: |
           scripts/build-site.sh "$RUNNER_TEMP/site-elsewhere" https://example.com/elsewhere/
-          scripts/check-site.sh "$RUNNER_TEMP/site-elsewhere" https://example.com/elsewhere/
+          scripts/check-site-linux.sh "$RUNNER_TEMP/site-elsewhere" https://example.com/elsewhere/
+      # Node 26 for linux arm64 links libatomic, which the runners' Linux does not install by itself.
+      - name: Install libatomic
+        timeout-minutes: 5
+        run: rpm -q libatomic >/dev/null || sudo dnf install -y libatomic
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      # WebKit too, Safari's engine, which the site's tests open for what it does its own way.
-      - run: npx playwright install --with-deps chromium webkit
-      - run: npm run e2e:site
-        env:
-          SITE_DIR: ${{ runner.temp }}/site
+      # In Playwright's image, which holds the Chromium and the WebKit of the installed Playwright and their libraries:
+      # WebKit, Safari's engine, which the site's tests open for what it does its own way, does not run on the runners'
+      # own Linux.
+      - name: Open the site in Chromium and WebKit
+        run: scripts/e2e-site-linux.sh "$RUNNER_TEMP/site"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() || cancelled()
         with:
@@ -183,10 +259,12 @@ jobs:
           if-no-files-found: ignore
 
   # The one check the branch rules require. Later jobs join `needs`, so this list is the whole gate.
+  # It runs on the same runners as every other job; its time limit counts from when a runner takes it, not from the
+  # machine's boot.
   Required:
     if: always()
     needs: [checks, package, e2e, site]
-    runs-on: ubuntu-latest
+    runs-on: netatlas-arm64
     timeout-minutes: 5
     steps:
       - name: Every needed job succeeded

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Runs scripts/check-site.sh on a built site as CI's site job does, on Linux: in the Ubuntu release of GitHub's
-# ubuntu-latest runner, pinned by digest in ubuntu-image beside this script, with its GNU grep and mawk, and with git,
-# jq and file added in the container, as the runner has them. macOS's grep and awk differ from those, so a site that
-# passes the check on a Mac can still fail in CI; this shows it before a push. The repository, its git data and the
+# Runs scripts/check-site.sh on a built site in Ubuntu, pinned by digest in ubuntu-image beside this script, with its
+# GNU grep and mawk, and with git, jq and file added in the container: the tools the check was written against. CI's
+# site job and pages.yml run the check this way, because CI's runners carry another awk and other releases of grep
+# and file, as macOS does; on a Mac this shows before a push what CI will find. The repository, its git data and the
 # site are mounted read-only, and the container is removed when it ends. It takes what check-site.sh takes.
 set -euo pipefail
 if (($# < 1 || $# > 2)); then
@@ -12,7 +12,7 @@ fi
 pin="$(dirname "$0")/ubuntu-image"
 image=$(cat "$pin" 2>/dev/null) || true
 if [[ ! $image =~ ^ubuntu:[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]]; then
-  echo "check-site-linux.sh: $pin must hold the Ubuntu image of the runner's release pinned by digest (ubuntu:<release>@sha256:<digest>)" >&2
+  echo "check-site-linux.sh: $pin must hold the Ubuntu image pinned by digest (ubuntu:<release>@sha256:<digest>)" >&2
   exit 1
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
