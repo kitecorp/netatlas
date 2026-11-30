@@ -1,11 +1,18 @@
-# Dependabot moves two kinds of pins, each weekly. The Dockerfile pins each node image by digest, so the image the
+# Dependabot moves three kinds of pins, each weekly. The Dockerfile pins each node image by digest, so the image the
 # release scans is the one it pushes: Dependabot moves those pins to a newer node release, and to a new digest when the
 # node image's maintainers rebuild the same tag with Alpine's fixes. It reads only the FROM lines, so the syntax line and
 # the tool images the scripts and workflows pin move by hand. The workflows name each action by commit, because the owner
 # of an action can move a tag to other code, with the action's version in a comment on the same line, which Dependabot
-# updates with the commit (GitHub's "Supported ecosystems and repositories", GitHub Actions). Each entry waits 7 days
-# after a release before it proposes it, because its pull request runs on the maintainer's own runners as soon as it
-# opens, and a release that was published to attack is mostly found and withdrawn within that time.
+# updates with the commit (GitHub's "Supported ecosystems and repositories", GitHub Actions). The chart pins Kubescape's
+# chart exactly in Chart.yaml's dependencies: Dependabot moves that version and writes Chart.lock again with helm
+# dependency update (GitHub's "Supported ecosystems and repositories", Helm Charts, read on 2026-11-29, and the Helm
+# updater in Dependabot's source). Its pull request moves only the chart's files, never charts/kubescape-operator.sha256,
+# deploy/kubescape-crds.yaml or charts/netatlas/files/kubescape-crds.txt, so scripts/kubescape-chart-digest.sh refuses
+# the new archive until a person measures its sha256 and commits it, and the version check fails on it until that person
+# runs scripts/kubescape-crds.sh and reviews what it writes; when the new version moves an image, the chart test fails
+# too until the images annotation follows. Each entry waits 7 days after a release before it proposes it, because its pull request runs on the
+# maintainer's own runners as soon as it opens, and a release that was published to attack is mostly found and withdrawn
+# within that time (GitHub's "Dependabot options reference", cooldown, which Helm takes too, read on 2026-11-30).
 version: 2
 updates:
   - package-ecosystem: docker
@@ -17,6 +24,12 @@ updates:
   # The directory must be / for Dependabot to read the workflows in .github/workflows.
   - package-ecosystem: github-actions
     directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: helm
+    directory: /charts/netatlas
     schedule:
       interval: weekly
     cooldown:

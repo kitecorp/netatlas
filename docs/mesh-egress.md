@@ -14,7 +14,7 @@ A workload whose egress does not admit the pods labelled `k8s-app=kube-dns` on U
 
 ## Where netatlas lists them
 
-The Overview lists each such workload under `Egress the mesh needs`, as `<cluster>: <namespace> / <name> <text>`. The workload's panel on the [Policy map](policy-map.md) lists it too, with the text starting with a capital. The text names the policies that restrict the workload's egress.
+The Overview lists each such workload under `Egress the mesh needs`, as `<cluster>: <namespace> / <name> <text>`. The workload's panel on the [Policy map](policy-map.md) lists it too, with the text starting with a capital. The text names the policies that restrict the workload's egress. The page of a NetworkPolicy Kubescape suggests lists the same gaps for the policy it would create, as whole sentences that name the workload, for example `traffic / client cannot reach istiod on TCP 15012 (deployment-client). New pods do not become ready while these policies apply: their sidecar waits for configuration from istiod.`, above the editor, in its review and under What would change ([Suggested policies](suggested-policies.md)).
 
 ## The egress rule that fixes each
 

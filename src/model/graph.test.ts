@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { authorizationPolicy, MESH_DENY_ADMIN, networkPolicy, RECOMMENDER_ANY_CALLER, RECOMMENDER_DENY, SHOP, WITH_ISTIOD, withPolicies } from './fixtures/shop';
+import { withStatus } from './fixtures/findings';
+import { dataOf, RECORDS, TRAFFIC_RECORDS, trafficResources } from './fixtures/observed';
+import { authorizationPolicy, MESH_DENY_ADMIN, networkPolicy, RECOMMENDER_ANY_CALLER, RECOMMENDER_DENY, RECOMMENDER_DENY_ALL, SHOP, WITH_ISTIOD, withPolicies } from './fixtures/shop';
 import { clusterGraph, defaultHidden, workloadDetail } from './graph';
+import { observedModel } from './observed';
 import type { ClusterResources, Mesh, PolicyRef } from './types';
 
 const gateway = 'ingress/Deployment/gateway';
@@ -169,9 +172,23 @@ describe('open', () => {
   };
   const recommenderCustom = authorizationPolicy('shop', 'recommender-ext', { selector: app('recommender'), action: 'CUSTOM', provider: { name: 'ext' }, rules: [{}] });
   const ambient: ClusterResources = { ...SHOP, pods: SHOP.pods.map((p) => (p.workload.name === 'recommender' ? { ...p, mesh: 'ambient' } : p)) };
+  // Mid-rollout to a pod template with injection off: a second recommender pod runs with no proxy, so recommender has two pod classes.
+  const partlyInMesh: ClusterResources = {
+    ...SHOP,
+    pods: SHOP.pods.flatMap((p) => (p.workload.name === 'recommender' ? [p, { ...p, name: 'recommender-6c9d8b7f5-w3x8n', mesh: 'none' as const, containers: ['app'] }] : [p])),
+  };
   it.each<[string, ClusterResources, string, ReturnType<typeof openOf>]>([
     ['no policy selects it', SHOP, recommender, { open: true, refusers: [] }],
     ['only a DENY policy selects it', withPolicies(SHOP, RECOMMENDER_DENY), recommender, { open: true, refusers: ['recommender-deny'] }],
+    // A DENY rule that names nothing refuses every request, and Istio checks DENY before ALLOW, so no ALLOW rule reopens it.
+    ['an empty DENY rule alone', withPolicies(SHOP, RECOMMENDER_DENY_ALL), recommender, { open: false, refusers: [] }],
+    ['an empty DENY rule beside an ALLOW policy with an empty rule', withPolicies(SHOP, RECOMMENDER_DENY_ALL, recommenderCallers), recommender, { open: false, refusers: [] }],
+    // No proxy enforces a policy on a workload outside the mesh, so the DENY policy closes nothing.
+    ['an empty DENY rule outside the mesh is not enforced', withPolicies(outsideMesh, RECOMMENDER_DENY_ALL), recommender, { open: true, refusers: [] }],
+    // The pod with no proxy lets every caller in, while the one in the mesh still refuses every request, so the policy is named.
+    ['an empty DENY rule enforced on only some of its pods leaves it open', withPolicies(partlyInMesh, RECOMMENDER_DENY_ALL), recommender, { open: true, refusers: ['recommender-deny-all'] }],
+    // ztunnel keeps a DENY rule's L4 attributes and drops its L7 ones; an empty rule has neither, so it still matches every request.
+    ['ambient: an empty DENY rule closes it', withPolicies(ambient, RECOMMENDER_DENY_ALL), recommender, { open: false, refusers: [] }],
     // recommenderCallers' empty rule opens the Istio layer, so the closed row needs a policy that names its callers.
     ['an ALLOW policy that names its callers selects it', withPolicies(SHOP, recommenderFrontend), recommender, { open: false, refusers: [] }],
     // Its NetworkPolicy lets callers in on TCP 8080 alone.
@@ -209,6 +226,7 @@ describe('open', () => {
       'Open: no NetworkPolicy restricts who may call it, and no ALLOW AuthorizationPolicy selects it, so Istio lets in every request that recommender-deny does not refuse.',
     ],
     ['an ALLOW policy that names its callers', withPolicies(SHOP, recommenderFrontend), null],
+    ['an empty DENY rule closes it', withPolicies(SHOP, RECOMMENDER_DENY_ALL), null],
     ['a NetworkPolicy that lets any caller in', withPolicies(SHOP, RECOMMENDER_ANY_CALLER), 'Open: its NetworkPolicy recommender-any lets any caller in on every port, and no ALLOW AuthorizationPolicy selects it.'],
     ['two NetworkPolicies that together let any caller in', withPolicies(SHOP, anyTcp, anyUdpSctp), 'Open: its NetworkPolicies recommender-tcp and recommender-udp-sctp let any caller in on every port, and no ALLOW AuthorizationPolicy selects it.'],
     // recommender-in lets any caller in on TCP 8080 only, so changing it would close nothing: it is not named.
@@ -280,6 +298,9 @@ it('details cart: what selects it, what may call it and what it may call', () =>
     needs: [],
     open: null,
     notEvaluated: null,
+    // Without what Kubescape saw, the panel has no record to show and no suggestion to offer.
+    suggestion: null,
+    observed: null,
   });
 });
 
@@ -371,6 +392,26 @@ it('details what keeps frontend from istiod, as a sentence', () => {
   expect(workloadDetail(clusterGraph(WITH_ISTIOD), frontend, new Set())?.needs).toStrictEqual([
     'Cannot reach istiod on TCP 15012 (frontend-allow). New pods do not become ready while these policies apply: their sidecar waits for configuration from istiod.',
   ]);
+});
+
+// The panel offers Kubescape's suggested NetworkPolicy for a record that ended, and says when it will for one still learning.
+describe('the suggested NetworkPolicy', () => {
+  const client = 'traffic/Deployment/client';
+  const suggestionOf = (records: readonly unknown[]) => {
+    const r = trafficResources(), g = clusterGraph(r), hidden = defaultHidden(r);
+    return workloadDetail(g, client, hidden, { cluster: 'atlas-b', model: observedModel(r, g, dataOf(records), hidden) })?.suggestion;
+  };
+  it.each<[string, readonly unknown[], unknown]>([
+    // Run 3's client started before Kubescape, and its records ended.
+    ["run 3's client, which started late, is ready to review", TRAFFIC_RECORDS, { href: '/policies/atlas-b/traffic/suggested/deployment/client', state: 'ready to review' }],
+    [
+      'client while Kubescape still learns its to-server container is offered after Kubescape stops learning',
+      TRAFFIC_RECORDS.map((x) => (x === RECORDS.clientToServer ? withStatus(x, 'ready') : x)),
+      { href: '/policies/atlas-b/traffic/suggested/deployment/client', state: expect.stringMatching(/^after Kubescape stops learning, about /) },
+    ],
+  ])('%s', (_name, records, expected) => {
+    expect(suggestionOf(records)).toStrictEqual(expected);
+  });
 });
 
 it('answers undefined for a workload the graph does not have', () => {

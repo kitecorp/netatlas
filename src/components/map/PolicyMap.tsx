@@ -2,31 +2,36 @@
 
 import { Controls, MarkerType, Position, ReactFlow, useReactFlow, useStore, type Edge, type EdgeTypes, type FitViewOptions, type NodeTypes } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { TRAFFIC_LOOK } from '@/components/traffic/look';
 import type { FlowEdge } from '@/model/flow';
+import type { Point, Rect } from '@/model/label-spots';
 import { namespaceTitleBox } from '@/model/map-text';
+import type { ObservedMark } from '@/model/observed';
 import type { PositionedFlow } from '@/server/layout';
-import { edgeLabelSpots } from './edge-labels';
+import { edgeLabelBoxes } from './edge-labels';
 import { MapEdge, type MapFlowEdge } from './MapEdge';
 import { NamespaceGroup, NamespaceTitle, type NamespaceFlowNode, type NamespaceTitleFlowNode } from './NamespaceGroup';
 import { EDGE_KINDS, HANDLE_OFFSET, WorkloadNode, type WorkloadFlowNode } from './WorkloadNode';
 
 // The Internet and the traffic view's extra nodes (callers outside the mesh, workloads not running now) share one look.
 const nodeTypes: NodeTypes = { workload: WorkloadNode, outside: WorkloadNode, namespace: NamespaceGroup, namespaceTitle: NamespaceTitle };
-// Every edge, of either kind of policy or of traffic, is drawn by one component, which puts its label at its spot.
+// Every edge, of either kind of policy or of traffic, is drawn by one component, which puts its label where the placement put it.
 const edgeTypes: EdgeTypes = { map: MapEdge };
 
+// Each arrowhead's colour is written out, because React Flow builds the arrowhead's id from it; the stylesheet
+// draws the lines in the same colours.
 const COLOURS = { networkpolicy: '#6cb6ff', istio: '#ffb454' } as const;
+const OBSERVED_COLOURS: Readonly<Record<ObservedMark, string>> = { allowed: '#7bd88f', uncovered: '#ffb3bd', refused: '#ff7b72', 'not-evaluated': '#7f93b2' };
 
 /**
  * The drawing order, set by hand (`zIndexMode="manual"`): namespace boxes, then the workload boxes, then
  * edge lines and labels, then the namespace boxes' titles. The lines of both maps follow the routes the layout
  * gives them, around the boxes. A line the layout gave no route is drawn as a curve between its two boxes, over
  * any box between them, so it is seen passing that box: drawn under, it would seem to end at a box it does not
- * reach. Each label sits on its own line, and its spot keeps it off the boxes and the titles
- * (`edgeLabelSpots`). A title is drawn above the lines on its box's background, so a line that enters a box
- * from above passes behind the title instead of striking its text through.
+ * reach. Each label sits on its own line, and its place keeps it clear of the boxes, the titles, the namespace
+ * boxes' borders and the other labels (`edgeLabelBoxes`). A title is drawn above the lines on its box's
+ * background, so a line that enters a box from above passes behind the title instead of striking its text through.
  */
 const LAYER = { namespace: 0, box: 1, edge: 2, title: 3 } as const;
 
@@ -47,11 +52,31 @@ const MAX_ZOOM = 2;
 /** The scale at which the whole map fits the box's width with its padding, never above 100%. */
 const fitZoomOf = (boxWidth: number, mapWidth: number): number => Math.max(MIN_ZOOM, Math.min(1, (boxWidth - 2 * PADDING) / mapWidth));
 
+/** The box's height at that scale: the scaled map with its room above and below it. */
+const fittedHeight = (zoom: number, mapHeight: number): number => mapHeight * zoom + PADDING + BUTTONS_ROOM;
+
+/**
+ * The same height as CSS works it out from the box's own width, so that the server writes it before any script has
+ * measured the box and the page under the map never moves when the browser fits the map. The map box is a size
+ * container (globals.css), so `100cqw` is its width, the one `useWidth` measures: the map's height times fitZoomOf,
+ * written as the width less its padding times the map's height over its width, kept between MIN_ZOOM and 100% of
+ * the map's height. A map with no width is drawn at 100%, as fitZoomOf has it.
+ */
+function fittedHeightCss(map: { readonly width: number; readonly height: number }): string {
+  if (map.width <= 0) return `${fittedHeight(1, map.height)}px`;
+  const scaled = `(100cqw - ${2 * PADDING}px) * ${map.height / map.width}`;
+  return `calc(clamp(${map.height * MIN_ZOOM}px, ${scaled}, ${map.height}px) + ${PADDING + BUTTONS_ROOM}px)`;
+}
+
 /** React Flow's fit at that scale: it centres the map across the box, which is as tall as the scaled map with its room. */
 const fitAt = (zoom: number): FitViewOptions => ({ padding: { top: `${PADDING}px`, right: `${PADDING}px`, bottom: `${BUTTONS_ROOM}px`, left: `${PADDING}px` }, minZoom: zoom, maxZoom: zoom });
 
-/** A policy edge's look is its kind's, in the stylesheet; a traffic edge's is its mark's, or `seen` without one. */
+/**
+ * A policy edge's look is its kind's, in the stylesheet, and a call Kubescape saw has its mark's there; a traffic
+ * edge's is its mark's, or `seen` without one.
+ */
 function edgeLook(e: FlowEdge): Pick<Edge, 'className' | 'markerEnd' | 'style' | 'labelStyle'> {
+  if (e.kind === 'observed') return { className: `map-edge map-edge-observed map-edge-observed-${e.mark}`, markerEnd: { type: MarkerType.ArrowClosed, color: OBSERVED_COLOURS[e.mark] } };
   if (e.kind !== 'traffic') return { className: `map-edge map-edge-${e.kind}`, markerEnd: { type: MarkerType.ArrowClosed, color: COLOURS[e.kind] } };
   const look = TRAFFIC_LOOK[e.mark ?? 'seen'];
   return {
@@ -61,6 +86,9 @@ function edgeLook(e: FlowEdge): Pick<Edge, 'className' | 'markerEnd' | 'style' |
     labelStyle: { fill: look.text },
   };
 }
+
+/** The middle of a label's placed rectangle, where `MapEdge` centres it, as React Flow centres a label's background on its point. */
+const labelAt = (box: Rect | undefined): { labelAt?: Point } => (box ? { labelAt: { x: box.x + box.width / 2, y: box.y + box.height / 2 } } : {});
 
 /** The rectangle the map's boxes cover: a namespace box holds its workloads, so the boxes without a parent are enough. */
 function boundsOf(flow: PositionedFlow) {
@@ -86,9 +114,10 @@ function useWidth(ref: RefObject<HTMLElement | null>): number | undefined {
 /**
  * Fits the map to its box whenever the box changes size (a panel opens or closes, the window is
  * resized) or the map changes, until the person zooms or pans; Fit View hands the fitting back.
- * A new zoom gives the box a new height, which React Flow measures a frame later (in whole pixels),
- * and its fit centres the map in the height it measured last; so the fit waits for the box's new
- * height, else the map is drawn off centre, up or down, for a frame on every change of width.
+ * The box's height follows its width in CSS, React Flow measures it a frame later (in whole pixels),
+ * and its fit centres the map in the height it measured last; so the fit waits until React Flow has
+ * the height the fit's zoom gives, else the map is drawn off centre, up or down, for a frame on every
+ * change of width.
  */
 function FitToBox({ moved, zoom, map, boxHeight }: { moved: RefObject<boolean>; zoom: number; map: string; boxHeight: number }) {
   const { fitView } = useReactFlow();
@@ -137,9 +166,10 @@ function DrawnMap({ name, flow, hrefs, selected, highlighted }: PolicyMapProps) 
   const boxWidth = useWidth(box);
   const moved = useRef(false);
   const bounds = boundsOf(flow);
-  // On the server the box is not measured yet, so the map is drawn at 100% until the browser fits it.
+  // On the server the box is not measured yet, so the map is drawn at 100% until the browser fits it; the box is
+  // already as tall as the fit makes it (fittedHeightCss), so the fit changes the map's scale and not the box.
   const fitZoom = boxWidth === undefined ? 1 : fitZoomOf(boxWidth, bounds.width);
-  const height = bounds.height * fitZoom + PADDING + BUTTONS_ROOM;
+  const height = fittedHeight(fitZoom, bounds.height);
   const matches = new Set(highlighted);
   const nodes: (WorkloadFlowNode | NamespaceFlowNode | NamespaceTitleFlowNode)[] = flow.nodes.map((n) => {
     // The size is known, so React Flow counts each node measured from the start: a fit asked for after
@@ -170,7 +200,9 @@ function DrawnMap({ name, flow, hrefs, selected, highlighted }: PolicyMapProps) 
     const t = namespaceTitleBox(n.label), size = { width: t.width, height: t.height };
     nodes.push({ id: titleId(n.id), type: 'namespaceTitle', parentId: n.id, position: { x: t.x, y: t.y }, ...size, measured: size, data: { label: n.label }, zIndex: LAYER.title });
   }
-  const spots = edgeLabelSpots(flow);
+  // The placement tries every spot of every label against every box, and depends on the layout alone, so it is worked
+  // out once per layout rather than again on each render a width measure or a poll brings.
+  const labels = useMemo(() => edgeLabelBoxes(flow), [flow]);
   const edges: MapFlowEdge[] = flow.edges.map((e) => ({
     id: e.id,
     source: e.source,
@@ -181,12 +213,12 @@ function DrawnMap({ name, flow, hrefs, selected, highlighted }: PolicyMapProps) 
     ariaLabel: e.ariaLabel,
     ...edgeLook(e),
     type: 'map',
-    data: { spot: spots.get(e.id) ?? 0.5, ...(e.route ? { route: e.route } : {}) },
+    data: { ...labelAt(labels.get(e.id)), ...(e.route ? { route: e.route } : {}) },
     zIndex: LAYER.edge,
   }));
   return (
     <div className="map-box" ref={box}>
-      <div style={{ height }}>
+      <div style={{ height: fittedHeightCss(bounds) }}>
         <ReactFlow
           aria-label={name}
           nodes={nodes}

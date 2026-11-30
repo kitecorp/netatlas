@@ -1,17 +1,25 @@
 # What netatlas does not do yet
 
-netatlas 0.3.1 shows the network policies of your clusters, edits NetworkPolicies, shows the traffic Istio records and what leaves each cluster, and shows what Kubescape found in their workloads. This page lists what it does not do yet.
+netatlas 0.4.0 shows the network policies of your clusters, edits NetworkPolicies, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
 
-## Later releases
+## Connections and suggested policies
 
-- The agent (0.4.0), which adds every domain and IP a workload calls, read from DNS answers and connections.
+- An agent of netatlas's own. Kubescape's node agent records the connections each container makes, and netatlas reads them ([Connections](connections.md)), so netatlas adds no agent.
+- What a workload does after Kubescape stops learning it. Kubescape records nothing then, so netatlas cannot show it, and says so.
+- NetworkPolicy rules by DNS name. A NetworkPolicy has no DNS peer, so a suggestion's rules name addresses, and netatlas shows the names Kubescape saw beside them.
+- A watch on Kubescape's container profiles. A watch of profiles carries emptied bodies, so netatlas lists them every 5 minutes instead. A watch would be the change only if the list's measured cost proved too high.
+- Istio's measured lines on the Policy map, and Kubescape's lines on the Traffic map. A third and a fourth line between the same two boxes would make the Policy map unreadable, and the Traffic map exists only where a cluster names a Prometheus, while Kubescape's records exist without Istio. Outbound sets the two side by side for the calls that leave a cluster.
+- Overview items for connections, such as a call Kubescape saw that the policies now refuse. What such an item means in a real cluster, a policy changed after Kubescape learned the workload or refused attempts Kubescape recorded too, was not measured.
+- Names from Kubescape's `KnownServer` objects. None existed when netatlas was tested, so nothing could be shown or tested.
+- Kubescape's records of a workload in Istio's ambient mode. What Kubescape records for such a pod was not measured.
+- Signing the chart. It is not signed: the release workflow has no signing step ([Keeping the reader token safe](clusters.md#keeping-the-reader-token-safe)).
 
 ## Findings
 
 - Compliance framework scores. Kubescape stores none in the cluster: they appear only in its scanner's log, so netatlas has none to show.
-- Relevancy, network connections and suggested NetworkPolicies. Kubescape produces them only with its node agent, which netatlas does not read yet (0.4.0).
+- Relevancy: which vulnerabilities are in code a container loaded. Kubescape produces it with its node agent, and what it changes in the counts netatlas shows was not checked.
 - Runtime alerts. Kubescape's runtime detection is off by default, and it stores no alert in the cluster.
-- Starting a scan from netatlas. netatlas only reads: starting a scan is a write to Kubescape, which its read-only role does not allow.
+- Starting a scan from netatlas. Starting a scan is a write to Kubescape, and netatlas's role only gets, lists and watches.
 
 ## Reading more sources
 
@@ -24,12 +32,12 @@ netatlas 0.3.1 shows the network policies of your clusters, edits NetworkPolicie
 - When a `token` cluster's token file goes bad while netatlas is reading the cluster, one cause gives two log lines: the reader's `netatlas: cluster <name>: Kubernetes API stopped: the token file holds a character an Authorization header cannot carry`, then the probe's `netatlas: cluster <name>: the token file holds a character an Authorization header cannot carry`. The probe's line is logged once until a check passes, and no test pins the retries.
 - A token file that holds a space or a tab gets the reason `netatlas's token file holds a character an Authorization header cannot carry`, though an Authorization header carries both: Node's `http.validateHeaderValue` and `Headers` accept `Bearer abc def` and the same with a tab, and refuse a line break. netatlas rejects them because its check is stricter than a header's, visible ASCII only (a bearer token holds nothing else), so a file that holds the whole value `Bearer <token>` is told to look for a character the header would carry, when the cause is the space after `Bearer`. The log line and the error have the same words.
 - With Pods refused, the Traffic view draws every workload its metrics name as `<namespace> · not running now`, under the line `Cannot read Pods`. The pods were not read, not found missing, so the words are wrong in that state.
-- DaemonSets that netatlas may not read get no `Cannot read` line on the Policy map, the Traffic view and the Outbound view, and what they change there was not traced. The Overview shows `cannot read` for the enforcer and the Istio mode without them.
+- DaemonSets that netatlas may not read get no `Cannot read` line on the Policy map or the Traffic page, Outbound included, and what they change there was not traced. The Overview shows `cannot read` for the enforcer and the Istio mode without them.
 
 ## The map
 
 - Moving the map with the keyboard. Zoom In, Zoom Out and Fit View are buttons, and moving is by drag only. After a zoom, a keyboard user cannot reach the part of the map that is out of view, though every workload link on the Policy map still works and opens its panel.
-- The maps on a phone. The map is fitted to a box about 325 px wide, an up or down drag scrolls the page, so a zoomed map moves up and down only by a drag that starts sideways, and the Outbound table is 860 px wide inside its scroll box. At 375 px the journeys check that the page does not scroll sideways and that the map is scaled down to fit its box; the rest was read from the code, not seen on a phone.
+- The maps on a phone. The map is fitted to a box about 325 px wide, an up or down drag scrolls the page, so a zoomed map moves up and down only by a drag that starts sideways, and the Outbound table is at least 1100 px wide inside its scroll box. At 375 px the journeys check that the page does not scroll sideways and that the map is scaled down to fit its box; the rest was read from the code, not seen on a phone.
 - The journeys' check of the scale of a map at 1440 by 900. The Traffic journey checks that the map fits its box at 60% or more, and Zoom In on both maps then waits for a scale above the one that was read. The read comes once the namespace checks pass, and those pass whether or not the browser has scaled the map, so it can come before the scaling: a read of 1.0 passes the 60% check, and Zoom In then waits for a scale above 1.0. The 375 px checks read no scale: they need every namespace box inside the map box, which holds only once the map is scaled down. Read from the code, not run.
 - A workload whose pods differ: netatlas reads each layer across all the workload's pods, so a workload can read as open when one pod is open on the network and another in Istio.
 
@@ -39,7 +47,7 @@ netatlas 0.3.1 shows the network policies of your clusters, edits NetworkPolicie
 - Recognising gateways by anything but their labels. The Internet edge and the egress note recognise gateways by label (`istio=ingressgateway`, `istio=egressgateway` and the Gateway API labels). A gateway installed under other labels is drawn as an ordinary meshed workload, because a proxy role of `router` cannot tell an ingress gateway from an egress one.
 - A way out to the Internet that a policy allows and no workload used in the last 24 hours is not listed under "Allowed, not used". The Traffic view draws no idle edge to or from the Internet, because the 24-hour history names workloads only.
 - A call to a service no workload answered, or from or to a workload not running now, moves the Traffic map's boxes when it comes or goes on a poll. The map is laid out with the calls of the 24-hour query, which groups by the two workloads only: it does not name such a service, and cannot tell a workload not running now from one of another cluster of the mesh.
-- A search box on the Traffic view. The Policy map and the Outbound view have one in the header, and the Traffic view has none.
+- A search on the Traffic map. The Policy map has a search box in the header, and the Traffic page has one only at the top of Outbound, which searches Outbound's table alone.
 - A text form of every edge of the Traffic view. The edges are images with a spoken label that cannot take focus, and on the Traffic view the boxes hold no link, so inside the map only the three buttons take focus. The Policy map names a text form beside it, the Traffic view has none, and What stands out lists only the edges that need a look.
 - The 24-hour pairs carry no cluster label, so a call to or from the workload of the same name in another cluster of the mesh still counts as a recent call of the local pair. The pair then reads `no traffic, 5 min` and is not listed under Allowed, not used. A caller in another cluster is told apart in the 5-minute figures only.
 - A workload whose pods differ (an ALLOW policy selects some of them, none selects the others) can read `no ALLOW policy selects <callee>` on its panel, the Policy map and the Traffic view, which is true of some of its pods only.
@@ -63,7 +71,7 @@ netatlas 0.3.1 shows the network policies of your clusters, edits NetworkPolicie
 
 ## Other kinds and enforcers
 
-- Creating and deleting policies, and editing Istio policies.
+- Creating a policy from scratch, and deleting a policy. netatlas creates only the NetworkPolicy Kubescape suggests. Editing Istio policies.
 - The Calico, Cilium and AdminNetworkPolicy kinds.
 - kindnet as an enforcer. The example kind clusters run kindnet (`kindest/kindnetd:v20260820`), which blocks what NetworkPolicies do not admit, but netatlas recognises only Calico, Cilium and the AWS VPC CNI, so its Overview says `none found: policies may not be enforced` for them.
 - Services.
@@ -75,7 +83,6 @@ netatlas 0.3.1 shows the network policies of your clusters, edits NetworkPolicie
 - The Overview's cluster table changes its line breaks when a cluster's age passes 10 s. It happens with the long text `none found: policies may not be enforced` at widths near 1440. On such a cluster the age passes 10 s in each 15 s check, so the table changes its line breaks every cycle. It is older than 0.2.0 and cosmetic; a fix needs a look in a browser.
 - The kind battery's example shop has NetworkPolicies that keep Prometheus from scraping the cart, frontend and api sidecars, so their own figures are missing there.
 - The kind battery waits on a 5-minute rate window, so a local rerun right after a restart can pass on old samples. CI starts fresh clusters.
-- Nothing checks that the Terraform example keeps the name restriction of the ConfigMap rule. `src/server/sources/rbac.test.ts` checks the chart's rules and `deploy/reader-access.yaml`, not `examples/terraform/eks-access/main.tf`, which passes the restriction on with `resource_names = try(rule.value.resourceNames, null)`: without that line the role would read every ConfigMap.
 
 ## Egress the mesh needs
 

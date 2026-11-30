@@ -1,4 +1,4 @@
-import type { Store } from './store';
+import type { FollowedKinds, Store } from './store';
 
 /** How long a browser waits before it opens the stream again after it drops. */
 const RETRY_MS = 3000;
@@ -7,25 +7,25 @@ const PING_MS = 25_000;
 
 /**
  * The server-sent events of the store's changes: one `change` event naming the cluster, for one
- * cluster or for all of them (`cluster` null). The page then fetches what it shows again. A traffic or
- * findings change goes only to a stream that asks for it (`opts.traffic`, `opts.findings`), so a poll
- * every 30 or 60 s never renders a page that does not show it, such as the editor's open draft. The
- * stream ends, and stops listening to the store, when `signal` aborts (the browser went away).
+ * cluster or for all of them (`cluster` null). The page then fetches what it shows again. A traffic,
+ * findings or connections change goes only to a stream that asks for it (`opts.traffic`, `opts.findings`,
+ * `opts.connections`), so a poll every 30 s to 5 minutes never renders a page that does not show it, such
+ * as the editor's open draft. The stream ends, and stops listening to the store, when `signal` aborts (the
+ * browser went away).
  *
  * `opts.since` is the store's version the page was rendered from. A change made after that render and
  * before this stream subscribed would reach the page with nothing else, so when the store announced a change
  * since then that this stream would have been sent, the stream sends one `change` at once, naming its
- * cluster, or none for every cluster's stream. Another cluster's change, or a traffic or findings poll the
- * page does not show, sends nothing, so a page that missed nothing it shows renders once.
+ * cluster, or none for every cluster's stream. Another cluster's change, or a poll of a source the page
+ * does not show, sends nothing, so a page that missed nothing it shows renders once.
  */
 export function eventStream(
   store: Store,
   cluster: string | null,
   signal: AbortSignal,
-  opts?: { traffic: boolean; findings: boolean; since?: string },
+  opts?: Partial<FollowedKinds> & { since?: string },
 ): ReadableStream<Uint8Array> {
-  const traffic = opts?.traffic ?? false;
-  const findings = opts?.findings ?? false;
+  const kinds: FollowedKinds = { traffic: opts?.traffic ?? false, findings: opts?.findings ?? false, connections: opts?.connections ?? false };
   const since = opts?.since;
   const encoder = new TextEncoder();
   let stop = () => {};
@@ -37,11 +37,10 @@ export function eventStream(
       // The listener and the store's answer come in one synchronous step, so every change is either counted in
       // that answer or heard by the listener: none is lost, and none is sent twice.
       const off = store.on((name, kind) => {
-        if (kind === 'traffic' && !traffic) return;
-        if (kind === 'findings' && !findings) return;
+        if (kind !== 'cluster' && !kinds[kind]) return;
         if (cluster === null || name === cluster) change(name);
       });
-      if (since !== undefined && store.changedSince(since, cluster, { traffic, findings })) change(cluster);
+      if (since !== undefined && store.changedSince(since, cluster, kinds)) change(cluster);
       const ping = setInterval(() => send(': ping\n\n'), PING_MS);
       stop = () => {
         off();
@@ -61,10 +60,11 @@ export function eventStream(
 }
 
 /**
- * GET /api/events?cluster=&traffic=1&findings=1&since=: 503 until register() has made the store, 404 for a
- * cluster the registry does not list. `traffic=1` adds the traffic changes, for the pages that show
- * traffic, and `findings=1` the findings changes, for the pages that show findings. `since`, the store's
- * version the page was rendered from, makes the stream send one change at once when a change it follows came since.
+ * GET /api/events?cluster=&traffic=1&findings=1&connections=1&since=: 503 until register() has made the
+ * store, 404 for a cluster the registry does not list. `traffic=1` adds the traffic changes, for the pages
+ * that show traffic, `findings=1` the findings changes and `connections=1` the connections changes, for the
+ * pages that show each. `since`, the store's version the page was rendered from, makes the stream send one
+ * change at once when a change it follows came since.
  */
 export function eventsResponse(store: Store | undefined, url: string, signal: AbortSignal): Response {
   if (!store) return new Response('netatlas is starting', { status: 503 });
@@ -72,7 +72,12 @@ export function eventsResponse(store: Store | undefined, url: string, signal: Ab
   const cluster = params.get('cluster');
   if (cluster !== null && !store.clusters.has(cluster)) return new Response(`no cluster named ${cluster}`, { status: 404 });
   const since = params.get('since');
-  const opts = { traffic: params.get('traffic') === '1', findings: params.get('findings') === '1', ...(since === null ? {} : { since }) };
+  const opts = {
+    traffic: params.get('traffic') === '1',
+    findings: params.get('findings') === '1',
+    connections: params.get('connections') === '1',
+    ...(since === null ? {} : { since }),
+  };
   return new Response(eventStream(store, cluster, signal, opts), {
     headers: {
       'Content-Type': 'text/event-stream',

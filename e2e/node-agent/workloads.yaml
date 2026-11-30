@@ -1,0 +1,249 @@
+# The workloads of the node agent's cluster (scripts/e2e/node-agent.sh), which applies this file once, with
+# FORTIO_IMAGE and BUSYBOX_IMAGE replaced by the images scripts/e2e/images.sh names and OUTSIDE_IP by the address of
+# the container netatlas-agent-outside on the kind network: fortio's server outside the cluster, HTTP on 8080 and TCP
+# echo on 8078. outside-http.example is not a cluster name: node-agent.sh adds it to CoreDNS's hosts, so a client looks
+# up a name outside the cluster as a workload would.
+# - shop and traffic, the calls of the trial's run 3: traffic/client calls server in its namespace, shop's recommender,
+#   the outside server by its name and the outside TCP echo by its address; traffic/late calls server only after its
+#   profile has ended, so it records no call.
+# - mesh, with Istio's sidecar: the same client and server, client calling the server of its own namespace.
+# - init: starter, whose init container calls traffic's server before its app container starts.
+#
+# Every caller opens a new connection for each call (fortio's -keepalive=false, one nc or wget per call): the node agent
+# records a connection when it opens, and these workloads start before it, so a connection kept open from before would
+# never be seen (the trial's run 1: the callers that kept one connection had no egress).
+#
+# kubescape.io/max-sniffing-time on server's pods ends their profiles after 2 minutes instead of the 5 of
+# e2e/node-agent/values.yaml (MaxSniffingTimeLabel, pkg/containerprofilemanager/v1/helpers.go in kubescape/node-agent).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: traffic
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mesh
+  labels:
+    istio-injection: enabled
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: init
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: recommender
+  namespace: shop
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recommender
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: recommender }
+  template:
+    metadata:
+      labels: { app: recommender }
+    spec:
+      serviceAccountName: recommender
+      containers:
+        - name: app
+          image: FORTIO_IMAGE
+          args: [server]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: recommender
+  namespace: shop
+spec:
+  selector: { app: recommender }
+  ports:
+    - { name: http, port: 8080, protocol: TCP }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: server
+  namespace: traffic
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: server }
+  template:
+    metadata:
+      labels:
+        app: server
+        kubescape.io/max-sniffing-time: 2m
+    spec:
+      containers:
+        - name: server
+          image: FORTIO_IMAGE
+          args: [server]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: server
+  namespace: traffic
+spec:
+  selector: { app: server }
+  ports:
+    - { name: http, port: 8080, protocol: TCP }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: client
+  namespace: traffic
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: client }
+  template:
+    metadata:
+      labels: { app: client }
+    spec:
+      containers:
+        - name: to-server
+          image: FORTIO_IMAGE
+          args: [load, -qps, '2', -c, '1', -t, '0', -keepalive=false, -allow-initial-errors, 'http://server.traffic:8080/']
+        - name: recommender
+          image: FORTIO_IMAGE
+          args: [load, -qps, '1', -c, '1', -t, '0', -keepalive=false, -allow-initial-errors, 'http://recommender.shop:8080/']
+        - name: outside-http
+          image: FORTIO_IMAGE
+          args: [load, -qps, '1', -c, '1', -t, '0', -keepalive=false, -allow-initial-errors, 'http://outside-http.example:8080/']
+        - name: outside-tcp
+          image: BUSYBOX_IMAGE
+          command: [sh, -c, 'while true; do echo ping | nc -w 2 OUTSIDE_IP 8078 >/dev/null || true; sleep 1; done']
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: late
+  namespace: traffic
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: late }
+  template:
+    metadata:
+      labels: { app: late }
+    spec:
+      containers:
+        - name: app
+          image: BUSYBOX_IMAGE
+          command: [sh, -c, 'sleep 480; while true; do wget -q -O /dev/null http://server.traffic:8080/ || true; sleep 5; done']
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: server
+  namespace: mesh
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: server }
+  template:
+    metadata:
+      labels:
+        app: server
+        kubescape.io/max-sniffing-time: 2m
+    spec:
+      containers:
+        - name: server
+          image: FORTIO_IMAGE
+          args: [server]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: server
+  namespace: mesh
+spec:
+  selector: { app: server }
+  ports:
+    - { name: http, port: 8080, protocol: TCP }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: client
+  namespace: mesh
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: client }
+  template:
+    metadata:
+      labels: { app: client }
+    spec:
+      containers:
+        - name: to-server
+          image: FORTIO_IMAGE
+          args: [load, -qps, '2', -c, '1', -t, '0', -keepalive=false, -allow-initial-errors, 'http://server.mesh:8080/']
+        - name: recommender
+          image: FORTIO_IMAGE
+          args: [load, -qps, '1', -c, '1', -t, '0', -keepalive=false, -allow-initial-errors, 'http://recommender.shop:8080/']
+        - name: outside-http
+          image: FORTIO_IMAGE
+          args: [load, -qps, '1', -c, '1', -t, '0', -keepalive=false, -allow-initial-errors, 'http://outside-http.example:8080/']
+        - name: outside-tcp
+          image: BUSYBOX_IMAGE
+          command: [sh, -c, 'while true; do echo ping | nc -w 2 OUTSIDE_IP 8078 >/dev/null || true; sleep 1; done']
+---
+# The sidecar keeps its connection to a service open across the app's calls (Istio's maxRequestsPerConnection defaults
+# to unlimited), so it would make its calls on connections opened before the agent started; one request per connection
+# makes it open one for each call to a service of the cluster, as -keepalive=false makes the app. The rule cannot name
+# the outside server, which is no service of the cluster: the TCP call by address passes through on a connection of its
+# own, and the sidecar may keep the one it opened for the HTTP call by name.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: one-request-per-connection
+  namespace: mesh
+spec:
+  host: '*.local'
+  exportTo: ['.']
+  trafficPolicy:
+    connectionPool:
+      http:
+        maxRequestsPerConnection: 1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: starter
+  namespace: init
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: starter }
+  template:
+    metadata:
+      labels: { app: starter }
+    spec:
+      initContainers:
+        # One call, tried again only while traffic's server does not answer yet, so the pod also starts when it is applied
+        # with server; node-agent.sh starts starter again once server runs.
+        - name: fetch-config
+          image: BUSYBOX_IMAGE
+          command: [sh, -c, 'until wget -q -T 3 -O /dev/null http://server.traffic:8080/; do sleep 2; done']
+      containers:
+        # Exits 0 when the pod is stopped, so the agent ends the profile completed and not failed: it reads the exit code
+        # of a container that stops (deleteContainerWithReason, pkg/containerprofilemanager/v1/lifecycle.go).
+        - name: app
+          image: BUSYBOX_IMAGE
+          command: [sh, -c, "trap 'exit 0' TERM; sleep 2147483647 & wait"]

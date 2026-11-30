@@ -6,6 +6,12 @@ import { field, isRecord, text } from './is-record';
 
 export const KUBESCAPE_API = '/apis/spdx.softwarecomposition.kubescape.io/v1beta1';
 
+/**
+ * The version of Kubescape's chart this release was tested with, which a page names when a Kubescape does not serve
+ * what netatlas reads. scripts/release-versions.sh holds it to Chart.yaml's dependency kubescape-operator.
+ */
+export const KUBESCAPE_CHART = '1.42.0';
+
 /** The containers Istio adds to a pod, so their findings can be told apart from the workload's own. */
 export const ISTIO_CONTAINERS: ReadonlySet<string> = new Set(['istio-proxy', 'istio-init', 'istio-validation']);
 
@@ -32,6 +38,14 @@ export interface Subject {
   readonly kind: string;
   readonly name: string;
 }
+
+/**
+ * Whether a record is about the workload. Kinds are compared without case because the vulnerability side writes
+ * `deployment` and the configuration side and the profiles `Deployment` (Subject.kind is already lower case; the
+ * workload's kind is as Kubernetes writes it).
+ */
+export const isAbout = (s: Subject, workload: { readonly namespace: string; readonly kind: string; readonly name: string }): boolean =>
+  s.namespace === workload.namespace && s.kind === workload.kind.toLowerCase() && s.name === workload.name;
 
 export interface VulnSummary {
   readonly record: RecordRef;
@@ -64,11 +78,19 @@ export interface ConfigSummary {
  * A record that could not be read. When its labels could still be read, it names what it is about and its
  * container, so the row it belongs to says cannot read; null where they could not.
  */
-export type Unreadable = { readonly kind: 'unreadable'; readonly record: RecordRef | null; readonly subject: Subject | null; readonly container: string | null; readonly reason: string };
+export type Unreadable = {
+  readonly kind: 'unreadable';
+  readonly record: RecordRef | null;
+  readonly subject: Subject | null;
+  readonly container: string | null;
+  readonly reason: string;
+  /** A profile's pod template hash, absent where its labels name none, so the model counts it with its version's records. */
+  readonly templateHash?: string;
+};
 
 export type RecordRead<T> =
   | { readonly kind: 'read'; readonly value: T }
-  | { readonly kind: 'emptied'; readonly record: RecordRef; readonly subject: Subject | null; readonly container: string | null }
+  | { readonly kind: 'emptied'; readonly record: RecordRef; readonly subject: Subject | null; readonly container: string | null; readonly templateHash?: string }
   | Unreadable;
 
 export type Side = 'vulnerabilities' | 'configuration';
@@ -83,14 +105,15 @@ export interface FindingsData {
 const NAMESPACE_LABEL = 'kubescape.io/workload-namespace';
 const KIND_LABEL = 'kubescape.io/workload-kind';
 const NAME_LABEL = 'kubescape.io/workload-name';
-const CONTAINER_LABEL = 'kubescape.io/workload-container-name';
+export const CONTAINER_LABEL = 'kubescape.io/workload-container-name';
+export const STATUS_ANNOTATION = 'kubescape.io/status';
 /** Most severe first. */
 export const SEVERITIES: readonly Severity[] = ['critical', 'high', 'medium', 'low'];
 // Kubescape's grades below low; the page has no column for them, so they are counted together.
 const OTHER_SEVERITIES = ['negligible', 'unknown'] as const;
 
 type Failure = Unreadable;
-const unreadable = (record: RecordRef | null, reason: string, about: { readonly subject: Subject; readonly container?: string } | null = null): Failure => ({
+export const unreadable = (record: RecordRef | null, reason: string, about: { readonly subject: Subject; readonly container?: string } | null = null): Failure => ({
   kind: 'unreadable',
   record,
   subject: about?.subject ?? null,
@@ -98,7 +121,7 @@ const unreadable = (record: RecordRef | null, reason: string, about: { readonly 
   reason,
 });
 
-interface Envelope {
+export interface Envelope {
   readonly record: RecordRef;
   readonly labels: Readonly<Record<string, unknown>>;
   readonly annotations: Readonly<Record<string, unknown>>;
@@ -118,8 +141,8 @@ export function revisionOf(metadata: unknown): string | null {
   return `${text(field(metadata, 'uid')) ?? text(field(metadata, 'creationTimestamp')) ?? ''}/${version}`;
 }
 
-/** The parts every summary shares, or why the item is not a record at all. */
-function readEnvelope(item: unknown): Envelope | Failure {
+/** The parts every record of Kubescape's shares, or why the item is not a record at all. */
+export function readEnvelope(item: unknown): Envelope | Failure {
   if (!isRecord(item)) return unreadable(null, 'it is not an object');
   const metadata = item.metadata;
   const namespace = text(field(metadata, 'namespace'));
@@ -134,20 +157,20 @@ function readEnvelope(item: unknown): Envelope | Failure {
  * What a record is about, as its labels name it, with the kind as Kubescape wrote it. Kubescape writes no
  * namespace label on a configuration result about a cluster-wide thing (the trial's scan of the Namespace
  * `default`), so on that side a missing namespace means cluster-wide. A container always runs in a
- * namespace, so a vulnerability result without one names no workload.
+ * namespace, so a vulnerability result or a container's profile without one names no workload.
  */
-function readSubject(e: Envelope, side: Side): { readonly subject: Subject; readonly kindAsWritten: string } | Failure {
-  const required = side === 'vulnerabilities' ? [NAMESPACE_LABEL, KIND_LABEL, NAME_LABEL] : [KIND_LABEL, NAME_LABEL];
+export function readSubject(e: Envelope, side: Side | 'profiles'): { readonly subject: Subject; readonly kindAsWritten: string } | Failure {
+  const required = side === 'configuration' ? [KIND_LABEL, NAME_LABEL] : [NAMESPACE_LABEL, KIND_LABEL, NAME_LABEL];
   const missing = required.find((label) => !text(e.labels[label]));
   if (missing) return unreadable(e.record, `it has no ${missing} label`);
   const kindAsWritten = String(e.labels[KIND_LABEL]);
   return { subject: { namespace: text(e.labels[NAMESPACE_LABEL]) ?? null, kind: kindAsWritten.toLowerCase(), name: String(e.labels[NAME_LABEL]) }, kindAsWritten };
 }
 
-const isFailure = (v: object): v is Failure => 'kind' in v && v.kind === 'unreadable';
+export const isFailure = (v: object): v is Failure => 'kind' in v && v.kind === 'unreadable';
 
 /** The subject for an emptied record, or null when its labels do not name one: an emptied record is still shown. */
-function subjectOrNull(e: Envelope, side: Side): Subject | null {
+export function subjectOrNull(e: Envelope, side: Side | 'profiles'): Subject | null {
   const s = readSubject(e, side);
   return isFailure(s) ? null : s.subject;
 }
@@ -161,8 +184,8 @@ function readCount(severities: unknown, severity: string): number | undefined {
 export function readVulnSummary(item: unknown): RecordRead<VulnSummary> {
   const e = readEnvelope(item);
   if (isFailure(e)) return e;
-  const status = text(e.annotations['kubescape.io/status']);
-  if (!status) return unreadable(e.record, 'it has no kubescape.io/status annotation');
+  const status = text(e.annotations[STATUS_ANNOTATION]);
+  if (!status) return unreadable(e.record, `it has no ${STATUS_ANNOTATION} annotation`);
   const ref = field(field(e.spec, 'vulnerabilitiesRef'), 'all');
   const manifestName = text(field(ref, 'name'));
   // A plain LIST and every watch event answer each summary with zeroed counts and an empty reference;
@@ -267,6 +290,9 @@ export function readConfigSummary(item: unknown): RecordRead<ConfigSummary> {
     value: { record: e.record, subject: subject.subject, kindAsWritten: subject.kindAsWritten, rbac, scannedAt: scannedAt.toISOString(), failed, controls: failedControls, revision: e.revision },
   };
 }
+
+/** The address of one of Kubescape's records of `kind` (its plural, such as `containerprofiles`). */
+export const recordPath = (kind: string, ref: RecordRef): string => `${KUBESCAPE_API}/namespaces/${encodeURIComponent(ref.namespace)}/${kind}/${encodeURIComponent(ref.name)}`;
 
 /** By namespace, then name; a missing record first. */
 export const byRecord = (a: RecordRef | null, b: RecordRef | null): number =>

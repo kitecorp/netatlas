@@ -1,9 +1,11 @@
 import { expect, it } from 'vitest';
+import type { ConnectionsPoll } from '@/model/connections-status';
 import type { FindingsPoll } from '@/model/findings-status';
 import type { TrafficSnapshot } from '@/model/traffic-status';
 import page1 from '@/model/fixtures/kubescape/vulnerabilitymanifestsummaries.fullspec-list-page1.raw.json';
 import wcssRec from '@/model/fixtures/kubescape/workloadconfigurationscansummaries.shop-recommender.get.json';
 import { findingsSink } from './findings';
+import type { SourceUpdate } from './sources/source';
 import { createStore, type ChangeKind, type ClusterEntry, type Store } from './store';
 
 const ISTIO = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
@@ -32,14 +34,32 @@ it('tells every listener of a change, even when one before it throws', () => {
 const t1 = new Date('2026-11-28T10:00:00Z');
 const t2 = new Date('2026-11-28T10:01:00Z');
 const READ: Extract<FindingsPoll, { kind: 'read' }> = { kind: 'read', at: t1, vulnerabilities: page1.items, configurations: [wcssRec] };
+/** A read of the connections Kubescape saw: one profile it could not read, too large for netatlas's GET. */
+const CONNECTIONS: Extract<ConnectionsPoll, { kind: 'read' }> = {
+  kind: 'read',
+  at: t1,
+  data: {
+    profiles: [],
+    unreadable: [
+      {
+        kind: 'unreadable',
+        record: { namespace: 'traffic', name: 'replicaset-client-7bd77d9764-outside-http-52f3-d429' },
+        subject: { namespace: 'traffic', kind: 'deployment', name: 'client' },
+        container: 'outside-http',
+        reason: 'too large to read',
+      },
+    ],
+    read: { bytes: 4096, ms: 30 },
+  },
+};
 
-/** The changes cluster `b`'s listeners hear while its findings sink takes `polls` in turn. */
-function kindsAfter(polls: readonly FindingsPoll[]): ChangeKind[] {
+/** The changes cluster `b`'s listeners hear while the sink of its Kubescape source takes `updates` in turn. */
+function kindsAfter(updates: readonly SourceUpdate[]): ChangeKind[] {
   const store = createStore({ clusters: [{ name: 'b', login: { type: 'inCluster' }, istio: ISTIO }] });
   const heard: ChangeKind[] = [];
   store.on((_cluster, kind) => heard.push(kind));
   const sink = findingsSink(store, 'b');
-  for (const poll of polls) sink.update({ kind: 'findings', poll });
+  for (const u of updates) sink.update(u);
   return heard;
 }
 
@@ -50,22 +70,31 @@ it.each<[string, FindingsPoll[], ChangeKind[]]>([
   ['a later poll with the same records says nothing', [READ, { ...READ, at: t2 }], ['cluster']],
   ['other records are a findings change', [READ, { ...READ, at: t2, vulnerabilities: page1.items.slice(1) }], ['cluster', 'findings']],
   ['not answering changes the state', [READ, { kind: 'failed', at: t2, reason: 'x' }], ['cluster', 'cluster']],
-])('findings %#: %s', (_n, polls, expected) => expect(kindsAfter(polls)).toStrictEqual(expected));
+])('findings %#: %s', (_n, polls, expected) => expect(kindsAfter(polls.map((poll): SourceUpdate => ({ kind: 'findings', poll })))).toStrictEqual(expected));
+
+// Kubescape's one source sends the connections it saw to the same sink, and only the pages that show connections follow them.
+it.each<[string, ConnectionsPoll[], ChangeKind[]]>([
+  ['the first read changes the state', [CONNECTIONS], ['cluster']],
+  ['a later poll with the same profiles says nothing', [CONNECTIONS, { ...CONNECTIONS, at: t2 }], ['cluster']],
+  ['other profiles are a connections change', [CONNECTIONS, { ...CONNECTIONS, at: t2, data: { ...CONNECTIONS.data, unreadable: [] } }], ['cluster', 'connections']],
+])('connections %#: %s', (_n, polls, expected) => expect(kindsAfter(polls.map((poll): SourceUpdate => ({ kind: 'connections', poll })))).toStrictEqual(expected));
 
 /**
- * The findings state after a cluster patch that carries the entry as it was before Kubescape was read:
- * the runner writes back the whole entry it read (reduceSync spreads it).
+ * The findings and connections states after a cluster patch that carries the entry as it was before Kubescape was
+ * read: the runner writes back the whole entry it read (reduceSync spreads it).
  */
-function stateAfterPatch(): string | undefined {
+function statesAfterPatch(): { findings: string | undefined; connections: string | undefined } {
   const store = createStore({ clusters: [{ name: 'b', login: { type: 'inCluster' }, istio: ISTIO }] });
   const read = store.clusters.get('b') as ClusterEntry;
   findingsSink(store, 'b').update({ kind: 'findings', poll: READ });
+  findingsSink(store, 'b').update({ kind: 'connections', poll: CONNECTIONS });
   const patch: ClusterEntry = { ...read, synced: true };
   store.update('b', patch);
-  return store.clusters.get('b')?.findings?.state;
+  const after = store.clusters.get('b');
+  return { findings: after?.findings?.state, connections: after?.connections?.state };
 }
 
-it('a cluster patch keeps the findings', () => expect(stateAfterPatch()).toBe('read'));
+it('a cluster patch keeps the findings and the connections', () => expect(statesAfterPatch()).toStrictEqual({ findings: 'read', connections: 'read' }));
 
 // A page passes the version it was rendered from to its change stream, which sends a change at once when the
 // store's version differs: so the version must move on every change the listeners hear, and only then.

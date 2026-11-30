@@ -1,8 +1,17 @@
+import type { Session } from '@/editor/session';
+
+/** What the panel says for a change to a policy the cluster has, and for a create of one it does not have yet. */
+const WORDS = {
+  edit: { what: 'change this policy', button: 'Apply with my token', sending: 'Applying' },
+  create: { what: 'create this policy', button: 'Create with my token', sending: 'Creating' },
+} as const;
+
 export interface TokenPanelProps {
+  readonly mode: Session['mode'];
   readonly token: string;
   readonly hint: string;
   readonly sending: boolean;
-  /** False when Apply is not offered now (both sides open, or a cluster netatlas cannot reach). */
+  /** False when Apply or the create is not offered now (both sides open, a cluster netatlas cannot reach, a name Kubernetes refuses). */
   readonly allowed: boolean;
   readonly onToken: (token: string) => void;
   readonly onCancel: () => void;
@@ -18,8 +27,9 @@ export interface TokenPanelProps {
  * Bitwarden's extension reads (`data-bwignore`, bitwarden/clients collect-autofill-content.service.ts).
  * Whether a given browser or manager still offers to save it is not checked by any test.
  */
-export function TokenPanel({ token, hint, sending, allowed, onToken, onCancel, onApply }: TokenPanelProps) {
+export function TokenPanel({ mode, token, hint, sending, allowed, onToken, onCancel, onApply }: TokenPanelProps) {
   const missing = token.trim() === '';
+  const words = WORDS[mode];
   return (
     <div className="token-panel">
       <label className="field">
@@ -28,7 +38,7 @@ export function TokenPanel({ token, hint, sending, allowed, onToken, onCancel, o
           type="password"
           autoComplete="off"
           spellCheck={false}
-          // The panel opens from Apply to cluster, so the field it asks for takes the focus.
+          // The panel opens from Apply to cluster or Create policy, so the field it asks for takes the focus.
           autoFocus
           aria-describedby="token-hint"
           data-1p-ignore
@@ -39,14 +49,14 @@ export function TokenPanel({ token, hint, sending, allowed, onToken, onCancel, o
         />
       </label>
       <div className="muted token-text" id="token-hint">
-        The write uses your own permissions, so Kubernetes decides whether you may change this policy. The token is used for this one write and is not stored. <span className="mono token-hint">{hint}</span>
+        The write uses your own permissions, so Kubernetes decides whether you may {words.what}. The token is used for this one write and is not stored. <span className="mono token-hint">{hint}</span>
       </div>
       <div className="actions">
         <button type="button" className="button" onClick={onCancel}>
           Cancel
         </button>
         <button type="button" className="button button-apply" disabled={missing || sending || !allowed} onClick={onApply}>
-          {sending ? 'Applying' : 'Apply with my token'}
+          {sending ? words.sending : words.button}
         </button>
       </div>
     </div>

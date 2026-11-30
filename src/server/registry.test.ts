@@ -141,6 +141,8 @@ clusters:
     login: { type: eks, region: eu-west-1 }`,
       'registry: cluster "c" eks login needs clusterName',
     ],
+    // A dot passes the rule of an object's name but not a DNS label's, which the name must be: it goes into URLs.
+    [`clusters:${tokenCluster('atlas.b')}`, 'registry: cluster name "atlas.b" must be 1 to 63 lowercase letters, digits or dashes'],
   ])('refuses %#', (text, message) => {
     expect(() => parseRegistry(text, '/etc/netatlas')).toThrow(new RegistryError(message));
   });
@@ -170,6 +172,8 @@ clusters:
     ['clusterDomain: Cluster_Local', 'registry: cluster "b" clusterDomain "Cluster_Local" is not a DNS name'],
     // The root namespace goes into the path of the request for the mesh config, so it must be a namespace name.
     ['istio: { rootNamespace: istio/system }', 'registry: cluster "b" istio rootNamespace "istio/system" is not a namespace name'],
+    // A namespace's name is a DNS label, so a dot, which an object's name may hold, is refused too.
+    ['istio: { rootNamespace: istio.system }', 'registry: cluster "b" istio rootNamespace "istio.system" is not a namespace name'],
   ])('refuses a Prometheus, cluster domain or Istio root namespace it cannot use %#', (fragment, message) => {
     expect(() => parseRegistry(`clusters:${tokenCluster('b', `\n    ${fragment}`)}`, '/etc/netatlas')).toThrow(new RegistryError(message));
   });

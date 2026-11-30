@@ -1,29 +1,38 @@
-# Kubescape's chart with its storage alone, for atlas-b in the kind battery (scripts/e2e/kubescape.sh).
-# Storage serves the API netatlas reads, and every capability that scans is off, so nothing runs a scan:
-# CI downloads no vulnerability database (210 MB per run), and the journeys read the fixed results that
-# kubescape.sh writes into it from src/model/fixtures/kubescape/.
-clusterName: atlas-b
-capabilities:
-  operator: disable
-  configurationScan: disable
-  vulnerabilityScan: disable
-  continuousScan: disable
-  nodeScan: disable
-  nodeSbomGeneration: disable
-  relevancy: disable
-  runtimeObservability: disable
-  networkPolicyService: disable
-  networkEventsStreaming: disable
-  runtimeDetection: disable
-  malwareDetection: disable
-  nodeProfileService: disable
-  admissionController: disable
-  httpDetection: disable
-  seccompProfileService: disable
-  sandboxSeccomp: disable
-  prometheusExporter: disable
-  autoUpgrading: disable
-  kubescapeOffline: enable
-alertCRD:
-  scopeClustered: false
-  scopeNamespaced: false
+# netatlas's chart in reader mode with Kubescape's storage alone, for atlas-b in the kind battery
+# (scripts/e2e/kubescape.sh). Storage serves the API netatlas reads, and every capability that scans is off, so
+# nothing runs a scan: CI downloads no vulnerability database (210 MB per run), and the journeys read the fixed results
+# that kubescape.sh writes into it from src/model/fixtures/kubescape/. Values given with --values win over the chart's
+# own values.yaml, which turns some of these capabilities on.
+kubescape-operator:
+  enabled: true
+  clusterName: atlas-b
+  capabilities:
+    operator: disable
+    configurationScan: disable
+    vulnerabilityScan: disable
+    continuousScan: disable
+    nodeScan: disable
+    nodeSbomGeneration: disable
+    relevancy: disable
+    runtimeObservability: disable
+    networkPolicyService: disable
+    networkEventsStreaming: disable
+    runtimeDetection: disable
+    malwareDetection: disable
+    nodeProfileService: disable
+    admissionController: disable
+    httpDetection: disable
+    seccompProfileService: disable
+    sandboxSeccomp: disable
+    prometheusExporter: disable
+    autoUpgrading: disable
+    kubescapeOffline: enable
+  alertCRD:
+    scopeClustered: false
+    scopeNamespaced: false
+  storage:
+    # Storage runs its cleanup when it starts and then once per this interval (Kubescape's default is 6h). The battery
+    # writes profiles of ReplicaSets that no longer exist (the trial's run 1 of client, and late, which atlas-b does not
+    # run), and the cleanup deletes them, so a cleanup while journeys run would remove what they read. 240h is ten days,
+    # so here only a start of storage runs it; a user's install keeps Kubescape's default.
+    cleanupInterval: "240h"

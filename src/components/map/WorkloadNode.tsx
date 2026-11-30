@@ -22,10 +22,11 @@ export type WorkloadFlowNode = Node<WorkloadNodeData, 'workload' | 'outside'>;
  * Each edge has one handle per kind of policy, along the box's width a quarter of its 176 px each side of
  * the middle, so a call both kinds allow is drawn as two parallel lines 88 px apart: their labels, at the
  * same height side by side, stay apart up to 88 px wide each (`TCP 8080` takes 66). The traffic view draws
- * one edge per pair, so its handle is the middle.
+ * one edge per pair, so its handle is the middle; a call Kubescape saw, which only the Policy map draws, takes
+ * the middle there too, between the two kinds of policy.
  */
-export const HANDLE_OFFSET: Readonly<Record<FlowEdge['kind'], number>> = { networkpolicy: -44, istio: 44, traffic: 0 };
-export const EDGE_KINDS: readonly FlowEdge['kind'][] = ['networkpolicy', 'istio', 'traffic'];
+export const HANDLE_OFFSET: Readonly<Record<FlowEdge['kind'], number>> = { networkpolicy: -44, istio: 44, traffic: 0, observed: 0 };
+export const EDGE_KINDS: readonly FlowEdge['kind'][] = ['networkpolicy', 'istio', 'traffic', 'observed'];
 
 /** A workload's box, or the Internet's: its name, what covers it, the marks of what it leaves open (rules with no peers, sides no policy restricts), and whether it is open and vulnerable. */
 export function WorkloadNode({ data, type }: NodeProps<WorkloadFlowNode>) {

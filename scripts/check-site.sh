@@ -3,8 +3,9 @@
 # no built page (docs/<name>.md is built as docs/<name>.html, and the landing page is index.html, the first page), when
 # the landing page does not link every other page, when its install command names another version than
 # charts/netatlas/Chart.yaml, when a built page's footer does not hold the README's "Made by" credit, when the site says
-# placeholder, coming soon or Company plan, or names a price, when a built page or a file a public page is written from
-# says free, when a page shows a Mermaid block as code, when a page or a published SVG holds any
+# placeholder, coming soon or Company plan, or names a price, when a file the build wrote or a file a public page is
+# written from says one of the words scripts/site-words.sh finds, when a page shows a Mermaid block as code, when a page
+# or a published SVG holds any
 # script but the landing page's one JSON-LD block, which no browser runs (a refresh, which moves the reader to another
 # address by itself, counts as one), or makes the browser fetch or play anything from another host (only a link a
 # person follows may leave the site), or when a link leads nowhere: a link or a picture that stays on the site, a
@@ -128,32 +129,34 @@ done < <(cd "$site" && grep -r -l -I . | sed 's|^\./||' | LC_ALL=C sort | while 
   grep -n -i -E "$unfinished" "$file" | sed "s|^|$file:|" || true
 done)
 
-# netatlas's public pages do not use the word free (the maintainer's rule of 30 November 2026). So no built page holds
-# the letters anywhere in its file, in its text, its head or its JSON-LD, in any case and inside a longer word too,
-# and nor does any file named below, which GitHub, Artifact Hub or the social picture shows or the site is written
-# from. LICENSE, the fonts' licences and the code under src/ are not public pages and are not read.
-free_sources=(README.md charts/netatlas/README.md charts/netatlas/Chart.yaml 'docs/*.md' site/hugo.toml 'site/data/*.toml' e2e/social/card.html)
-said_free() { # <folder>, then the files under it to read
-  local folder=$1 found file text
-  shift
-  while IFS= read -r found; do
-    file=${found%%:*} found=${found#*:}
-    text=${found#*:}
-    text=${text#"${text%%[![:space:]]*}"}
-    fail "free: $file line ${found%%:*} says \"$text\", and netatlas's public pages do not use the word"
-  done < <(cd "$folder" && grep -H -n -i -o -E '.{0,40}free.{0,40}' "$@" || true)
-}
+# netatlas's public pages do not say that it costs nothing, in any words (the maintainer's rule of 30 November 2026,
+# kitecorp/netatlas#45). scripts/site-words.sh holds the words and reads every text file the build wrote, so a page's
+# text, head and JSON-LD, the pictures' SVG text, the sitemap and robots.txt are all read, and every file named below,
+# which GitHub, Artifact Hub or the social picture shows or the site is written from. LICENSE, the fonts' licences and
+# the code under src/ are not public pages and are not read.
+word_sources=(README.md charts/netatlas/README.md charts/netatlas/Chart.yaml 'docs/*.md' site/hugo.toml 'site/data/*.toml' e2e/social/card.html)
 # A source renamed or moved would otherwise leave the check reading nothing there.
-for source in "${free_sources[@]}"; do
-  [[ -n $(git -C "$root" ls-files -- "$source") ]] || fail "free: git lists no $source, which the check of the word reads"
+for source in "${word_sources[@]}"; do
+  [[ -n $(git -C "$root" ls-files -- "$source") ]] || fail "words: git lists no $source, which the word check reads"
 done
-free_files=()
+word_files=()
 while IFS= read -r file; do
-  free_files+=("$file")
-done < <(git -C "$root" ls-files -- "${free_sources[@]}")
-# An empty list would expand to nothing under bash 3.2's set -u, and grep given no file reads its standard input.
-((${#free_files[@]} == 0)) || said_free "$root" "${free_files[@]}"
-((${#pages[@]} == 0)) || said_free "$site" "${pages[@]}"
+  word_files+=("$file")
+done < <(git -C "$root" ls-files -- "${word_sources[@]}")
+# Every line site-words.sh prints is a refusal. It exits 1 with lines and 0 without; any other status means it did not
+# read what it was given, which must not pass as a clean read.
+words_in() { # <folder to run it in>, then the folders or files to read, as paths under that folder
+  local folder=$1 said code=0 line
+  shift
+  said=$(cd "$folder" && bash "$root/scripts/site-words.sh" "$@") || code=$?
+  ((code <= 1)) || fail "words: scripts/site-words.sh stopped with status $code reading $folder"
+  while IFS= read -r line; do
+    [[ -z $line ]] || fail "$line"
+  done <<<"$said"
+}
+# An empty list would expand to nothing under bash 3.2's set -u, and the check given no path reads nothing.
+((${#word_files[@]} == 0)) || words_in "$root" "${word_files[@]}"
+words_in "$site" .
 
 (cd "$site" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) >"$work/files"
 # The size of every file the build wrote, in bytes, for the page weights below.
@@ -607,9 +610,9 @@ if ((${#pages[@]} > 0)); then
     fi
     app_version=$(sed -n -E 's/^appVersion:[[:space:]]*"?([^"[:space:]]+)"?[[:space:]]*$/\1/p' "$root/charts/netatlas/Chart.yaml")
     [[ $(graph SoftwareApplication .softwareVersion) == "$app_version" ]] || fail "structured data: softwareVersion is $(graph SoftwareApplication .softwareVersion), want $app_version, the appVersion of charts/netatlas/Chart.yaml"
-    for field in offers isAccessibleForFree; do
-      [[ $(graph SoftwareApplication "has(\"$field\")") == false ]] || fail "structured data: the SoftwareApplication node has $field, and the block names no offer and no price"
-    done
+    # schema.org's other field for what an app costs is named with a word site-words.sh finds, and the word check above
+    # reads index.html whole, its JSON-LD included, so it refuses that field.
+    [[ $(graph SoftwareApplication 'has("offers")') == false ]] || fail "structured data: the SoftwareApplication node has offers, and the block names no offer and no price"
     # A price in any field of any node: price, priceCurrency, lowPrice, priceSpecification and the like.
     while IFS= read -r field; do
       fail "structured data: a node of the block has $field, and the block names no price"
@@ -659,7 +662,9 @@ LC_ALL=C awk -F '\t' '
     gsub(/`[^`]*`/, "", line)
     if (match(line, /^[ ]*\[[^]]+\]:[[:space:]]*[^[:space:]]+/)) { target = substr(line, RSTART, RLENGTH); sub(/^[^:]*:[[:space:]]*/, "", target); link[++links] = target }
     while (match(line, /\]\([^)[:space:]]+/)) { link[++links] = substr(line, RSTART + 2, RLENGTH - 2); line = substr(line, RSTART + RLENGTH) }
-    while (match(line, /(src|href)="[^"]+"/)) { target = substr(line, RSTART, RLENGTH); sub(/^[^"]*"/, "", target); sub(/"$/, "", target); link[++links] = target; line = substr(line, RSTART + RLENGTH) }
+    # The logo at the head is a <picture> whose <source> elements name a file for each colour scheme in srcset, one file
+    # each, so a srcset is read as one address, as a src is.
+    while (match(line, /(src|srcset|href)="[^"]+"/)) { target = substr(line, RSTART, RLENGTH); sub(/^[^"]*"/, "", target); sub(/"$/, "", target); link[++links] = target; line = substr(line, RSTART + RLENGTH) }
   }
   END {
     for (k = 1; k <= links; k++) {

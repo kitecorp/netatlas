@@ -2,7 +2,8 @@ import { FocusHeading } from '@/components/frame/FocusHeading';
 import { Destination } from '@/components/outbound/Destination';
 import { TrafficNote } from '@/components/traffic/TrafficNote';
 import { count } from '@/model/format';
-import type { ShortList } from '@/model/outbound';
+import { onlyKubescapeText, type ShortList } from '@/model/outbound';
+import { outboundHref } from '@/model/traffic-page';
 import type { TrafficNote as Note } from '@/model/traffic-status';
 
 export interface InternetPanelProps {
@@ -15,10 +16,13 @@ export interface InternetPanelProps {
 }
 
 /**
- * The side panel of the map's Internet node: the short form of the Outbound view, with the destinations
- * called most, how many destinations the policies name, and the way to the whole view.
+ * The side panel of the map's Internet node: the short form of Outbound, with the destinations called most, how
+ * many destinations the policies name and how many only Kubescape saw, and the way to the whole list, Outbound on
+ * the Traffic page, which lists those too.
  */
 export function InternetPanel({ cluster, list, note, measured, renderedAt }: InternetPanelProps) {
+  const outbound = outboundHref(cluster);
+  const onlyKubescape = onlyKubescapeText(list);
   return (
     <section className="side" aria-labelledby="internet-title">
       <FocusHeading className="panel-title" id="internet-title">
@@ -44,9 +48,16 @@ export function InternetPanel({ cluster, list, note, measured, renderedAt }: Int
           )}
         </section>
       ) : null}
-      <p className="panel-summary">{count(list.named, 'destination', 'destinations')} named by the policies</p>
-      <a className="button button-link internet-link" href={`/outbound/${encodeURIComponent(cluster)}`}>
-        Open the Outbound view
+      <div className="internet-counts">
+        <p className="panel-summary">{count(list.named, 'destination', 'destinations')} named by the policies</p>
+        {onlyKubescape ? (
+          <a className="internet-count-link" href={outbound}>
+            {onlyKubescape}
+          </a>
+        ) : null}
+      </div>
+      <a className="button button-link internet-link" href={outbound}>
+        Open Outbound on the Traffic page
       </a>
     </section>
   );

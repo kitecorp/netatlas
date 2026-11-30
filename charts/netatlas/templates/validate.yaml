@@ -1,0 +1,70 @@
+{{- /*
+The chart's checks of its values. This template renders nothing. Helm renders a folder's templates from the last
+name to the first and stops at the first fail, so these checks speak before any other template of this chart only
+while this file's name sorts last (a test holds that): every other template compares mode as a string, and that
+comparison stops the render with Helm's own error when mode is a number, a boolean or a list. Kubescape's templates,
+when it is on, render before this chart's, as Helm renders a subchart's first.
+*/ -}}
+
+{{- /*
+Values that lack this chart's defaults come from an upgrade that kept the release's old values, which hold neither
+key. An absent mode would render no object at all, and a dependency whose condition names an absent value stays on,
+so the release would install Kubescape unasked.
+*/ -}}
+{{- $kubescape := index .Values "kubescape-operator" -}}
+{{- if not (and (hasKey .Values "mode") (kindIs "map" $kubescape) (hasKey $kubescape "enabled")) -}}
+{{- fail "This release's values lack netatlas 0.4.0's defaults (mode, kubescape-operator.enabled). That happens when a chart is upgraded with --reuse-values. Run the upgrade again with --reset-then-reuse-values in its place." -}}
+{{- end -}}
+
+{{- /* toString, because %q of a number or a boolean does not print it as it was written. */ -}}
+{{- $mode := .Values.mode -}}
+{{- if not (and (kindIs "string" $mode) (has $mode (list "ui" "reader"))) -}}
+{{- fail (printf "mode must be ui or reader, not %q" (toString $mode)) -}}
+{{- end -}}
+
+{{- /* netatlas's docs and its grant hint name this ServiceAccount in this namespace, and later releases bind it there. */ -}}
+{{- if and (eq $mode "reader") (ne .Release.Namespace "netatlas-access") -}}
+{{- fail "reader mode installs the ServiceAccount netatlas-reader in the namespace netatlas-access, which a later release binds by that name: install it there" -}}
+{{- end -}}
+
+{{- /* The string "false" is true to a template's if, so it would render the token it means to leave out. ui mode does not read the value. */ -}}
+{{- if and (eq $mode "reader") (not (kindIs "bool" .Values.token.create)) -}}
+{{- fail "token.create must be true or false" -}}
+{{- end -}}
+
+{{- /* The string "false" is true to a template's if, so it would render the ingress it means to leave out. */ -}}
+{{- if not (kindIs "bool" .Values.ingress.enabled) -}}
+{{- fail "ingress.enabled must be true or false" -}}
+{{- end -}}
+
+{{- if and (eq $mode "reader") (or .Values.clusters .Values.ingress.enabled) -}}
+{{- fail "reader mode installs no netatlas, so it takes no clusters and no ingress: remove them, or set mode: ui" -}}
+{{- end -}}
+
+{{- /* netatlas refuses an empty registry at start, so fail the render instead of installing a pod that stops. */ -}}
+{{- if and (eq $mode "ui") (not .Values.clusters) -}}
+{{- fail "clusters is empty: list at least one cluster for netatlas to read, or set mode: reader to install only the read access in a cluster netatlas reads" -}}
+{{- end -}}
+
+{{- /* Helm keeps a dependency on when its condition's value is not a boolean, and only logs a warning. */ -}}
+{{- if not (kindIs "bool" $kubescape.enabled) -}}
+{{- fail "kubescape-operator.enabled must be true or false" -}}
+{{- end -}}
+
+{{- /*
+Helm installs a chart's CRDs only on its first install, so an upgrade that turns Kubescape on in a release that exists
+installs none of them. lookup answers empty for an object that is not there, and for every object under a render that
+has no cluster (helm template, a client-side dry run), so the check acts only when the Namespace kube-system answers.
+A first install passes it: Helm installs the CRDs before it renders the templates.
+*/ -}}
+{{- if and $kubescape.enabled (lookup "v1" "Namespace" "" "kube-system") -}}
+{{- $missing := list -}}
+{{- range .Files.Lines "files/kubescape-crds.txt" -}}
+{{- if not (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" .) -}}
+{{- $missing = append $missing . -}}
+{{- end -}}
+{{- end -}}
+{{- if $missing -}}
+{{- fail (printf "Kubescape's CRDs are missing (%s). Helm installs a chart's CRDs only on its first install: apply them first with kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v%s/deploy/kubescape-crds.yaml" (join ", " $missing) .Chart.Version) -}}
+{{- end -}}
+{{- end -}}

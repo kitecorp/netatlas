@@ -1,12 +1,12 @@
 # Editing and Apply
 
-The editor changes one NetworkPolicy as a draft in your browser, then shows the change as a line difference before anything is saved. The draft ends in Copy YAML, for the policy's file in git, or in Apply, which writes it to the cluster with your own token.
+The editor changes one NetworkPolicy as a draft in your browser, then shows the change as a line difference before anything is saved. The draft ends in Copy YAML, for the policy's file in git, or in Apply, which writes it to the cluster with your own token. The editor also opens the NetworkPolicy Kubescape suggests for a workload, as a new policy that Create policy creates with your own token ([Suggested policies](suggested-policies.md)).
 
 ## Open the editor
 
 A NetworkPolicy's page is its editor. You reach it from:
 
-- **Policies**, under Network in the views column. It lists the policies of each cluster with their namespace, their kind and how many workloads each covers, and a policy's name opens its page. With All clusters chosen it lists every cluster, one table each.
+- **Policies**, under Network in the views column. It lists the policies of each cluster with their namespace, their kind and how many workloads each covers, and a policy's name opens its page. With All clusters chosen it lists every cluster, one table each. Under each cluster's policies, `Suggested by Kubescape` lists the workloads Kubescape suggests a NetworkPolicy for, and a workload's name opens its suggestion ([Suggested policies](suggested-policies.md)).
 - **The Policy map.** Choose a workload, and a policy in the list `Selected by <n> policies` in its panel opens its page.
 - **The editor.** `Also covered by` links the other policies that cover the same pods, and the policy picker in the header opens any policy of the cluster.
 
@@ -47,6 +47,13 @@ rules:
     verbs: [get, update]
 ```
 
+A token may create a policy when its Role allows `create` on `networkpolicies` in the namespace ([The token](suggested-policies.md#the-token)).
+
+### Your token
+
+- **It travels to netatlas in a request body.** The editor offers Apply and Create policy only over HTTPS or `localhost`, but netatlas's server does not check. Use a short-lived token, such as one from `kubectl create token <account> --duration 15m`.
+- **netatlas cannot narrow it.** For that one request, netatlas's server holds every right the token's subject has. Give the token a subject whose Role holds only the verbs the write needs on `networkpolicies`: get and update to apply a change, as `policy-writer` does, and create to create one, as `policy-creator` does.
+
 ## What Apply refuses
 
 Apply writes nothing, keeps your draft and says why when:
@@ -64,4 +71,4 @@ When no answer comes back at all, for example because a port-forward broke durin
 
 When both sides are open, the policy blocks nothing. The editor then says `Both sides are open, so this policy blocks nothing. netatlas does not delete policies: remove it with kubectl or from git.` and offers neither Copy YAML nor Apply.
 
-netatlas does not edit [Istio AuthorizationPolicies](istio-authorization-policies.md#what-netatlas-does-not-edit), and it creates and deletes no policy.
+netatlas does not edit [Istio AuthorizationPolicies](istio-authorization-policies.md#what-netatlas-does-not-edit). It creates only a NetworkPolicy Kubescape suggested ([Suggested policies](suggested-policies.md)), and deletes no policy.

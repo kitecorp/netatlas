@@ -1,10 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import type { NetworkPolicyObject } from '@/model/types';
-import { isOpen, specOf } from './draft';
+import clientSuggested from '@/model/fixtures/kubescape/generatednetworkpolicies.traffic.deployment-client.json';
+import type { NetworkPolicyObject, NetworkPolicySpec } from '@/model/types';
+import { heldOf, isOpen, specOf } from './draft';
 import { CART_ALLOW } from './fixtures';
-import { applyBody, reduce, reviewOf, saveState, staleNote, startSession, type Session, type SessionAction } from './session';
+import { applyBody, createBody, createdHref, createLines, nameHint, noAnswerText, reduce, reviewOf, saveState, staleNote, startCreate, startSession, type Session, type SessionAction } from './session';
 
 const run = (s: Session, ...actions: SessionAction[]) => actions.reduce(reduce, s);
+
+/** Kubescape's suggestion for traffic / client as suggestionOf gives it (suggestion.test.ts): its policy under the name Kubescape gives it, with no label. */
+const DEPLOYMENT_CLIENT: NetworkPolicyObject = {
+  apiVersion: 'networking.k8s.io/v1',
+  kind: 'NetworkPolicy',
+  metadata: { name: 'deployment-client', namespace: 'traffic' },
+  spec: clientSuggested.spec.spec as NetworkPolicySpec,
+};
+
+/** The answer to a create of Kubescape's policy under `name`, as the editor dispatches it with what it sent. */
+const createdAs = (name: string): SessionAction => ({ type: 'created', name, spec: clientSuggested.spec.spec as NetworkPolicySpec });
 
 const RECOMMENDER = { group: 'namespace', kind: 'labels', pod: 'app=recommender', ports: '8080' } as const;
 const KUBE_DNS = {
@@ -41,6 +53,9 @@ it("starts on the cluster's version, editing, with nothing open", () => {
     message: null,
     latest: null,
     replaced: null,
+    mode: 'edit',
+    name: 'cart-allow',
+    created: false,
   });
 });
 
@@ -122,12 +137,14 @@ it('discard goes back to the cluster version', () => {
   expect([isOpen(s.draft, 'in'), reviewOf(s.draft).changed, s.phase]).toStrictEqual([false, 0, 'editing']);
 });
 
-it.each<[string, boolean, string]>([
-  ['Copy YAML worked', true, "{\"tone\":\"ok\",\"text\":\"Copied. Paste it over the policy's file in git.\"}"],
+it.each<[string, () => Session, boolean, string]>([
+  ['Copy YAML worked', reviewing, true, "{\"tone\":\"ok\",\"text\":\"Copied. Paste it over the policy's file in git.\"}"],
   // The YAML to select is shown on its own, since the review's text is the line difference with its marks.
-  ['the browser blocked the copy', false, '{"tone":"warn","text":"The browser blocked the copy. Select the YAML below and copy it.","select":true}'],
-])('copied: %s', (_name, ok, expected) => {
-  expect(JSON.stringify(reduce(reviewing(), { type: 'copied', ok }).message)).toBe(expected);
+  ['the browser blocked the copy', reviewing, false, '{"tone":"warn","text":"The browser blocked the copy. Select the YAML below and copy it.","select":true}'],
+  // A policy that does not exist yet has no file in git to paste over.
+  ['Copy YAML worked on a policy not created yet', () => startCreate(DEPLOYMENT_CLIENT), true, '{"tone":"ok","text":"Copied. Paste it into a file in git."}'],
+])('copied: %s', (_name, session, ok, expected) => {
+  expect(JSON.stringify(reduce(session(), { type: 'copied', ok }).message)).toBe(expected);
 });
 
 describe('reviewOf', () => {
@@ -228,3 +245,192 @@ describe('a newer version of the policy in the cluster', () => {
     expect(reduce(s, { type: 'cluster', policy: CART_ALLOW }) === s).toBe(true);
   });
 });
+
+// The suggestion page opens the editor on a policy the cluster does not have yet, which Create policy creates.
+describe("create mode, on Kubescape's suggestion for traffic / client", () => {
+  /** The YAML of deployment-client, measured with toYaml(forDisplay(...)) on the policy as it is: 53 lines. */
+  const YAML_LINES = 53;
+
+  it('starts editing with nothing open, in create mode, under the name Kubescape gave the policy', () => {
+    const s = startCreate(DEPLOYMENT_CLIENT);
+    expect(Object.fromEntries(Object.entries(s).filter(([key]) => key !== 'draft'))).toStrictEqual({
+      phase: 'editing',
+      menu: null,
+      form: null,
+      tokenOpen: false,
+      token: '',
+      message: null,
+      latest: null,
+      replaced: null,
+      mode: 'create',
+      name: 'deployment-client',
+      created: false,
+    });
+  });
+
+  // Nothing exists to compare the draft with, so the review shows every line of the policy as one it adds.
+  it('reviews every line of the YAML as added, the policy named and placed as Kubescape wrote it', () => {
+    const r = reviewOf(startCreate(DEPLOYMENT_CLIENT).draft);
+    expect([r.changed, r.diff.length, [...new Set(r.diff.map((l) => l.kind))], r.lines.slice(0, 5)]).toStrictEqual([
+      YAML_LINES,
+      YAML_LINES,
+      ['added'],
+      ['apiVersion: networking.k8s.io/v1', 'kind: NetworkPolicy', 'metadata:', '  name: deployment-client', '  namespace: traffic'],
+    ]);
+  });
+
+  it("sends the token, the policy's name and Kubescape's spec as it is", () => {
+    expect(createBody(reduce(startCreate(DEPLOYMENT_CLIENT), { type: 'token', token: 't' }))).toStrictEqual({ token: 't', name: 'deployment-client', spec: clientSuggested.spec.spec });
+  });
+
+  // What the review says before the token is asked for, and what the route creates, is the name in the Name field.
+  it('creates, reviews and copies the policy under the name typed in the Name field', () => {
+    const s = run(startCreate(DEPLOYMENT_CLIENT), { type: 'name', name: 'client-egress' }, { type: 'token', token: 't' });
+    expect([createBody(s).name, createLines(s, 'atlas-b')[0], reviewOf(s.draft).lines[3]]).toStrictEqual(['client-egress', 'Create NetworkPolicy client-egress in traffic', '  name: client-egress']);
+  });
+
+  it('says what Create policy does, in which namespace and on which cluster, before the token is asked for', () => {
+    expect(createLines(startCreate(DEPLOYMENT_CLIENT), 'atlas-b')).toStrictEqual([
+      'Create NetworkPolicy deployment-client in traffic',
+      'This creates a new policy. It changes no policy that exists. If a policy named deployment-client is created in traffic before you apply, Kubernetes refuses this one and nothing changes.',
+      'netatlas sends it to the cluster atlas-b with your token, in one request, and keeps neither.',
+    ]);
+  });
+
+  // Kubernetes refuses a name that is not a DNS subdomain, so Create policy is not offered for one.
+  it.each<[string, SessionAction[], boolean]>([
+    ["the name Kubescape gave the policy, on a cluster netatlas reaches, over a secure context", [], true],
+    ['a name with capital letters', [{ type: 'name', name: 'Deployment-Client' }], false],
+  ])('Create policy offered: %s', (_name, actions, expected) => {
+    expect(saveState(run(startCreate(DEPLOYMENT_CLIENT), ...actions), true, true).apply).toBe(expected);
+  });
+
+  // `open` is the words of `text` the page links to the policy of that name; a name rule links nowhere.
+  it.each<[string, string, string[], ReturnType<typeof nameHint>]>([
+    [
+      'a name a NetworkPolicy of the namespace holds',
+      'deployment-client',
+      ['deployment-client'],
+      { text: 'A NetworkPolicy named deployment-client exists in traffic: choose another name, or open it.', open: 'open it' },
+    ],
+    // A name Kubernetes would refuse gets the rule the create route refuses it with (KUBERNETES_NAME_RULE, src/server/apply.ts).
+    ['a name that is not a Kubernetes name', 'Deployment-Client', [], { text: "Use lower case letters, digits, '-' and '.', starting and ending with a letter or digit, at most 253 characters.", open: null }],
+    ['a name no NetworkPolicy of the namespace holds', 'deployment-client', ['server-allow'], null],
+  ])('nameHint: %s', (_name, name, existing, expected) => {
+    expect(nameHint(name, 'traffic', existing)).toStrictEqual(expected);
+  });
+
+  // A second request for the same name would only be refused with 409, so Create policy is no longer offered.
+  it.each<[string, SessionAction[], [ReturnType<typeof reduce>['message'], boolean, string, boolean]]>([
+    ['under the name Kubescape gave the policy', [], [{ tone: 'ok', text: 'Created deployment-client in traffic.' }, true, '', false]],
+    ['under a name typed in the Name field', [{ type: 'name', name: 'client-egress' }], [{ tone: 'ok', text: 'Created client-egress in traffic.' }, true, '', false]],
+  ])('after the create, %s: says so, keeps no token and offers no second create', (_name, actions, expected) => {
+    const asking = run(startCreate(DEPLOYMENT_CLIENT), ...actions, { type: 'review' }, { type: 'token-panel', open: true }, { type: 'token', token: 't' });
+    const s = reduce(asking, createdAs(asking.name));
+    expect([s.message, s.created, s.token, saveState(s, true, true).apply]).toStrictEqual(expected);
+  });
+
+  // Discard starts the draft again from the suggestion, which still does not exist in the cluster.
+  it("discard goes back to Kubescape's policy and stays in create mode", () => {
+    const s = run(startCreate(DEPLOYMENT_CLIENT), { type: 'remove', side: 'out', id: 'out:0:0' }, { type: 'discard' });
+    expect([s.mode, reviewOf(s.draft).changed, specOf(s.draft)]).toStrictEqual(['create', YAML_LINES, clientSuggested.spec.spec]);
+  });
+
+  // Ruling 14: the name is part of what Discard starts again from, as board K's reset does.
+  it("discard gives the policy back the name Kubescape gave it, in the session and in the YAML", () => {
+    const s = run(startCreate(DEPLOYMENT_CLIENT), { type: 'name', name: 'client-egress' }, { type: 'discard' });
+    expect([s.name, reviewOf(s.draft).lines[3]]).toStrictEqual(['deployment-client', '  name: deployment-client']);
+  });
+
+  const toTheToken: SessionAction[] = [{ type: 'review' }, { type: 'token-panel', open: true }, { type: 'token', token: 't' }];
+
+  it('a create that succeeds closes the token panel', () => {
+    const asking = run(startCreate(DEPLOYMENT_CLIENT), ...toTheToken);
+    expect([asking.tokenOpen, reduce(asking, createdAs('deployment-client')).tokenOpen]).toStrictEqual([true, false]);
+  });
+
+  // The message after the create links the whole of itself to the policy's editor page; any later message links nowhere.
+  it.each<[string, SessionAction[], string | null]>([
+    ['before any create', [], null],
+    ['after the create', [...toTheToken, createdAs('deployment-client')], '/policies/atlas-b/traffic/networkpolicies/deployment-client'],
+    ['after the create under a typed name', [{ type: 'name', name: 'client-egress' }, ...toTheToken, createdAs('client-egress')], '/policies/atlas-b/traffic/networkpolicies/client-egress'],
+    ['after Copy YAML, once the create was made', [...toTheToken, createdAs('deployment-client'), { type: 'copied', ok: true }], null],
+  ])('createdHref %s', (_name, actions, expected) => {
+    expect(createdHref(run(startCreate(DEPLOYMENT_CLIENT), ...actions), 'atlas-b')).toBe(expected);
+  });
+
+  // Ruling 12, board K: a policy the cluster does not have yet has no line "changed" until the create succeeds. Then the
+  // cluster holds what the draft is, and the line says what edit mode says of a draft the cluster holds as it is.
+  it.each<[string, SessionAction[]]>([
+    ['as Kubescape suggested it', []],
+    ['renamed, with a row removed', [{ type: 'name', name: 'client-egress' }, { type: 'remove', side: 'out', id: 'out:0:0' }]],
+    ['after a create Kubernetes refused', [...toTheToken, { type: 'refused', message: 'Kubernetes refused the change: denied' }]],
+  ])('the line under the YAML pane title, before the create: %s', (_name, actions) => {
+    expect(reviewOf(run(startCreate(DEPLOYMENT_CLIENT), ...actions).draft).changes).toBe('New policy, not created');
+  });
+
+  it('the line under the YAML pane title, after the create: no line changed from what the cluster holds now', () => {
+    const r = reviewOf(run(startCreate(DEPLOYMENT_CLIENT), ...toTheToken, createdAs('deployment-client')).draft);
+    expect([r.changes, r.changed]).toStrictEqual(['No changes. This is what the cluster has now.', 0]);
+  });
+
+  // The answer comes after the click, and the Name field and the rows stay live while the request is on its way: what
+  // the cluster holds is what was sent, so the page names it, links to it and compares the draft with it.
+  it('records the name and the policy that were sent, whatever the draft became while the create was on its way', () => {
+    const atClick = run(startCreate(DEPLOYMENT_CLIENT), ...toTheToken);
+    const sent = createBody(atClick);
+    const after = run(atClick, { type: 'name', name: 'client-egress' }, { type: 'remove', side: 'out', id: 'out:0:0' }, { type: 'created', name: sent.name, spec: sent.spec });
+
+    expect({ name: after.name, message: after.message, href: createdHref(after, 'atlas-b'), held: heldOf(after.draft) }).toStrictEqual({
+      name: 'deployment-client',
+      message: { tone: 'ok', text: 'Created deployment-client in traffic.' },
+      href: '/policies/atlas-b/traffic/networkpolicies/deployment-client',
+      held: DEPLOYMENT_CLIENT,
+    });
+  });
+
+  // Create mode's notes name the button the page shows, Create policy, and a policy that does not exist yet.
+  it.each<[string, SessionAction[], boolean, boolean, ReturnType<typeof saveState>]>([
+    [
+      'a cluster netatlas cannot reach',
+      [],
+      false,
+      true,
+      { copy: true, apply: false, banner: null, applyNote: 'netatlas cannot reach this cluster now, so it cannot create the policy. Copy YAML still works.' },
+    ],
+    [
+      'a page without a secure context',
+      [],
+      true,
+      false,
+      { copy: true, apply: false, banner: null, applyNote: 'Create policy needs netatlas to be opened over HTTPS or through kubectl port-forward, so the token is not sent in plain text. Copy YAML still works.' },
+    ],
+    [
+      'both sides open',
+      [
+        { type: 'toggle', side: 'in' },
+        { type: 'toggle', side: 'out' },
+      ],
+      true,
+      true,
+      { copy: false, apply: false, banner: 'Both sides are open, so this policy would block nothing. Restrict a side before you create it.', applyNote: null },
+    ],
+    // An edit after the create clears its message; Create policy stays off, and the note says why and where to go.
+    [
+      'an edit after the create',
+      [...toTheToken, createdAs('deployment-client'), { type: 'remove', side: 'out', id: 'out:0:0' }],
+      true,
+      true,
+      { copy: true, apply: false, banner: null, applyNote: 'Created deployment-client in traffic: open it to change it.' },
+    ],
+  ])('saveState in create mode: %s', (_name, actions, reachable, secure, expected) => {
+    expect(saveState(run(startCreate(DEPLOYMENT_CLIENT), ...actions), reachable, secure)).toStrictEqual(expected);
+  });
+});
+
+// What the editor says when netatlas does not answer the request: an edit has a cluster's version to reload, a policy
+// being created may or may not be in the cluster yet.
+it.each<[string, Session, string]>([
+  ['an edit', startSession(CART_ALLOW), "netatlas did not answer, so it cannot tell whether the change was applied. Reload to see the cluster's version."],
+  ['a create', startCreate(DEPLOYMENT_CLIENT), 'netatlas did not answer, so it cannot tell whether the policy was created. Reload to see whether the cluster has it.'],
+])('noAnswerText: %s', (_name, s, expected) => expect(noAnswerText(s)).toBe(expected));

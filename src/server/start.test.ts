@@ -1,11 +1,14 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ONE_SAMPLE } from '@/model/fixtures/prometheus';
 import type { ClusterConfig } from './registry';
 import { fakePrometheus, secretFile, testCertificates } from './sources/fake-prometheus.fixture';
-import { startCluster } from './start';
+import { registeredCluster, start, startCluster } from './start';
 import { createStore } from './store';
 
 // Undone last first: the cluster stops before the fake Prometheus closes.
@@ -93,4 +96,33 @@ it('a cluster whose Kubescape storage does not answer stays reachable, its findi
   await vi.waitFor(() => expect([entry()?.status.state, entry()?.findings?.state].includes('connecting')).toBe(false), { timeout: 5000 });
 
   expect({ status: entry()?.status.state, findings: entry()?.findings?.state }).toStrictEqual({ status: 'reachable', findings: 'unavailable' });
+});
+
+// One test, because the registry start() loads lives on globalThis for the whole worker, as the store
+// does, and start() runs once. Next.js loads the server's modules twice (store.ts), so the second load of
+// start.ts must answer from the registry the first one loaded. start() gives no way to stop the cluster
+// it starts; its API server refuses the connection, and the worker ends with the file.
+it('answers the config of a cluster the registry holds and nothing for any other name, also before start() and from a second load', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'netatlas-start-'));
+  const tokenFile = secretFile('token', 'cluster-token-fixture\n');
+  writeFileSync(join(dir, 'clusters.yaml'), `clusters:\n  - name: atlas-b\n    server: https://127.0.0.1:2\n    caData: LS0t\n    login:\n      type: token\n      tokenFile: ${tokenFile}\n`);
+  vi.stubEnv('NETATLAS_CLUSTERS_FILE', join(dir, 'clusters.yaml'));
+  cleanups.push(() => void vi.unstubAllEnvs());
+
+  const before = registeredCluster('atlas-b');
+  start();
+  vi.resetModules();
+  const secondLoad = await import('./start');
+
+  const atlasB = { name: 'atlas-b', server: 'https://127.0.0.1:2', ca: { data: 'LS0t' }, login: { type: 'token', tokenFile }, istio: ISTIO };
+  expect([
+    before,
+    registeredCluster('__proto__'),
+    registeredCluster('constructor'),
+    registeredCluster('toString'),
+    registeredCluster('atlas-b'),
+    secondLoad.registeredCluster('atlas-b'),
+    // A second load, not the first one again: without it the row above would hold whatever the module keeps.
+    secondLoad.registeredCluster === registeredCluster,
+  ]).toStrictEqual([undefined, undefined, undefined, undefined, atlasB, atlasB, false]);
 });

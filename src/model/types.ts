@@ -1,9 +1,11 @@
 // The objects netatlas reads from a cluster. Policy objects mirror networking.k8s.io/v1 and
 // security.istio.io/v1, and each carries `[k: string]: unknown` so that keys netatlas does not
 // know (newer API fields, vendor annotations) survive a round trip through the editor.
+import type { ConnectionsSnapshot } from './connections-status';
 import type { FindingsSnapshot } from './findings-status';
 import type { ClusterStatus } from './status';
 import type { TrafficSnapshot } from './traffic-status';
+import type { NodeAgent } from './workloads';
 
 export type Labels = Readonly<Record<string, string>>;
 export type Protocol = 'TCP' | 'UDP' | 'SCTP';
@@ -51,6 +53,8 @@ export interface PodInfo {
   readonly mesh: Mesh;
   /** The names of the pod's containers, then of its init containers, in the order of its spec. */
   readonly containers: readonly string[];
+  /** The names of its init containers alone, so a page can tell them from the app containers `containers` lists first. */
+  readonly initContainers: readonly string[];
   readonly istioRevision?: string;
   readonly proxyRole?: ProxyRole;
   /**
@@ -263,6 +267,8 @@ export interface ClusterResources {
   readonly serviceEntries: readonly ServiceEntryObject[] | 'not-installed';
   readonly sidecars: readonly SidecarObject[] | 'not-installed';
   readonly meshConfig: MeshSettings;
+  /** Kubescape's node agent; null when no DaemonSet of it runs, or when the role may not read DaemonSets (readErrors says which). */
+  readonly nodeAgent: NodeAgent | null;
 }
 
 /** One cluster as the views read it: its status, and the last resources read from it (kept while it is unreachable). */
@@ -282,4 +288,6 @@ export interface ClusterSnapshot {
   readonly traffic?: TrafficSnapshot;
   /** The cluster's findings source, Kubescape. */
   readonly findings?: FindingsSnapshot;
+  /** The connections Kubescape saw, from the same source. */
+  readonly connections?: ConnectionsSnapshot;
 }

@@ -69,5 +69,6 @@ it('a cluster update cannot write the traffic or the config', () => {
     synced: true,
     traffic: { status: { state: 'reachable', since: t1, lastSeen: t1 }, clusterDomain: 'b.example', figures: FIGURES },
     findings: { state: 'connecting' },
+    connections: { state: 'connecting' },
   });
 });

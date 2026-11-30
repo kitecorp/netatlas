@@ -1,0 +1,62 @@
+# Two people for the journeys that create a NetworkPolicy in atlas-b's traffic namespace: one whose token may create
+# NetworkPolicies and one whose token may only read one by its name. up.sh applies this file after traffic.yaml, which
+# makes the namespace. The journeys take their tokens with `kubectl create token`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: policy-creator
+  namespace: traffic
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: policy-creator
+  namespace: traffic
+rules:
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: policy-creator
+  namespace: traffic
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: policy-creator
+subjects:
+  - kind: ServiceAccount
+    name: policy-creator
+    namespace: traffic
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: policy-viewer
+  namespace: traffic
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: policy-viewer
+  namespace: traffic
+rules:
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: policy-viewer
+  namespace: traffic
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: policy-viewer
+subjects:
+  - kind: ServiceAccount
+    name: policy-viewer
+    namespace: traffic

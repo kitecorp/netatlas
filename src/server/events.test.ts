@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import type { ConnectionsPoll } from '@/model/connections-status';
 import type { FindingsSnapshot } from '@/model/findings-status';
 import type { TrafficSnapshot } from '@/model/traffic-status';
 import { eventsResponse, eventStream } from './events';
+import { findingsSink } from './findings';
 import type { ClusterConfig } from './registry';
 import { createStore, type Store } from './store';
 
@@ -36,26 +38,52 @@ const TRAFFIC_LATER: TrafficSnapshot = { ...TRAFFIC, status: { state: 'reachable
 const FINDINGS: Extract<FindingsSnapshot, { state: 'unavailable' }> = { state: 'unavailable', since: new Date('2026-11-28T10:00:00Z'), reason: "Kubescape's storage did not answer", last: null };
 /** FINDINGS a minute later: Kubescape still not answering, for another reason. */
 const FINDINGS_LATER: FindingsSnapshot = { ...FINDINGS, reason: 'the API server answered 500' };
+/** A read of the connections Kubescape saw: one profile it could not read, too large for netatlas's GET. */
+const CONNECTIONS: Extract<ConnectionsPoll, { kind: 'read' }> = {
+  kind: 'read',
+  at: new Date('2026-11-28T10:00:00Z'),
+  data: {
+    profiles: [],
+    unreadable: [
+      {
+        kind: 'unreadable',
+        record: { namespace: 'traffic', name: 'replicaset-client-7bd77d9764-outside-http-52f3-d429' },
+        subject: { namespace: 'traffic', kind: 'deployment', name: 'client' },
+        container: 'outside-http',
+        reason: 'too large to read',
+      },
+    ],
+    read: { bytes: 4096, ms: 30 },
+  },
+};
+/** CONNECTIONS 5 minutes later: Kubescape still read, the profile it could not read gone. */
+const CONNECTIONS_LATER: ConnectionsPoll = { ...CONNECTIONS, at: new Date('2026-11-28T10:05:00Z'), data: { ...CONNECTIONS.data, unreadable: [] } };
+/** Hands atlas-b's Kubescape sink a connections poll, as the source does. */
+const connectionsPoll = (store: Store, poll: ConnectionsPoll) => findingsSink(store, 'atlas-b').update({ kind: 'connections', poll });
 const RETRY = 'retry: 3000\n\n';
 const CHANGE_A = 'event: change\ndata: {"cluster":"atlas-a"}\n\n';
 const CHANGE_B = 'event: change\ndata: {"cluster":"atlas-b"}\n\n';
 
-// The traffic changes come from atlas-a and the findings changes from atlas-b, so each event names which
-// it is. Each stream is opened as a page opens it, with the query the page sends to GET /api/events.
+// The traffic changes come from atlas-a and the findings and connections changes from atlas-b, so each event names
+// which it is, and a stream that asks for findings or connections and is sent both names atlas-b twice. Each stream is
+// opened as a page opens it, with the query the page sends to GET /api/events.
 it.each<[string, string, string]>([
-  ["the editor's and the policy list's stream leaves traffic and findings out", '', `${RETRY}${CHANGE_A}`],
+  ["the editor's and the policy list's stream leaves traffic, findings and connections out", '', `${RETRY}${CHANGE_A}`],
   ['a stream that shows traffic carries its changes', '?traffic=1', `${RETRY}${CHANGE_A}${CHANGE_A}`],
   ['a stream that shows findings carries their changes', '?findings=1', `${RETRY}${CHANGE_B}${CHANGE_A}`],
-])('a stream carries traffic and findings changes only when it asks for them %#: %s', async (_name, query, expected) => {
+  ['a stream that shows connections carries their changes', '?connections=1', `${RETRY}${CHANGE_B}${CHANGE_A}`],
+])('a stream carries traffic, findings and connections changes only when it asks for them %#: %s', async (_name, query, expected) => {
   const store = createStore({ clusters: [{ ...config('atlas-a'), prometheus: { url: 'http://127.0.0.1:9090', auth: { type: 'none' } } }, config('atlas-b')] });
-  // Both sources answer before the stream opens, so the updates the stream hears change figures and a
-  // reason only, each source still in the same state.
+  // Every source answers before the stream opens, so the updates the stream hears change figures, a reason
+  // or the profiles only, each source still in the same state.
   store.updateTraffic('atlas-a', TRAFFIC);
   store.updateFindings('atlas-b', FINDINGS);
+  connectionsPoll(store, CONNECTIONS);
   const abort = new AbortController();
   const res = eventsResponse(store, `http://netatlas.test/api/events${query}`, abort.signal);
   store.updateTraffic('atlas-a', TRAFFIC_LATER);
   store.updateFindings('atlas-b', FINDINGS_LATER);
+  connectionsPoll(store, CONNECTIONS_LATER);
   store.update('atlas-a', { synced: true });
   abort.abort();
   expect(await res.text()).toBe(expected);
@@ -101,13 +129,16 @@ it.each<[string, string, (store: Store) => void, string]>([
   ['a traffic change, to a stream that shows traffic', '?cluster=atlas-a&traffic=1', (store) => store.updateTraffic('atlas-a', TRAFFIC_LATER), `${RETRY}${CHANGE_A}`],
   ['a findings change, to a stream that does not show findings', '?cluster=atlas-b', (store) => store.updateFindings('atlas-b', FINDINGS_LATER), RETRY],
   ['a findings change, to a stream that shows findings', '?cluster=atlas-b&findings=1', (store) => store.updateFindings('atlas-b', FINDINGS_LATER), `${RETRY}${CHANGE_B}`],
+  ['a connections change, to a stream that does not show connections', '?cluster=atlas-b', (store) => connectionsPoll(store, CONNECTIONS_LATER), RETRY],
+  ['a connections change, to a stream that shows connections', '?cluster=atlas-b&connections=1', (store) => connectionsPoll(store, CONNECTIONS_LATER), `${RETRY}${CHANGE_B}`],
   ["any cluster's change, to the stream of every cluster", '', (store) => store.update('atlas-b', { synced: true }), `${RETRY}${CHANGE_ANY}`],
   ["a traffic change, to the stream of every cluster that does not show traffic", '', (store) => store.updateTraffic('atlas-a', TRAFFIC_LATER), RETRY],
 ])('a change between the render and the subscribing %#: %s', async (_name, query, change, expected) => {
   const store = createStore({ clusters: [{ ...config('atlas-a'), prometheus: PROMETHEUS }, config('atlas-b')] });
-  // Both sources answer before the page renders, so the changes in the gap keep each source in its state.
+  // Every source answers before the page renders, so the changes in the gap keep each source in its state.
   store.updateTraffic('atlas-a', TRAFFIC);
   store.updateFindings('atlas-b', FINDINGS);
+  connectionsPoll(store, CONNECTIONS);
   const since = store.version();
   change(store);
   const abort = new AbortController();

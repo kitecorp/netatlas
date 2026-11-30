@@ -1,4 +1,4 @@
-{{- if .Values.ingress.enabled }}
+{{- if and (eq .Values.mode "ui") .Values.ingress.enabled }}
 {{- /* The notes and the TLS block name the host, so an ingress without one would render them for no address. */ -}}
 {{- if not .Values.ingress.host }}
 {{- fail "ingress.enabled needs ingress.host, the address people open netatlas on" }}

@@ -10,7 +10,8 @@ serviceAccount:
 
 podAnnotations: {}
 
-# The clusters netatlas reads; list at least one, or the install fails with "clusters is empty".
+# The clusters netatlas reads. In ui mode list at least one, or the install fails with "clusters is empty";
+# reader mode takes none.
 # Each entry:
 #   name:   a DNS label, shown in the app and in URLs.
 #   server, caData: the API server and its CA (base64 PEM), for token and eks clusters.
@@ -34,9 +35,47 @@ podAnnotations: {}
 #     clusterLabel: name and value, when one Prometheus holds several clusters' metrics.
 clusters: []
 
+mode: ui   # ui: netatlas itself, as in 0.3.x. reader: only the read access, for a cluster netatlas reads.
+
+# Reader mode only: whether it renders the Secret netatlas-reader-token, a token of the ServiceAccount netatlas-reader
+# that does not expire, which a netatlas in another cluster reads this cluster with. ui mode does not read this value.
+# A cluster netatlas reads through IAM on EKS sets it to false, because nothing there uses the token (docs/eks.md).
+token:
+  create: true
+
+kubescape-operator:
+  # With Kubescape on, this chart keeps Kubescape's own default: its accounts kubescape and operator in ksNamespace may
+  # get, list and watch every Secret of the cluster it runs in, the token Secrets beside netatlas and the reader token
+  # in netatlas-access among them, and anyone who can run a pod as one of them can read those too. Kubescape reads image
+  # pull secrets that way, to scan private images. kubescape-operator.global.enableClusterWideSecretAccess: false takes
+  # that access away; Kubescape then scans private images only from the SBOMs its node agent makes on each node
+  # (capabilities.nodeSbomGeneration, on by Kubescape's default), and with that off too, only public images.
+  enabled: false
+  ksNamespace: kubescape
+  capabilities:
+    runtimeObservability: enable
+    networkPolicyService: enable
+    continuousScan: enable
+    kubescapeOffline: enable
+    admissionController: disable
+    seccompProfileService: disable
+    nodeProfileService: disable
+    networkEventsStreaming: disable
+    httpDetection: disable
+  continuousScanning:
+    matchingRules:
+      namespaces: []
+  kubescape:
+    skipUpdateCheck: true
+  nodeAgent:
+    config:
+      maxLearningPeriod: 24h
+
 # Anyone who reaches the ingress sees every cluster's policies, the traffic measured between their workloads
-# and the outside hosts they call, and Apply sends a Kubernetes token: protect it, and serve it over TLS
-# (the editor offers Apply only over HTTPS). host is required when enabled is true.
+# and the outside hosts they call, the connections Kubescape saw between them and the NetworkPolicy it suggests
+# for each, and the vulnerabilities and failed controls Kubescape found in each workload. netatlas has no login
+# of its own, so protect the ingress. Apply and Create policy send a Kubernetes token: serve the ingress over TLS
+# (netatlas offers both only over HTTPS). host is required when enabled is true.
 ingress:
   enabled: false
   className: ""

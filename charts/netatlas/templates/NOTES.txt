@@ -1,9 +1,39 @@
+{{- if eq .Values.mode "ui" -}}
 Open netatlas on http://localhost:3000 after:
   kubectl port-forward --namespace {{ .Release.Namespace }} service/{{ include "netatlas.name" . }} 3000:80
 {{- if .Values.ingress.enabled }}
 
-Anyone who can reach {{ .Values.ingress.host }} sees every cluster's policies, the traffic measured between their workloads and the outside hosts they call, and the vulnerabilities and failed controls Kubescape found in each workload, with a list of the open workloads that have a critical or high vulnerability. netatlas has no login of its own, so protect this ingress. Apply sends a Kubernetes token: serve it over TLS only.
+Anyone who can reach {{ .Values.ingress.host }} sees every cluster's policies, the traffic measured between their workloads and the outside hosts they call, the connections Kubescape saw between them and the NetworkPolicy it suggests for each, and the vulnerabilities and failed controls Kubescape found in each workload, with a list of the open workloads that have a critical or high vulnerability. netatlas has no login of its own, so protect this ingress. Apply and Create policy send a Kubernetes token: serve it over TLS only.
 {{- if not .Values.ingress.tls.secretName }}
-This ingress names no TLS secret. netatlas offers Apply only over HTTPS, so unless TLS ends in front of the ingress, Apply stays off there and Copy YAML still works.
+This ingress names no TLS secret. netatlas offers Apply and Create policy only over HTTPS, so unless TLS ends in front of the ingress, both stay off there and Copy YAML still works.
+{{- end }}
+{{- end }}
+{{- else -}}
+{{- /*
+The copy command of docs/clusters.md, step 2, which pipes the token from one cluster to the other and never prints it.
+Its go-template is kubectl's, so its braces are written as Helm strings. The notes read nothing from the cluster:
+Helm stores them with the release and prints them again with helm get notes. With token.create=false there is no token
+to copy, because such a cluster is read through IAM on EKS. With the default, a line before the copy step says that an
+EKS cluster is installed without the token, so that a token nothing uses is not copied into a second cluster.
+*/ -}}
+netatlas's read access is installed in {{ .Release.Namespace }}: the ServiceAccount netatlas-reader, {{ if .Values.token.create }}its token Secret netatlas-reader-token, {{ end }}and the ClusterRole and ClusterRoleBinding netatlas-reader, which binds the role to that ServiceAccount and to the group netatlas.dev:netatlas. This release runs no netatlas.
+{{- if .Values.token.create }}
+
+A cluster netatlas reads through IAM on EKS is installed with --set token.create=false and copies nothing. Any other cluster copies the token beside netatlas:
+
+kubectl --context <netatlas-cluster> create namespace netatlas --dry-run=client -o yaml | kubectl --context <netatlas-cluster> apply -f -
+kubectl --context <cluster-to-read> -n {{ .Release.Namespace }} get secret netatlas-reader-token -o go-template='apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: netatlas-<name>
+  namespace: netatlas
+data:
+  token: {{ `{{index .data "token"}}` }}
+  ca.crt: {{ `{{index .data "ca.crt"}}` }}
+' | kubectl --context <netatlas-cluster> apply -f -
+{{- else }}
+
+It holds no token: netatlas reads this cluster as its IAM role, which an EKS access entry maps to the group netatlas.dev:netatlas.
 {{- end }}
 {{- end }}

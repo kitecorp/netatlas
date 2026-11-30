@@ -18,15 +18,15 @@ export interface LiveProps extends EventsQuery {
 }
 
 /**
- * Listens to the change stream (`/api/events`, for one cluster or all of them, with traffic and findings
- * changes only for a page that shows them) and renders the page again from the server when something
+ * Listens to the change stream (`/api/events`, for one cluster or all of them, with traffic, findings and
+ * connections changes only for a page that shows them) and renders the page again from the server when something
  * changed. The stream is told the store's version the page was rendered from (`since`), so a change the
  * page follows, made between the render and the stream's opening, is sent at once instead of waiting for
  * the next one. Changes that arrive within 2 s of a refresh are gathered into one refresh at the end of
  * that window. Only the state is a live region: the age after it changes every second, and a screen
  * reader would read each one out.
  */
-export function LiveStatus({ cluster, traffic, findings, since, state, age, renderedAt }: LiveProps) {
+export function LiveStatus({ cluster, traffic, findings, connections, since, state, age, renderedAt }: LiveProps) {
   const router = useRouter();
   const [connected, setConnected] = useState(true);
   // The version of the latest render, read when a stream opens. Each refresh renders a newer one, which must not
@@ -50,7 +50,7 @@ export function LiveStatus({ cluster, traffic, findings, since, state, age, rend
       // A stream this page opens again refreshes the page when it opens, so it needs no version to catch up from.
       // The browser's own reconnect after a network error keeps this address, the first render's version included,
       // so the server sends one change when the page missed one while the connection was down.
-      source = new EventSource(eventsAddress({ cluster, traffic, findings, since: reopened ? undefined : renderedSince.current }));
+      source = new EventSource(eventsAddress({ cluster, traffic, findings, connections, since: reopened ? undefined : renderedSince.current }));
       source.addEventListener('change', () => {
         if (pending) return;
         const wait = last + REFRESH_MS - Date.now();
@@ -77,7 +77,7 @@ export function LiveStatus({ cluster, traffic, findings, since, state, age, rend
       clearTimeout(pending);
       clearTimeout(reopen);
     };
-  }, [cluster, traffic, findings, router]);
+  }, [cluster, traffic, findings, connections, router]);
   return (
     <div className="dot-line">
       <span role="status" className="dot-line">

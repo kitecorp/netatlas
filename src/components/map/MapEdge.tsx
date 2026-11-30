@@ -2,26 +2,21 @@
 
 import { BaseEdge, type Edge, type EdgeProps } from '@xyflow/react';
 import type { Point } from '@/model/label-spots';
-import { curvePath, edgeCurve, pointOn, pointOnRoute, routePath } from './edge-labels';
+import { curvePath, edgeCurve, routePath } from './edge-labels';
 
 /**
- * An edge of either map, with the fraction of the way along it where its label goes (`edgeLabelSpots`),
- * and the route the layout gave it, on the whole map, when it gave one.
+ * An edge of either map, with the point its label is centred at (the middle of the rectangle `edgeLabelBoxes` gives
+ * it), and the route the layout gave it, on the whole map, when it gave one.
  */
-export type MapFlowEdge = Edge<{ spot: number; route?: readonly Point[] }, 'map'>;
+export type MapFlowEdge = Edge<{ labelAt?: Point; route?: readonly Point[] }, 'map'>;
 
 /**
  * A routed edge along its route, which goes around the boxes in its way; any other edge as React Flow's
- * default curve. Either way the label sits at its chosen spot instead of always the middle.
+ * default curve. Either way the label sits where the placement put it: at its chosen spot instead of always
+ * the middle, and off the middle of its line, across it, where that keeps it clear of a namespace box's border.
  */
 export function MapEdge({ sourceX, sourceY, targetX, targetY, data, markerEnd, style, label, labelStyle }: EdgeProps<MapFlowEdge>) {
-  const spot = data?.spot ?? 0.5;
   const route = data?.route;
-  if (route?.length) {
-    const at = pointOnRoute(route, spot);
-    return <BaseEdge path={routePath(route)} markerEnd={markerEnd} style={style} label={label} labelX={at.x} labelY={at.y} labelStyle={labelStyle} />;
-  }
-  const curve = edgeCurve({ x: sourceX, y: sourceY }, { x: targetX, y: targetY });
-  const at = pointOn(curve, spot);
-  return <BaseEdge path={curvePath(curve)} markerEnd={markerEnd} style={style} label={label} labelX={at.x} labelY={at.y} labelStyle={labelStyle} />;
+  const path = route?.length ? routePath(route) : curvePath(edgeCurve({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }));
+  return <BaseEdge path={path} markerEnd={markerEnd} style={style} label={label} labelX={data?.labelAt?.x} labelY={data?.labelAt?.y} labelStyle={labelStyle} />;
 }

@@ -3,17 +3,20 @@ import type { StandsOutGroup, StandsOutTone } from '@/model/traffic';
 /** The prototype's look of each tone: the open colour, the warning one, or the plain card. */
 const TONE_CLASS: Readonly<Record<StandsOutTone, string>> = { normal: 'notice', open: 'notice notice-open', warn: 'notice notice-warn' };
 
-/** The side panel of the traffic view: the model's groups, each item with its reason, then its notes. */
+/**
+ * What stands out, beside the Traffic map: the model's groups, each item with its reason, then its notes. The map is a
+ * part of the Traffic page under a heading of level 2, so this panel's heading is of level 3 and its groups' of level 4.
+ */
 export function StandsOut({ groups, notes }: { groups: readonly StandsOutGroup[]; notes: readonly string[] }) {
   return (
     <aside className="side" aria-labelledby="stands-out-title">
-      <h2 className="side-title" id="stands-out-title">
+      <h3 className="side-title" id="stands-out-title">
         What stands out
-      </h2>
+      </h3>
       {groups.length === 0 ? <p className="empty">Nothing stands out.</p> : null}
       {groups.map((group, i) => (
         <section key={group.title} className={TONE_CLASS[group.tone]} aria-labelledby={`stands-out-${i}`}>
-          <h3 id={`stands-out-${i}`}>{group.title}</h3>
+          <h4 id={`stands-out-${i}`}>{group.title}</h4>
           <ul>
             {group.items.map((item) => (
               <li key={item.id} className="stands-out-item">

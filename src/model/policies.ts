@@ -1,7 +1,12 @@
 import { compareText, refOf, uniqueRefs, workloadIdOf } from './classes';
+import { lastData } from './findings-status';
 import { cannotReadLine, count, forbidden, installedPolicyKinds, joinNames, kindName, notReadYet } from './format';
+import { clusterGraph } from './graph';
 import { appliesTo, attachedByTarget, NOT_EVALUATED } from './istio';
+import { observedModel, recordStateWord } from './observed';
+import { suggestionHref } from './observed-common';
 import { matchesSelector } from './selectors';
+import { suggestionName } from './suggestion';
 import type { AuthorizationPolicyObject, ClusterResources, ClusterSnapshot, LabelSelector, NetworkPolicyObject, PodInfo, PolicyRef } from './types';
 
 export interface PolicyRow {
@@ -27,7 +32,7 @@ const NOT_ENFORCED = 'Istio not enforced';
 type AnyPolicy = NetworkPolicyObject | AuthorizationPolicyObject;
 
 /** The pods a policy selects now. One attached by targetRef or targetRefs selects none by label. */
-function podsOf(p: AnyPolicy, r: ClusterResources): PodInfo[] {
+export function podsOf(p: AnyPolicy, r: ClusterResources): PodInfo[] {
   if (refOf(p).kind === 'NetworkPolicy') {
     const np = p as NetworkPolicyObject;
     return r.pods.filter((pod) => pod.namespace === np.metadata.namespace && matchesSelector(np.spec.podSelector, pod.labels));
@@ -100,6 +105,56 @@ export function policyRows(clusters: readonly ClusterSnapshot[], filter: { reado
       const readable = installedPolicyKinds(r).filter((k) => !forbidden(r, k));
       const empty = query ? 'No policy matches the search.' : !refused.length ? 'This cluster has no policies.' : readable.length ? `No ${joinNames(readable.map(kindName))} in this cluster.` : '';
       return { cluster: c.name, rows, cannotRead: refused.map(cannotReadLine), empty };
+    });
+}
+
+/** One row of the Policies view's `Suggested by Kubescape`: a workload with a current record, and its suggestion's page. */
+export interface SuggestedRow {
+  readonly cluster: string;
+  readonly namespace: string;
+  readonly name: string;
+  /** The record's state in a word (`recordStateWord`). */
+  readonly state: string;
+  /** `selected by no NetworkPolicy`, `selected by 2 NetworkPolicies`; `cannot read NetworkPolicies` where the role may not list them. */
+  readonly selectedBy: string;
+  readonly open: boolean;
+  readonly href: string;
+}
+
+const NO_NAMESPACE_HIDDEN: ReadonlySet<string> = new Set();
+
+/**
+ * `selected by no NetworkPolicy`, `selected by 1 NetworkPolicy`, `selected by 2 NetworkPolicies` (board J). The reader
+ * gives a kind the role may not list as an empty list, so there the cell says it cannot read them, never none.
+ */
+const selectedByText = (r: ClusterResources, n: number): string =>
+  forbidden(r, 'networkpolicies') ? `cannot read ${kindName('networkpolicies')}` : `selected by ${n === 0 ? 'no NetworkPolicy' : count(n, 'NetworkPolicy', 'NetworkPolicies')}`;
+
+/**
+ * Kubescape's suggestions, one row per workload with a current record, offered or not, in the registry's order of the
+ * clusters: in each, the open workloads first, and among each of the two the offered ones first, then by namespace and
+ * name. A query matches, ignoring case, part of the workload's namespace or name, or the suggestion's name. The records
+ * are the last read, as the map's lines keep them while Kubescape does not answer.
+ */
+export function suggestedRows(clusters: readonly ClusterSnapshot[], filter: { readonly cluster?: string; readonly query?: string }): readonly SuggestedRow[] {
+  const query = filter.query?.trim().toLowerCase() ?? '';
+  return clusters
+    .filter((c) => filter.cluster === undefined || c.name === filter.cluster)
+    .flatMap((c) => {
+      const r = c.resources, data = c.connections ? lastData(c.connections)?.data : undefined;
+      if (!r || !data) return [];
+      const g = clusterGraph(r), records = observedModel(r, g, data, NO_NAMESPACE_HIDDEN).workloads;
+      return g.namespaces
+        .flatMap((n) => n.workloads)
+        .flatMap((w) => {
+          const record = records.get(w.id), state = record ? recordStateWord(record.state) : null;
+          if (!record || state === null) return [];
+          if (query && ![w.namespace, w.name, suggestionName(w.kind, w.name)].some((t) => t.toLowerCase().includes(query))) return [];
+          const selectedBy = uniqueRefs([...w.restrictedBy.ingress, ...w.restrictedBy.egress]).length;
+          return [{ row: { cluster: c.name, namespace: w.namespace, name: w.name, state, selectedBy: selectedByText(r, selectedBy), open: w.open, href: suggestionHref(c.name, w) }, offered: record.offered }];
+        })
+        .sort((a, b) => Number(b.row.open) - Number(a.row.open) || Number(b.offered) - Number(a.offered) || compareText(a.row.namespace, b.row.namespace) || compareText(a.row.name, b.row.name))
+        .map((x) => x.row);
     });
 }
 

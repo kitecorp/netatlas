@@ -1,18 +1,16 @@
 import { rangeOf } from '@/model/cidr';
+import { isKubernetesName } from '@/model/format';
 import type { Protocol } from '@/model/types';
 
 // Kubernetes' rules for label keys and values (apimachinery validation IsQualifiedName and
 // IsValidLabelValue): a name of at most 63 characters, starting and ending with a letter or digit,
 // with '-', '_' and '.' inside; a key may carry a DNS subdomain prefix of at most 253 characters.
 const NAME = /^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$/;
-const PREFIX = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/;
-const MAX_PREFIX = 253;
 
 function validKey(key: string): boolean {
   const slash = key.lastIndexOf('/');
   if (slash < 0) return NAME.test(key);
-  const prefix = key.slice(0, slash);
-  return prefix.length <= MAX_PREFIX && PREFIX.test(prefix) && NAME.test(key.slice(slash + 1));
+  return isKubernetesName(key.slice(0, slash)) && NAME.test(key.slice(slash + 1));
 }
 
 const parts = (text: string) =>

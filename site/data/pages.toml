@@ -34,9 +34,25 @@ description = 'An egress NetworkPolicy that blocks istiod on TCP 15012 keeps new
 title = 'A UI for Kubescape: vulnerabilities per workload · netatlas'
 description = "Read Kubescape's vulnerability and configuration results for each workload of each cluster you connect, with the most severe first in each namespace."
 
+['docs/kubescape.html']
+title = 'Install Kubescape with the netatlas Helm chart · netatlas'
+description = 'Turn on Kubescape inside the netatlas chart, see what its node agent needs from each node, and apply its CRDs first in a release that exists.'
+
+['docs/suggested-policies.html']
+title = 'Suggested NetworkPolicies from Kubescape · netatlas'
+description = "Review the NetworkPolicy Kubescape built from what it saw, see what it would change, and create it in the cluster with your own token."
+
+['docs/connections.html']
+title = 'Connections Kubescape saw, beside your policies · netatlas'
+description = "See the calls Kubescape's node agent recorded for each workload, beside what the NetworkPolicies and Istio policies allow."
+
 ['docs/clusters.html']
 title = 'Connect several Kubernetes clusters to one UI · netatlas'
-description = 'List each cluster netatlas reads and how it logs in: its own ServiceAccount, a read-only token, or an EKS IAM role. One cluster down stops nothing else.'
+description = 'List each cluster netatlas reads and how it logs in: its own ServiceAccount, the reader token, or an EKS IAM role. One cluster down stops nothing else.'
+
+['docs/reader-mode.html']
+title = 'Reader mode: the read access in each cluster · netatlas'
+description = "Install only the access netatlas reads with in each cluster it reads, with the same Helm chart in reader mode, and copy its token or map an EKS role."
 
 ['docs/eks.html']
 title = 'Read EKS clusters with an IAM role, no kubeconfig · netatlas'
@@ -44,7 +60,7 @@ description = "Give netatlas's pod an IAM role, map it to a read-only group with
 
 ['docs/install.html']
 title = 'Install netatlas with Helm on any Kubernetes cluster'
-description = 'One pod, one Helm chart: what the chart creates, its values, the read-only role it grants, and how to reach netatlas with port-forward or an ingress.'
+description = 'The Helm chart in ui mode or reader mode: what it creates, its values, the role it grants, and how to reach netatlas with port-forward or an ingress.'
 
 ['docs/editing.html']
 title = 'NetworkPolicy editor with a diff before Apply · netatlas'

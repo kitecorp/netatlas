@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { authorizationPolicy, deployment, RECOMMENDER_ANY_CALLER, RECOMMENDER_DENY, SHOP, withPolicies } from './fixtures/shop';
+import { compareText } from './classes';
+import { CLIENT_TO_SERVER_ON_8078, dataOf, RECORDS, SERVER_CANARY, TRAFFIC_RECORDS, trafficResources } from './fixtures/observed';
+import { authorizationPolicy, deployment, RECOMMENDER_ANY_CALLER, RECOMMENDER_DENY, RECOMMENDER_DENY_ALL, SHOP, withPolicies } from './fixtures/shop';
 import { boxLines, boxText, mapState, toFlow, VULNERABLE_MARK, type Flow, type FlowNode } from './flow';
 import { clusterGraph, defaultHidden } from './graph';
+import { observedModel } from './observed';
 import type { ClusterResources } from './types';
 
-const BOTH = { networkpolicy: true, istio: true };
+const BOTH = { networkpolicy: true, istio: true, observed: false };
 const shop = (show = BOTH, hidden = defaultHidden(SHOP)) => toFlow(clusterGraph(SHOP), { hidden, show });
 
 describe('toFlow', () => {
@@ -12,6 +15,8 @@ describe('toFlow', () => {
     ['the shop', SHOP, { workloads: 6, policies: 7, open: 1 }],
     // The DENY policy selects recommender, which stays open: no ALLOW policy selects it.
     ['a DENY policy on recommender', withPolicies(SHOP, RECOMMENDER_DENY), { workloads: 6, policies: 8, open: 1 }],
+    // Its empty rule refuses every request, so recommender is not open.
+    ['an empty DENY rule on recommender', withPolicies(SHOP, RECOMMENDER_DENY_ALL), { workloads: 6, policies: 8, open: 0 }],
   ])('counts the workloads, the policies and the open workloads it shows %#: %s', (_name, r, expected) => {
     expect(toFlow(clusterGraph(r), { hidden: defaultHidden(SHOP), show: BOTH }).counts).toStrictEqual(expected);
   });
@@ -72,7 +77,7 @@ describe('toFlow', () => {
   });
 
   it('with Istio off, keeps only the NetworkPolicy edges', () => {
-    expect(shop({ networkpolicy: true, istio: false }).edges.map((e) => e.kind)).toStrictEqual(Array(6).fill('networkpolicy'));
+    expect(shop({ networkpolicy: true, istio: false, observed: false }).edges.map((e) => e.kind)).toStrictEqual(Array(6).fill('networkpolicy'));
   });
 
   it('leaves out a hidden namespace, its workloads and their edges, and the Internet when no edge reaches it', () => {
@@ -192,6 +197,125 @@ describe('toFlow open marks', () => {
   });
 });
 
+describe('observed lines', () => {
+  const client = 'traffic/Deployment/client';
+  const server = 'traffic/Deployment/server';
+  const canary = 'traffic/Deployment/server-canary';
+  const recommender = 'shop/Deployment/recommender';
+
+  /** The map of the observed fixture with the model of these records, its policy edges drawn and its observed lines as `observed` says. */
+  const observedFlow = (records: readonly unknown[], observed = true, r: ClusterResources = trafficResources()) => {
+    const g = clusterGraph(r), hidden = defaultHidden(r);
+    return toFlow(g, { hidden, show: { networkpolicy: true, istio: true, observed } }, observedModel(r, g, dataOf(records), hidden));
+  };
+  /** The observed edges by the fields the map reads off them; the id is the edge's place in the list. */
+  const observedEdges = (f: Flow) => f.edges.filter((e) => e.kind === 'observed').map(({ kind, source, target, label, mark, ariaLabel }) => ({ kind, source, target, label, mark, ariaLabel }));
+  /** The callee and label of the observed edges to these workloads, in text order: no row here is about their order. */
+  const labelsTo = (f: Flow, ...to: readonly string[]) =>
+    observedEdges(f)
+      .filter((e) => to.includes(e.target))
+      .map((e) => [e.target, e.label])
+      .toSorted((a, b) => compareText(a.join(' '), b.join(' ')));
+  /** The spoken labels of the observed edges to these ends, in text order. */
+  const spokenTo = (f: Flow, ...to: readonly string[]) =>
+    observedEdges(f)
+      .filter((e) => to.includes(e.target))
+      .map((e) => e.ariaLabel)
+      .toSorted(compareText);
+
+  it.each<[string, () => unknown, unknown]>([
+    [
+      "client's call to recommender, which no policy covers, with the mark's words in its spoken label",
+      () => observedEdges(observedFlow(TRAFFIC_RECORDS)).filter((e) => e.target === recommender),
+      [
+        {
+          kind: 'observed',
+          source: client,
+          target: recommender,
+          label: 'TCP 8080',
+          mark: 'uncovered',
+          ariaLabel: 'From traffic / client to shop / recommender, Kubescape saw it, TCP 8080, covered by no policy',
+        },
+      ],
+    ],
+    // server-allow lets client in on TCP 8080: an allowed call adds no mark's words.
+    [
+      "client's call to server, which a policy allows, with no mark's words",
+      () => observedEdges(observedFlow(TRAFFIC_RECORDS)).filter((e) => e.target === server),
+      [{ kind: 'observed', source: client, target: server, label: 'TCP 8080', mark: 'allowed', ariaLabel: 'From traffic / client to traffic / server, Kubescape saw it, TCP 8080' }],
+    ],
+    // server's own record still holds client's call on TCP 8080.
+    [
+      'a call on a port server-allow does not open says now refused on its line',
+      () => labelsTo(observedFlow(TRAFFIC_RECORDS.map((x) => (x === RECORDS.clientToServer ? CLIENT_TO_SERVER_ON_8078 : x))), server),
+      [
+        [server, 'TCP 8078, now refused'],
+        [server, 'TCP 8080'],
+      ],
+    ],
+    [
+      'a selector two running workloads match says one of 2 on each line',
+      () => {
+        const r = trafficResources();
+        return labelsTo(observedFlow(TRAFFIC_RECORDS, true, { ...r, pods: [...r.pods, SERVER_CANARY] }), server, canary);
+      },
+      [
+        [server, 'TCP 8080, one of 2'],
+        [canary, 'TCP 8080, one of 2'],
+      ],
+    ],
+    // The line shows `one of 2`; its spoken label says what that counts.
+    [
+      'a selector two running workloads match says one of 2 workloads with these labels in the spoken label of each line',
+      () => {
+        const r = trafficResources();
+        return spokenTo(observedFlow(TRAFFIC_RECORDS, true, { ...r, pods: [...r.pods, SERVER_CANARY] }), server, canary);
+      },
+      [
+        'From traffic / client to traffic / server, Kubescape saw it, TCP 8080, one of 2 workloads with these labels',
+        'From traffic / client to traffic / server-canary, Kubescape saw it, TCP 8080, one of 2 workloads with these labels',
+      ],
+    ],
+    // Each line to the Internet stands for the addresses client called on its port, so its spoken label names them.
+    [
+      'a line to the Internet names in its spoken label the addresses it stands for',
+      () => spokenTo(observedFlow(TRAFFIC_RECORDS), 'outside'),
+      [
+        'From traffic / client to 172.18.0.3, Kubescape saw it, TCP 8078, covered by no policy',
+        'From traffic / client to outside-http.example (172.18.0.3), Kubescape saw it, TCP 8080, covered by no policy',
+      ],
+    ],
+    // No policy edge of the fixture reaches the Internet and the map is not asked for the node (`outside`), so only
+    // client's lines to the outside address can draw it.
+    [
+      'the Internet node is drawn for a line Kubescape saw when no policy edge reaches it',
+      () => ({ on: observedFlow(TRAFFIC_RECORDS, true).nodes.filter((n) => n.type === 'outside'), off: observedFlow(TRAFFIC_RECORDS, false).nodes.filter((n) => n.type === 'outside') }),
+      { on: [INTERNET], off: [] },
+    ],
+    // Kubescape saw client call the outside address on two ports, recommender and server; the call to kube-dns is in a hidden namespace.
+    [
+      'what Kubescape saw is drawn only while show turns it on',
+      () => ({
+        on: observedEdges(observedFlow(TRAFFIC_RECORDS, true))
+          .map((e) => [e.source, e.target, e.label])
+          .toSorted((a, b) => compareText(a.join(' '), b.join(' '))),
+        off: observedEdges(observedFlow(TRAFFIC_RECORDS, false)),
+      }),
+      {
+        on: [
+          [client, 'outside', 'TCP 8078'],
+          [client, 'outside', 'TCP 8080'],
+          [client, recommender, 'TCP 8080'],
+          [client, server, 'TCP 8080'],
+        ],
+        off: [],
+      },
+    ],
+  ])('%s', (_name, actual, expected) => {
+    expect(actual()).toStrictEqual(expected);
+  });
+});
+
 describe('mapState', () => {
   const all = ['ingress', 'kube-system', 'payments', 'shop'];
   const state = (params: Record<string, string | string[] | undefined>) => {
@@ -200,12 +324,26 @@ describe('mapState', () => {
   };
 
   it.each<[string, Record<string, string | string[] | undefined>, ReturnType<typeof state>]>([
-    ['no parameters: every namespace but the default hidden ones, both kinds', {}, { hidden: ['kube-system'], show: { networkpolicy: true, istio: true }, selected: undefined, query: '' }],
-    ['the namespaces named in ns', { ns: 'shop,kube-system' }, { hidden: ['ingress', 'payments'], show: { networkpolicy: true, istio: true }, selected: undefined, query: '' }],
-    ['an empty ns, which hides every namespace', { ns: '' }, { hidden: all, show: { networkpolicy: true, istio: true }, selected: undefined, query: '' }],
-    ['show with one kind', { show: 'networkpolicy' }, { hidden: ['kube-system'], show: { networkpolicy: true, istio: false }, selected: undefined, query: '' }],
-    ['the chosen workload and the search', { w: 'shop/Deployment/cart', q: ' cart ' }, { hidden: ['kube-system'], show: { networkpolicy: true, istio: true }, selected: 'shop/Deployment/cart', query: 'cart' }],
-    ['a parameter given twice, of which the first counts', { w: ['shop/Deployment/cart', 'x'] }, { hidden: ['kube-system'], show: { networkpolicy: true, istio: true }, selected: 'shop/Deployment/cart', query: '' }],
+    // What Kubescape saw is drawn only when show names it; the two kinds of policy are drawn by default.
+    [
+      'no parameters: every namespace but the default hidden ones, both kinds, no observed lines',
+      {},
+      { hidden: ['kube-system'], show: { networkpolicy: true, istio: true, observed: false }, selected: undefined, query: '' },
+    ],
+    ['the namespaces named in ns', { ns: 'shop,kube-system' }, { hidden: ['ingress', 'payments'], show: { networkpolicy: true, istio: true, observed: false }, selected: undefined, query: '' }],
+    ['an empty ns, which hides every namespace', { ns: '' }, { hidden: all, show: { networkpolicy: true, istio: true, observed: false }, selected: undefined, query: '' }],
+    ['show with one kind', { show: 'networkpolicy' }, { hidden: ['kube-system'], show: { networkpolicy: true, istio: false, observed: false }, selected: undefined, query: '' }],
+    ['show with both kinds and what Kubescape saw', { show: 'networkpolicy,istio,observed' }, { hidden: ['kube-system'], show: { networkpolicy: true, istio: true, observed: true }, selected: undefined, query: '' }],
+    [
+      'the chosen workload and the search',
+      { w: 'shop/Deployment/cart', q: ' cart ' },
+      { hidden: ['kube-system'], show: { networkpolicy: true, istio: true, observed: false }, selected: 'shop/Deployment/cart', query: 'cart' },
+    ],
+    [
+      'a parameter given twice, of which the first counts',
+      { w: ['shop/Deployment/cart', 'x'] },
+      { hidden: ['kube-system'], show: { networkpolicy: true, istio: true, observed: false }, selected: 'shop/Deployment/cart', query: '' },
+    ],
   ])('reads %s', (_name, params, expected) => {
     expect(state(params)).toStrictEqual(expected);
   });

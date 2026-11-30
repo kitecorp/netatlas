@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { parse } from 'yaml';
+import { isKubernetesName, isNamespaceName } from '@/model/format';
 import { isRecord } from '@/model/is-record';
 
 export type Login =
@@ -45,14 +46,10 @@ export class RegistryError extends Error {
 
 const DEFAULT_FILE = '/etc/netatlas/clusters.yaml';
 const ISTIO_DEFAULTS = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
-// The name appears in URLs, so it must be a DNS label, which is also what a namespace's name is.
-const NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const REGION = /^[a-z]{2}(-[a-z]+)+-\d$/;
 const LOGIN_TYPES = ['inCluster', 'token', 'eks'];
 const PROMETHEUS_AUTH_TYPES = ['none', 'bearer', 'basic'];
 const LABEL_NAME = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
-// A lowercase DNS subdomain, as Kubernetes names a cluster's domain.
-const DNS_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 
 /** One entry of `clusters:` as written, before any check has run. */
 interface RawCluster {
@@ -100,9 +97,10 @@ const CHECKS: ((clusters: RawCluster[]) => void)[] = [
       seen.add(c.name);
     }
   },
+  // The name appears in URLs, so it must be a DNS label, the rule of a namespace's name.
   (all) => {
     for (const c of all)
-      if (!NAME.test(c.name)) fail(`cluster name "${c.name}" must be 1 to 63 lowercase letters, digits or dashes`);
+      if (!isNamespaceName(c.name)) fail(`cluster name "${c.name}" must be 1 to 63 lowercase letters, digits or dashes`);
   },
   (all) => {
     for (const c of remote(all)) if (!present(c.server)) fail(`cluster "${c.name}" needs a server`);
@@ -191,17 +189,18 @@ const CHECKS: ((clusters: RawCluster[]) => void)[] = [
       if (p.clusterLabel && !LABEL_NAME.test(name)) fail(`cluster "${c.name}" prometheus clusterLabel name "${name}" is not a Prometheus label name`);
     }
   },
+  // A lowercase DNS subdomain, as Kubernetes names a cluster's domain.
   (all) => {
     for (const c of all) {
       const domain = text(c.clusterDomain);
-      if (present(c.clusterDomain) && !DNS_NAME.test(domain)) fail(`cluster "${c.name}" clusterDomain "${domain}" is not a DNS name`);
+      if (present(c.clusterDomain) && !isKubernetesName(domain)) fail(`cluster "${c.name}" clusterDomain "${domain}" is not a DNS name`);
     }
   },
   // The root namespace goes into the path of the request for the mesh config.
   (all) => {
     for (const c of all) {
       const namespace = text(c.istio.rootNamespace);
-      if (present(c.istio.rootNamespace) && !NAME.test(namespace)) fail(`cluster "${c.name}" istio rootNamespace "${namespace}" is not a namespace name`);
+      if (present(c.istio.rootNamespace) && !isNamespaceName(namespace)) fail(`cluster "${c.name}" istio rootNamespace "${namespace}" is not a namespace name`);
     }
   },
 ];

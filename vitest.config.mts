@@ -11,6 +11,15 @@ export default defineConfig({
       { resolve: { alias }, test: { name: 'unit', include: ['src/**/*.test.ts', 'test/ci/**/*.test.ts'], environment: 'node' } },
       // What the release publishes: the chart, and the release's own checks.
       { resolve: { alias }, test: { name: 'package', include: ['test/chart/**/*.test.ts', 'test/release/**/*.test.ts'], environment: 'node' } },
+      // The chart's checks that only a cluster can answer, against the kind battery that scripts/e2e/ starts: its own
+      // project, so that npm test and npm run test:package need no cluster. Each test runs helm against a server and
+      // waits for a CRD's deletion, which takes longer than Vitest's 5 seconds.
+      { resolve: { alias }, test: { name: 'kind-chart', include: ['test/kind-chart/**/*.test.ts'], environment: 'node', testTimeout: 180_000 } },
+      // What netatlas relies on in the records of Kubescape's real node agent, which needs fanotify's permission events
+      // from the node's kernel, so it runs in CI's node-agent job and not on a Mac: scripts/e2e/node-agent.sh starts the
+      // cluster netatlas-agent and runs this project in it. A test mints a token with kubectl and may GET every profile
+      // of two namespaces through storage's aggregated API, which takes longer than Vitest's 5 seconds.
+      { resolve: { alias }, test: { name: 'node-agent', include: ['test/node-agent/**/*.test.ts'], environment: 'node', testTimeout: 120_000 } },
     ],
   },
 });

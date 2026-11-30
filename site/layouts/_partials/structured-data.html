@@ -25,7 +25,7 @@ scripts/encode-demo.sh writes. */ -}}
       "url" $base
       "applicationCategory" "SecurityApplication"
       "operatingSystem" (printf "Kubernetes (%s)" (delimit (uniq $platforms) ", "))
-      "softwareRequirements" "Kubernetes, with Helm to install; Istio and Prometheus for the Traffic view and for the calls the Outbound view measures; Kubescape for findings"
+      "softwareRequirements" "Kubernetes, with Helm to install; Istio and Prometheus for the Traffic page and the calls its Outbound part measures; Kubescape for findings, and its node agent for the connections it saw"
       "softwareVersion" (partial "chart.html" "appVersion")
       "license" (printf "%s/%s" site.Params.repository site.Params.licence)
       "installUrl" site.Params.artifactHub

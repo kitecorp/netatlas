@@ -1,4 +1,7 @@
-{{/* Every object is named after the release: `helm install netatlas` makes `netatlas` and `netatlas-reader`. */}}
+{{/*
+ui mode names every object after the release: `helm install netatlas` makes `netatlas` and `netatlas-reader`.
+reader mode's objects keep fixed names instead (reader-access.yaml).
+*/}}
 {{- define "netatlas.name" -}}
 {{- .Release.Name | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
@@ -22,6 +25,45 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 {{- end -}}
 
+{{/*
+The ClusterRole of files/reader-rules.yaml, which grants only get, list and watch, and the ClusterRoleBinding that gives
+it to one ServiceAccount of the release's namespace and, given `group`, to that group too, from `root` (the template's
+context), `name` (of the role and the binding), `serviceAccount` and the optional `group`. Both modes render it, so the
+rules are written once: ui mode for netatlas's own ServiceAccount and no group; reader mode for netatlas-reader, the
+ServiceAccount a token login reads with, and for netatlas.dev:netatlas, the group an EKS access entry maps netatlas's IAM
+role to (docs/eks.md).
+*/}}
+{{- define "netatlas.readAccess" -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "netatlas.labels" .root | nindent 4 }}
+rules:
+  {{- .root.Files.Get "files/reader-rules.yaml" | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "netatlas.labels" .root | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .serviceAccount }}
+    namespace: {{ .root.Release.Namespace }}
+{{- with .group }}
+  - kind: Group
+    apiGroup: rbac.authorization.k8s.io
+    name: {{ . }}
+{{- end }}
+{{- end -}}
+
 {{/* Where a token cluster's Secret is mounted; the registry points its token and CA files here. */}}
 {{- define "netatlas.secretDir" -}}
 /var/run/netatlas/clusters/{{ . }}
@@ -39,10 +81,6 @@ entries name files under the Secret's mount instead of a secretName. Fields left
 stay out, so netatlas's own checks name what is missing.
 */}}
 {{- define "netatlas.registry" -}}
-{{- /* netatlas refuses an empty registry at start, so fail the render instead of installing a pod that stops. */ -}}
-{{- if not .Values.clusters -}}
-{{- fail "clusters is empty: list at least one cluster for netatlas to read" -}}
-{{- end -}}
 {{- $clusters := list -}}
 {{- range .Values.clusters -}}
 {{- $login := .login | default dict -}}

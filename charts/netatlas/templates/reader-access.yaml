@@ -1,0 +1,33 @@
+{{- if eq .Values.mode "reader" }}
+# reader mode: the objects of deploy/reader-access.yaml but its Namespace, which --create-namespace makes, with the
+# binding also naming the group netatlas.dev:netatlas, which an EKS access entry maps netatlas's IAM role to. The group
+# is always bound: it grants nothing until an authenticator of the cluster puts someone in it, and an identity provider's
+# group gets a name with a colon and netatlas's domain only on purpose, not by accident. Every name, the group's too, is
+# fixed, not the release's, because a later release binds and the docs copy these names. Each object writes its
+# namespace, so a render applied elsewhere still names the ServiceAccount the binding gives the role to.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: netatlas-reader
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "netatlas.labels" . | nindent 4 }}
+{{- if .Values.token.create }}
+---
+# A token that does not expire, for the ServiceAccount above. Kubernetes fills in token and ca.crt, so the template
+# holds neither: Helm keeps each revision's manifest, and a value written here would be kept in every revision. A
+# cluster read through IAM on EKS uses no token, so token.create=false leaves it out.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: netatlas-reader-token
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "netatlas.labels" . | nindent 4 }}
+  annotations:
+    kubernetes.io/service-account.name: netatlas-reader
+type: kubernetes.io/service-account-token
+{{- end }}
+---
+{{ include "netatlas.readAccess" (dict "root" . "name" "netatlas-reader" "serviceAccount" "netatlas-reader" "group" "netatlas.dev:netatlas") }}
+{{- end }}

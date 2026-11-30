@@ -1,8 +1,8 @@
-import { cannotReadLine, count, forbidden, installedPolicyKinds, joinNames, kindName, workloadText } from './format';
+import { cannotReadLine, count, forbidden, installedPolicyKinds, joinNames, kindName } from './format';
 import { freshness } from './freshness';
 import { findingsCells, findingsReadAt, openAndVulnerable, type FindingsCells } from './findings';
 import { clusterGraph } from './graph';
-import { meshEgressText } from './mesh-egress';
+import { meshEgressSentence } from './mesh-egress';
 import type { ClusterResources, ClusterSnapshot, IstioMode, WatchedKind } from './types';
 
 /** What a cluster's policies count: the policies read (null when no policy kind could be read), and the kinds refused. */
@@ -71,6 +71,9 @@ export interface Attention {
 export const NO_ENFORCER = 'none found: policies may not be enforced';
 export const CANNOT_READ = 'cannot read';
 
+/** The cluster's NetworkPolicy enforcer as the Overview names it: without the DaemonSets it cannot be seen, which is never none found. */
+export const enforcerText = (r: ClusterResources): string => (forbidden(r, 'daemonsets') ? CANNOT_READ : (r.enforcer ?? NO_ENFORCER));
+
 /** `v1.37.0` and `v1.37.2-eks-a737599` both give `1.37`; anything else is shown as it came. */
 const majorMinor = (version: string) => /^v?(\d+)\.(\d+)/.exec(version)?.slice(1, 3).join('.') ?? version;
 
@@ -110,7 +113,7 @@ function counts(r: ClusterResources) {
 /** `<namespace> / <name> cannot reach …`: one line for each gap of each workload, in the map's order. */
 function meshEgressLines(r: ClusterResources): string[] {
   const nodes = clusterGraph(r).namespaces.flatMap((n) => n.workloads);
-  return nodes.flatMap((n) => n.meshEgress.map((g) => `${workloadText(n.namespace, n.name)} ${meshEgressText(g)}`));
+  return nodes.flatMap((n) => n.meshEgress.map((g) => meshEgressSentence(n.namespace, n.name, g)));
 }
 
 /** One row per cluster, in the registry's order. The data's age counts from when the reader last held the cluster's state. */
@@ -125,15 +128,14 @@ export function overviewRows(clusters: readonly ClusterSnapshot[]): OverviewRow[
     // A cluster that answers but has not been read yet has nothing to show either.
     if (s.state === 'connecting' || !c.resources || f.kind === 'none') return { kind: 'connecting', name: c.name };
     const r = c.resources;
-    // Without the DaemonSets neither the enforcer nor ambient mode's ztunnel can be seen.
-    const daemonSetsRead = !forbidden(r, 'daemonsets');
     return {
       kind: 'reachable',
       name: c.name,
       kubernetes: majorMinor(s.kubernetesVersion),
       ...counts(r),
-      enforcer: daemonSetsRead ? (r.enforcer ?? NO_ENFORCER) : CANNOT_READ,
-      istio: daemonSetsRead && !forbidden(r, 'pods') ? r.istio : CANNOT_READ,
+      enforcer: enforcerText(r),
+      // Without the DaemonSets ambient mode's ztunnel cannot be seen either.
+      istio: !forbidden(r, 'daemonsets') && !forbidden(r, 'pods') ? r.istio : CANNOT_READ,
       reading: f.kind === 'reading',
       dataAt: f.at,
       cannotRead: r.readErrors.map((e) => cannotReadLine(e.kind)),

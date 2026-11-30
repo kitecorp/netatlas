@@ -1,10 +1,26 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type Browser, type Locator, type Page, type ViewportSize } from '@playwright/test';
 
 /**
- * A laptop screen. Laid out top to bottom, atlas-b's maps fit its width at full size, so a row at this size
- * cannot tell a map the browser scaled down from one it left at 100%; the 375 pixel rows can (`expectFitsPhone`).
+ * A laptop screen. The map's box is 865 px wide here, a little narrower than atlas-b's maps at 100% with their room,
+ * so the browser draws them slightly scaled down, the Traffic map at 0.98 and the Policy map at 0.89 (measured on the
+ * kind battery at c77abe0). `SCALED` and `FULL_SIZE` below are the sizes that tell a map well scaled down from one at 100%, as
+ * the 375 pixel rows do (`expectFitsPhone`).
  */
 export const WIDE = { width: 1440, height: 900 };
+
+/**
+ * A screen where atlas-b's maps are drawn well below 100%: the map's box is 705 px wide at 1280 by 900, and at 100%
+ * the Traffic map is 834 px wide and the Policy map 922 px, each with 24 px of room on either side (PADDING of
+ * src/components/map/PolicyMap.tsx), so the browser draws them at about 0.79 and 0.71 (measured on the kind battery
+ * at c77abe0).
+ */
+const SCALED = { width: 1280, height: 900 };
+
+/** A screen where both of atlas-b's maps fit their box at 100%: the box is 1344 px wide at 1920 by 900 (measured at c77abe0). */
+const FULL_SIZE = { width: 1920, height: 900 };
+
+/** A wider screen, where the map's box is wider again and both maps still fit it at 100%. */
+const WIDER = { width: 2560, height: 900 };
 
 /**
  * atlas-b's namespaces the map shows by default, kube-system and the root namespace istio-system being hidden.
@@ -65,17 +81,48 @@ interface Box {
 /** Two rectangles overlap when they share more than an edge; half a pixel allows for rounding in the scaled map. */
 const overlap = (a: Box, b: Box) => a.x < b.right - 0.5 && b.x < a.right - 0.5 && a.y < b.bottom - 0.5 && b.y < a.bottom - 0.5;
 
-/** What the edge labels of the map lie on, each as `<label> on <what>`: the workload boxes and the Internet by their test ids, the namespace titles by their text. */
-export interface LabelsOn {
-  readonly boxes: readonly string[];
-  readonly titles: readonly string[];
+/**
+ * The room an edge label keeps from a namespace box's border, in the map's own pixels: the room the layout gives a label
+ * on each side between two namespaces (src/server/layout.test.ts holds the same rule on the layout).
+ */
+const LABEL_ROOM = 8;
+
+/** The room two edge labels keep between them, in the map's own pixels, so that neither crowds the other. */
+const LABELS_APART = 4;
+
+/**
+ * How far rectangle `a` keeps from `b`'s border: from inside when it lies wholly inside, from outside when it lies wholly
+ * outside (its largest gap across or down), and undefined when it lies across the border.
+ */
+function clearOfBorder(a: Box, b: Box): number | undefined {
+  const inside = Math.min(a.x - b.x, b.right - a.right, a.y - b.y, b.bottom - a.bottom);
+  if (inside >= 0) return inside;
+  const outside = Math.max(b.x - a.right, a.x - b.right, b.y - a.bottom, a.y - b.bottom);
+  return outside >= 0 ? outside : undefined;
 }
 
 /**
- * Reads the map of atlas-b open on the page and says which edge labels lie on a box or on a namespace title.
- * `label` matches every text an edge label of that page shows. A label is measured as it is drawn: its text on
- * its background, which React Flow puts in one group, so the group's rectangle is the whole label. React Flow
- * sizes that background in the browser and hides the label until then, so the labels are read once all show.
+ * What the edge labels of the map lie on, each as `<label> on <what>`: the workload boxes and the Internet by their test
+ * ids, the namespace titles by their text. `frames` names each label that keeps less than 8 px from a namespace box's
+ * border, inside it or outside, as `<label> <n> px from namespace <name>'s border` (n in the map's own pixels) or
+ * `<label> across namespace <name>'s border`: a label across a border hides it, and one close to it crowds it.
+ * `crowded` names each two labels less than 4 px apart, as `<label> and <label> <n> px apart`: the larger of their gaps
+ * across and down, 0 when they overlap both ways.
+ */
+export interface LabelsOn {
+  readonly boxes: readonly string[];
+  readonly titles: readonly string[];
+  readonly frames: readonly string[];
+  readonly crowded: readonly string[];
+}
+
+/**
+ * Reads the map of atlas-b open on the page and says which edge labels lie on a box or on a namespace title, which keep
+ * less than 8 px from a namespace box's border, and which two keep less than 4 px apart. `label` matches every text an edge label of that page shows. A
+ * label is measured as it is drawn: its text on its background, which React Flow puts in one group, so the group's
+ * rectangle is the whole label. React Flow sizes that background in the browser and hides the label until then, so the
+ * labels are read once all show. The map may be drawn scaled, so distances are read in the map's own pixels, by the
+ * scale its client box is drawn at.
  */
 export async function edgeLabelsOn(page: Page, label: RegExp): Promise<LabelsOn> {
   const map = page.getByRole('application');
@@ -90,22 +137,45 @@ export async function edgeLabelsOn(page: Page, label: RegExp): Promise<LabelsOn>
   const seen = await boxes
     .or(namespaceTitles(page))
     .or(labels)
+    .or(namespaceBoxes(page))
     .evaluateAll((els) =>
       els.map((e) => {
         const id = e.getAttribute('data-testid'), text = e.textContent ?? '';
+        // A namespace box is told by its test id, `rf__node-namespace:<name>`, before any text is read.
+        const frame = id?.startsWith('rf__node-namespace:') ? id.slice('rf__node-namespace:'.length) : undefined;
         // No edge label and no workload's box says `namespace ...`, so the text tells a title wherever it is drawn.
-        const kind = text.startsWith('namespace ') ? 'title' : id !== null ? 'box' : 'label';
+        const kind = frame !== undefined ? 'frame' : text.startsWith('namespace ') ? 'title' : id !== null ? 'box' : 'label';
         const r = (kind === 'label' ? (e.parentElement ?? e) : e).getBoundingClientRect();
-        return { kind, name: kind === 'box' ? (id ?? '') : text, rect: { x: r.x, y: r.y, right: r.right, bottom: r.bottom } };
+        return { kind, name: frame ?? (kind === 'box' ? (id ?? '') : text), rect: { x: r.x, y: r.y, right: r.right, bottom: r.bottom } };
       }),
     );
   const of = (kind: string) => seen.filter((s) => s.kind === kind);
-  // Each list holds at least one name, so a read that found no box or no title fails here.
+  // Each list holds at least one name, so a read that found no box, no title or no namespace box fails here.
   expect(of('box').map((b) => b.name)).toEqual(expect.arrayContaining(ATLAS_B_BOXES));
   expect(of('title').map((t) => t.name)).toEqual(expect.arrayContaining(ATLAS_B_NAMESPACES.map((n) => `namespace ${n}`)));
+  expect(of('frame').map((f) => f.name)).toEqual(expect.arrayContaining(ATLAS_B_NAMESPACES));
 
   const lyingOn = (under: typeof seen) => of('label').flatMap((l) => under.filter((u) => overlap(l.rect, u.rect)).map((u) => `${l.name} on ${u.name}`));
-  return { boxes: lyingOn(of('box')), titles: lyingOn(of('title')) };
+  // The client box is among the boxes the check above needs.
+  const client = of('box').find((b) => b.name === 'rf__node-traffic/Deployment/client');
+  const scale = client ? (client.rect.right - client.rect.x) / WORKLOAD_WIDTH : Number.NaN;
+  const nearBorders = of('label').flatMap((l) =>
+    of('frame').flatMap((f) => {
+      const clear = clearOfBorder(l.rect, f.rect);
+      if (clear === undefined) return [`${l.name} across namespace ${f.name}'s border`];
+      // Half a pixel allows for rounding in the scaled map, as `overlap` does.
+      return clear < LABEL_ROOM * scale - 0.5 ? [`${l.name} ${Math.round(clear / scale)} px from namespace ${f.name}'s border`] : [];
+    }),
+  );
+  const drawn = of('label');
+  const crowded = drawn.flatMap((a, i) =>
+    drawn.slice(i + 1).flatMap((b) => {
+      const gap = Math.max(b.rect.x - a.rect.right, a.rect.x - b.rect.right, b.rect.y - a.rect.bottom, a.rect.y - b.rect.bottom, 0);
+      // Half a pixel allows for rounding in the scaled map, as `overlap` does.
+      return gap < LABELS_APART * scale - 0.5 ? [`${a.name} and ${b.name} ${Math.round(gap / scale)} px apart`] : [];
+    }),
+  );
+  return { boxes: lyingOn(of('box')), titles: lyingOn(of('title')), frames: nearBorders, crowded };
 }
 
 /** Every workload box is 176 pixels wide at 100%, so the width it is drawn at over 176 is the scale of the map. */
@@ -142,8 +212,9 @@ async function expectNamespacesInMapBox(page: Page): Promise<void> {
 
 /**
  * Opens a map of atlas-b at 1440 by 900 and checks that every namespace box lies whole inside the map box. The
- * server draws the map at 100% from the top left, and atlas-b's maps fit this width at that size, so this holds
- * whether or not the browser scales the map; `expectFitsPhone` is the check that needs it scaled down.
+ * server draws the map at 100% from the top left, where atlas-b's maps are a little wider than this box, so the
+ * check runs again until the browser has fitted the map (`expectWholeInMapBox`); `expectFitsPhone` is the check
+ * that needs it well scaled down.
  */
 export async function expectMapFits(page: Page, path: string): Promise<void> {
   await page.setViewportSize(WIDE);
@@ -179,6 +250,69 @@ export async function expectFitsPhone(page: Page, path: string): Promise<void> {
 
   expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth])).toStrictEqual([375, 375]);
   await expectNamespacesInMapBox(page);
+}
+
+/** The height the map's box is drawn at, in CSS pixels, once the map is on the screen. */
+async function boxHeight(map: Locator): Promise<number> {
+  await expect(map).toBeVisible();
+  return (await map.boundingBox())?.height ?? Number.NaN;
+}
+
+/**
+ * The height of the box of the map named `name` on the page at `path`, opened in a browser context of its own at the
+ * screen's size, with the page's script or without it. With the script, the height is read once the script has run
+ * and the box has settled: the page asks for its change stream (/api/events) only from its script, once it runs
+ * (src/components/frame/LiveStatus.tsx), and the box takes its fitted height a frame or two after the script has
+ * measured its width, so the read waits for that request and then for the height to hold over two frames.
+ */
+async function mapBoxHeight(browser: Browser, baseURL: string | undefined, path: string, name: string, screen: ViewportSize, javaScriptEnabled: boolean): Promise<number> {
+  return (await mapBox(browser, baseURL, path, name, screen, javaScriptEnabled)).height;
+}
+
+/** The width and height of the box of the map, read as `mapBoxHeight` reads its height. */
+async function mapBox(browser: Browser, baseURL: string | undefined, path: string, name: string, screen: ViewportSize, javaScriptEnabled: boolean): Promise<{ width: number; height: number }> {
+  const context = await browser.newContext({ baseURL, viewport: screen, javaScriptEnabled });
+  try {
+    const page = await context.newPage();
+    const started = javaScriptEnabled ? page.waitForRequest((request) => new URL(request.url()).pathname === '/api/events') : undefined;
+    await page.goto(path);
+    await started;
+    const map = page.getByRole('application', { name, exact: true });
+    if (javaScriptEnabled) {
+      await expect
+        .poll(async () => {
+          const before = await boxHeight(map);
+          await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+          return (await boxHeight(map)) - before;
+        })
+        .toBe(0);
+    }
+    const height = await boxHeight(map);
+    return { width: (await map.boundingBox())?.width ?? Number.NaN, height };
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * Checks that the box of atlas-b's map on `path` is as tall before the page's script runs as after, at a size where
+ * the map is scaled down. The script fits the map to its box's width, which the server cannot measure; a box drawn at
+ * the map's height at 100% would shrink once the script ran and move up everything under it. The box at `SCALED` is
+ * first shown lower than at `FULL_SIZE`, so a map that fits its box at 100%, and has one height either way, cannot
+ * pass this check by itself. Where the box is wider than the map at 100%, the script draws the map no larger than
+ * that, so the height the server writes stops at the map's own height: the box is as tall at `WIDER` as at
+ * `FULL_SIZE`, though it is wider there.
+ */
+export async function expectBoxKeepsItsHeight(browser: Browser, baseURL: string | undefined, path: string, name: string): Promise<void> {
+  const fullSize = await mapBoxHeight(browser, baseURL, path, name, FULL_SIZE, true);
+  const withScript = await mapBoxHeight(browser, baseURL, path, name, SCALED, true);
+  expect(withScript, `scaled down at 1280 by 900: lower than the ${fullSize} px at 1920 by 900`).toBeLessThan(fullSize);
+  const withoutScript = await mapBoxHeight(browser, baseURL, path, name, SCALED, false);
+  expect(Math.abs(withoutScript - withScript), `the box is ${withoutScript} px tall without the page's script and ${withScript} px with it`).toBeLessThanOrEqual(1);
+  const atFullSize = await mapBox(browser, baseURL, path, name, FULL_SIZE, false);
+  const wider = await mapBox(browser, baseURL, path, name, WIDER, false);
+  expect(wider.width, `wider at 2560 by 900 than the ${atFullSize.width} px at 1920 by 900`).toBeGreaterThan(atFullSize.width);
+  expect(wider.height, `without the page's script, as tall at 2560 by 900 as at 1920 by 900, where the map is drawn at 100% either way`).toBe(atFullSize.height);
 }
 
 /**
@@ -270,4 +404,156 @@ export async function linesOverBoxes(page: Page): Promise<readonly string[]> {
   expect(seen.read, 'every line found is read').toBe(seen.found);
   expect(seen.boxes).toEqual(expect.arrayContaining(ATLAS_B_BOXES));
   return seen.over;
+}
+
+/** The least room between a label's own line and either end of the label's box, in the map's own pixels. */
+const LINE_IN_LABEL = 8;
+
+/**
+ * Each edge label whose own line does not pass through its box at least 8 px from the box's two ends (its left and right
+ * sides), as `<label> lies off its own line` when no point of the line is inside the box, or `<label>'s own line passes
+ * <n> px from its box's end`, n in the map's own pixels. A label may sit off the middle of its line, across it, to keep
+ * clear of a namespace box's border; it still reads as its line's label while the line runs well inside it. A line is
+ * read as it is drawn, a point every pixel of its path, and a label as `edgeLabelsOn` reads it: its group's rectangle.
+ * `label` matches every text an edge label of the page shows. The read fails when it finds no line, or a line without
+ * one label, so an empty answer is never an empty read.
+ */
+export async function labelsOffTheirLines(page: Page, label: RegExp): Promise<readonly string[]> {
+  const map = page.getByRole('application');
+  const lines = await drawnLines(map);
+  const labels = map.getByText(label);
+  await expect(labels).toHaveCount(await lines.count());
+  for (const l of await labels.all()) await expect(l).toBeVisible();
+  const client = 'rf__node-traffic/Deployment/client';
+  // Found and read in one step: the map cannot move between them.
+  const seen = await map
+    .getByTestId(client)
+    .or(lines)
+    .evaluateAll(
+      (els, { client, workloadWidth, room, source, flags }) => {
+        const scale = (els.find((e) => e.getAttribute('data-testid') === client)?.getBoundingClientRect().width ?? 0) / workloadWidth;
+        const pattern = new RegExp(source, flags);
+        const found = els.filter((e) => e.getAttribute('role') === 'img');
+        const off: string[] = [];
+        let read = 0;
+        for (const g of found) {
+          const line = g.querySelector('path'), toScreen = line?.getScreenCTM();
+          const texts = [...g.querySelectorAll('text')].filter((t) => pattern.test(t.textContent ?? ''));
+          const text = texts[0], box = text?.parentElement?.getBoundingClientRect();
+          if (!line || !toScreen || texts.length !== 1 || !text || !box) continue;
+          read += 1;
+          // The most room any point of the line inside the box leaves to the nearer of the box's two ends.
+          let best = Number.NEGATIVE_INFINITY;
+          for (let at = 0, length = line.getTotalLength(); at <= length; at += 1) {
+            const p = line.getPointAtLength(at).matrixTransform(toScreen);
+            if (p.x > box.left && p.x < box.right && p.y > box.top && p.y < box.bottom) best = Math.max(best, Math.min(p.x - box.left, box.right - p.x));
+          }
+          const name = text.textContent ?? '';
+          if (best === Number.NEGATIVE_INFINITY) off.push(`${name} lies off its own line`);
+          // Half a pixel allows for rounding in the scaled map, as `overlap` does.
+          else if (best < room * scale - 0.5) off.push(`${name}'s own line passes ${Math.round(best / scale)} px from its box's end`);
+        }
+        return { scale, found: found.length, read, off };
+      },
+      { client, workloadWidth: WORKLOAD_WIDTH, room: LINE_IN_LABEL, source: label.source, flags: label.flags },
+    );
+  expect(seen.scale, 'the map is drawn at a scale read from its client box').toBeGreaterThan(0);
+  expect(seen.found, 'the map draws lines to read').toBeGreaterThan(0);
+  expect(seen.read, 'every line found is read with its one label').toBe(seen.found);
+  return seen.off;
+}
+
+/**
+ * The room a line keeps from a namespace box's side it runs beside, in the map's own pixels: the room a namespace box
+ * leaves inside its own sides for its workloads (src/server/layout.ts).
+ */
+const LINE_ROOM = 16;
+
+/**
+ * Each line of the map that runs beside a namespace box's side, less than 16 px from it, inside the box or outside, as
+ * `<the line's spoken label> runs <n> px beside namespace <name>`, n the closest it comes in the map's own pixels. A line
+ * is read as it is drawn, a point every pixel of its path in the page's coordinates. A stretch is a run of those points
+ * where the path moves along one side (more along it than across it), less than 16 px from it and level with it, all on
+ * one side of it: where the line crosses the side, a new stretch starts. A stretch that moves along the side by more than
+ * a pixel runs beside it; a line that only crosses a side square-on, as every line leaving a namespace does, moves across
+ * it and is never beside it. The read fails when it finds no line, reads fewer lines than it finds, misses one of
+ * atlas-b's namespace boxes or cannot read the map's scale, so an empty answer is never an empty read.
+ */
+export async function linesBesideFrames(page: Page): Promise<readonly string[]> {
+  const map = page.getByRole('application');
+  const lines = await drawnLines(map);
+  const client = 'rf__node-traffic/Deployment/client';
+  // Found and read in one step: the map cannot move between them.
+  const seen = await namespaceBoxes(page)
+    .or(map.getByTestId(client))
+    .or(lines)
+    .evaluateAll(
+      (els, { client, workloadWidth, room }) => {
+        const scale = (els.find((e) => e.getAttribute('data-testid') === client)?.getBoundingClientRect().width ?? 0) / workloadWidth;
+        // Half a pixel allows for rounding in the scaled map, as `overlap` does.
+        const near = room * scale - 0.5;
+        const sides = els.flatMap((e) => {
+          const id = e.getAttribute('data-testid') ?? '';
+          if (!id.startsWith('rf__node-namespace:')) return [];
+          const r = e.getBoundingClientRect(), name = id.slice('rf__node-namespace:'.length);
+          // Each side as where it lies across the axis it runs along, and its two ends along that axis.
+          return [
+            { name, vertical: true, at: r.left, from: r.top, to: r.bottom },
+            { name, vertical: true, at: r.right, from: r.top, to: r.bottom },
+            { name, vertical: false, at: r.top, from: r.left, to: r.right },
+            { name, vertical: false, at: r.bottom, from: r.left, to: r.right },
+          ];
+        });
+        const found = els.filter((e) => e.getAttribute('role') === 'img');
+        // The closest each line comes to each namespace box it runs beside, by `<line>\n<namespace>`.
+        const beside = new Map<string, number>();
+        let read = 0;
+        for (const g of found) {
+          const line = g.querySelector('path'), toScreen = line?.getScreenCTM();
+          if (!line || !toScreen) continue;
+          read += 1;
+          const points: DOMPoint[] = [];
+          for (let at = 0, length = line.getTotalLength(); at <= length; at += 1) points.push(line.getPointAtLength(at).matrixTransform(toScreen));
+          for (const side of sides) {
+            let stretch: { before: boolean; low: number; high: number; closest: number } | undefined;
+            const end = () => {
+              if (stretch && stretch.high - stretch.low > 1) {
+                const key = `${g.getAttribute('aria-label')}\n${side.name}`;
+                beside.set(key, Math.min(beside.get(key) ?? Number.POSITIVE_INFINITY, stretch.closest));
+              }
+              stretch = undefined;
+            };
+            const offOf = (p: DOMPoint) => (side.vertical ? p.x - side.at : p.y - side.at), alongOf = (p: DOMPoint) => (side.vertical ? p.y : p.x);
+            for (const [i, p] of points.entries()) {
+              const off = offOf(p), along = alongOf(p), previous = points[i - 1];
+              // From the point before: a line coming up to the side or leaving it moves across it, not along it.
+              const movesAlong = previous !== undefined && Math.abs(along - alongOf(previous)) > Math.abs(off - offOf(previous));
+              if (!movesAlong || Math.abs(off) >= near || along < side.from || along > side.to) {
+                end();
+                continue;
+              }
+              // Which side of the side's line the point lies on, before it or not; a change means the line crossed it.
+              const before = off < 0;
+              if (stretch && stretch.before !== before) end();
+              stretch = stretch
+                ? { before, low: Math.min(stretch.low, along), high: Math.max(stretch.high, along), closest: Math.min(stretch.closest, Math.abs(off)) }
+                : { before, low: along, high: along, closest: Math.abs(off) };
+            }
+            end();
+          }
+        }
+        return { scale, frames: [...new Set(sides.map((s) => s.name))], found: found.length, read, beside: [...beside] };
+      },
+      { client, workloadWidth: WORKLOAD_WIDTH, room: LINE_ROOM },
+    );
+  expect(seen.scale, 'the map is drawn at a scale read from its client box').toBeGreaterThan(0);
+  expect(seen.found, 'the map draws lines to read').toBeGreaterThan(0);
+  expect(seen.read, 'every line found is read').toBe(seen.found);
+  expect(seen.frames).toEqual(expect.arrayContaining(ATLAS_B_NAMESPACES));
+  return seen.beside
+    .map(([key, closest]) => {
+      const [line, name] = key.split('\n');
+      return `${line} runs ${Math.round(closest / seen.scale)} px beside namespace ${name}`;
+    })
+    .sort();
 }

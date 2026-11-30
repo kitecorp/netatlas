@@ -1,5 +1,5 @@
 import { compareText, uniqueRefs, type PodClass } from './classes';
-import { joinNames } from './format';
+import { joinNames, workloadText } from './format';
 import { isIstiod } from './istio-proxies';
 import type { NetpolEvaluator } from './netpol';
 import { admits } from './ports';
@@ -15,6 +15,15 @@ type Target = MeshEgressGap['target'];
 
 /** Whether a pod with these labels serves the cluster's DNS, as kube-dns and CoreDNS label theirs. */
 export const isKubeDns = (labels: Labels): boolean => labels['k8s-app'] === 'kube-dns';
+
+/** What the panels and the editor call the pods isKubeDns finds. */
+export const KUBE_DNS_TEXT = 'Kubernetes DNS';
+
+/** The port a sidecar asks istiod for its configuration on. */
+export const ISTIOD_XDS = { port: 15012, protocol: 'TCP' } as const;
+
+/** Whether a pod or class is one of the mesh's istiod: an istiod pod of the Istio root namespace. */
+export const servesIstiod = (c: { readonly namespace: string; readonly labels: Labels }, r: ClusterResources): boolean => c.namespace === r.istioSettings.rootNamespace && isIstiod(c);
 
 interface Need {
   readonly port: number;
@@ -35,11 +44,10 @@ interface Need {
 // Names resolve over UDP, so kube-dns is asked for UDP 53; only a sidecar asks istiod for its configuration.
 const NEEDS: Readonly<Record<Target, Need>> = {
   istiod: {
-    port: 15012,
-    protocol: 'TCP',
+    ...ISTIOD_XDS,
     // The agent's readiness probe fails until istiod's first CDS and LDS updates arrive (pilot-agent status/ready/probe.go:45-83).
     loss: 'New pods do not become ready while these policies apply: their sidecar waits for configuration from istiod.',
-    serves: (c, r) => c.namespace === r.istioSettings.rootNamespace && isIstiod(c),
+    serves: servesIstiod,
     needs: (c) => c.mesh === 'sidecar',
     byAddress: false,
   },
@@ -99,3 +107,9 @@ export function meshEgressText(g: MeshEgressGap): string {
   const need = NEEDS[g.target];
   return `cannot reach ${g.target} on ${need.protocol} ${need.port} (${joinNames(g.via.map((v) => v.name))}). ${need.loss}`;
 }
+
+/**
+ * `traffic / client cannot reach istiod on TCP 15012 (deployment-client). New pods …`: the gap as a whole sentence, its
+ * workload first, as the Overview lists it and the suggestion page warns of it.
+ */
+export const meshEgressSentence = (namespace: string, name: string, g: MeshEgressGap): string => `${workloadText(namespace, name)} ${meshEgressText(g)}`;

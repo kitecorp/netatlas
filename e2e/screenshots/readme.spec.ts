@@ -1,7 +1,9 @@
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type PageScreenshotOptions } from '@playwright/test';
 import { expectMapFits, WIDE } from '../kind/map';
-import { FIGURES_WAIT, IDLE_EDGE } from '../kind/traffic';
+import { doCallCell, FIGURES_WAIT, IDLE_EDGE } from '../kind/traffic';
+import { expectLogo, expectViewIcons } from '../kind/views-menu';
+import { windowAsTallAsThePage } from './whole-page';
 
 // The pictures the README shows, written to docs/screenshots/ and committed. Each waits until its page shows what
 // the picture is of, so a page still loading fails here rather than being committed. The views are of atlas-b,
@@ -17,8 +19,22 @@ const KUBESCAPE_WAIT = 90_000;
 // Playwright loads this file as CommonJS, so __dirname is this folder.
 const picture = (name: string) => join(__dirname, '../../docs/screenshots', name);
 
-/** A picture of the first screen, or of the whole page for a map, which is taller than a screen. */
-const take = (page: Page, name: string, fullPage = false) => page.screenshot({ path: picture(name), fullPage });
+/**
+ * A picture of the first screen, of the whole page for a map, which is taller than a screen, or of the part a clip names,
+ * taken once the views column shows its five views with their icons and netatlas's logo (journey 22's checks), so no
+ * picture keeps a column of an older app. A picture of the whole page is taken in a window as tall as the page when the
+ * column would end before the page does (windowAsTallAsThePage), so no picture shows the page's left side empty.
+ */
+async function take(page: Page, name: string, options: Pick<PageScreenshotOptions, 'fullPage' | 'clip'> = {}): Promise<void> {
+  await expectViewIcons(page);
+  await expectLogo(page);
+  if (options.fullPage) await windowAsTallAsThePage(page);
+  await page.screenshot({ path: picture(name), ...options });
+}
+
+/** The page from its top to the bottom of an element, in the page's own coordinates, as a whole-page picture's clip. */
+const toBottomOf = (element: Locator) =>
+  element.evaluate((e) => ({ x: 0, y: 0, width: document.documentElement.clientWidth, height: e.getBoundingClientRect().bottom + window.scrollY }));
 
 test('overview.png: the overview of both clusters', async ({ page }) => {
   await page.goto('/');
@@ -36,7 +52,36 @@ test("map.png: atlas-b's policy map", async ({ page }) => {
   // React Flow hides an edge's label until it has sized the label's background in the browser.
   await expect(page.getByText('TCP 5432', { exact: true }).first()).toBeVisible();
   await expect(page.getByRole('link', { name: /^recommender\b/ })).toContainText('open and vulnerable', { timeout: KUBESCAPE_WAIT });
-  await take(page, 'map.png', true);
+  await take(page, 'map.png', { fullPage: true });
+});
+
+test('connections.png: Connections: the calls Kubescape saw, beside what the policies allow', async ({ page }) => {
+  // Both kinds of policy and what Kubescape saw, as the toolbar's toggles write them (journey 17).
+  await expectMapFits(page, '/map/atlas-b?show=networkpolicy,istio,observed');
+  const map = page.getByRole('application', { name: 'Policy map of atlas-b', exact: true });
+  // netatlas reads Kubescape's records when it starts and every 5 minutes after, so the first line they draw is waited
+  // for as journey 17 waits for it.
+  await expect(map.getByLabel('From traffic / client to shop / recommender, Kubescape saw it, TCP 8080, covered by no policy', { exact: true })).toBeVisible({
+    timeout: KUBESCAPE_WAIT,
+  });
+  // As map.png: the edge labels once sized, and recommender's mark once the findings are read.
+  await expect(page.getByText('TCP 5432', { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('link', { name: /^recommender\b/ })).toContainText('open and vulnerable', { timeout: KUBESCAPE_WAIT });
+  await take(page, 'connections.png', { fullPage: true });
+});
+
+test("suggestion.png: Suggested NetworkPolicy: Kubescape's policy for one workload, what it would change, and creating it with your own token", async ({ page }) => {
+  await page.goto('/policies/atlas-b/traffic/suggested/deployment/client');
+  await expect(page.getByRole('heading', { name: 'Suggested NetworkPolicy for traffic / client', exact: true })).toBeVisible();
+  // journey 19's sentence for client's record as atlas-b holds it, which shows once netatlas has read the records.
+  await expect(
+    page.getByText(
+      'Kubescape started watching after these containers were already running. A connection opened before then and kept open is not in this policy, and this policy would refuse it when it reconnects. For a record from the start, restart the workload (kubectl -n traffic rollout restart deployment/client) and review this again once Kubescape has learned it.',
+      { exact: true },
+    ),
+  ).toBeVisible({ timeout: KUBESCAPE_WAIT });
+  // The first screen: the page's head, its banners and the start of the policy.
+  await take(page, 'suggestion.png');
 });
 
 test("traffic.png: atlas-b's traffic with figures on its edges", async ({ page }) => {
@@ -46,16 +91,18 @@ test("traffic.png: atlas-b's traffic with figures on its edges", async ({ page }
   // The Traffic map's boxes are not links, so the mark is found by its text: recommender is the one it is on.
   const map = page.getByRole('application', { name: 'Traffic map of atlas-b', exact: true });
   await expect(map.getByText('open and vulnerable', { exact: true })).toHaveCount(1, { timeout: KUBESCAPE_WAIT });
-  await take(page, 'traffic.png', true);
+  // Outbound follows the map on the same page, and has a picture of its own: this one ends with the Traffic map part.
+  await take(page, 'traffic.png', { fullPage: true, clip: await toBottomOf(page.getByRole('region', { name: 'Traffic map', exact: true })) });
 });
 
 test("outbound.png: atlas-b's destinations outside the cluster with their callers", async ({ page }) => {
-  await page.goto('/outbound/atlas-b');
+  await page.goto('/traffic/atlas-b#outbound');
 
-  // A row's last cell, Do call, lists the workloads that call it, each with its figure: requests, or bytes for TCP.
+  // Do call lists the workloads that call each destination, each with its figure: requests, or bytes for TCP.
   for (const row of [/^outside-http\.example/, /^Unregistered TLS or TCP traffic/]) {
-    await expect(page.getByRole('row', { name: row }).getByRole('cell').last()).toHaveText(/traffic \/ client\s*(\d+(\.\d)? (req|B|kB)\/s|< 1 B\/s)/, { timeout: FIGURES_WAIT });
+    await expect(await doCallCell(page, row)).toHaveText(/traffic \/ client\s*(\d+(\.\d)? (req|B|kB)\/s|< 1 B\/s)/, { timeout: FIGURES_WAIT });
   }
+  // The first screen of the page opened at Outbound.
   await take(page, 'outbound.png');
 });
 

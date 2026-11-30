@@ -2,7 +2,7 @@
 // NetworkPolicy enforcer runs, and how Istio is installed. The direct source trims the objects it
 // watches to these shapes, so the rules below read only what the cache keeps.
 import { isIstiod } from './istio-proxies';
-import type { Enforcer, IstioMode, PodInfo, WorkloadRef } from './types';
+import type { Enforcer, IstioMode, Labels, PodInfo, WorkloadRef } from './types';
 
 /** A pod as the source keeps it: everything the model reads except its workload, plus its owner. */
 export type RawPod = Omit<PodInfo, 'workload'> & { readonly owner?: WorkloadRef };
@@ -17,7 +17,17 @@ export interface OwnedObject {
 export interface DaemonSetInfo {
   readonly namespace: string;
   readonly name: string;
+  readonly labels: Labels;
   readonly containers: readonly { readonly name: string; readonly args: readonly string[] }[];
+  /** Its pods: the nodes it should run on (`status.desiredNumberScheduled`) and those where it is ready (`status.numberReady`). */
+  readonly desired: number;
+  readonly ready: number;
+}
+
+/** Kubescape's node agent: the nodes it should run on, and those where it is ready and so records connections. */
+export interface NodeAgent {
+  readonly desired: number;
+  readonly ready: number;
 }
 
 /**
@@ -62,6 +72,20 @@ export function detectEnforcer(ds: readonly DaemonSetInfo[]): Enforcer | null {
   if (hasDaemonSet(ds, 'cilium')) return 'Cilium';
   if (awsEnforces(ds)) return 'AWS VPC CNI';
   return null;
+}
+
+// Every part of Kubescape's chart carries part-of; only the component label says which part it is (kubescape-operator
+// 1.42.0, templates/_helpers.tpl), and the chart's release name and namespace are the installer's choice.
+const NODE_AGENT_LABELS: Labels = { 'app.kubernetes.io/part-of': 'kubescape', 'app.kubernetes.io/component': 'node-agent' };
+
+/**
+ * Kubescape's node agent, summed over every DaemonSet that carries both of its chart's labels, since an installer
+ * may run one per node group; null when none runs.
+ */
+export function detectNodeAgent(ds: readonly DaemonSetInfo[]): NodeAgent | null {
+  const agents = ds.filter((d) => Object.entries(NODE_AGENT_LABELS).every(([key, value]) => d.labels[key] === value));
+  if (agents.length === 0) return null;
+  return agents.reduce((sum, d) => ({ desired: sum.desired + d.desired, ready: sum.ready + d.ready }), { desired: 0, ready: 0 });
 }
 
 export function detectIstio(ds: readonly DaemonSetInfo[], pods: readonly RawPod[]): IstioMode {

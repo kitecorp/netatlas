@@ -1,5 +1,5 @@
 import type { ClusterResources, Labels, NetworkPolicyObject } from './types';
-import { detectEnforcer, detectIstio, nameWorkload, type DaemonSetInfo, type OwnedObject, type RawPod } from './workloads';
+import { detectEnforcer, detectIstio, detectNodeAgent, nameWorkload, type DaemonSetInfo, type OwnedObject, type RawPod } from './workloads';
 
 /** What a source's caches hold at one moment, before the workloads, enforcer and Istio mode are worked out. */
 export interface ResourcesInput {
@@ -37,5 +37,6 @@ export function buildResources(input: ResourcesInput): ClusterResources {
     serviceEntries: input.serviceEntries,
     sidecars: input.sidecars,
     meshConfig: input.meshConfig,
+    nodeAgent: detectNodeAgent(input.daemonSets),
   };
 }

@@ -14,6 +14,8 @@ export interface FrameProps {
   readonly traffic?: boolean;
   /** Whether the page shows findings: only then does a findings change render it again. */
   readonly findings?: boolean;
+  /** Whether the page shows the connections Kubescape saw: only then does a change of them render it again. */
+  readonly connections?: boolean;
   readonly search?: { readonly value: string; readonly placeholder: string };
   /** Controls after the page's title, such as the policy picker. */
   readonly picker?: ReactNode;
@@ -23,7 +25,7 @@ export interface FrameProps {
 }
 
 /** Every page's frame: the views column with the cluster dropdown under the name, and the header with the search and the live status. */
-export function Frame({ view, title, cluster, traffic, findings, search, picker, renderedAt, children }: FrameProps) {
+export function Frame({ view, title, cluster, traffic, findings, connections, search, picker, renderedAt, children }: FrameProps) {
   const store = getStore();
   // The version taken at the request's first read of the store, before the page read any of what it shows.
   const since = renderedVersion();
@@ -34,6 +36,7 @@ export function Frame({ view, title, cluster, traffic, findings, search, picker,
     ...(cluster === undefined ? {} : { cluster }),
     ...(traffic ? { traffic } : {}),
     ...(findings ? { findings } : {}),
+    ...(connections ? { connections } : {}),
     ...(since === undefined ? {} : { since }),
     state: label.state,
     ...(label.age ? { age: { lead: label.age.lead, at: label.age.at.toISOString() } } : {}),

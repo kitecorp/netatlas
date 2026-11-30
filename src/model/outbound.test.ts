@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { withStatus } from './fixtures/findings';
+import { dataOf, MESH_RECORDS, meshResources, RECORDS, trafficResources, withSpec } from './fixtures/observed';
 import { callOut, OUTBOUND, OUTBOUND_TRAFFIC, serviceEntry } from './fixtures/outbound';
-import { deployment, networkPolicy, SHOP, withPolicies } from './fixtures/shop';
+import { app, deployment, networkPolicy, SHOP, withPolicies } from './fixtures/shop';
 import { AMBIENT, bytes, call, closed, EGRESS_GATEWAY, requests, withFigures } from './fixtures/traffic';
-import { internetShortList, mayCallGroups, noDestinationText, outboundRows, searchOutboundRows, type DoCall, type MayCall, type MayCallGroup, type OutboundKind, type OutboundRow, type ShortList } from './outbound';
+import { clusterGraph, defaultHidden } from './graph';
+import { observedModel } from './observed';
+import { internetShortList, mayCallGroups, noDestinationText, onlyKubescapeText, outboundRows, searchOutboundRows, seenLines, type DoCall, type MayCall, type MayCallGroup, type OutboundKind, type OutboundRow, type ShortList } from './outbound';
 import type { TrafficSnapshot } from './traffic-status';
 import type { ClusterResources, Labels } from './types';
 
@@ -47,6 +51,8 @@ describe('the Outbound rows', () => {
     // coredns; frontend and gateway are blocked by their NetworkPolicies.
     othersMay: 1,
     doCall: [{ workload: 'shop / recommender', text: '2 kB/s', rate: 0.1, requests: 0, bytes: 2000 }],
+    seen: [],
+    addresses: [],
   };
 
   /**
@@ -188,6 +194,8 @@ describe('the Outbound rows', () => {
     ],
     othersMay,
     doCall: [],
+    seen: [],
+    addresses: [],
   });
 
   // The callers come first, in doCall's order: by rate, highest first, then by workload. The others follow by workload id.
@@ -216,6 +224,8 @@ describe('the Outbound rows', () => {
         mayCall: [{ workload: 'shop / recommender', netpol: ANY_ADDRESS, istio: ALLOW_ANY_DEFAULT }],
         othersMay: 3,
         doCall: [{ workload: 'shop / recommender', text: '1 req/s', rate: 1, requests: 1, bytes: 0 }],
+        seen: [],
+        addresses: [],
       },
     ],
     // postgres (0.2 closed connections a second) before recommender (0.1), though recommender's workload text sorts first.
@@ -238,6 +248,8 @@ describe('the Outbound rows', () => {
           { workload: 'payments / postgres', text: '3 kB/s', rate: 0.2, requests: 0, bytes: 3000 },
           { workload: 'shop / recommender', text: '2 kB/s', rate: 0.1, requests: 0, bytes: 2000 },
         ],
+        seen: [],
+        addresses: [],
       },
     ],
     // The port's protocol is UDP, so the calls are judged on UDP 123. coredns-ntp and recommender-ntp admit
@@ -268,6 +280,8 @@ describe('the Outbound rows', () => {
         ],
         othersMay: 2,
         doCall: [],
+        seen: [],
+        addresses: [],
       },
     ],
     // Both ports are blocked for postgres and for recommender, each with a text that names its port: the verdict is
@@ -292,6 +306,8 @@ describe('the Outbound rows', () => {
         ],
         othersMay: 1,
         doCall: [],
+        seen: [],
+        addresses: [],
       },
     ],
     // Each port is allowed for recommender by a rule of its own: the verdict is allowed, with the two texts in the
@@ -312,6 +328,8 @@ describe('the Outbound rows', () => {
         ],
         othersMay: 1,
         doCall: [],
+        seen: [],
+        addresses: [],
       },
     ],
     // postgres is blocked on two ports and open on the third, so its line depends on the port: two blocked ports
@@ -331,6 +349,8 @@ describe('the Outbound rows', () => {
         ],
         othersMay: 2,
         doCall: [],
+        seen: [],
+        addresses: [],
       },
     ],
     // shop sees only payments/db-public, so cart's NetworkPolicy line is judged on its endpoint, which cart-out
@@ -350,6 +370,8 @@ describe('the Outbound rows', () => {
         ],
         othersMay: 2,
         doCall: [],
+        seen: [],
+        addresses: [],
       },
     ],
     // A NetworkPolicy netatlas may not read could restrict any workload: frontend, gateway, recommender and coredns are counted.
@@ -368,6 +390,8 @@ describe('the Outbound rows', () => {
         ],
         othersMay: 4,
         doCall: [],
+        seen: [],
+        addresses: [],
       },
     ],
     ['the host in other letter case', OUTBOUND, withFigures({ requests: [toPartnerInCapitals] }), { ...PARTNER_FROM_RECOMMENDER, doCall: [{ workload: 'shop / recommender', text: '1 req/s', rate: 1, requests: 1, bytes: 0 }] }],
@@ -406,6 +430,8 @@ describe('the Outbound rows', () => {
     mayCall: [{ workload: 'payments / api', netpol: `allowed by api-partner (${RANGE}) on TCP 443`, istio: PAYMENTS_REGISTRY_ONLY }],
     othersMay: 0,
     doCall: [],
+    seen: [],
+    addresses: [],
     note: RANGE_NOTE,
   };
 
@@ -423,6 +449,8 @@ describe('the Outbound rows', () => {
           mayCall: [{ workload: 'shop / recommender', netpol: ANY_ADDRESS, istio: ALLOW_ANY_DEFAULT }],
           othersMay: 0,
           doCall: [{ workload: 'shop / recommender', text: '500 B/s', rate: 0, requests: 0, bytes: 500 }],
+          seen: [],
+          addresses: [],
           note: 'Istio keeps no host, SNI or IP for these calls, so netatlas cannot name the destination.',
         },
       ],
@@ -442,6 +470,8 @@ describe('the Outbound rows', () => {
           mayCall: [{ workload: 'payments / api', netpol: API_DEPENDS, istio: PAYMENTS_REGISTRY_ONLY }],
           othersMay: 0,
           doCall: [{ workload: 'payments / api', text: '0.2 req/s', rate: 0.2, requests: 0.2, bytes: 0 }],
+          seen: [],
+          addresses: [],
           note: 'Istio refused these calls: the host is not registered.',
         },
         {
@@ -451,6 +481,8 @@ describe('the Outbound rows', () => {
           mayCall: [{ workload: 'payments / postgres', netpol: ANY_ADDRESS, istio: PAYMENTS_REGISTRY_ONLY }],
           othersMay: 0,
           doCall: [{ workload: 'payments / postgres', text: '0.5 req/s', rate: 0.5, requests: 0.5, bytes: 0 }],
+          seen: [],
+          addresses: [],
           note: 'Istio refused these calls: the host is not registered.',
         },
       ],
@@ -468,6 +500,8 @@ describe('the Outbound rows', () => {
           mayCall: [{ workload: 'shop / recommender', netpol: ANY_ADDRESS, istio: 'any domain: ztunnel passes unknown traffic through' }],
           othersMay: 0,
           doCall: [{ workload: 'shop / recommender', text: '1 kB/s', rate: 0, requests: 0, bytes: 1000 }],
+          seen: [],
+          addresses: [],
           note: 'ztunnel recorded no destination for these calls.',
         },
       ],
@@ -485,6 +519,8 @@ describe('the Outbound rows', () => {
           mayCall: [{ workload: 'shop / cart', netpol: CART_BLOCKED, istio: ALLOW_ANY_DEFAULT }],
           othersMay: 0,
           doCall: [{ workload: 'shop / cart', text: '2 req/s', rate: 2, requests: 2, bytes: 0 }],
+          seen: [],
+          addresses: [],
           note: "Istio splits this link in two: the gateway's own calls are listed under their hosts.",
         },
       ],
@@ -508,6 +544,8 @@ describe('the Outbound rows', () => {
           mayCall: [{ workload: 'shop / recommender', netpol: 'allowed by recommender-range (198.51.100.0/24) on every port', istio: ALLOW_ANY_DEFAULT }],
           othersMay: 0,
           doCall: [],
+          seen: [],
+          addresses: [],
           note: RANGE_NOTE,
         },
         API_RANGE,
@@ -535,6 +573,8 @@ describe('the Outbound rows', () => {
           ],
           othersMay: 0,
           doCall: [],
+          seen: [],
+          addresses: [],
           note: RANGE_NOTE,
         },
         API_RANGE,
@@ -557,6 +597,8 @@ describe('the Outbound rows', () => {
           ],
           othersMay: 0,
           doCall: [],
+          seen: [],
+          addresses: [],
           note: ANY_NOTE,
         },
       ],
@@ -579,6 +621,8 @@ describe('the Outbound rows', () => {
           ],
           othersMay: 0,
           doCall: [],
+          seen: [],
+          addresses: [],
           note: ANY_NOTE,
         },
       ],
@@ -602,7 +646,7 @@ describe('the Outbound rows', () => {
     { workload: 'shop / cart', netpol: 'blocked by cart-allow: no egress rule admits 203.0.113.10', istio: listed('shop/static') },
   ];
 
-  const staticRow = (mayCall: MayCall[], othersMay: number): OutboundRow => ({ kind: 'named', destination: 'static.example', ports: 'TLS 443', mayCall, othersMay, doCall: [] });
+  const staticRow = (mayCall: MayCall[], othersMay: number): OutboundRow => ({ kind: 'named', destination: 'static.example', ports: 'TLS 443', mayCall, othersMay, doCall: [], seen: [], addresses: [] });
 
   // Task 7's ruling: a workload without a sidecar dials what the name resolves to, so the entry's endpoint
   // decides nothing for it, and its verdict reads { addresses: null } with the port.
@@ -698,12 +742,12 @@ describe('the Outbound rows', () => {
   });
 
   /** A row of that kind and destination with nobody listed under may call: the short list reads none of that. */
-  const row = (kind: OutboundKind, destination: string, doCall: DoCall[] = []): OutboundRow => ({ kind, destination, ports: '', mayCall: [], othersMay: 0, doCall });
+  const row = (kind: OutboundKind, destination: string, doCall: DoCall[] = []): OutboundRow => ({ kind, destination, ports: '', mayCall: [], othersMay: 0, doCall, seen: [], addresses: [] });
 
   const http = (workload: string, perSecond: number): DoCall => ({ workload, text: `${perSecond} req/s`, rate: perSecond, requests: perSecond, bytes: 0 });
 
   /**
-   * Fourteen rows that count and twelve with calls, given lowest rate first so that the order is the short
+   * Twelve rows with calls among fifteen, given lowest rate first so that the order is the short
    * list's own: host-1.example at 1 request a second up to host-10.example at 10.
    */
   const LITERAL_ROWS: OutboundRow[] = [
@@ -757,29 +801,29 @@ describe('the Outbound rows', () => {
           { kind: 'unregistered', destination: UNREGISTERED, text: '500 B/s' },
         ],
         named: 4,
-        total: 7,
+        onlyKubescape: 0,
       },
     ],
     // 2000 B/s from recommender and 3000 B/s from postgres; neither caller's own text.
-    ['two callers of one host', () => outboundRows(OUTBOUND, TWO_CALLERS), { top: [{ kind: 'named', destination: 'api.partner.example', text: '5 kB/s' }], named: 4, total: 4 }],
+    ['two callers of one host', () => outboundRows(OUTBOUND, TWO_CALLERS), { top: [{ kind: 'named', destination: 'api.partner.example', text: '5 kB/s' }], named: 4, onlyKubescape: 0 }],
     // Two rows share the destination text, one per refused caller: one entry, with api's 0.2 and postgres's
-    // 0.5 requests a second summed. total still counts rows that are not `any`: three named, two blocked, one range.
-    ['two callers refused, one entry', () => outboundRows(OUTBOUND, TWO_REFUSED), { top: [{ kind: 'blocked', destination: BLOCKED_EVIL, text: '0.7 req/s' }], named: 4, total: 6 }],
+    // 0.5 requests a second summed.
+    ['two callers refused, one entry', () => outboundRows(OUTBOUND, TWO_REFUSED), { top: [{ kind: 'blocked', destination: BLOCKED_EVIL, text: '0.7 req/s' }], named: 4, onlyKubescape: 0 }],
     // The rows of one destination text are summed before the order and the cap: evil.example's 3.2 requests
     // a second come after host-4.example's 4 and before host-3.example's 3, and host-2.example is left out.
     [
       'one destination in two rows, apart',
       () => REFUSED_APART_ROWS,
-      { top: [...hostEntries(11, 10, 9, 8, 7, 6, 5, 4), { kind: 'blocked', destination: BLOCKED_EVIL, text: '3 req/s' }, ...hostEntries(3)], named: 0, total: 12 },
+      { top: [...hostEntries(11, 10, 9, 8, 7, 6, 5, 4), { kind: 'blocked', destination: BLOCKED_EVIL, text: '3 req/s' }, ...hostEntries(3)], named: 0, onlyKubescape: 0 },
     ],
-    // The first 10 by summed rate: host-2.example and host-1.example are left out but still counted.
+    // The first 10 by summed rate: host-2.example and host-1.example are left out.
     [
       'literal rows, the first 10',
       () => LITERAL_ROWS,
       {
         top: [{ kind: 'unregistered', destination: UNREGISTERED, text: '500 B/s' }, ...hostEntries(11, 10, 9, 8, 7, 6, 5, 4, 3)],
         named: 2,
-        total: 14,
+        onlyKubescape: 0,
       },
     ],
     // By summed rate, then, among equal rates, by summed bytes: db.partner.example's callers move 3 kB/s and
@@ -790,7 +834,7 @@ describe('the Outbound rows', () => {
       {
         top: [...hostEntries(9, 8, 7, 6, 5, 4, 3, 2, 1), { kind: 'named', destination: 'db.partner.example', text: '3 kB/s' }],
         named: 1,
-        total: 11,
+        onlyKubescape: 0,
       },
     ],
   ])('the Internet short list: %s', (_name, rows, expected) => {
@@ -882,7 +926,7 @@ describe('the Outbound rows', () => {
   // Literal rows for the search: cdn.example called by recommender; the partner's host, which api and
   // postgres may call; pay.example.com:8080, called by shop / search, whose pods are gone, so it has no
   // verdict and is under Do call only; and the any row of WITH_KUBE_PROXY.
-  const SEARCH_CDN: OutboundRow = { kind: 'seen', destination: 'cdn.example', ports: '', mayCall: [recommender], othersMay: 3, doCall: [http('shop / recommender', 1)] };
+  const SEARCH_CDN: OutboundRow = { kind: 'seen', destination: 'cdn.example', ports: '', mayCall: [recommender], othersMay: 3, doCall: [http('shop / recommender', 1)], seen: [], addresses: [] };
   const SEARCH_PARTNER: OutboundRow = {
     kind: 'named',
     destination: 'api.partner.example',
@@ -890,9 +934,11 @@ describe('the Outbound rows', () => {
     mayCall: [may('payments / api', API_DEPENDS, listed('payments/partner')), may('payments / postgres', ANY_ADDRESS, listed('payments/partner'))],
     othersMay: 1,
     doCall: [],
+    seen: [],
+    addresses: [],
   };
-  const SEARCH_GONE: OutboundRow = { kind: 'seen', destination: 'pay.example.com:8080', ports: '', mayCall: [], othersMay: 3, doCall: [http('shop / search', 0.5)] };
-  const SEARCH_ANY: OutboundRow = { kind: 'any', destination: ANY_ROW, ports: '', mayCall: [coredns, kubeProxy, recommender], othersMay: 0, doCall: [], note: ANY_NOTE };
+  const SEARCH_GONE: OutboundRow = { kind: 'seen', destination: 'pay.example.com:8080', ports: '', mayCall: [], othersMay: 3, doCall: [http('shop / search', 0.5)], seen: [], addresses: [] };
+  const SEARCH_ANY: OutboundRow = { kind: 'any', destination: ANY_ROW, ports: '', mayCall: [coredns, kubeProxy, recommender], othersMay: 0, doCall: [], seen: [], addresses: [], note: ANY_NOTE };
   const SEARCHED = [SEARCH_CDN, SEARCH_PARTNER, SEARCH_GONE, SEARCH_ANY];
 
   /** The any row with only the May call entries given. */
@@ -927,5 +973,228 @@ describe('the Outbound rows', () => {
     ['every kind read, no pod running', { ...SHOP, pods: [] }, { rows: [], text: 'No destination outside the cluster.' }],
   ])('what the view says of a cluster where it makes no row: %s', (_name, r, expected) => {
     expect({ rows: outboundRows(r, undefined), text: noDestinationText(r) }).toStrictEqual(expected);
+  });
+});
+
+describe('what Kubescape saw in the Outbound rows', () => {
+  /** traffic/outside-http of e2e/manifests/traffic.template.yaml, at the outside address the trial's client called. */
+  const OUTSIDE_HTTP = serviceEntry('traffic', 'outside-http', {
+    hosts: ['outside-http.example'],
+    ports: [{ number: 8080, name: 'http', protocol: 'HTTP' }],
+    resolution: 'STATIC',
+    endpoints: [{ address: '172.18.0.3' }],
+  });
+  /** The observed fixture with that ServiceEntry. No NetworkPolicy restricts client's egress, and no pod runs Istio's sidecar. */
+  const OBSERVED: ClusterResources = { ...trafficResources(), serviceEntries: [OUTSIDE_HTTP] };
+  /** client's records of run 3: Kubescape saw client call 172.18.0.3 on TCP 8080 by the name outside-http.example., and on TCP 8078 by the address alone. */
+  const CLIENT_RECORDS = [RECORDS.clientToServer, RECORDS.clientRecommender, RECORDS.clientOutsideHttp, RECORDS.clientOutsideTcp];
+  /** The rows of `r` with the destinations outside the cluster Kubescape saw in these records, without traffic figures. */
+  const observedRows = (r: ClusterResources = OBSERVED, records: readonly unknown[] = CLIENT_RECORDS) =>
+    outboundRows(r, undefined, observedModel(r, clusterGraph(r), dataOf(records), defaultHidden(r)).outside);
+  /** client's records with one of them replaced by its variant. */
+  const recordsWith = (record: unknown, variant: unknown) => CLIENT_RECORDS.map((x) => (x === record ? variant : x));
+  const onlyKubescapeRows = (rows: readonly OutboundRow[]) => rows.filter((x) => x.kind === 'kubescape');
+
+  const KUBESCAPE_NOTE =
+    'Istio has no record of calls to this address. Istio names no destination for TCP or TLS to a host it does not know (the Unregistered rows may be these calls), and measures neither DNS over UDP nor callers outside the mesh.';
+  /** client is not learning in run 3's records: they ended. */
+  const SEEN_8080 = { workload: 'traffic / client', ports: 'TCP 8080', learning: false };
+  const SEEN_8078 = { workload: 'traffic / client', ports: 'TCP 8078', learning: false };
+
+  /** client's outside-http record with the name it looked up written in capitals. */
+  const NAME_IN_CAPITALS = withSpec(RECORDS.clientOutsideHttp, {
+    egress: RECORDS.clientOutsideHttp.spec.egress.map((n) => (n.type === 'external' ? { ...n, dns: 'OUTSIDE-HTTP.EXAMPLE.', dnsNames: ['OUTSIDE-HTTP.EXAMPLE.'] } : n)),
+  });
+  /** client may reach 172.18.0.0/16 on TCP 8078 alone: the address Kubescape saw on that port lies in a range a NetworkPolicy names. */
+  const CLIENT_RANGE = networkPolicy('traffic', 'client-outside', {
+    podSelector: app('client'),
+    policyTypes: ['Egress'],
+    egress: [{ to: [{ ipBlock: { cidr: '172.18.0.0/16' } }], ports: [{ protocol: 'TCP', port: 8078 }] }],
+  });
+  /** client's records with its to-server container still learning, so Kubescape still learns client. */
+  const STILL_LEARNING = recordsWith(RECORDS.clientToServer, withStatus(RECORDS.clientToServer, 'ready'));
+  /** A second name Kubescape saw looked up for 172.18.0.3, as a CNAME's target would be. */
+  const OTHER_NAME = 'www.outside-http.example.';
+  /** That name as a row lists it for a person to read, without the final dot of a full DNS name. */
+  const OTHER_NAME_SHOWN = 'www.outside-http.example';
+  /** client's records with that name beside outside-http.example. on TCP 8080. */
+  const WITH_OTHER_NAME = recordsWith(
+    RECORDS.clientOutsideHttp,
+    withSpec(RECORDS.clientOutsideHttp, {
+      egress: RECORDS.clientOutsideHttp.spec.egress.map((n) => (n.type === 'external' ? { ...n, dnsNames: ['outside-http.example.', OTHER_NAME] } : n)),
+    }),
+  );
+  /** The observed fixture without the ServiceEntry: no host has a row, so each destination Kubescape saw is a row of its own. */
+  const NO_ENTRY = trafficResources();
+  /**
+   * client's records with its TCP 8078 call made to 172.18.0.9. Kubescape lists its destinations by address, so
+   * outside-http.example. (172.18.0.3) comes first, where the address 172.18.0.9 sorts before that name.
+   */
+  const TCP_AT_9 = recordsWith(RECORDS.clientOutsideTcp, withSpec(RECORDS.clientOutsideTcp, { egress: RECORDS.clientOutsideTcp.spec.egress.map((n) => ({ ...n, ipAddress: '172.18.0.9' })) }));
+  /**
+   * The same, with the TCP 8078 call made by the name outside-http.example-b. Recorded, `outside-http.example-b.` sorts
+   * before `outside-http.example.`, since a hyphen sorts before a dot; shown without the final dot, the order turns.
+   */
+  const NAMED_AT_9 = recordsWith(
+    RECORDS.clientOutsideTcp,
+    withSpec(RECORDS.clientOutsideTcp, { egress: RECORDS.clientOutsideTcp.spec.egress.map((n) => ({ ...n, ipAddress: '172.18.0.9', dns: 'outside-http.example-b.', dnsNames: ['outside-http.example-b.'] })) }),
+  );
+  /**
+   * mesh's records under REGISTRY_ONLY with no ServiceEntry: mesh/client's sidecar called 172.18.0.3 on TCP 8078. Istio's
+   * verdict for an address names the refusal, where the layer's own text names only the mode, as the map's mark does.
+   */
+  const MESH_REGISTRY_ONLY: ClusterResources = { ...meshResources(), meshConfig: { state: 'found', outbound: 'REGISTRY_ONLY' } };
+  /** A host's row with what Kubescape saw there, and a host it saw nothing at; neither lists a workload under May call or Do call. */
+  const HOST_SEEN: OutboundRow = {
+    kind: 'named',
+    destination: 'outside-http.example',
+    ports: 'HTTP 8080',
+    mayCall: [],
+    othersMay: 0,
+    doCall: [],
+    seen: [SEEN_8080],
+    addresses: ['172.18.0.3'],
+    otherNames: [OTHER_NAME],
+  };
+  const HOST_UNSEEN: OutboundRow = { kind: 'named', destination: 'api.partner.example', ports: 'TLS 443', mayCall: [], othersMay: 0, doCall: [], seen: [], addresses: [] };
+
+  // Each row reads only the fields its title is about.
+  it.each<[string, () => unknown, unknown]>([
+    // Kubescape writes the name with its trailing dot, and the ServiceEntry's host without it.
+    [
+      'a destination whose name is a ServiceEntry host joins that row, with its address under the host',
+      () => rowsTo(observedRows(), 'outside-http.example').map(({ seen, addresses }) => ({ seen, addresses })),
+      [{ seen: [SEEN_8080], addresses: ['172.18.0.3'] }],
+    ],
+    // Names compare without case: TCP 8080's destination makes no row of its own.
+    [
+      'a name in other letter case joins the row too',
+      () => {
+        const rows = observedRows(OBSERVED, recordsWith(RECORDS.clientOutsideHttp, NAME_IN_CAPITALS));
+        return {
+          joined: rowsTo(rows, 'outside-http.example').map(({ seen, addresses }) => ({ seen, addresses })),
+          own: onlyKubescapeRows(rows).map((x) => [x.destination, x.ports]),
+        };
+      },
+      { joined: [{ seen: [SEEN_8080], addresses: ['172.18.0.3'] }], own: [['172.18.0.3', 'TCP 8078']] },
+    ],
+    // No name of its own, so the address is the destination. May call is client's line toward that address and port,
+    // as an address is judged: no policy restricts client's egress, and client runs no sidecar.
+    [
+      'an address that joins no row is a row of its own, which Istio has no record of',
+      () => onlyKubescapeRows(observedRows()).map(({ kind, destination, ports, mayCall, doCall, note, seen }) => ({ kind, destination, ports, mayCall, doCall, note, seen })),
+      [
+        {
+          kind: 'kubescape',
+          destination: '172.18.0.3',
+          ports: 'TCP 8078',
+          mayCall: [{ workload: 'traffic / client', netpol: ANY_ADDRESS, istio: NOT_IN_MESH }],
+          doCall: [],
+          note: KUBESCAPE_NOTE,
+          seen: [SEEN_8078],
+        },
+      ],
+    ],
+    // client-outside names a range that holds 172.18.0.3: the address keeps its own row, and nothing joins the range's.
+    [
+      "an address in a NetworkPolicy's address range keeps a row of its own, and the range's row is unchanged",
+      () => {
+        const rows = observedRows(withPolicies(OBSERVED, CLIENT_RANGE));
+        return { range: rowsTo(rows, '172.18.0.0/16').map(({ seen, addresses }) => ({ seen, addresses })), address: rowsTo(rows, '172.18.0.3').map((x) => x.kind) };
+      },
+      { range: [{ seen: [], addresses: [] }], address: ['kubescape'] },
+    ],
+    // The name Kubescape saw for 172.18.0.3 on TCP 8080 is not the address row's own, so the search leaves that row out.
+    ['a search for the host keeps its row alone', () => searchOutboundRows(observedRows(), 'outside-http').map((x) => x.destination), ['outside-http.example']],
+    // A name pasted from Kubescape's record, or from its suggested policy, ends with the dot of a full DNS name.
+    ['a search for the name as Kubescape recorded it, with its final dot, keeps its row', () => searchOutboundRows(observedRows(), 'outside-http.example.').map((x) => x.destination), ['outside-http.example']],
+    // The host's row holds the address under it.
+    ["a search for an address keeps the host Kubescape saw at it and the address's own row", () => searchOutboundRows(observedRows(), '172.18.0.3').map((x) => x.destination), ['outside-http.example', '172.18.0.3']],
+    ['the short list counts the destinations only Kubescape saw', () => internetShortList(observedRows()).onlyKubescape, 1],
+    // Kubescape learns a workload as a whole, so both of client's destinations say so.
+    [
+      'a caller Kubescape still learns is marked so on each destination it called',
+      () => {
+        const rows = observedRows(OBSERVED, STILL_LEARNING);
+        return { host: rowsTo(rows, 'outside-http.example').map((x) => x.seen), address: rowsTo(rows, '172.18.0.3').map((x) => x.seen) };
+      },
+      { host: [[{ ...SEEN_8080, learning: true }]], address: [[{ ...SEEN_8078, learning: true }]] },
+    ],
+    // The cell's words: the line of a caller Kubescape still learns says so, and the line of one whose records ended says nothing more.
+    [
+      'the Kubescape saw cell says still learning beside a caller Kubescape still learns, and nothing beside one it learned',
+      () => ({
+        learning: rowsTo(observedRows(OBSERVED, STILL_LEARNING), 'outside-http.example').map(seenLines),
+        learned: rowsTo(observedRows(), 'outside-http.example').map(seenLines),
+      }),
+      {
+        learning: [[{ workload: 'traffic / client', ports: 'TCP 8080', learning: 'still learning' }]],
+        learned: [[{ workload: 'traffic / client', ports: 'TCP 8080', learning: null }]],
+      },
+    ],
+    // The host is the row's destination, so the name Kubescape wrote for it, with its trailing dot, is not listed again.
+    [
+      "the other names Kubescape saw at a host's address are listed under the host, without the host's own name",
+      () => rowsTo(observedRows(OBSERVED, WITH_OTHER_NAME), 'outside-http.example').map((x) => x.otherNames),
+      [[OTHER_NAME_SHOWN]],
+    ],
+    // Without the ServiceEntry the name Kubescape saw on TCP 8080 joins no row, so it names a row of its own.
+    [
+      'a destination only Kubescape saw is named by the first name Kubescape saw for it, else by its address',
+      () => onlyKubescapeRows(observedRows(NO_ENTRY)).map((x) => x.destination),
+      ['172.18.0.3', 'outside-http.example'],
+    ],
+    ['a destination only Kubescape saw lists its address under its name, and an address alone lists none', () => onlyKubescapeRows(observedRows(NO_ENTRY)).map((x) => x.addresses), [[], ['172.18.0.3']]],
+    [
+      'a destination only Kubescape saw lists its other names under its first name',
+      () => onlyKubescapeRows(observedRows(NO_ENTRY, WITH_OTHER_NAME)).map((x) => x.otherNames),
+      [undefined, [OTHER_NAME_SHOWN]],
+    ],
+    // Kubescape saw client call 172.18.0.3 by the name outside-http.example. on TCP 8080 and by the address alone on TCP 8078.
+    [
+      'an address with no name of its own says which name Kubescape saw for it on another port',
+      () => rowsTo(observedRows(), '172.18.0.3').map((x) => x.nameOnOtherPort),
+      ['Kubescape saw the name outside-http.example for this address on TCP 8080'],
+    ],
+    // client-outside admits 172.18.0.0/16 on TCP 8078 alone: without the address its verdict would depend on the address,
+    // and without the port on the port.
+    [
+      'May call judges a destination only Kubescape saw by the NetworkPolicy rules for its address and port',
+      () => onlyKubescapeRows(observedRows(withPolicies(OBSERVED, CLIENT_RANGE))).map((x) => x.mayCall.map(({ workload, netpol }) => ({ workload, netpol }))),
+      [[{ workload: 'traffic / client', netpol: 'allowed by client-outside (172.18.0.0/16)' }]],
+    ],
+    [
+      "May call judges a destination only Kubescape saw by Istio's verdict for a destination with no host",
+      () => onlyKubescapeRows(observedRows(MESH_REGISTRY_ONLY, MESH_RECORDS)).map((x) => x.mayCall.map(({ workload, istio }) => ({ workload, istio }))),
+      [[{ workload: 'mesh / client', istio: 'blocked: REGISTRY_ONLY, and no ServiceEntry visible to mesh lists it' }]],
+    ],
+    // server, late, shop's recommender, coredns and istiod: no NetworkPolicy restricts their egress, and none is in the mesh.
+    ['May call of a destination only Kubescape saw counts the other workloads neither layer blocks', () => onlyKubescapeRows(observedRows()).map((x) => x.othersMay), [5]],
+    // The any row's note sends the reader to the rows above it for what its workloads call.
+    [
+      'the rows only Kubescape saw come after the hosts and the address ranges, and before the any row',
+      () => observedRows(withPolicies(OBSERVED, CLIENT_RANGE)).map((x) => x.kind),
+      ['named', 'address-range', 'kubescape', 'any'],
+    ],
+    ['the rows only Kubescape saw are sorted by destination', () => onlyKubescapeRows(observedRows(NO_ENTRY, TCP_AT_9)).map((x) => x.destination), ['172.18.0.9', 'outside-http.example']],
+    [
+      'the rows only Kubescape saw are sorted by the name as Kubescape recorded it, with its final dot',
+      () => onlyKubescapeRows(observedRows(NO_ENTRY, NAMED_AT_9)).map((x) => x.destination),
+      ['outside-http.example-b', 'outside-http.example'],
+    ],
+    [
+      'the Internet panel names the destinations only Kubescape saw only when there is one',
+      () => ({
+        none: onlyKubescapeText(internetShortList(outboundRows(OBSERVED, undefined))),
+        one: onlyKubescapeText(internetShortList(observedRows())),
+        two: onlyKubescapeText(internetShortList(observedRows(NO_ENTRY))),
+      }),
+      { none: undefined, one: '1 destination only Kubescape saw', two: '2 destinations only Kubescape saw' },
+    ],
+    // Neither destination holds www. or client, and neither row lists client under May call or Do call.
+    ["a search for another name Kubescape saw at a host keeps the host's row", () => searchOutboundRows([HOST_UNSEEN, HOST_SEEN], 'www.').map((x) => x.destination), ['outside-http.example']],
+    ['a search for a workload Kubescape saw call a destination keeps that row', () => searchOutboundRows([HOST_UNSEEN, HOST_SEEN], 'client').map((x) => x.destination), ['outside-http.example']],
+  ])('%s', (_name, actual, expected) => {
+    expect(actual()).toStrictEqual(expected);
   });
 });

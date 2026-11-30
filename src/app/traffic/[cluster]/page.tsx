@@ -2,8 +2,11 @@ import { notFound } from 'next/navigation';
 import { ClusterNote, ClusterNotRead } from '@/components/frame/ClusterNote';
 import { Frame } from '@/components/frame/Frame';
 import { PolicyMap } from '@/components/map/PolicyMap';
+import { OutboundPart } from '@/components/outbound/OutboundPart';
 import { StandsOut } from '@/components/traffic/StandsOut';
+import { TrafficJump } from '@/components/traffic/TrafficJump';
 import { TrafficLegend } from '@/components/traffic/TrafficLegend';
+import { TrafficMapPart } from '@/components/traffic/TrafficMapPart';
 import { TrafficNote } from '@/components/traffic/TrafficNote';
 import { TrafficToolbar } from '@/components/traffic/TrafficToolbar';
 import { cannotReadLines } from '@/model/cannot-read';
@@ -22,13 +25,16 @@ export const dynamic = 'force-dynamic';
 
 type Params = Record<string, string | string[] | undefined>;
 
-/** The Policy map's default kinds, whose edges the Traffic map lays out with its calls. */
-const BOTH_KINDS = { networkpolicy: true, istio: true } as const;
+/** The Policy map's default lines, both kinds of policy, whose edges the Traffic map lays out with its calls. */
+const BOTH_KINDS = { networkpolicy: true, istio: true, observed: false } as const;
 
 /**
- * The traffic of one cluster: the Policy map's boxes, laid out with the calls of the last 24 hours as well as those
- * measured now, so that each line goes around the boxes in its way and a call that comes or goes moves no box. Its
- * namespaces and whether it compares with the policies live in the URL; each traffic poll renders it again.
+ * The Traffic page of one cluster, read top to bottom: the jump list and what the page says about the cluster, once;
+ * the Traffic map, the Policy map's boxes laid out with the calls of the last 24 hours as well as those measured now,
+ * so that each line goes around the boxes in its way and a call that comes or goes moves no box, with What stands out
+ * beside it; then Outbound, what leaves the cluster. The map's namespaces and whether it compares with the policies,
+ * and Outbound's search, live in the URL; each traffic poll and each change of the connections Kubescape saw renders
+ * it again.
  */
 export default async function ClusterTraffic({ params, searchParams }: { params: Promise<{ cluster: string }>; searchParams: Promise<Params> }) {
   const { cluster } = await params;
@@ -71,9 +77,11 @@ export default async function ClusterTraffic({ params, searchParams }: { params:
   const nodes = trafficNodes(placed.nodes.filter((n) => drawn.has(n.id)), g);
   const edges = m ? withRoutes(placed, trafficEdges(m, { compare, visible, names })) : [];
   return (
-    <Frame {...frame} findings>
-      <div className="frame-body">
-        <main className="page">
+    <Frame {...frame} findings connections>
+      <main className="parts">
+        <div className="parts-top">
+          <TrafficJump cluster={cluster} />
+          {/* What the page says about the cluster is said once, above both parts. */}
           <ClusterNote c={c} renderedAt={renderedAt} />
           {/* The comparison reads the policies, so the kinds netatlas may not read are named, as on the map. */}
           {cannotReadLines(c.resources).map((n) => (
@@ -81,13 +89,16 @@ export default async function ClusterTraffic({ params, searchParams }: { params:
               {n}
             </p>
           ))}
-          <TrafficToolbar namespaces={all.map((name) => ({ name, shown: !state.hidden.has(name) }))} compare={compare} />
           <TrafficNote note={trafficNote(cluster, c.traffic)} renderedAt={renderedAt} />
+        </div>
+        <TrafficMapPart side={m ? <StandsOut groups={m.standsOut} notes={m.notes} /> : null}>
+          <TrafficToolbar namespaces={all.map((name) => ({ name, shown: !state.hidden.has(name) }))} compare={compare} />
           <PolicyMap name={`Traffic map of ${cluster}`} flow={{ ...placed, nodes, edges }} hrefs={{}} highlighted={[]} />
           <TrafficLegend compare={compare} findings={legendFindings(c)} />
-        </main>
-        {m ? <StandsOut groups={m.standsOut} notes={m.notes} /> : null}
-      </div>
+        </TrafficMapPart>
+        {/* The namespaces picked filter the map only: Outbound lists what every namespace calls outside the cluster. */}
+        <OutboundPart cluster={cluster} query={firstValue(query.q) ?? ''} renderedAt={renderedAt} />
+      </main>
     </Frame>
   );
 }

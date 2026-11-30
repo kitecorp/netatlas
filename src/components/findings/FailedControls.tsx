@@ -5,7 +5,7 @@ import { capitalised } from '@/model/format';
 import type { ScanDetails } from '@/server/findings-details';
 import { DetailNote } from './ContainerFindings';
 import { DocLink } from './FindingsState';
-import { GRANT_THE_ACCESS_AGAIN } from './help-links';
+import { GRANT_THE_ACCESS_AGAIN } from '@/model/help-links';
 
 /**
  * A control's paths to fix as `pathLines` splits them. When it holds back some, its last line opens them in

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { edgeLabelsOn, expectFitsPhone, expectMapFits, expectMapFitsAndZooms, linesOverBoxes, titlesUnderLines, WIDE } from './map';
+import { edgeLabelsOn, expectBoxKeepsItsHeight, expectFitsPhone, expectMapFits, expectMapFitsAndZooms, labelsOffTheirLines, linesBesideFrames, linesOverBoxes, titlesUnderLines, WIDE } from './map';
 
 test('opening a cluster from the overview shows its map', async ({ page }) => {
   await page.goto('/');
@@ -45,6 +45,39 @@ test('at 1440 by 900 no edge label lies on a namespace title', async ({ page }) 
   expect((await edgeLabelsOn(page, POLICY_LABEL)).titles).toStrictEqual([]);
 });
 
+// #47: `TCP 5432` lay across the top right corner of the namespace payments, hiding its border there, and `TCP 8443`
+// sat just under shop's bottom edge.
+test("at 1440 by 900 every edge label keeps 8 px clear of each namespace frame's border", async ({ page }) => {
+  await page.setViewportSize(WIDE);
+  await page.goto('/map/atlas-b');
+
+  expect((await edgeLabelsOn(page, POLICY_LABEL)).frames).toStrictEqual([]);
+});
+
+// #47: `TCP 8080` and `GET /cart`, on the two lines from frontend to cart, met at a corner.
+test('at 1440 by 900 every two edge labels keep 4 px apart', async ({ page }) => {
+  await page.setViewportSize(WIDE);
+  await page.goto('/map/atlas-b');
+
+  expect((await edgeLabelsOn(page, POLICY_LABEL)).crowded).toStrictEqual([]);
+});
+
+// A label may sit off the middle of its line, across it, to keep clear of a frame; it stays on its own line.
+test("at 1440 by 900 every edge label's own line passes through its box at least 8 px from the box's ends", async ({ page }) => {
+  await page.setViewportSize(WIDE);
+  await page.goto('/map/atlas-b');
+
+  expect(await labelsOffTheirLines(page, POLICY_LABEL)).toStrictEqual([]);
+});
+
+// #47: the line from recommender to postgres ran along a namespace frame's edge, a few pixels from it.
+test("at 1440 by 900 no line of the policy map runs within 16 px beside a namespace frame's side", async ({ page }) => {
+  await page.setViewportSize(WIDE);
+  await page.goto('/map/atlas-b');
+
+  expect(await linesBesideFrames(page)).toStrictEqual([]);
+});
+
 test('at 1440 by 900 no edge line is drawn over a namespace title', async ({ page }) => {
   await expectMapFits(page, '/map/atlas-b');
 
@@ -61,6 +94,12 @@ test('at 1440 by 900 no line of the policy map passes over a box it does not sta
 
 test('on a 375 pixel screen the policy map page scrolls no wider than the screen, and its map is scaled down to fit', async ({ page }) => {
   await expectFitsPhone(page, '/map/atlas-b');
+});
+
+// The legend lies under the map: were the map's box drawn taller until the page's script fitted the map, the page
+// under it would move up once the script ran.
+test("the policy map's box is as tall before the page's script runs as after, where the map is scaled down, and no taller on a wider screen", async ({ browser, baseURL }) => {
+  await expectBoxKeepsItsHeight(browser, baseURL, '/map/atlas-b', 'Policy map of atlas-b');
 });
 
 test('the policy map has a name for assistive technology', async ({ page }) => {

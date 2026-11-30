@@ -9,12 +9,12 @@ cd "$(dirname "$0")/../.."
 IMAGE=netatlas:e2e
 GENERATED=e2e/.generated
 
-# 1. The reader access a token cluster gets, and its token Secret, which Kubernetes fills in.
-kubectl --context kind-atlas-b apply -f deploy/reader-access.yaml
+# 1. The token of the reader access that kubescape.sh installed in atlas-b with the chart in reader mode, which
+# Kubernetes fills in. So kubescape.sh runs first.
 for attempt in $(seq 90); do
   [ -n "$(kubectl --context kind-atlas-b -n netatlas-access get secret netatlas-reader-token -o go-template='{{if .data}}{{if .data.token}}filled{{end}}{{end}}')" ] && break
   if [ "$attempt" -eq 90 ]; then
-    echo "install.sh: Kubernetes did not fill the token of netatlas-reader-token in atlas-b within 90 seconds" >&2
+    echo "install.sh: netatlas-reader-token in atlas-b holds no token after 90 seconds: scripts/e2e/kubescape.sh installs it, run that first" >&2
     exit 1
   fi
   sleep 1
@@ -46,6 +46,12 @@ sed -e "s|ATLAS_B_SERVER|https://$ATLAS_B_IP:6443|" -e "s|ATLAS_B_IP|$ATLAS_B_IP
 # where the BuildKit inside docker is too old for the Dockerfile.
 docker buildx build --load --tag "$IMAGE" .
 kind load docker-image "$IMAGE" --name atlas-a
+# Helm refuses to install a chart whose dependency is missing from charts/, which git ignores, even with Kubescape off,
+# and this script also runs on its own after a code change. Fetched and checked as kubescape.sh fetches and checks it,
+# for its reasons.
+helm dependency update charts/netatlas
+bash scripts/kubescape-chart-digest.sh
+git diff --exit-code -- charts/netatlas/Chart.lock
 helm upgrade --install netatlas charts/netatlas --kube-context kind-atlas-a --namespace netatlas \
   --values "$GENERATED/values.yaml" \
   --set image.repository=netatlas --set image.tag=e2e --set image.pullPolicy=Never \

@@ -1,11 +1,14 @@
-import { CANNOT_APPLY } from '@/model/format';
+import { CANNOT_APPLY, CANNOT_CREATE, isKubernetesName, KUBERNETES_NAME_RULE } from '@/model/format';
+import { policyHref } from '@/model/policies';
 import type { NetworkPolicyObject, NetworkPolicySpec } from '@/model/types';
 import { changedCount, changesText, diffLines, type DiffLine } from './diff';
-import { addRule, baseOf, canSave, draftFromPolicy, removeRow, specOf, toggleSide, type Draft, type RuleInput, type Side } from './draft';
+import { addRule, asCreated, baseOf, canSave, draftFromPolicy, draftToCreate, heldOf, policyOf, removeRow, renamed, specOf, toggleSide, type Draft, type RuleInput, type Side } from './draft';
 import { forDisplay, toYaml } from './yaml';
 
 // The editor's state between the cluster's version and the one write. The token lives here, in the
-// browser tab's memory only: it is cleared after every Apply, refused or not, and when the panel closes.
+// browser tab's memory only: it is cleared after every Apply or create, refused or not, and when the panel closes.
+// In create mode the draft is of a policy the cluster does not have yet (Kubescape's suggestion), which the one
+// write creates under the name typed in the Name field.
 
 /** `select` asks for the YAML to be shown on its own, ready to select, when the browser blocked the copy. */
 export type Message = { readonly tone: 'ok' | 'warn'; readonly text: string; readonly select?: true };
@@ -23,6 +26,12 @@ export interface Session {
   readonly latest: NetworkPolicyObject | null;
   /** The resourceVersion the last Apply replaced, which a render made before the write can still bring. */
   readonly replaced: string | null;
+  /** `edit` replaces a policy the cluster has; `create` creates one it does not have yet. */
+  readonly mode: 'edit' | 'create';
+  /** The policy's name: the cluster's in edit mode, the one the create sends in create mode. */
+  readonly name: string;
+  /** The create was made, so another one of the same name would only be refused. */
+  readonly created: boolean;
 }
 
 export type SessionAction =
@@ -41,18 +50,61 @@ export type SessionAction =
   | { readonly type: 'refused'; readonly message: string }
   /** The policy as the page rendered it from the cluster now. */
   | { readonly type: 'cluster'; readonly policy: NetworkPolicyObject }
-  | { readonly type: 'restart' };
+  | { readonly type: 'restart' }
+  /** The name typed in create mode's Name field. */
+  | { readonly type: 'name'; readonly name: string }
+  /** The create was made, of the name and spec that were sent (createBody), which the draft may have moved on from. */
+  | { readonly type: 'created'; readonly name: string; readonly spec: NetworkPolicySpec };
 
 const APPLIED = 'Applied. The cluster now has this version.';
 const COPIED = "Copied. Paste it over the policy's file in git.";
+/** A policy not created yet has no file in git to paste over. */
+export const COPIED_NEW = 'Copied. Paste it into a file in git.';
 const COPY_BLOCKED = 'The browser blocked the copy. Select the YAML below and copy it.';
 const BOTH_OPEN = 'Both sides are open, so this policy blocks nothing. netatlas does not delete policies: remove it with kubectl or from git.';
+/** A policy not created yet has nothing to delete: the person restricts a side first. */
+const BOTH_OPEN_NEW = 'Both sides are open, so this policy would block nothing. Restrict a side before you create it.';
 const NEEDS_HTTPS = 'Apply needs netatlas to be opened over HTTPS or through kubectl port-forward, so the token is not sent in plain text. Copy YAML still works.';
+const CREATE_NEEDS_HTTPS = 'Create policy needs netatlas to be opened over HTTPS or through kubectl port-forward, so the token is not sent in plain text. Copy YAML still works.';
+/**
+ * Said when the request gets no answer netatlas wrote, such as a port-forward that broke: the request may have reached
+ * the cluster before the connection dropped, so nobody can say it did not.
+ */
+const NO_ANSWER = "netatlas did not answer, so it cannot tell whether the change was applied. Reload to see the cluster's version.";
+const NO_ANSWER_CREATE = 'netatlas did not answer, so it cannot tell whether the policy was created. Reload to see whether the cluster has it.';
 const CHANGED_IN_CLUSTER = 'This policy changed in the cluster since you started. Your draft is based on the older version.';
 
+const opened = (draft: Draft, mode: Session['mode'], name: string): Session => ({
+  draft,
+  phase: 'editing',
+  menu: null,
+  form: null,
+  tokenOpen: false,
+  token: '',
+  message: null,
+  latest: null,
+  replaced: null,
+  mode,
+  name,
+  created: false,
+});
+
 export function startSession(p: NetworkPolicyObject): Session {
-  return { draft: draftFromPolicy(p), phase: 'editing', menu: null, form: null, tokenOpen: false, token: '', message: null, latest: null, replaced: null };
+  return opened(draftFromPolicy(p), 'edit', p.metadata.name);
 }
+
+/** The editor on a policy the cluster does not have yet, under the name it comes with; nothing is compared with it. */
+export function startCreate(p: NetworkPolicyObject): Session {
+  return opened(draftToCreate(p), 'create', p.metadata.name);
+}
+
+const namespaceOf = (s: Session) => baseOf(s.draft).metadata.namespace;
+
+/** `Created deployment-client in traffic.`, said after the create. */
+const createdText = (s: Session) => `Created ${s.name} in ${namespaceOf(s)}.`;
+
+/** What the editor says when netatlas does not answer the write: an edit has a cluster's version to reload, a new policy may or may not be there. */
+export const noAnswerText = (s: Session): string => (s.mode === 'create' ? NO_ANSWER_CREATE : NO_ANSWER);
 
 const versionOf = (p: NetworkPolicyObject) => p.metadata.resourceVersion ?? '';
 
@@ -93,19 +145,27 @@ export function reduce(s: Session, a: SessionAction): Session {
       return { ...s, phase: 'editing', tokenOpen: false, token: '', message: null };
     case 'discard':
     case 'restart':
-      return startSession(s.latest ?? baseOf(s.draft));
+      // A policy not created yet goes back to the one it was suggested as, its name included.
+      return s.mode === 'create' ? startCreate(baseOf(s.draft)) : startSession(s.latest ?? baseOf(s.draft));
     case 'token-panel':
       return { ...s, tokenOpen: a.open, token: a.open ? s.token : '' };
     case 'token':
       return { ...s, token: a.token };
     case 'copied':
-      return { ...s, message: a.ok ? { tone: 'ok', text: COPIED } : { tone: 'warn', text: COPY_BLOCKED, select: true } };
+      return { ...s, message: a.ok ? { tone: 'ok', text: s.mode === 'create' ? COPIED_NEW : COPIED } : { tone: 'warn', text: COPY_BLOCKED, select: true } };
     case 'applied':
       return { ...startSession(a.policy), message: { tone: 'ok', text: APPLIED }, replaced: versionOf(baseOf(s.draft)) };
     case 'refused':
       return { ...s, token: '', message: { tone: 'warn', text: a.message } };
     case 'cluster':
       return followCluster(s, a.policy);
+    case 'name':
+      return { ...edited(s, renamed(s.draft, a.name)), name: a.name };
+    case 'created': {
+      // The Name field and the rows stay live while the request is on its way, so the cluster holds what was sent.
+      const made: Session = { ...s, name: a.name, draft: asCreated(s.draft, a), created: true, tokenOpen: false, token: '' };
+      return { ...made, message: { tone: 'ok', text: createdText(made) } };
+    }
   }
 }
 
@@ -115,17 +175,21 @@ export const staleNote = (s: Session): string | null => (s.latest ? CHANGED_IN_C
 /** The YAML text without the empty line after its last newline, as lines. */
 const linesOf = (yaml: string) => yaml.replace(/\n$/, '').split('\n');
 
+/** Under the YAML pane's title, for a policy the cluster does not have yet: no line of it is "changed" (board K). */
+const NEW_POLICY = 'New policy, not created';
+
 /**
- * The draft's YAML (what Copy YAML copies), its lines, and its line difference from the cluster's
- * version: `cluster` when the cluster moved on since the draft began, else the version it began from.
+ * The draft's YAML (what Copy YAML copies), its lines, its line difference from the cluster's version, and the line
+ * that says how far it is from it: `cluster` when the cluster moved on since the draft began, else what the cluster
+ * holds of it. A policy not created yet has no version there, so every line of it is one the write adds.
  */
 export function reviewOf(d: Draft, cluster?: NetworkPolicyObject): { yaml: string; lines: string[]; diff: DiffLine[]; changes: string; changed: number } {
-  const base = baseOf(d);
-  const yaml = toYaml(forDisplay({ ...base, spec: specOf(d) }));
+  const yaml = toYaml(forDisplay(policyOf(d)));
   const lines = linesOf(yaml);
-  const diff = diffLines(linesOf(toYaml(forDisplay(cluster ?? base))), lines);
+  const held = cluster ?? heldOf(d);
+  const diff = diffLines(held ? linesOf(toYaml(forDisplay(held))) : [], lines);
   const changed = changedCount(diff);
-  return { yaml, lines, diff, changes: changesText(changed), changed };
+  return { yaml, lines, diff, changes: held ? changesText(changed) : NEW_POLICY, changed };
 }
 
 /** The body of the Apply request. The resourceVersion is the one the draft began from, so Kubernetes refuses to overwrite a newer version. */
@@ -133,13 +197,58 @@ export function applyBody(s: Session): { token: string; resourceVersion: string;
   return { token: s.token, resourceVersion: baseOf(s.draft).metadata.resourceVersion ?? '', spec: specOf(s.draft) };
 }
 
+/** The body of the create request (CreateRequest, src/server/apply.ts): the name typed and the draft's spec. */
+export function createBody(s: Session): { token: string; name: string; spec: NetworkPolicySpec } {
+  return { token: s.token, name: s.name, spec: specOf(s.draft) };
+}
+
+/** What the create review says before the token is asked for: what is created and where, what it changes, and what is sent. */
+export function createLines(s: Session, cluster: string): readonly string[] {
+  const ns = namespaceOf(s);
+  return [
+    `Create NetworkPolicy ${s.name} in ${ns}`,
+    `This creates a new policy. It changes no policy that exists. If a policy named ${s.name} is created in ${ns} before you apply, Kubernetes refuses this one and nothing changes.`,
+    `netatlas sends it to the cluster ${cluster} with your token, in one request, and keeps neither.`,
+  ];
+}
+
 /**
- * Whether Copy YAML and Apply are offered, and why not. With both sides open the policy would block
- * nothing, and netatlas never deletes one. Apply sends a token, so it needs a secure context: HTTPS, or
- * localhost and 127.0.0.0/8, which browsers count as secure (https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts),
- * so a port-forward keeps it.
+ * What the Name field says under the name: the rule the create route refuses a name by, or that netatlas holds a
+ * policy of that name in the namespace (`existing`), whose words `open` the page links to that policy; null for a name
+ * it may take. A policy of that name is a hint only: the cluster decides when the create is sent.
+ */
+export function nameHint(name: string, namespace: string, existing: readonly string[]): { text: string; open: string | null } | null {
+  if (!isKubernetesName(name)) return { text: KUBERNETES_NAME_RULE, open: null };
+  return existing.includes(name) ? { text: `A NetworkPolicy named ${name} exists in ${namespace}: choose another name, or open it.`, open: 'open it' } : null;
+}
+
+/** The editor page of the policy the create made, which the message after it links the whole of; null while the message says anything else. */
+export function createdHref(s: Session, cluster: string): string | null {
+  return s.created && s.message?.text === createdText(s) ? policyHref(cluster, { kind: 'NetworkPolicy', namespace: namespaceOf(s), name: s.name }) : null;
+}
+
+/**
+ * Whether Copy YAML and Apply are offered, and why not, in the words of the button the page shows: Apply in edit mode,
+ * Create policy in create mode. With both sides open the policy would block nothing, and netatlas never deletes one.
+ * The write sends a token, so it needs a secure context: HTTPS, or localhost and 127.0.0.0/8, which browsers count as
+ * secure (https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts), so a port-forward keeps it. A create
+ * needs a name Kubernetes takes, as the create route checks it, and is made once: another of the same name would only
+ * be refused, so from then on the note sends the person to the policy made.
  */
 export function saveState(s: Session, reachable: boolean, secure: boolean): { copy: boolean; apply: boolean; banner: string | null; applyNote: string | null } {
   const saveable = canSave(s.draft).ok;
-  return { copy: saveable, apply: saveable && reachable && secure, banner: saveable ? null : BOTH_OPEN, applyNote: !reachable ? CANNOT_APPLY : secure ? null : NEEDS_HTTPS };
+  const create = s.mode === 'create';
+  const writable = !create || (isKubernetesName(s.name) && !s.created);
+  const applyNote = s.created
+    ? `Created ${s.name} in ${namespaceOf(s)}: open it to change it.`
+    : !reachable
+      ? create
+        ? CANNOT_CREATE
+        : CANNOT_APPLY
+      : secure
+        ? null
+        : create
+          ? CREATE_NEEDS_HTTPS
+          : NEEDS_HTTPS;
+  return { copy: saveable, apply: saveable && writable && reachable && secure, banner: saveable ? null : create ? BOTH_OPEN_NEW : BOTH_OPEN, applyNote };
 }

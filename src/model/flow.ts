@@ -1,9 +1,10 @@
 import { OUTSIDE, uniqueRefs } from './classes';
-import { count } from './format';
+import { count, joinNames, workloadText } from './format';
 import { MARK_DOT_WIDTH, NODE_INNER_WIDTH, wrappedLines } from './map-text';
 import type { ClusterGraph, GraphEdge, WorkloadNode } from './graph';
 import { noAllowPolicyText, refusersPhrase } from './istio';
 import type { Point } from './label-spots';
+import { addressText, OBSERVED_WORDS, oneOfWorkloads, type ObservedLine, type ObservedMark, type OutsideDestination } from './observed-common';
 import { readableNames } from './readable-names';
 import type { TrafficMark } from './traffic';
 
@@ -19,18 +20,30 @@ export interface FlowNode {
   readonly lines?: number;
 }
 
-export interface FlowEdge {
+interface EdgeBase {
   readonly id: string;
   readonly source: string;
   readonly target: string;
-  readonly kind: 'networkpolicy' | 'istio' | 'traffic';
   readonly label: string;
   readonly ariaLabel: string;
-  /** How a traffic edge compares with the policies; absent while the comparison is off. */
-  readonly mark?: TrafficMark;
   /** The line the layout routed for this edge, on the whole map, from the caller's box to the callee's (`layoutFlow`, `withRoutes`). */
   readonly route?: readonly Point[];
 }
+
+/** A call Kubescape saw, which always carries how it compares with the policies now. */
+export interface ObservedFlowEdge extends EdgeBase {
+  readonly kind: 'observed';
+  readonly mark: ObservedMark;
+}
+
+/**
+ * An edge of either map: a policy of either kind allows the call, the Traffic view measured it (with how it compares with
+ * the policies, absent while the comparison is off), or Kubescape saw it.
+ */
+export type FlowEdge =
+  | (EdgeBase & { readonly kind: 'networkpolicy' | 'istio'; readonly mark?: undefined })
+  | (EdgeBase & { readonly kind: 'traffic'; readonly mark?: TrafficMark })
+  | ObservedFlowEdge;
 
 export interface Flow {
   readonly nodes: readonly FlowNode[];
@@ -40,7 +53,8 @@ export interface Flow {
 
 export interface FlowOptions {
   readonly hidden: ReadonlySet<string>;
-  readonly show: { readonly networkpolicy: boolean; readonly istio: boolean };
+  /** The lines drawn: what each kind of policy allows, and what Kubescape saw. */
+  readonly show: { readonly networkpolicy: boolean; readonly istio: boolean; readonly observed: boolean };
   /** Draws the Internet node even when no edge reaches it: a cluster with a traffic source always has it. */
   readonly outside?: boolean;
   /** The ids of the open workloads with a critical or high vulnerability in their own containers (`openAndVulnerableIds`). */
@@ -57,6 +71,17 @@ export const VULNERABLE_MARK = 'open and vulnerable';
 export const VULNERABLE_TITLE = 'open, with critical or high vulnerabilities';
 /** What the legends of both maps say about that mark. */
 export const VULNERABLE_LEGEND = 'open and vulnerable: open, with critical or high vulnerabilities in its own containers';
+
+/** The Policy map's legend of what Kubescape saw, one line per mark, each drawn in its mark's look. */
+export const OBSERVED_LEGEND: readonly { readonly mark: ObservedMark; readonly text: string }[] = [
+  { mark: 'allowed', text: 'Kubescape saw it, and a policy allows it' },
+  { mark: 'uncovered', text: 'Kubescape saw it, no policy covers it' },
+  { mark: 'refused', text: 'Kubescape saw it, though the policies now refuse it' },
+  { mark: 'not-evaluated', text: 'Kubescape saw it, and netatlas cannot evaluate a policy that may decide it' },
+];
+
+/** The legend's link to the page on the connections Kubescape saw (CONNECTIONS_PAGE). */
+export const OBSERVED_LEGEND_LINK = 'Kubescape records calls only while it learns each container';
 
 /** What a box says, line by line: its name, the line under it and each mark. */
 export type BoxText = { readonly name: readonly string[]; readonly sub: readonly string[]; readonly marks: readonly (readonly string[])[] };
@@ -119,13 +144,35 @@ function marksOf(w: WorkloadNode): string[] {
   return [...ingress, ...(w.egressOpen ? ['may call anything'] : peerless('egress', 'may call anything'))];
 }
 
+/** What the map draws of what Kubescape saw: observedModel's lines, and the addresses outside that a line to the Internet stands for. */
+export interface ObservedLines {
+  readonly lines: readonly ObservedLine[];
+  readonly outside: readonly OutsideDestination[];
+}
+
+/**
+ * A call Kubescape saw as the map draws it. Its label gives the ports, `now refused` for a call the policies now refuse,
+ * and how many workloads the selector Kubescape wrote matches; its look gives the other marks, so its spoken label says
+ * every mark but allowed in words. Both ends are named with their namespace, as the panel's lines of what Kubescape saw
+ * name a peer (`names`). A line to the Internet stands for each address its caller called on its port, and names them,
+ * as those lines do.
+ */
+function observedEdge(l: ObservedLine, id: string, names: (id: string) => string, outside: readonly OutsideDestination[]): ObservedFlowEdge {
+  const ports = `${l.protocol} ${l.port}`;
+  const addresses = outside.filter((d) => d.protocol === l.protocol && d.port === l.port && d.callers.some((c) => c.id === l.from)).map((d) => addressText(d.address, d.names));
+  const callee = l.to === OUTSIDE && addresses.length ? joinNames(addresses) : names(l.to);
+  const label = [ports, ...(l.mark === 'refused' ? [OBSERVED_WORDS.refused] : []), ...(l.oneOf > 1 ? [`one of ${l.oneOf}`] : [])].join(', ');
+  const words = [OBSERVED_WORDS[l.mark], l.oneOf > 1 ? oneOfWorkloads(l.oneOf) : undefined].filter((w): w is string => w !== undefined);
+  return { id, source: l.from, target: l.to, kind: 'observed', label, mark: l.mark, ariaLabel: [`From ${names(l.from)} to ${callee}`, 'Kubescape saw it', ports, ...words].join(', ') };
+}
+
 /**
  * The map of one cluster as React Flow draws it: each shown namespace as a box before its workloads
  * (React Flow needs a parent before its children), then the Internet as one node with a stable id
  * when an edge reaches it or `outside` asks for it, and the edges of the kinds shown between shown
- * nodes, in the graph's order.
+ * nodes, in the graph's order, with the calls Kubescape saw (`observed`) after them, in its order.
  */
-export function toFlow(g: ClusterGraph, o: FlowOptions): Flow {
+export function toFlow(g: ClusterGraph, o: FlowOptions, observed?: ObservedLines): Flow {
   const shown = g.namespaces.filter((n) => !o.hidden.has(n.name) && n.workloads.length);
   const workloads = shown.flatMap((n) => n.workloads);
   const byId = new Map(workloads.map((w) => [w.id, w]));
@@ -148,11 +195,20 @@ export function toFlow(g: ClusterGraph, o: FlowOptions): Flow {
       return { id: w.id, type: 'workload', parent: namespaceNodeId(n.name), label: w.name, sub, tone: w.open ? 'open' : 'normal', ...(marks.length ? { marks } : {}), lines };
     }),
   ]);
-  if (o.outside || drawn.some((e) => e.from === OUTSIDE || e.to === OUTSIDE)) nodes.push({ id: OUTSIDE, type: 'outside', label: 'Internet', sub: 'outside the cluster', tone: 'normal' });
+  const seen = o.show.observed && observed ? observed.lines.filter((l) => visible(l.from) && visible(l.to)) : [];
+  const reachesOutside = [...drawn, ...seen].some((e) => e.from === OUTSIDE || e.to === OUTSIDE);
+  if (o.outside || reachesOutside) nodes.push({ id: OUTSIDE, type: 'outside', label: 'Internet', sub: 'outside the cluster', tone: 'normal' });
   const shownNamespaces = new Set(shown.map((n) => n.name));
+  const workloadName = (id: string) => {
+    const w = byId.get(id);
+    return w ? workloadText(w.namespace, w.name) : nameOf(id);
+  };
   return {
     nodes,
-    edges: drawn.map((e, i) => ({ id: `edge-${i}`, source: e.from, target: e.to, kind: e.kind, label: e.label, ariaLabel: ariaLabel(e) })),
+    edges: [
+      ...drawn.map((e, i): FlowEdge => ({ id: `edge-${i}`, source: e.from, target: e.to, kind: e.kind, label: e.label, ariaLabel: ariaLabel(e) })),
+      ...seen.map((l, i) => observedEdge(l, `edge-${drawn.length + i}`, workloadName, observed?.outside ?? [])),
+    ],
     counts: {
       workloads: workloads.length,
       // Policies attached by targetRef or targetRefs select no workload, so they are counted by their namespace.
@@ -173,8 +229,9 @@ const list = (v: string) => new Set(v.split(',').map((s) => s.trim()).filter(Boo
 
 /**
  * The map's state from its URL. `ns` lists the namespaces shown (by default every one but
- * `defaultHidden`), `show` the kinds of policy drawn (by default both), `w` the workload the side
- * panel shows, and `q` the search. A parameter given twice counts once, by its first value.
+ * `defaultHidden`), `show` the lines drawn (by default both kinds of policy; what Kubescape saw only
+ * when it is named), `w` the workload the side panel shows, and `q` the search. A parameter given
+ * twice counts once, by its first value.
  */
 export function mapState(params: Readonly<Record<string, string | string[] | undefined>>, namespaces: readonly string[], defaultHidden: ReadonlySet<string>): MapState {
   const ns = firstValue(params.ns), show = firstValue(params.show), w = firstValue(params.w);
@@ -182,7 +239,7 @@ export function mapState(params: Readonly<Record<string, string | string[] | und
   const kinds = show === undefined ? undefined : list(show);
   return {
     hidden: new Set(namespaces.filter((n) => (shown ? !shown.has(n) : defaultHidden.has(n)))),
-    show: { networkpolicy: kinds?.has('networkpolicy') ?? true, istio: kinds?.has('istio') ?? true },
+    show: { networkpolicy: kinds?.has('networkpolicy') ?? true, istio: kinds?.has('istio') ?? true, observed: kinds?.has('observed') ?? false },
     ...(w ? { selected: w } : {}),
     query: firstValue(params.q)?.trim() ?? '',
   };

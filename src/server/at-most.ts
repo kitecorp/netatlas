@@ -1,6 +1,6 @@
 /**
  * Runs tasks with at most `n` of them running at a time; a task beyond that waits, in the order it came,
- * for one to end. A task that fails frees its place as one that succeeds does.
+ * for one to end. A task that fails gives its place back as one that succeeds does.
  */
 export function atMost(n: number): <T>(task: () => Promise<T>) => Promise<T> {
   let running = 0;

@@ -8,6 +8,9 @@ e2e/.generated/
 *.tsbuildinfo
 # next build writes it, and it imports types that exist only after a build.
 next-env.d.ts
+# helm dependency update writes Kubescape's packaged chart; Chart.lock, which names its exact version, is committed in
+# its place.
+charts/netatlas/charts/*.tgz
 
 # Terraform writes these when the example is initialised or applied.
 .terraform/

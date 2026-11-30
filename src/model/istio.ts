@@ -33,7 +33,7 @@ export interface IstioResult {
   /**
    * The pairs of workloads whose every call Istio refuses, whichever pods make and serve it, sorted by
    * caller and callee. An edge's absence does not say this: a callee with only DENY policies (or, in
-   * ambient, only CUSTOM ones) has no edge and lets in every caller no DENY rule names.
+   * ambient, only CUSTOM ones) has no edge and lets in every caller no DENY rule matches.
    */
   readonly denied: readonly { readonly from: string; readonly to: string }[];
   /**
@@ -49,6 +49,14 @@ export interface IstioResult {
    * whatever the others say, and Istio lets in every request that the CUSTOM and DENY policies do not refuse.
    */
   readonly allowEvery: ReadonlyMap<string, { readonly allow: readonly PolicyRef[]; readonly refusers: readonly PolicyRef[] }>;
+  /**
+   * Each workload in the mesh whose every pod an enforced DENY policy with an empty rule selects, with those policies.
+   * "An empty rule is always matched", and Istio denies a request any DENY policy matches before it reads an ALLOW
+   * policy (https://istio.io/latest/docs/reference/config/security/authorization-policy/), so such a policy refuses
+   * every request to it. A CUSTOM policy never counts: the service it hands each request to decides, and netatlas
+   * cannot know its answer.
+   */
+  readonly denyEvery: ReadonlyMap<string, readonly PolicyRef[]>;
 }
 
 type Match = 'yes' | 'no' | 'depends';
@@ -65,7 +73,8 @@ interface Source {
 
 const DEPENDS = 'depends on the request';
 const PLAIN_TEXT = 'accepted unless mutual TLS is STRICT';
-const ANY_REQUEST = 'any request';
+/** The label of an edge whose rule names no method, path, host or port: it lets in every request of its callers. */
+export const ANY_REQUEST = 'any request';
 
 /**
  * Istio's string match: exact, a 'prefix*', a '*suffix', or '*', which is a presence match: "`*`
@@ -240,7 +249,9 @@ export function evaluateAuthorizationPolicies(r: ClusterResources): IstioResult 
   const refusersOnly = new Map<string, PolicyRef[]>(), allowed = new Set<string>();
   // The ALLOW policies with an empty rule, and the CUSTOM and DENY policies of every class in the mesh, per workload.
   const everyRequest = new Map<string, PolicyRef[]>(), refusing = new Map<string, PolicyRef[]>();
-  if (r.authorizationPolicies === 'not-installed') return { applied, notEnforced, notEvaluated, notEvaluatedMeshWide: [], edges, denied: [], withoutAllow: refusersOnly, allowSelected: allowed, allowEvery: new Map() };
+  // The DENY policies with an empty rule per workload, and how many of its classes in the mesh have one.
+  const refuseEvery = new Map<string, { refs: PolicyRef[]; classes: number }>();
+  if (r.authorizationPolicies === 'not-installed') return { applied, notEnforced, notEvaluated, notEvaluatedMeshWide: [], edges, denied: [], withoutAllow: refusersOnly, allowSelected: allowed, allowEvery: new Map(), denyEvery: new Map() };
   const { rootNamespace, trustDomain } = r.istioSettings;
   const classes = podClasses(r.pods);
   // The class pairs refused, counted per pair of workloads: the workloads' pair is refused only when all are.
@@ -254,7 +265,9 @@ export function evaluateAuthorizationPolicies(r: ClusterResources): IstioResult 
       notEvaluated.push(refOf(p));
       return false;
     }
-    return p.spec.action !== 'AUDIT';
+    // Istio only logs what a policy annotated istio.io/dry-run "true" would have decided, so it refuses and allows
+    // nothing, as AUDIT does.
+    return p.spec.action !== 'AUDIT' && p.metadata.annotations?.['istio.io/dry-run'] !== 'true';
   });
   const rulesOf = (p: AuthorizationPolicyObject) => p.spec.rules ?? [];
   for (const b of classes) {
@@ -272,6 +285,12 @@ export function evaluateAuthorizationPolicies(r: ClusterResources): IstioResult 
     add(refusing, b.workloadId, [...custom, ...deny].map(refOf));
     const matchEvery = allow.filter((p) => rulesOf(p).some(isEmpty));
     if (matchEvery.length) add(everyRequest, b.workloadId, matchEvery.map(refOf));
+    // forZtunnel leaves an empty rule as it is and never empties one that names something, so the test holds for ztunnel too.
+    const refuseAll = deny.filter((p) => rulesOf(p).some(isEmpty));
+    if (refuseAll.length) {
+      const seen = refuseEvery.get(b.workloadId);
+      refuseEvery.set(b.workloadId, { refs: [...(seen?.refs ?? []), ...refuseAll.map(refOf)], classes: (seen?.classes ?? 0) + 1 });
+    }
     for (const a of classes) {
       if (a.workloadId === b.workloadId) continue;
       // `principals`, `namespaces`, `serviceAccounts` and `trustDomains` are "derived from the peer
@@ -336,7 +355,15 @@ export function evaluateAuthorizationPolicies(r: ClusterResources): IstioResult 
     allowEvery: new Map(
       [...byWorkload(everyRequest)].map(([id, allow]) => [id, { allow, refusers: uniqueRefs(refusing.get(id) ?? []) }] as const),
     ),
+    // A pod outside the mesh, or one no such policy selects, still lets callers in, so every class of the workload needs one.
+    denyEvery: byWorkload(new Map([...refuseEvery].filter(([id, e]) => e.classes === classCount(id)).map(([id, e]) => [id, e.refs] as const))),
   };
+}
+
+/** The policies that apply to the workload and that a proxy of it enforces: one of a workload outside the mesh decides nothing. */
+export function enforcedPolicies(istio: IstioResult, workloadId: string): PolicyRef[] {
+  const notEnforced = istio.notEnforced.get(workloadId) ?? [];
+  return (istio.applied.get(workloadId) ?? []).filter((a) => !notEnforced.some((n) => n.kind === a.kind && n.namespace === a.namespace && n.name === a.name));
 }
 
 const byWorkload = (m: Map<string, PolicyRef[]>): ReadonlyMap<string, readonly PolicyRef[]> =>
