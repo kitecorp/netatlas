@@ -83,5 +83,4 @@ netatlas 0.3.1 shows the network policies of your clusters, edits NetworkPolicie
 
 ## The release
 
-- The builder that builds and pushes the image is started from a BuildKit image named by a tag, not a digest: `docker/setup-buildx-action` starts it from `moby/buildkit:buildx-stable-1`, a tag that can move, in a job whose token can push packages. Naming it by digest takes `driver-opts: image=moby/buildkit:<version>@sha256:<digest>` on that step, in `release.yml` and in `ci.yml`.
 - A failed run of the `github-release` job, or of the `artifacthub-metadata` job that pushes the Artifact Hub metadata, is repeated with Re-run failed jobs: a full re-run stops at the check that the version is not published yet.

@@ -41,8 +41,10 @@ mkdir -p "$GENERATED"
 sed -e "s|ATLAS_B_SERVER|https://$ATLAS_B_IP:6443|" -e "s|ATLAS_B_IP|$ATLAS_B_IP|g" e2e/values.template.yaml > "$GENERATED/values.yaml"
 
 # 4. The image, loaded into atlas-a, and the chart. The build annotation rolls the pod on every
-# install, so a rebuilt image with the same tag is the one that runs.
-docker build --tag "$IMAGE" .
+# install, so a rebuilt image with the same tag is the one that runs. --load puts the image into
+# docker, where kind load reads it, also when the builder in use is a BuildKit container, as in CI,
+# where the BuildKit inside docker is too old for the Dockerfile.
+docker buildx build --load --tag "$IMAGE" .
 kind load docker-image "$IMAGE" --name atlas-a
 helm upgrade --install netatlas charts/netatlas --kube-context kind-atlas-a --namespace netatlas \
   --values "$GENERATED/values.yaml" \

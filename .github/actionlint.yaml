@@ -1,0 +1,5 @@
+# actionlint knows GitHub's own runner labels only, so it is told the label of the maintainer's runners, which every job
+# of this repository asks for (.github/workflows/ci.yml says what they are).
+self-hosted-runner:
+  labels:
+    - netatlas-arm64

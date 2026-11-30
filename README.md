@@ -108,7 +108,7 @@ npm run test:package
 npm run e2e:standalone
 ```
 
-`npm run e2e:standalone` runs the built server, so it comes after `npm run build`. Both browser runs need the Chromium that `npx playwright install chromium` downloads. `npm run test:package` renders the chart with helm and tests the release's version check, `scripts/release-versions.sh`, which reads the files with yq, so it needs both.
+`npm run e2e:standalone` runs the built server, so it comes after `npm run build`. Both browser runs need the Chromium that `npx playwright install chromium` downloads. `npm run test:package` renders the chart with helm and tests the release's version check, `scripts/release-versions.sh`, which reads the files with yq, so it needs both. It also tests `scripts/release-github.sh`, which creates the GitHub Release with curl and jq.
 
 The kind battery starts two kind clusters with an example shop. The one with Istio also runs Istio's sample Prometheus and a load generator, which calls servers in that cluster and servers outside both clusters, in one docker container. The battery installs netatlas in the other cluster with its chart, waits until Prometheus has recorded the load generator's calls, and runs the browser journeys against both clusters. `kubescape.sh` installs Kubescape's storage alone in the cluster with Istio, so nothing scans, and writes fixed results into it, which the findings journeys read. `down.sh` deletes the clusters and the container. It needs docker, kind, helm, kubectl and Playwright's Chromium:
 
@@ -134,7 +134,11 @@ scripts/build-site.sh <empty folder>
 scripts/check-site.sh <that folder>
 ```
 
-CI runs the check on Linux, whose grep and awk differ from a Mac's. `scripts/check-site-linux.sh <that folder>` runs it the same way in docker, in the Ubuntu image `scripts/ubuntu-image` pins by digest.
+The check reads Ubuntu's grep and awk, which differ from a Mac's and from those of CI's runners, so CI runs it with `scripts/check-site-linux.sh <that folder>`, in docker, in the Ubuntu image `scripts/ubuntu-image` pins by digest; run it the same way before a push. The site's browser tests open the built site in Chromium and WebKit, in Playwright's image, which `scripts/playwright-image` pins by digest and which must name the Playwright release `npm ci` installed:
+
+```sh
+scripts/e2e-site-linux.sh <that folder>
+```
 
 ## Made by
 

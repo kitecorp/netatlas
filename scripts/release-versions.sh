@@ -21,8 +21,8 @@ fail() {
   status=1
 }
 
-# yq is on GitHub's runners. A value it cannot read stops the check, naming what it could not read, rather than
-# reading as no value; yq's own reason, a parse error or a missing yq, follows on the next line.
+# The jobs that run this install yq (mikefarah's) first. A value it cannot read stops the check, naming what it could
+# not read, rather than reading as no value; yq's own reason, a parse error or a missing yq, follows on the next line.
 read_yaml() {
   local what=$1 expression=$2 file=$3 out
   if ! out=$(yq -oy "$expression" "$file" 2>&1); then
