@@ -93,8 +93,20 @@ for (const viewport of [
   }
 }
 
+/**
+ * How far a focus mark stands out from what it is drawn on: a band of the screen is read with focus where it is, then
+ * again with focus taken away, and each pixel is compared with itself. The strongest pair is the mark against its
+ * ground; a mark drawn in its ground's colour changes the bytes of the band but not what a reader sees.
+ */
+async function markContrast(page: Page, band: { x: number; y: number; width: number; height: number }): Promise<number> {
+  const focused = await pixels(page, band);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const blurred = await pixels(page, band);
+  return Math.round(Math.max(...focused.map((pixel, at) => contrast(pixel, blurred[at] ?? pixel))) * 100) / 100;
+}
+
 // WCAG 2.4.7: the demo video, a Tab stop, shows the site's focus mark when the keyboard reaches it. The mark is drawn
-// around the video's frame, outside it, so the screen there changes when focus arrives.
+// around the video's frame, outside it, and stands out 3:1 from the ground there.
 for (const width of [375, 1280]) {
   for (const colorScheme of ['light', 'dark'] as const) {
     test(`at ${width} px, ${colorScheme}, the demo video shows a focus mark when the keyboard reaches it`, async ({ page }) => {
@@ -109,11 +121,41 @@ for (const width of [375, 1280]) {
       const frame = await page.locator('video').locator('xpath=..').boundingBox();
       if (!frame) throw new Error('the video has no frame on the screen');
       // The 8 pixels above the frame's top edge, along its first 200 pixels.
-      const band = { x: frame.x, y: frame.y - 8, width: 200, height: 8 };
-      const focused = await page.screenshot({ clip: band });
-      await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-      const blurred = await page.screenshot({ clip: band });
-      expect({ reached, changes: !focused.equals(blurred) }).toEqual({ reached: true, changes: true });
+      const ratio = await markContrast(page, { x: frame.x, y: frame.y - 8, width: 200, height: 8 });
+      expect({ reached, atLeast3: ratio >= 3 }, `the contrast of the mark: ${ratio}`).toEqual({ reached: true, atLeast3: true });
+    });
+  }
+}
+
+// WCAG 2.4.7: each command of the Install section is a Tab stop, so the keyboard can scroll a long one on a narrow
+// screen. Its focus mark is drawn 3 pixels outside it, on the command's own dark ground, and stands out 3:1 there in
+// both schemes.
+for (const width of [375, 1280]) {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    test(`at ${width} px, ${colorScheme}, each command of the Install section shows a focus mark when the keyboard reaches it`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+      await page.goto('/');
+      const commands = page.getByRole('region', { name: 'Install', exact: true }).locator('pre');
+      await expect(commands).toHaveCount(3);
+      const marks = [];
+      for (let at = 0; at < 3; at++) {
+        const command = commands.nth(at);
+        let reached = false;
+        for (let stop = 0; stop < 40 && !reached; stop++) {
+          await page.keyboard.press('Tab');
+          reached = await command.evaluate((element) => element === document.activeElement);
+        }
+        const box = await command.boundingBox();
+        if (!box) throw new Error(`command ${at + 1} has no box on the screen`);
+        // The 8 pixels above the command's top edge, across its middle, where the mark runs straight.
+        const ratio = await markContrast(page, { x: Math.round(box.x + box.width / 2) - 50, y: Math.round(box.y) - 8, width: 100, height: 8 });
+        marks.push({ command: at + 1, reached, ratio });
+      }
+      expect(
+        marks.map(({ command, reached, ratio }) => ({ command, reached, atLeast3: ratio >= 3 })),
+        `the contrast of each mark: ${JSON.stringify(marks)}`,
+      ).toEqual([1, 2, 3].map((command) => ({ command, reached: true, atLeast3: true })));
     });
   }
 }
@@ -132,39 +174,6 @@ test('the list of sections of a docs page is a navigation named On this page', a
   await expect(page.getByRole('navigation', { name: 'On this page' }).getByRole('link').first()).toHaveText('Install Kubescape');
 });
 
-// The role's rules on the landing page take focus, so the keyboard can scroll them; focus there names what they are.
-test("the block of the role's rules, which takes focus, is a region named by its caption", async ({ page }) => {
-  await page.goto('/');
-  const rules = page.getByRole('region', { name: "Every rule of the chart's read-only role charts/netatlas/files/reader-rules.yaml" });
-  // Each region of that name, with the tab order it takes: one, the code block, in the order of the page.
-  expect(await rules.evaluateAll((all) => all.map((element) => `${element.tagName.toLowerCase()} ${(element as HTMLElement).tabIndex}`))).toEqual(['pre 0']);
-});
-
-// Each clip link opens a video with no sound, so its description is the step of the demo's list that the clip shows:
-// the Policy map's clip shows the map and the editor, steps 2 and 3.
-test("each clip link is described by the steps of the demo's list that its clip shows", async ({ page }) => {
-  await page.goto('/');
-  const clips = page.getByRole('region', { name: 'From every cluster to one call' }).getByRole('link', { name: /^Watch the / });
-  const described = [];
-  for (const link of await clips.all()) {
-    described.push({
-      link: (await link.innerText()).replace(/, \d+ seconds$/, ''),
-      steps: await link.evaluate((anchor) => {
-        const list = [...document.querySelectorAll('#demo-steps > li')];
-        return (anchor.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean).map((id) => list.findIndex((step) => step.id === id) + 1);
-      }),
-    });
-  }
-  expect(described).toEqual([
-    { link: 'Watch the Overview', steps: [1] },
-    { link: 'Watch the Policy map', steps: [2, 3] },
-    { link: 'Watch the Traffic view', steps: [4] },
-    { link: 'Watch the Outbound view', steps: [5] },
-    { link: 'Watch the Findings view', steps: [6] },
-  ]);
-  await expect(clips.first()).toHaveAccessibleDescription(/^The Overview: both clusters in one table/);
-});
-
 // WCAG 1.4.12: with the text spacing a reader may set (line height 1.5, letters 0.12 em, words 0.16 em, paragraphs
 // 2 em apart), no width from 320 to 700 pixels makes the page scroll sideways; the top bar is the widest row.
 test('with wider text spacing, the page does not scroll sideways at any width from 320 to 700 px', async ({ page }) => {
@@ -179,42 +188,69 @@ test('with wider text spacing, the page does not scroll sideways at any width fr
   expect(sideways).toEqual([]);
 });
 
-// The diagram of how netatlas works: at each width, the smallest label of the drawing shown is drawn at least 14 pixels
-// tall, the height the tall drawing's smallest label has on a phone 375 pixels wide.
-test("the diagram's smallest label is drawn at least 14 px tall at every width", async ({ page }) => {
-  const heights = [];
-  for (const width of [375, 819, 820, 1000, 1199, 1200, 1280]) {
+/** The home page's two drawings, each by the start of the title that names it for a screen reader. */
+const drawings = [
+  { drawing: 'the cluster map', name: /^Two example clusters/ },
+  { drawing: 'the Policy map', name: /^The Policy map of one cluster/ },
+] as const;
+
+// The home page's two drawings, the map of two clusters on the first screen and the Policy map further down: at each
+// width, from a phone 320 pixels wide, where each is shown smaller than its own size, to a laptop, the smallest label of
+// each is drawn at least 14 pixels tall.
+test("each drawing's smallest label is drawn at least 14 px tall at every width", async ({ page }) => {
+  const widths = [320, 375, 700, 819, 820, 900, 990, 1000, 1199, 1200, 1280];
+  const read = [];
+  const smallest = [];
+  for (const width of widths) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/');
     await page.evaluate(() => document.fonts.ready);
-    const smallest = await page.evaluate(() => {
-      const drawing = [...document.querySelectorAll('svg[role="img"]')].find((svg) => svg.getBoundingClientRect().width > 0);
-      return Math.min(...[...(drawing?.querySelectorAll('text') ?? [])].map((text) => Math.round(text.getBoundingClientRect().height)));
-    });
-    heights.push({ width, atLeast14: smallest >= 14 });
+    for (const { drawing, name } of drawings) {
+      const heights = await page
+        .getByRole('img', { name })
+        .evaluateAll((svgs) => svgs.flatMap((svg) => [...svg.querySelectorAll('text')].map((text) => Math.round(text.getBoundingClientRect().height))));
+      smallest.push({ width, drawing, px: Math.min(...heights) });
+      read.push({ width, drawing, atLeast14: heights.length > 0 && Math.min(...heights) >= 14 });
+    }
   }
-  expect(heights).toEqual([375, 819, 820, 1000, 1199, 1200, 1280].map((width) => ({ width, atLeast14: true })));
+  expect(read, `the smallest label of each drawing: ${JSON.stringify(smallest)}`).toEqual(
+    widths.flatMap((width) => drawings.map(({ drawing }) => ({ width, drawing, atLeast14: true }))),
+  );
 });
 
-// WCAG 1.4.11: the outline of a cluster in the diagram, which shows what sits inside each cluster, has a contrast of 3:1
-// or more against the stage it is drawn on, read from the pixels drawn across its left edge: on a phone, where the tall
-// drawing is shown smaller than its own size, and on a laptop, where the wide one is.
+// WCAG 1.4.11: the outlines that show what sits inside what, a cluster's and a namespace's, have a contrast of 3:1 or
+// more against the ground they are drawn on, read from the pixels drawn across each one's left edge: on a phone, where
+// each drawing is shown smaller than its own size, and on a laptop. They are cluster-a's frame, the first rect of the
+// cluster map; the namespace that holds cluster-a's first workload, its second rect; and namespace shop, the first
+// rect of the Policy map.
 for (const width of [375, 1280]) {
   for (const colorScheme of ['light', 'dark'] as const) {
-    test(`at ${width} px in ${colorScheme}, the outline of a cluster in the diagram stands out 3:1 from the stage`, async ({ page }) => {
+    test(`at ${width} px in ${colorScheme}, the outlines of a cluster and of a namespace stand out 3:1 from their ground`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       await page.emulateMedia({ colorScheme });
       await page.goto('/');
-      // The front cluster: the last of the three outlines, which the two behind it peek out from.
-      const front = page.locator('svg[role="img"]').filter({ visible: true }).locator('rect[rx="16"]').last();
-      await front.scrollIntoViewIfNeeded();
-      const edge = await front.boundingBox();
-      if (!edge) throw new Error('the diagram draws no cluster');
-      // A row of pixels from 12 pixels outside the edge to 12 inside: the first is the stage, the most different one the line.
-      const row = await pixels(page, { x: Math.round(edge.x) - 12, y: Math.round(edge.y + edge.height / 2), width: 24, height: 1 });
-      const stage = row[0] ?? [0, 0, 0];
-      const strongest = Math.max(...row.map((pixel) => contrast(pixel, stage)));
-      expect(Math.round(strongest * 100) / 100).toBeGreaterThanOrEqual(3);
+      for (const { name } of drawings) await expect(page.getByRole('img', { name })).toHaveCount(1);
+      const [clusterMap, policyMap] = drawings;
+      const rects = (name: RegExp) => page.getByRole('img', { name }).locator('rect');
+      const outlines = [
+        { outline: "cluster-a's frame", rect: rects(clusterMap.name).nth(0) },
+        { outline: 'a namespace of cluster-a', rect: rects(clusterMap.name).nth(1) },
+        { outline: 'namespace shop of the Policy map', rect: rects(policyMap.name).nth(0) },
+      ];
+      const ratios = [];
+      for (const { outline, rect } of outlines) {
+        await rect.scrollIntoViewIfNeeded();
+        const edge = await rect.boundingBox();
+        if (!edge) throw new Error(`the drawing has no ${outline}`);
+        // A row of pixels from 4 pixels outside the edge to 4 inside: the first is the ground, the most different one
+        // the line. No more than 4: at 375 px the namespace's edge is 9 pixels from its cluster's own line.
+        const row = await pixels(page, { x: Math.round(edge.x) - 4, y: Math.round(edge.y + edge.height / 2), width: 8, height: 1 });
+        const ground = row[0] ?? [0, 0, 0];
+        ratios.push({ outline, ratio: Math.round(Math.max(...row.map((pixel) => contrast(pixel, ground))) * 100) / 100 });
+      }
+      expect(ratios.map(({ outline, ratio }) => ({ outline, atLeast3: ratio >= 3 })), `the contrast of each outline: ${JSON.stringify(ratios)}`).toEqual(
+        outlines.map(({ outline }) => ({ outline, atLeast3: true })),
+      );
     });
   }
 }

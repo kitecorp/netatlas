@@ -4,7 +4,7 @@
 # site works wherever it is served. The README is GitHub's first page and is not built; the site reads its Made by
 # section for every footer and its Documentation list for the order and the short names of the docs pages there. The
 # project root is the repository's, so the link render hook can tell a folder from a file anywhere in it, and the
-# landing page reads the chart's version and its role's rules from charts/netatlas/ when it is built.
+# landing page reads the chart's version from charts/netatlas/ when it is built.
 title = 'netatlas'
 # The site's address, the one line to change when it is served at another: every absolute address the build writes
 # comes from it (the canonical address and the Open Graph addresses of each page, the sitemap, robots.txt and the
@@ -37,8 +37,8 @@ chart = 'oci://ghcr.io/kitecorp/charts/netatlas'
 # What site/static/social.png shows, for a reader who cannot see it. e2e/social/social.spec.ts draws the picture.
 socialAlt = 'netatlas, open-source security UI for Kubernetes clusters, over its Overview: two example clusters in one table, with their workloads, policies, open workloads, vulnerabilities and failed controls, and the list of what needs attention.'
 # The landing page's headline and the line under it. Each page's title and description are in site/data/pages.toml.
-headline = 'See what can reach what in every Kubernetes cluster you run, and which open workloads are vulnerable.'
-subhead = 'netatlas is an open-source security UI for all your Kubernetes clusters: NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings. Self-hosted and read-only, in one pod installed with Helm.'
+headline = 'See which workloads can call each other'
+subhead = 'A map of every Kubernetes cluster you run. Open-source and self-hosted.'
 
 # The pages are written for GitHub's renderer, so the extensions it lacks are off: they would read a line that starts
 # with ": " as a definition, a heading that ends in {...} as attributes, and turn ' and -- into other characters.

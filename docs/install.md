@@ -2,6 +2,8 @@
 
 netatlas runs as one pod, installed with its Helm chart in any cluster. This page lists what the chart creates, its values, and how to reach netatlas once it runs.
 
+netatlas runs in your own cluster, needs no account and sends nothing to us. Outside your clusters it calls only the Prometheus you name and, for an EKS login through IAM roles for service accounts, AWS STS.
+
 ## Chart and image
 
 - Chart: `oci://ghcr.io/kitecorp/charts/netatlas`, version `0.3.1`.

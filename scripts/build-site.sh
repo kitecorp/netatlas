@@ -2,7 +2,7 @@
 # Builds the site into the folder named: the landing page from site/layouts, the pages under docs/, the pictures under
 # docs/screenshots/, the demo videos under docs/demo/, the style sheet, fonts and icon under site/static, and each
 # page's title and description and the demo's lengths from site/data (site/hugo.toml says how), with the Hugo release
-# pinned in hugo-image beside this script. The landing page reads the chart's version and its role's rules from
+# pinned in hugo-image beside this script. The landing page reads the chart's version from
 # charts/netatlas/, and every footer the README's Made by section. The repository is mounted read-only, so a build
 # changes nothing in it: Hugo keeps the smaller copies of the pictures it makes in its cache in the container. Links to
 # files the site does not publish lead to them on GitHub at the commit checked out. The site's address is baseURL in

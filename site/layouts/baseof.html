@@ -37,17 +37,32 @@ The build refuses such a page rather than publish it. */ -}}
 <meta property="og:image:alt" content="{{ site.Params.socialAlt }}">
 {{- /* X reads the Open Graph names above, but only this one says to show the picture large. */}}
 <meta name="twitter:card" content="summary_large_image">
-{{- /* The site's icon: the name's first letter in the accent colour of the reader's scheme. */}}
+{{- /* The site's icon: the netatlas mark in the accent colour of the reader's scheme. */}}
 <link rel="icon" href="{{ $up }}favicon.svg" type="image/svg+xml">
 {{- if .IsHome }}
 {{ partial "structured-data.html" $row }}
 {{- end }}
-{{- /* The two faces the first screen sets its text in, fetched with the style sheet rather than after it. */}}
+{{- /* The faces the first screen sets its text in, fetched with the style sheet rather than after it: the headline's and
+the text's on every page, and on the landing page the face its map and key are drawn in, so the map's labels are not
+drawn first in another face. */}}
 <link rel="preload" href="{{ $up }}fonts/inter/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="{{ $up }}fonts/space-grotesk/space-grotesk-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+{{- if .IsHome }}
+<link rel="preload" href="{{ $up }}fonts/jetbrains-mono/jetbrains-mono-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+{{- end }}
 <link rel="stylesheet" href="{{ $up }}site.css">
 </head>
-<body>
+{{- /* The landing page draws its first screen on the map's grid (site.css, body.home). The marks every page draws, the
+mark of the name in the top bar and the footer, and the landing page's arrow, are defined once here and drawn with
+<use>. */}}
+<body{{ if .IsHome }} class="home"{{ end }}>
+<svg class="defs" aria-hidden="true" focusable="false">
+  <defs>
+    <mask id="mk-k" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"><rect width="32" height="32" fill="#fff"/><path d="M9 18.5C13 18.5 19 13 23 13" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round"/><circle cx="9" cy="18.5" r="2.75" fill="#000"/><circle cx="23" cy="13" r="2.75" fill="#000"/></mask>
+    <symbol id="mk" viewBox="0 0 32 32"><g mask="url(#mk-k)" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M14 9C11.5 7.2 7.5 6.6 4 7V23C7.5 22.6 11.5 23.2 14 25Z"/><path d="M18 9C20.5 7.2 24.5 6.6 28 7V23C24.5 22.6 20.5 23.2 18 25Z"/></g></symbol>
+    <symbol id="ar" viewBox="0 0 16 16"><path d="M3 8h10M9 4l4 4-4 4"/></symbol>
+  </defs>
+</svg>
 <a class="skip" href="#main">Skip to content</a>
 {{ partial "topbar.html" (dict "page" . "up" $up) }}
 <main id="main">
