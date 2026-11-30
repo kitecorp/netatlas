@@ -38,6 +38,19 @@ it('allows exactly the calls both sides allow in the shop cluster', () => expect
   [frontend, cart, 'TCP 8080', '', 'cart-allow,frontend-allow'], [recommender, postgres, 'TCP 5432', '', 'postgres-allow'],
 ]));
 
+// Kubernetes gives every namespace the label kubernetes.io/metadata.name, its name, so a namespaceSelector on that label
+// selects the namespace also where netatlas's role may not list Namespaces and the reader gives none of their labels.
+it('allows the same calls in the shop cluster when its Namespaces cannot be read', () => {
+  const namespacesForbidden: ClusterResources = { ...SHOP, namespaces: [], readErrors: [...SHOP.readErrors, { kind: 'namespaces', reason: 'forbidden' }] };
+  expect(rows(namespacesForbidden)).toEqual([
+    [gateway, coredns, 'UDP 53, TCP 53', '', 'gateway-allow'], [gateway, frontend, 'TCP 8080', '', 'frontend-allow,gateway-allow'],
+    ['outside', gateway, 'TCP 443', '0.0.0.0/0', 'gateway-allow'], [api, coredns, 'UDP 53, TCP 53', '', 'api-allow'],
+    [api, postgres, 'TCP 5432', '', 'api-allow,postgres-allow'], [cart, coredns, 'UDP 53, TCP 53', '', 'cart-allow'],
+    [cart, api, 'TCP 8443', '', 'api-allow,cart-allow'], [frontend, coredns, 'UDP 53, TCP 53', '', 'frontend-allow'],
+    [frontend, cart, 'TCP 8080', '', 'cart-allow,frontend-allow'], [recommender, postgres, 'TCP 5432', '', 'postgres-allow'],
+  ]);
+});
+
 it('covers only the sides a policy restricts, and no side of a pod no policy selects', () => {
   const { covered } = evaluateNetworkPolicies(SHOP);
   expect([covered.has(recommender), covered.has(coredns), covered.get(postgres)]).toEqual([

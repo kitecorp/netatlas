@@ -25,12 +25,14 @@ export const grants = (rules: Rule[]): [string, string[], string[]][] =>
 /**
  * Kubescape's results, each kind with only the verbs netatlas uses, and never watch: a watch of them
  * carries emptied bodies. netatlas lists the summaries, gets an image's list by name after a list of it by
- * name gives its version, and gets a workload's full configuration scan by name.
+ * name gives its version, and gets a workload's full configuration scan by name. For a workload's
+ * connections it lists the container profiles and gets one by name, and for the suggested policy it gets
+ * the workload's generated network policy by name.
  */
 export const KUBESCAPE_RESULTS: Rule[] = [
   { apiGroups: ['spdx.softwarecomposition.kubescape.io'], resources: ['vulnerabilitymanifestsummaries', 'workloadconfigurationscansummaries'], verbs: ['list'] },
-  { apiGroups: ['spdx.softwarecomposition.kubescape.io'], resources: ['vulnerabilitymanifests'], verbs: ['get', 'list'] },
-  { apiGroups: ['spdx.softwarecomposition.kubescape.io'], resources: ['workloadconfigurationscans'], verbs: ['get'] },
+  { apiGroups: ['spdx.softwarecomposition.kubescape.io'], resources: ['vulnerabilitymanifests', 'containerprofiles'], verbs: ['get', 'list'] },
+  { apiGroups: ['spdx.softwarecomposition.kubescape.io'], resources: ['workloadconfigurationscans', 'generatednetworkpolicies'], verbs: ['get'] },
 ];
 
 /** The objects every reader role may read by name only: the mesh config, the ConfigMap `istio`. */

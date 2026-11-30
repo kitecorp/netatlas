@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, it } from 'vitest';
+import clientSuggested from '@/model/fixtures/kubescape/generatednetworkpolicies.traffic.deployment-client.json';
 import fortio from '@/model/fixtures/kubescape/vulnerabilitymanifests.fortio-few-findings.get.json';
 import fortioListed from '@/model/fixtures/kubescape/vulnerabilitymanifests.fortio-few-findings.list-item.json';
 import wcsRec from '@/model/fixtures/kubescape/workloadconfigurationscans.shop-recommender.get.json';
@@ -19,6 +20,14 @@ const FORTIO_REF: RecordRef = { namespace: 'kubescape', name: FORTIO };
 const probeOf = (name: string) => `${API}/namespaces/kubescape/vulnerabilitymanifests?fieldSelector=metadata.name%3D${name}`;
 const manifestOf = (name: string) => `${API}/namespaces/kubescape/vulnerabilitymanifests/${name}`;
 const SCAN = `${API}/namespaces/shop/workloadconfigurationscans/deployment-recommender`;
+/** Kubescape's suggested NetworkPolicy for traffic's client. */
+const SUGGESTION = `${API}/namespaces/traffic/generatednetworkpolicies/deployment-client`;
+/** client's five profiles by name, run 3's four then run 1's, each as `<uid>/<resourceVersion>`, joined: what the page asks the suggestion at. */
+const CLIENT_KEY =
+  '22ba5a93-b2fd-458b-910a-3d9a5db9ddfc/3,d5d797bd-8313-4535-92be-a89cfaa912f8/5,4bf41448-5771-4959-9678-ae55e5f4b43b/2,7b64dfac-858b-455f-8de6-c16b06201fb6/2,3e1c1c24-3102-41eb-a729-7efec1da20e4/3';
+/** CLIENT_KEY after run 3's outside-tcp was written again, at resourceVersion 6. */
+const CLIENT_KEY_TCP_WRITTEN =
+  '22ba5a93-b2fd-458b-910a-3d9a5db9ddfc/3,d5d797bd-8313-4535-92be-a89cfaa912f8/6,4bf41448-5771-4959-9678-ae55e5f4b43b/2,7b64dfac-858b-455f-8de6-c16b06201fb6/2,3e1c1c24-3102-41eb-a729-7efec1da20e4/3';
 
 const ok = (body: unknown): KubeAnswer => ({ type: 'ok', body });
 const noAnswer = (path: string): KubeAnswer => ({ type: 'failed', reason: `the fake has no answer for ${path}` });
@@ -46,14 +55,15 @@ function fakeGet(answer: (path: string) => KubeAnswer | Promise<KubeAnswer>): { 
   return { get, gets: () => gets };
 }
 
-type Answers = Partial<Record<'probe' | 'get' | 'scan', KubeAnswer>>;
+type Answers = Partial<Record<'probe' | 'get' | 'scan' | 'suggestion', KubeAnswer>>;
 
-/** A reader whose cluster answers fortio's probe, fortio's manifest and recommender's scan from `answers`, and any other path with a failure naming it. */
+/** A reader whose cluster answers fortio's probe, fortio's manifest, recommender's scan and client's suggestion from `answers`, and any other path with a failure naming it. */
 function reader(answers: Answers): DetailsReader {
   const at = new Map<string, KubeAnswer | undefined>([
     [probeOf(FORTIO), answers.probe],
     [manifestOf(FORTIO), answers.get],
     [SCAN, answers.scan],
+    [SUGGESTION, answers.suggestion],
   ]);
   return detailsReader(fakeGet((path) => at.get(path) ?? noAnswer(path)).get);
 }
@@ -107,6 +117,14 @@ async function scanGets(revisions: readonly (string | null)[], answer: KubeAnswe
   const fake = fakeGet((path) => (path === SCAN ? answer : noAnswer(path)));
   const r = detailsReader(fake.get);
   for (const revision of revisions) await r.configurationScan({ namespace: 'shop', name: 'deployment-recommender' }, revision);
+  return fake.gets();
+}
+
+/** The GETs of client's suggestion after one call per key, one after the other, the suggestion answering `answer`. */
+async function suggestionGets(keys: readonly string[], answer: KubeAnswer = ok(clientSuggested)): Promise<number> {
+  const fake = fakeGet((path) => (path === SUGGESTION ? answer : noAnswer(path)));
+  const r = detailsReader(fake.get);
+  for (const key of keys) await r.generatedPolicy('traffic', 'deployment-client', key);
   return fake.gets();
 }
 
@@ -174,7 +192,19 @@ it.each<[string, () => Promise<number>, number]>([
   ['a configuration scan at a new revision of its summary is read again', async () => scanGets(['s/4', 's/5']), 2],
   ['a configuration scan above the cap is kept', async () => scanGets(['s/4', 's/4'], { type: 'too-large' }), 1],
   ['a configuration scan whose summary has no revision is read each time', async () => scanGets([null, null]), 2],
+  ['a suggestion asked twice at one key, while its profiles are unchanged, is read once', async () => suggestionGets([CLIENT_KEY, CLIENT_KEY]), 1],
+  // A profile written again has a new resourceVersion, and Kubescape builds the suggestion again from it.
+  ['a suggestion asked at another key, a profile written again, is read again', async () => suggestionGets([CLIENT_KEY, CLIENT_KEY_TCP_WRITTEN]), 2],
 ])('cache %#: %s', async (_n, run, expected) => expect(await run()).toBe(expected));
+it.each<[string, KubeAnswer, unknown]>([
+  ['Kubescape built one', ok(clientSuggested), { kind: 'read', egress: 5 }],
+  ['Kubescape built none for this workload', { type: 'status', status: 404 }, { kind: 'missing' }],
+  ['a role that may not get suggestions', { type: 'status', status: 403 }, { kind: 'forbidden' }],
+])('suggested policy %#: %s', async (_n, answer, expected) => {
+  const read = await reader({ suggestion: answer }).generatedPolicy('traffic', 'deployment-client', CLIENT_KEY);
+  // A read by how many egress rules it holds: the model's tests pin what they are.
+  expect(read.kind === 'read' ? { kind: read.kind, egress: read.value.spec.egress?.length } : read).toStrictEqual(expected);
+});
 it.each<[string, KubeAnswer, Shown]>([
   ['stored', ok(wcsRec), { kind: 'read', failed: 25 }],
   ['not stored, continuous scanning off', { type: 'status', status: 404 }, { kind: 'not-stored' }],

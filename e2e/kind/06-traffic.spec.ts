@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { linesOf } from './lines';
-import { edgeLabelsOn, expectFitsPhone, expectMapFitsAndZooms, linesOverBoxes, namespaceTitles, WIDE } from './map';
+import { edgeLabelsOn, expectFitsPhone, expectMapFitsAndZooms, labelsOffTheirLines, linesBesideFrames, linesOverBoxes, namespaceTitles, WIDE } from './map';
 import { FIGURES_WAIT, IDLE_EDGE } from './traffic';
 
 // atlas-b's client calls server (which server-allow covers), the shop's recommender (which no policy
@@ -14,7 +14,7 @@ test("the traffic view shows the generator's edges with their figures and marks"
     /^From client to recommender, \d+(\.\d)? requests? a second, covered by no policy$/,
     // Only the HTTP load to outside-http.example, a ServiceEntry host, brings requests to this edge; the TCP
     // load brings bytes alone. So the requests figure fails when the HTTP calls are drawn anywhere else.
-    /^From client to Internet, \d+(\.\d)? requests? a second(, .+)?, leaves the cluster: see the Outbound view$/,
+    /^From client to Internet, \d+(\.\d)? requests? a second(, .+)?, leaves the cluster: see Outbound below the map$/,
   ]) {
     await expect(page.getByLabel(edge)).toBeVisible({ timeout: FIGURES_WAIT });
   }
@@ -28,10 +28,16 @@ test("the traffic view shows the generator's edges with their figures and marks"
   await expect(page.getByRole('navigation', { name: 'Views' })).toContainText('Prometheus, 1 of 1');
 });
 
+// The page says it once, above the Traffic map and Outbound, and Outbound's table says it again under its Do call
+// heading, read with the column. atlas-a's Outbound has a table: its Any other address or domain row (measured before
+// the change on atlas-a's own Outbound page, which said the sentence in those same two places).
 test('the cluster with no Prometheus says "no traffic source"', async ({ page }) => {
   await page.goto('/traffic/atlas-a');
 
-  await expect(page.getByText('No traffic source for atlas-a: its registry entry names no Prometheus.', { exact: true })).toBeVisible();
+  const sentence = page.getByText('No traffic source for atlas-a: its registry entry names no Prometheus.', { exact: true });
+  await expect(sentence).toHaveCount(2);
+  await expect(sentence.first()).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: /^Do call/ })).toContainText('No traffic source for atlas-a: its registry entry names no Prometheus.');
 });
 
 // Laid out top to bottom, the map fits at a scale its names can be read at without zooming.
@@ -63,6 +69,29 @@ test('at 1440 by 900 no edge label lies on a workload box', async ({ page }) => 
 test('at 1440 by 900 no edge label lies on a namespace title', async ({ page }) => {
   await openWithFigures(page);
   expect((await edgeLabelsOn(page, EDGE_LABEL)).titles).toStrictEqual([]);
+});
+
+// The Policy map's rules, held on the map drawn by the same layout and the same label placement (journey 02 holds them
+// there). A label across a namespace box's border or close to it hides or crowds the border.
+test("at 1440 by 900 every edge label keeps 8 px clear of each namespace frame's border", async ({ page }) => {
+  await openWithFigures(page);
+  expect((await edgeLabelsOn(page, EDGE_LABEL)).frames).toStrictEqual([]);
+});
+
+test('at 1440 by 900 every two edge labels keep 4 px apart', async ({ page }) => {
+  await openWithFigures(page);
+  expect((await edgeLabelsOn(page, EDGE_LABEL)).crowded).toStrictEqual([]);
+});
+
+test("at 1440 by 900 no line of the traffic map runs within 16 px beside a namespace frame's side", async ({ page }) => {
+  await openWithFigures(page);
+  expect(await linesBesideFrames(page)).toStrictEqual([]);
+});
+
+// A label may sit off the middle of its line, across it, to keep clear of a frame; it stays on its own line.
+test("at 1440 by 900 every edge label's own line passes through its box at least 8 px from the box's ends", async ({ page }) => {
+  await openWithFigures(page);
+  expect(await labelsOffTheirLines(page, EDGE_LABEL)).toStrictEqual([]);
 });
 
 test('at 1440 by 900 no line of the traffic map passes over a box it does not start or end at', async ({ page }) => {

@@ -52,6 +52,24 @@ jobs:
           version=$(scripts/release-versions.sh "$TAG")
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # helm package builds Kubescape's chart into netatlas's, and git ignores the packaged dependency, so it is fetched
+      # here, before anything is pushed: a fetch that failed after the image push would leave a version whose image is
+      # published and whose chart is not, and the check below never lets a published version be pushed again. update,
+      # not build: build refuses a repository that this runner's Helm has not added, and Chart.yaml pins the version
+      # exactly, so update writes the committed Chart.lock again. The lock names the version only: its digest hashes the
+      # dependency's name, version and repository, and Helm compares no digest of the file it downloads, so an archive
+      # replaced at Kubescape's address since CI ran would pass it. The content check compares the archive's bytes with
+      # the sha256 the repository commits, the archive CI tested, before the chart is packaged and pushed.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.1
+      - name: Fetch Kubescape's chart
+        run: helm dependency update charts/netatlas
+      - name: Kubescape's chart is the archive the repository pins
+        run: bash scripts/kubescape-chart-digest.sh
+      - name: Chart.lock is the one committed
+        run: git diff --exit-code -- charts/netatlas/Chart.lock
+
       # The buildx of GitHub's Ubuntu 24.04 image, as in CI's package job: the runners' docker carries buildx 0.12. The
       # image is built for both platforms without QEMU: its last stage runs nothing. The release downloads buildx from
       # its release each time and never from GitHub's cache: a tag run restores master's entries, which code in any
@@ -92,9 +110,6 @@ jobs:
           push: true
           tags: ghcr.io/kitecorp/netatlas:${{ steps.version.outputs.version }}
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: v4.3.1
       - name: Push the chart
         shell: bash
         env:

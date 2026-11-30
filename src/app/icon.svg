@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" class="netatlas-mark-a">
+<!-- netatlas, option A (the spread): the mark alone. It takes the reader's scheme as site/static/favicon.svg does,
+     the site's accent blue on light and the app's link blue on dark; every shape is currentColor, so a copy drawn
+     inline takes the colour of the text around it instead. -->
+<title>netatlas</title>
+<style>.netatlas-mark-a{color:#0b5fb8}@media (prefers-color-scheme:dark){.netatlas-mark-a{color:#6cb6ff}}</style>
+<mask id="netatlas-a-knock" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"><rect width="32" height="32" fill="#fff"/><path d="M9 18.5C13 18.5 19 13 23 13" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round"/><circle cx="9" cy="18.5" r="2.75" fill="#000"/><circle cx="23" cy="13" r="2.75" fill="#000"/></mask><g mask="url(#netatlas-a-knock)" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M14 9C11.5 7.2 7.5 6.6 4 7V23C7.5 22.6 11.5 23.2 14 25Z"/><path d="M18 9C20.5 7.2 24.5 6.6 28 7V23C24.5 22.6 20.5 23.2 18 25Z"/></g>
+</svg>

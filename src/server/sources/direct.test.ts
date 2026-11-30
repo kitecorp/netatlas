@@ -20,7 +20,7 @@ const podJson = (p: RawPod) => ({
   metadata: { name: p.name, namespace: p.namespace, labels: p.labels, resourceVersion: '1', ownerReferences: p.owner && owned(p.owner.kind, p.owner.name) },
   spec: {
     serviceAccountName: p.serviceAccount,
-    initContainers: p.mesh === 'sidecar' ? [{ name: 'istio-proxy', restartPolicy: 'Always' }] : [],
+    initContainers: p.initContainers.map((name) => ({ name, ...(name === 'istio-proxy' && { restartPolicy: 'Always' }) })),
     containers: [{ name: 'app', ports: p.ports.map((c) => ({ name: c.name, containerPort: c.port, protocol: c.protocol })) }],
   },
   status: { phase: p.phase },
@@ -34,8 +34,9 @@ const LISTS: Record<string, unknown[]> = {
     metadata: { name: r.name, namespace: r.namespace, resourceVersion: '1', ownerReferences: r.owner && owned(r.owner.kind, r.owner.name) },
   })),
   '/apis/apps/v1/daemonsets': SHOP_LISTED.daemonSets.map((d) => ({
-    metadata: { name: d.name, namespace: d.namespace, resourceVersion: '1' },
+    metadata: { name: d.name, namespace: d.namespace, labels: d.labels, resourceVersion: '1' },
     spec: { template: { spec: { containers: d.containers } } },
+    status: { desiredNumberScheduled: d.desired, numberReady: d.ready },
   })),
   '/apis/batch/v1/jobs': [],
   '/apis/networking.k8s.io/v1/networkpolicies': SHOP.networkPolicies.map(({ apiVersion: _a, kind: _k, ...p }) => p),

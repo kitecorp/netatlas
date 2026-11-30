@@ -110,7 +110,7 @@ const NOTES = {
   behindWaypoint: 'depends: traffic through waypoints is not attributed yet',
 } as const;
 
-/** The node of every caller Istio cannot name; the Outbound view names such a caller by its label too. */
+/** The node of every caller Istio cannot name; Outbound names such a caller by its label too. */
 export const OUTSIDE_MESH_NODE: ExtraNode = { id: OUTSIDE_MESH, label: 'Callers outside the mesh', sub: 'no proxy, so no workload name' };
 
 /** Envoy's flags for a request no upstream answered: connection failure, no healthy upstream, retries used up. */
@@ -164,7 +164,7 @@ function callerEnd(c: Caller): End {
   }
 }
 
-/** In-cluster destinations are nodes of their own; every other kind is the Internet node, which the Outbound view breaks down. */
+/** In-cluster destinations are nodes of their own; every other kind is the Internet node, which Outbound breaks down. */
 function destinationEnd(d: Destination): End {
   switch (d.kind) {
     case 'workload':
@@ -277,8 +277,8 @@ const nameOf = (c: Context, id: string) => c.names.get(id) ?? id;
 
 const isWaypointWorkload = (c: Context, id: string) => c.w.pods(id).some(isWaypoint);
 
-/** Each pair of a class of workload a and a class of workload b. */
-const classPairs = (a: string, b: string, e: NetpolEvaluator) =>
+/** Each pair of a class of workload a and a class of workload b, which the judges of calls seen and of calls measured both read. */
+export const classPairs = (a: string, b: string, e: NetpolEvaluator) =>
   e.classes.filter((x) => x.workloadId === a).flatMap((ca) => e.classes.filter((y) => y.workloadId === b).map((cb) => [ca, cb] as const));
 
 /** Whether the policies cover the call from workload a to workload b, and whether they deny it. Ports are not compared: Istio's metrics carry no destination port. */
@@ -459,10 +459,17 @@ function idleEdges(graphEdges: readonly GraphEdge[], busy: ReadonlySet<string>, 
  */
 const RECENT_PAIRS_LAST_MS = 30 * 60_000;
 
+/**
+ * Whether the 24-hour answer can say what was called and what was not: it has arrived, and it is no more than
+ * RECENT_PAIRS_LAST_MS older than the figures. Both claims made from it, the idle edges and the calls a draft policy
+ * would refuse, hold to this one rule.
+ */
+const recentJudges = (t: TrafficSnapshot): boolean =>
+  t.recent !== undefined && !(t.figures && t.figures.at.getTime() - t.recent.at.getTime() > RECENT_PAIRS_LAST_MS);
+
 /** The pairs of the 24-hour query, keyed as the traffic edges are; undefined until it has answered once, and while its last answer is too old to say what was not called. */
 function recentPairs(t: TrafficSnapshot, w: WorkloadIndex): ReadonlySet<string> | undefined {
-  if (!t.recent || (t.figures && t.figures.at.getTime() - t.recent.at.getTime() > RECENT_PAIRS_LAST_MS)) return undefined;
-  return new Set(recentCalls(t, w).map((e) => pairKey(e.from, e.to)));
+  return recentJudges(t) ? new Set(recentCalls(t, w).map((e) => pairKey(e.from, e.to))) : undefined;
 }
 
 /**
@@ -474,6 +481,15 @@ function recentPairs(t: TrafficSnapshot, w: WorkloadIndex): ReadonlySet<string> 
 function recentCalls(t: TrafficSnapshot, w: WorkloadIndex): { from: string; to: string }[] {
   return (t.recent?.pairs ?? []).map((p) => ({ from: callerEnd(callerOf(p, w)).id, to: destinationEnd(destinationOf(p, w, t.clusterDomain)).id }));
 }
+
+/**
+ * The pairs of workloads Istio measured calling each other in the last 24 hours, which a draft policy is judged against
+ * (policy-effect.ts); null until the 24-hour query has answered once, and while its last answer is too old, because an
+ * empty list would read as "no measured call would be refused". The 24-hour query keeps Istio's reporter apart (promql.ts),
+ * so a pair both sidecars reported comes back twice: each pair is given once.
+ */
+export const measuredPairs = (r: ClusterResources, t: TrafficSnapshot): { from: string; to: string }[] | null =>
+  recentJudges(t) ? [...new Map(recentCalls(t, workloadIndex(r)).map((c) => [pairKey(c.from, c.to), c])).values()] : null;
 
 /** How one way of writing figures writes each of its parts. */
 interface FigureTexts {

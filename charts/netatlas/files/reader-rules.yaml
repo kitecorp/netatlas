@@ -29,13 +29,16 @@
   resources: [authorizationpolicies]
   verbs: [get, list, watch]
 # Kubescape's results, each kind with only the verbs netatlas uses: it lists the summaries, lists an image's
-# list by name for its version and then gets it, and gets a workload's full configuration scan by name.
+# list by name for its version and then gets it, and gets a workload's full configuration scan by name. For a
+# workload's connections it lists the container profiles, a plain list that empties their specs, and gets each
+# new or changed one by name. For the suggested policy it gets the workload's generated network policy by name,
+# and it never lists generated policies, because their list ignores limit.
 - apiGroups: [spdx.softwarecomposition.kubescape.io]
   resources: [vulnerabilitymanifestsummaries, workloadconfigurationscansummaries]
   verbs: [list]
 - apiGroups: [spdx.softwarecomposition.kubescape.io]
-  resources: [vulnerabilitymanifests]
+  resources: [vulnerabilitymanifests, containerprofiles]
   verbs: [get, list]
 - apiGroups: [spdx.softwarecomposition.kubescape.io]
-  resources: [workloadconfigurationscans]
+  resources: [workloadconfigurationscans, generatednetworkpolicies]
   verbs: [get]

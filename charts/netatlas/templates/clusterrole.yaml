@@ -1,29 +1,7 @@
-{{- if include "netatlas.inCluster" . }}
+{{- if and (eq .Values.mode "ui") (include "netatlas.inCluster" .) }}
 # Read access to the cluster netatlas runs in, for an inCluster login, and only then: the kinds the
 # direct source watches, and Kubescape's results, which netatlas lists and reads but never watches; no
-# Secrets. The rules live in one file, which deploy/reader-access.yaml and the Terraform example repeat
-# for the clusters read from outside.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: {{ include "netatlas.name" . }}-reader
-  labels:
-    {{- include "netatlas.labels" . | nindent 4 }}
-rules:
-  {{- .Files.Get "files/reader-rules.yaml" | nindent 2 }}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: {{ include "netatlas.name" . }}-reader
-  labels:
-    {{- include "netatlas.labels" . | nindent 4 }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: {{ include "netatlas.name" . }}-reader
-subjects:
-  - kind: ServiceAccount
-    name: {{ include "netatlas.name" . }}
-    namespace: {{ .Release.Namespace }}
+# Secrets. The rules live in one file, which reader mode and deploy/reader-access.yaml also grant, for
+# the clusters read from outside. This binding names no group: only reader mode binds netatlas.dev:netatlas.
+{{ include "netatlas.readAccess" (dict "root" . "name" (printf "%s-reader" (include "netatlas.name" .)) "serviceAccount" (include "netatlas.name" .)) }}
 {{- end }}

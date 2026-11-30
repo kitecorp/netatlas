@@ -20,31 +20,69 @@ The role needs no AWS permission of its own: EKS trusts the token because the ro
 
 ## Access in each cluster
 
-Each cluster gives the role an access entry of type `STANDARD` that maps it to the Kubernetes group `netatlas-readers`, with no access policy, and binds that group to netatlas's own read-only ClusterRole.
+Each cluster gives the role an access entry of type `STANDARD` that maps it to the Kubernetes group `netatlas.dev:netatlas`, with no access policy, and netatlas's chart in reader mode, installed in that cluster, binds the group to its ClusterRole `netatlas-reader`. The cluster uses no token, so the command leaves it out:
 
-No EKS access policy fits: `AmazonEKSViewPolicy` cannot read Istio's AuthorizationPolicies, and `AmazonEKSAdminViewPolicy` can read Secrets, which netatlas must not read. The ClusterRole grants get, list and watch on what netatlas watches, and, on Kubescape's results, which netatlas lists and reads but never watches, only the verbs it uses: list on the two kinds of summaries, get and list on the images' lists of vulnerabilities and get on the full configuration scans. It grants nothing else ([The role](traffic.md#the-role)).
+```sh
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=reader --set token.create=false
+```
 
-An access entry that you set up before 0.3.0 has a ClusterRole without the rules for Kubescape's results. Apply the Terraform example again in that cluster to update it ([Grant the access again](findings.md#grant-the-access-again)).
+Whoever may call `eks:CreateAccessEntry` or `eks:UpdateAccessEntry` on the cluster can map any IAM identity to the group `netatlas.dev:netatlas`, and that identity then reads what netatlas reads: hold those rights to other groups with the condition key `eks:kubernetesGroups`. To run Kubescape in such a cluster too, add `--set kubescape-operator.enabled=true` to the command ([Kubescape](kubescape.md)). [Reader mode](reader-mode.md) says what the release installs, and how to upgrade and uninstall it.
+
+No EKS access policy fits: `AmazonEKSViewPolicy` cannot read Istio's AuthorizationPolicies, and `AmazonEKSAdminViewPolicy` can read Secrets, which netatlas must not read. The ClusterRole grants get, list and watch on what netatlas watches, and, on Kubescape's results, the connections it saw and the NetworkPolicies it suggests, which netatlas lists and reads but never watches, only the verbs it uses: list on the two kinds of summaries, get and list on the images' lists of vulnerabilities and on the container profiles, and get on the full configuration scans and on the generated network policies. It grants nothing else ([The role](traffic.md#the-role)).
+
+From 0.4.0 the chart's reader mode holds the role, so a later version's rules come with `helm upgrade` ([Grant the access again](findings.md#grant-the-access-again)). A cluster that the Terraform example of 0.3.1 or earlier set up follows [A cluster set up with an earlier example](#a-cluster-set-up-with-an-earlier-example).
 
 ## The Terraform example
 
-[examples/terraform/eks-access](../examples/terraform/eks-access) creates the access entry, the ClusterRole and its binding in one cluster. It takes two inputs:
+[examples/terraform/eks-access](../examples/terraform/eks-access) creates the access entry in one cluster. It takes two inputs:
 
 - `cluster_name`: the EKS cluster netatlas reads, for example `prod-eu-1`.
 - `netatlas_role_arn`: the IAM role netatlas's pod runs as, for example `arn:aws:iam::111122223333:role/netatlas`.
 
-The AWS provider takes its region and credentials from the environment, as the AWS CLI does. Apply it once per cluster, with an identity that may create access entries and ClusterRoles there. Access entries work across accounts, so netatlas can read clusters in other accounts than its own.
+The AWS provider takes its region and credentials from the environment, as the AWS CLI does, so the example acts in whatever account and region its environment points to, on the cluster of that name there: check both before you apply it. Apply it once per cluster, with an identity that may create access entries there. Access entries work across accounts, so netatlas can read clusters in other accounts than its own.
 
-Use the example at the tag of the netatlas version you run: it reads the ClusterRole's rules from the chart in the same checkout, so the tag decides which version's rules the role holds. Clone it into a folder named after the cluster:
+Use the example at the tag of the netatlas version you run, because the example of 0.3.1 or earlier also makes a ClusterRole `netatlas-reader`, which the chart's reader mode cannot install over. Clone it into a folder named after the cluster:
 
 ```sh
-git clone --branch v0.3.1 --depth 1 https://github.com/kitecorp/netatlas.git netatlas-prod-eu-1
+git clone --branch v0.4.0 --depth 1 https://github.com/kitecorp/netatlas.git netatlas-prod-eu-1
 cd netatlas-prod-eu-1/examples/terraform/eks-access
 terraform init
 terraform apply -var 'cluster_name=prod-eu-1' -var 'netatlas_role_arn=arn:aws:iam::111122223333:role/netatlas'
 ```
 
-Terraform keeps what it created in a state file in that folder, so keep the checkout: a later version is applied by checking its tag out in it ([Grant the access again](findings.md#grant-the-access-again)). Use one checkout per cluster: each holds that cluster's state. Applied in one checkout with another `cluster_name`, Terraform would replace the first cluster's access entry with one in the second cluster, and netatlas could no longer read the first.
+Terraform keeps what it created in a state file in that folder, so keep the checkout: a later version of the example is applied by checking its tag out in it, as the next section does. Use one checkout per cluster: each holds that cluster's state. Applied in one checkout with another `cluster_name`, Terraform would replace the first cluster's access entry with one in the second cluster, and netatlas could no longer read the first.
+
+## A cluster set up with an earlier example
+
+The Terraform example of 0.3.1 or earlier made, besides the access entry, a ClusterRole `netatlas-reader` and a ClusterRoleBinding `netatlas-readers` for the group `netatlas-readers`. The chart's reader mode cannot install over that ClusterRole, so a cluster that example set up changes in this order:
+
+1. With that cluster's checkout, still at its old tag, remove the whole example, the access entry, the ClusterRole and the binding, with the inputs you gave it:
+
+   ```sh
+   terraform destroy -var 'cluster_name=prod-eu-1' -var 'netatlas_role_arn=arn:aws:iam::111122223333:role/netatlas'
+   ```
+
+   Then install reader mode with the command of [Access in each cluster](#access-in-each-cluster). Then check this version's tag out there and apply it, with the same inputs:
+
+   ```sh
+   git fetch https://github.com/kitecorp/netatlas.git tag v0.4.0 && git checkout v0.4.0 && terraform init && terraform apply -var 'cluster_name=prod-eu-1' -var 'netatlas_role_arn=arn:aws:iam::111122223333:role/netatlas'
+   ```
+
+2. Without that checkout, delete the access entry, and with kubectl the ClusterRoleBinding and the ClusterRole:
+
+   ```sh
+   aws eks delete-access-entry --cluster-name prod-eu-1 --principal-arn arn:aws:iam::111122223333:role/netatlas
+   kubectl --context <cluster-to-read> delete clusterrolebinding netatlas-readers
+   kubectl --context <cluster-to-read> delete clusterrole netatlas-reader
+   ```
+
+   Then follow this page from its start.
+
+3. netatlas cannot read the cluster from the first command until the apply has taken effect. A kind it was refused in that time stays refused until netatlas reads the cluster again from the start, so if it still says it cannot read a kind there after the apply, restart its pod:
+
+   ```sh
+   kubectl --context <netatlas-cluster> --namespace netatlas rollout restart deployment/netatlas
+   ```
 
 ## The cluster's entry
 

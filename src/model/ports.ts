@@ -34,6 +34,9 @@ const FIRST_PORT = 1;
 const LAST_PORT = 65535;
 const PROTOCOLS: readonly Protocol[] = ['TCP', 'UDP', 'SCTP'];
 
+/** Whether a protocol as another API writes it is one a NetworkPolicy port names. */
+export const isProtocol = (p: unknown): p is Protocol => (PROTOCOLS as readonly unknown[]).includes(p);
+
 const isNamed = (e: PortEntry): e is NamedPort => 'name' in e;
 const isWhole = (e: PortEntry) => !isNamed(e) && e.from <= FIRST_PORT && e.to >= LAST_PORT;
 
@@ -83,6 +86,28 @@ export function intersect(a: PortSet, b: PortSet): PortSet {
   return normal(a.flatMap((x) => b.flatMap((y) => meet(x, y) ?? [])));
 }
 
+/** The ports of `a` that `b` does not hold. `a` is a list, since every port less some has no list form here. */
+export function minus(a: readonly PortEntry[], b: PortSet): PortSet {
+  if (b === 'all') return NONE;
+  const out: PortEntry[] = [];
+  for (const x of a) {
+    if (isNamed(x)) {
+      if (!b.some((y) => y.protocol === x.protocol && (isNamed(y) ? y.name === x.name : isWhole(y)))) out.push(x);
+      continue;
+    }
+    let pieces: PortRange[] = [x];
+    for (const y of b) {
+      if (isNamed(y) || y.protocol !== x.protocol) continue;
+      pieces = pieces.flatMap((p) => [
+        ...(p.from < y.from ? [{ protocol: p.protocol, from: p.from, to: Math.min(p.to, y.from - 1) }] : []),
+        ...(p.to > y.to ? [{ protocol: p.protocol, from: Math.max(p.from, y.to + 1), to: p.to }] : []),
+      ]);
+    }
+    out.push(...pieces);
+  }
+  return normal(out);
+}
+
 export function isEmpty(p: PortSet): boolean {
   return p !== 'all' && p.length === 0;
 }
@@ -109,8 +134,11 @@ export function portsOfRule(ports: readonly PolicyPort[] | undefined, dst: Desti
   return normal(ports.flatMap((p) => entriesOf(p, dst)));
 }
 
-/** Whether the set lets `port` through on `protocol`: by its ranges only, because a port name resolves only on a pod. */
-export function admits(p: PortSet, port: number, protocol: Protocol): boolean {
+/**
+ * Whether the set lets `port` through on `protocol`: by its ranges only, because a port name resolves only on a pod.
+ * It takes any protocol a record names, and a protocol no NetworkPolicy can name is in no range.
+ */
+export function admits(p: PortSet, port: number, protocol: string): boolean {
   return p === 'all' || p.some((e) => !isNamed(e) && e.protocol === protocol && e.from <= port && port <= e.to);
 }
 

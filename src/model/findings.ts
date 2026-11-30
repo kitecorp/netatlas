@@ -6,7 +6,7 @@ import { firstValue } from './flow';
 import { lastData, type FindingsSnapshot } from './findings-status';
 import { cannotReadLine, count, forbidden, joinNames } from './format';
 import { clusterGraph } from './graph';
-import { byRecord, ISTIO_CONTAINERS, SEVERITIES, type ConfigSummary, type Counts, type FindingsData, type RecordRef, type Severity, type Subject, type VulnSummary } from './kubescape';
+import { byRecord, isAbout, ISTIO_CONTAINERS, SEVERITIES, type ConfigSummary, type Counts, type FindingsData, type RecordRef, type Severity, type VulnSummary } from './kubescape';
 import type { ClusterResources, ClusterSnapshot } from './types';
 
 type Counted = { readonly kind: 'counts'; readonly counts: Counts; readonly scannedAt: string };
@@ -147,13 +147,6 @@ const atOrAbove = (c: Counts, severity: Severity): number => SEVERITIES.slice(0,
 
 /** Most severe first: by critical, then high, medium and low, never by their sum. */
 const bySeverity = (a: Counts, b: Counts): number => SEVERITIES.reduce((d, s) => d || b[s] - a[s], 0);
-
-/**
- * Kinds are compared without case because the vulnerability side writes `deployment` and the configuration
- * side `Deployment` (Subject.kind is already lower case; the workload's kind is as Kubernetes writes it).
- */
-const isAbout = (s: Subject, row: { readonly namespace: string; readonly kind: string; readonly name: string }): boolean =>
-  s.namespace === row.namespace && s.kind === row.kind.toLowerCase() && s.name === row.name;
 
 const caches = new WeakMap<ClusterResources, WeakMap<FindingsData, ClusterFindings>>();
 

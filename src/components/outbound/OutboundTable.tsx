@@ -1,5 +1,5 @@
 import { count } from '@/model/format';
-import { mayCallGroups, type DoCall, type OutboundRow } from '@/model/outbound';
+import { mayCallGroups, seenLines, type DoCall, type OutboundRow } from '@/model/outbound';
 import { Destination } from './Destination';
 
 /**
@@ -51,6 +51,51 @@ function DoCallCell({ calls, measured }: { calls: readonly DoCall[]; measured: b
   );
 }
 
+/** Each workload Kubescape saw call the destination, with its ports, as `seenLines` words them. */
+function SeenCell({ row }: { row: OutboundRow }) {
+  const lines = seenLines(row);
+  if (!lines.length) return null;
+  return (
+    <ul className="cell-lines">
+      {lines.map((l) => (
+        <li key={l.workload} className="cell-call">
+          <span>
+            <span className="mono">{l.workload}</span>
+            {l.learning ? <span className="cell-more"> {l.learning}</span> : null}
+          </span>{' '}
+          <span className="mono line-text-observed">{l.ports}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What the row header lists under the destination: Kubescape's other names and addresses, then the name it saw on another port, then the row's note. */
+function DestinationCell({ row }: { row: OutboundRow }) {
+  return (
+    <>
+      <Destination kind={row.kind} text={row.destination} />
+      {[...(row.otherNames ?? []), ...row.addresses].map((a) => (
+        <span key={a} className="mono destination-also">
+          {a}
+        </span>
+      ))}
+      {row.nameOnOtherPort ? <span className="cell-note">{row.nameOnOtherPort}</span> : null}
+      {/* A destination only Kubescape saw says in its Do call cell why Istio counted nothing. */}
+      {row.note && row.kind !== 'kubescape' ? <span className="cell-note">{row.note}</span> : null}
+    </>
+  );
+}
+
+/** The Do call cell: nothing for a row that states a permission, the note of a row Istio has no record of, else the calls. */
+function DoCallOf({ row, measured }: { row: OutboundRow; measured: boolean }) {
+  // The any row states a permission, not a destination: each call is on the row of where it went. Istio
+  // records no address, so a call to an address range is never counted, and `none` would say nobody called it.
+  if (row.kind === 'any' || row.kind === 'address-range') return null;
+  if (row.kind === 'kubescape') return <p className="cell-note">{row.note}</p>;
+  return <DoCallCell calls={row.doCall} measured={measured} />;
+}
+
 export interface OutboundTableProps {
   readonly cluster: string;
   readonly rows: readonly OutboundRow[];
@@ -83,6 +128,9 @@ export function OutboundTable({ cluster, rows, measured, doCallNote }: OutboundT
               Do call
               {doCallNote ? <span className="th-note">{doCallNote}</span> : null}
             </th>
+            <th scope="col" className="col-seen">
+              Kubescape saw
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -91,16 +139,18 @@ export function OutboundTable({ cluster, rows, measured, doCallNote }: OutboundT
             // anew on each render, so the row's place is its key.
             <tr key={i}>
               <th scope="row">
-                <Destination kind={r.kind} text={r.destination} />
-                {r.note ? <span className="cell-note">{r.note}</span> : null}
+                <DestinationCell row={r} />
               </th>
               <td className="mono">{r.ports}</td>
               <td>
                 <MayCallCell row={r} />
               </td>
-              {/* The any row states a permission, not a destination: each call is on the row of where it went. Istio
-                  records no address, so a call to an address range is never counted, and `none` would say nobody called it. */}
-              <td>{r.kind === 'any' || r.kind === 'address-range' ? null : <DoCallCell calls={r.doCall} measured={measured} />}</td>
+              <td>
+                <DoCallOf row={r} measured={measured} />
+              </td>
+              <td>
+                <SeenCell row={r} />
+              </td>
             </tr>
           ))}
         </tbody>

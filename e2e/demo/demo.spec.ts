@@ -1,7 +1,7 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { FIGURES_WAIT, IDLE_EDGE } from '../kind/traffic';
+import { doCallCell, FIGURES_WAIT, IDLE_EDGE } from '../kind/traffic';
 
 // The demo video: one walk through netatlas against the kind clusters, at a pace a person can follow, recorded as
 // the frames Playwright's screencast sends and written as lists scripts/encode-demo.sh turns into the videos under
@@ -178,8 +178,8 @@ async function waitForData(page: Page): Promise<void> {
   await expect(page.getByRole('link', { name: /^recommender\b/ })).toContainText('open and vulnerable', { timeout: KUBESCAPE_WAIT });
   await page.goto('/traffic/atlas-b');
   await expect(page.getByLabel(IDLE_EDGE, { exact: true })).toBeVisible({ timeout: FIGURES_WAIT });
-  await page.goto('/outbound/atlas-b');
-  await expect(page.getByRole('row', { name: /^outside-http\.example/ }).getByRole('cell').last()).toHaveText(/traffic \/ client\s*\d/, { timeout: FIGURES_WAIT });
+  await page.goto('/traffic/atlas-b#outbound');
+  await expect(await doCallCell(page, /^outside-http\.example/)).toHaveText(/traffic \/ client\s*\d/, { timeout: FIGURES_WAIT });
   await page.goto('/findings/atlas-b');
   await expect(page.getByText('Kubescape · newest scan 14:53')).toBeVisible({ timeout: KUBESCAPE_WAIT });
 }
@@ -263,9 +263,11 @@ test('the demo: Overview, Policy map and editor, Traffic, Outbound and Findings'
   await bringIntoView(page, page.getByRole('application', { name: 'Traffic map of atlas-b', exact: true }).getByText('recommender', { exact: true }));
   await recording.step("the shop and payments: recommender's mark, and the allowed calls nobody made", 2500);
 
-  // Outbound: what leaves atlas-b, the workloads that may call each destination and the ones that do.
-  await nav(page, 'Outbound').click();
-  await expect(page.getByRole('row', { name: /^outside-http\.example/ }).getByRole('cell').last()).toHaveText(/traffic \/ client\s*\d/, { timeout: FIGURES_WAIT });
+  // Outbound, the part under the Traffic map: what leaves atlas-b, the workloads that may call each destination and the
+  // ones that do. The views column has no Outbound link, so the page's jump list reaches it.
+  await page.getByRole('navigation', { name: 'On this page', exact: true }).getByRole('link', { name: 'Outbound: what leaves atlas-b', exact: true }).click();
+  await expect(page).toHaveURL(/\/traffic\/atlas-b#outbound$/);
+  await expect(await doCallCell(page, /^outside-http\.example/)).toHaveText(/traffic \/ client\s*\d/, { timeout: FIGURES_WAIT });
   await recording.view(view('outbound'));
   await recording.step('what leaves atlas-b', 1000);
   await page.getByRole('row', { name: /^outside-http\.example/ }).hover();

@@ -39,16 +39,35 @@ const heightOf = (n: FlowNode): number => heightOfLines(n.lines ?? boxLines(n));
 
 const elk = new ELK();
 
+/**
+ * Room between layers for two edge labels, such as `TCP 8080` and `GET /cart`, on the two lines a NetworkPolicy and an
+ * Istio policy draw between the same two boxes. The two labels are wider together than the room between their lines, so
+ * they take two rows: a routed line's label is centred at a fraction of the route's length, the middle first, then
+ * spots further out (components/map/edge-labels.ts), of which 0.35 and 0.65 lie too near the middle for a second row,
+ * so the second label takes 0.2. On a straight line across a 96 px gap those two centres lie 28.8 px apart, room for
+ * two labels 24 px tall and 4 px apart, and the outer one keeps 7.2 px from its box, more than the 4 px a label keeps
+ * from a box. Across the 80 px before, the two labels met (#47).
+ */
+const BETWEEN_LAYERS = 96;
+
+/**
+ * The room a namespace box leaves inside its sides and under its workloads, and the room a line keeps from a box it
+ * runs beside, a namespace box among them: a line beside a frame keeps as far from it as a workload inside keeps from
+ * it, and is not read as its border. ELK keeps `elk.spacing.edgeNode` between a line and each box of a layer it passes,
+ * and `elk.layered.spacing.edgeNodeBetweenLayers` between a box and a line's turn between two layers, a namespace box
+ * among those too (measured with elkjs 0.12.1 on atlas-b as layout.test.ts lays it out: on the Traffic map a line
+ * passing kubescape's box moved from 10 to 16 px beside it, and on the Policy map a turn under shop's box from 15 to
+ * 21 px below it).
+ */
+const SIDE_ROOM = 16;
+
 /** ELK reads spacing from the box that holds the nodes, so the map and each namespace box carry it. */
 const SPACING = {
   // Boxes of one layer sit side by side; ELK keeps them this far apart whatever their width.
   'elk.spacing.nodeNode': '32',
-  // Room between layers for an edge's label, such as `TCP 8080` or `POST /pay`, on a line running down.
-  // A routed line's label is centred at a fraction of the route's length (components/map/edge-labels.ts),
-  // and the spots nearest the boxes are 0.2 and 0.8: on a straight line across an 80 px gap they lie 16 px
-  // from each end, and a label takes 24 px of height with its margin, so it stays 4 px clear of the box.
-  // A line without a route is drawn as a curve, whose nearest spots lie further from the boxes.
-  'elk.layered.spacing.nodeNodeBetweenLayers': '80',
+  'elk.layered.spacing.nodeNodeBetweenLayers': String(BETWEEN_LAYERS),
+  'elk.spacing.edgeNode': String(SIDE_ROOM),
+  'elk.layered.spacing.edgeNodeBetweenLayers': String(SIDE_ROOM),
 };
 
 const ROOT_OPTIONS = {
@@ -60,8 +79,8 @@ const ROOT_OPTIONS = {
   'elk.padding': '[top=24,left=24,bottom=24,right=24]',
 };
 
-/** Room above a namespace box's workloads for its `namespace <name>` label. */
-const NAMESPACE_OPTIONS = { ...SPACING, 'elk.padding': '[top=44,left=16,bottom=16,right=16]' };
+/** Room above a namespace box's workloads for its `namespace <name>` label, and SIDE_ROOM on its other sides. */
+const NAMESPACE_OPTIONS = { ...SPACING, 'elk.padding': `[top=44,left=${SIDE_ROOM},bottom=${SIDE_ROOM},right=${SIDE_ROOM}]` };
 
 /**
  * A namespace box's options: at least as wide as its title with the same room each side, so a long name

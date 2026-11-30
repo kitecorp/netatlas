@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { edgeLabelBoxes } from '@/components/map/edge-labels';
 import { deployment, networkPolicy, SHOP } from '@/model/fixtures/shop';
 import { SHOP_ROWS, SHOP_TRAFFIC } from '@/model/fixtures/traffic';
 import { toFlow, type Flow, type FlowNode } from '@/model/flow';
@@ -11,7 +12,7 @@ import type { TrafficSnapshot } from '@/model/traffic-status';
 import type { ClusterResources } from '@/model/types';
 import { layoutFlow, type PositionedFlow, type PositionedNode } from './layout';
 
-const shop = () => layoutFlow(toFlow(clusterGraph(SHOP), { hidden: defaultHidden(SHOP), show: { networkpolicy: true, istio: true } }));
+const shop = () => layoutFlow(toFlow(clusterGraph(SHOP), { hidden: defaultHidden(SHOP), show: { networkpolicy: true, istio: true, observed: false } }));
 
 /** A child's position is relative to its namespace box, as React Flow reads it. */
 const inside = (child: PositionedNode, parent: PositionedNode) => child.x >= 0 && child.y >= 0 && child.x + child.width <= parent.width && child.y + child.height <= parent.height;
@@ -79,25 +80,25 @@ describe('layoutFlow', () => {
     ]);
   });
 
-  // The Policy map gives the layout no call, so laying out calls must leave its places as they were (measured at 11c9148).
+  // The Policy map gives the layout no call, so laying out calls must leave its places as they were (measured at c77abe0).
   it('lays out a flow with no call where it did before calls were laid out', async () => {
     const f = await shop();
 
     expect([f.nodes.map((n) => [n.id, Math.round(n.x), Math.round(n.y), Math.round(n.width), Math.round(n.height)]), Math.round(f.width), Math.round(f.height)]).toStrictEqual([
       [
-        ['namespace:ingress', 24, 173, 208, 124],
+        ['namespace:ingress', 24, 189, 208, 124],
         ['ingress/Deployment/gateway', 16, 44, 176, 64],
-        ['namespace:payments', 24, 745, 237, 268],
+        ['namespace:payments', 24, 809, 237, 284],
         ['payments/Deployment/api', 16, 44, 176, 64],
-        ['payments/Deployment/postgres', 45, 188, 176, 64],
-        ['namespace:shop', 24, 387, 416, 268],
-        ['shop/Deployment/cart', 16, 188, 176, 64],
+        ['payments/Deployment/postgres', 45, 204, 176, 64],
+        ['namespace:shop', 24, 419, 416, 284],
+        ['shop/Deployment/cart', 16, 204, 176, 64],
         ['shop/Deployment/frontend', 16, 44, 176, 64],
-        ['shop/Deployment/recommender', 224, 188, 176, 64],
+        ['shop/Deployment/recommender', 224, 204, 176, 64],
         ['outside', 40, 24, 176, 64],
       ],
       464,
-      1037,
+      1117,
     ]);
   });
 });
@@ -175,7 +176,7 @@ const CALLS = [
   ['traffic/Deployment/client', UNANSWERED.id],
 ].map(([source, target]) => ({ source: source ?? '', target: target ?? '' }));
 const atlasB = (): Flow => {
-  const f = toFlow(clusterGraph(ATLAS_B), { hidden: defaultHidden(ATLAS_B), show: { networkpolicy: true, istio: true }, outside: true });
+  const f = toFlow(clusterGraph(ATLAS_B), { hidden: defaultHidden(ATLAS_B), show: { networkpolicy: true, istio: true, observed: false }, outside: true });
   return { ...f, nodes: [...f.nodes, UNANSWERED] };
 };
 
@@ -236,10 +237,130 @@ it('gives two lines between the same two boxes two routes', async () => {
   ]);
 });
 
+// #47, read on the picture of atlas-b's Policy map: `TCP 5432` sat on the top right corner of the namespace payments,
+// `TCP 8443` just under shop's bottom edge, and the line from recommender to postgres ran a few pixels beside a
+// namespace box's side. Each row below lists what breaks its rule, so a failure names the parts; each number is the
+// least the layout must keep.
+
+/** Each namespace box of a laid-out flow on the whole map, with its namespace's name from its node id `namespace:<name>`. */
+const namespaceBoxesOf = (p: PositionedFlow): { readonly name: string; readonly box: Rect }[] => {
+  const onMap = placedOnMap(p.nodes);
+  return p.nodes.flatMap((n) => {
+    const box = onMap.get(n.id);
+    return n.type === 'namespace' && box ? [{ name: n.id.replace(/^namespace:/, ''), box }] : [];
+  });
+};
+
+/**
+ * How far a label's box keeps from a namespace box's border: from inside when it lies wholly inside, from outside when it
+ * lies wholly outside (its largest gap across or down, so the label grown by that much on every side would just touch the
+ * box), and undefined when it lies across the border.
+ */
+const clearOfBorder = (label: Rect, box: Rect): number | undefined => {
+  const inside = Math.min(label.x - box.x, box.x + box.width - (label.x + label.width), label.y - box.y, box.y + box.height - (label.y + label.height));
+  if (inside >= 0) return inside;
+  const outside = Math.max(box.x - (label.x + label.width), label.x - (box.x + box.width), box.y - (label.y + label.height), label.y - (box.y + box.height));
+  return outside >= 0 ? outside : undefined;
+};
+
+// A label lies wholly inside a namespace box or wholly outside it, with 8 px between its box and the border either way:
+// the room the layout gives a label on each side between two namespaces, so no label hides a border or crowds it. The box
+// is the one the label placement uses; React Flow draws the label's background as tall, 24 px (its text with 4 px above
+// and below), and journey 02 holds the same rule on the box as drawn.
+it("keeps every label of atlas-b's Policy map 8 px clear of each namespace frame's border", async () => {
+  const p = await layoutFlow(atlasB());
+  const labels = edgeLabelBoxes(p), frames = namespaceBoxesOf(p);
+
+  expect(
+    p.edges.flatMap((e) => {
+      const label = labels.get(e.id);
+      // A labelled edge the answer leaves out would pass unread, so it is named.
+      if (!label) return e.label ? [`${e.label} has no label box`] : [];
+      return frames.flatMap(({ name, box }) => {
+        const clear = clearOfBorder(label, box);
+        if (clear === undefined) return [`${e.label} across namespace ${name}'s border`];
+        return clear < 8 ? [`${e.label} ${Math.round(clear)} px from namespace ${name}'s border`] : [];
+      });
+    }),
+  ).toStrictEqual([]);
+});
+
+/** How far apart two boxes are: the larger of their gaps across and down, 0 when they overlap both ways. */
+const gapBetween = (a: Rect, b: Rect): number => Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width), b.y - (a.y + a.height), a.y - (b.y + b.height), 0);
+
+// Two labels keep 4 px apart: a label that meets another crowds it, as `TCP 8080` and `GET /cart` between frontend and
+// cart met at a corner (#47), though neither lay on the other's line. Journey 02 holds the same rule on the labels as drawn.
+it("keeps every two labels of atlas-b's Policy map 4 px apart", async () => {
+  const p = await layoutFlow(atlasB());
+  const labels = edgeLabelBoxes(p);
+  const placed = p.edges.flatMap((e) => {
+    const box = labels.get(e.id);
+    return e.label ? [{ label: e.label, box }] : [];
+  });
+
+  expect(
+    placed.flatMap((a, i) => {
+      // A labelled edge the answer leaves out would pass unread, so it is named.
+      if (!a.box) return [`${a.label} has no label box`];
+      const box = a.box;
+      return placed.slice(i + 1).flatMap((b) => {
+        const gap = b.box ? gapBetween(box, b.box) : Number.POSITIVE_INFINITY;
+        return gap < 4 ? [`${a.label} and ${b.label} ${Math.round(gap)} px apart`] : [];
+      });
+    }),
+  ).toStrictEqual([]);
+});
+
+/** How far a straight leg runs from the box's nearest side along it; undefined when it runs beside neither. */
+const besideBy = (from: Point, to: Point, box: Rect): number | undefined => {
+  if (from.x === to.x && from.y !== to.y && Math.min(from.y, to.y) < box.y + box.height && Math.max(from.y, to.y) > box.y) return Math.min(Math.abs(from.x - box.x), Math.abs(from.x - (box.x + box.width)));
+  if (from.y === to.y && from.x !== to.x && Math.min(from.x, to.x) < box.x + box.width && Math.max(from.x, to.x) > box.x) return Math.min(Math.abs(from.y - box.y), Math.abs(from.y - (box.y + box.height)));
+  return undefined;
+};
+
+// The room a namespace box leaves inside its own sides (NAMESPACE_OPTIONS in layout.ts): a line running beside a side,
+// inside the box or outside it, keeps at least that far from it.
+it('keeps every stretch of a line that runs beside a namespace frame at least 16 px from it', async () => {
+  const p = await layoutFlow(atlasB());
+  const frames = namespaceBoxesOf(p);
+
+  expect(
+    p.edges.flatMap((e) => {
+      const route = e.route ?? [];
+      return route.slice(1).flatMap((to, i) => {
+        const from = route[i] ?? to;
+        return frames.flatMap(({ name, box }) => {
+          const distance = besideBy(from, to, box);
+          return distance !== undefined && distance < 16 ? [`${e.id} runs ${Math.round(distance)} px beside namespace ${name}`] : [];
+        });
+      });
+    }),
+  ).toStrictEqual([]);
+});
+
+// The same room on the Traffic map, where ELK routes the calls: a line passing a box of a layer keeps elk.spacing.edgeNode
+// from it, and ELK's own default, 10 px, would read as the box's border. client's line to recommender runs up beside
+// kubescape's namespace box, the nearest any line comes to a frame here (measured with elkjs 0.12.1).
+it("keeps the Traffic map's line nearest to a namespace frame 16 px from it", async () => {
+  const p = await layoutFlow(atlasB(), CALLS);
+  const frames = namespaceBoxesOf(p);
+  const beside = CALLS.flatMap((c) => {
+    const route = p.routes[JSON.stringify([c.source, c.target])] ?? [];
+    return route.slice(1).flatMap((to, i) =>
+      frames.flatMap(({ name, box }) => {
+        const px = besideBy(route[i] ?? to, to, box);
+        return px === undefined ? [] : [{ call: `${c.source} to ${c.target}`, namespace: name, px }];
+      }),
+    );
+  });
+
+  expect(beside.toSorted((a, b) => a.px - b.px)[0]).toStrictEqual({ call: 'traffic/Deployment/client to shop/Deployment/recommender', namespace: 'kubescape', px: 16 });
+});
+
 // postgres's calls to recommender: no policy allows the pair, so the model has an edge for it only while it has figures.
 // The 24-hour query names it, so the Traffic map is laid out with it whether it has figures now or not, and the boxes
 // stay where they are when it gains or loses them on a poll. So does the box of the callers outside the mesh, which the
-// 24-hour query names as calling frontend. Its places are measured (elkjs 0.12.1).
+// 24-hour query names as calling frontend. Its places are measured at c77abe0 (elkjs 0.12.1).
 const POSTGRES_TO_RECOMMENDER = { reporter: 'source', source_workload: 'postgres', source_workload_namespace: 'payments', destination_workload: 'recommender', destination_workload_namespace: 'shop' };
 const OUTSIDE_MESH_TO_FRONTEND = { reporter: 'destination', source_workload: 'unknown', source_workload_namespace: 'unknown', destination_workload: 'frontend', destination_workload_namespace: 'shop' };
 const WITH_RECENT_CALL: TrafficSnapshot = {
@@ -258,7 +379,7 @@ it.each<[string, TrafficSnapshot, { postgresToRecommender: boolean; outsideMesh:
   ['without the call from outside the mesh', NO_CALLER_OUTSIDE_THE_MESH, { postgresToRecommender: true, outsideMesh: false }],
 ])("lays the Traffic map out with the calls of the last 24 hours, so a call among them moves no box %#: %s", async (_n, traffic, drawn) => {
   const m = trafficModel(SHOP, traffic);
-  const laid = m && trafficLayout(toFlow(clusterGraph(SHOP), { hidden: defaultHidden(SHOP), show: { networkpolicy: true, istio: true }, outside: true }), m);
+  const laid = m && trafficLayout(toFlow(clusterGraph(SHOP), { hidden: defaultHidden(SHOP), show: { networkpolicy: true, istio: true, observed: false }, outside: true }), m);
   const p = laid && (await layoutFlow(laid.flow, laid.calls));
 
   expect({
@@ -270,18 +391,18 @@ it.each<[string, TrafficSnapshot, { postgresToRecommender: boolean; outsideMesh:
   }).toStrictEqual({
     drawn,
     places: [
-      ['namespace:ingress', 144, 1193],
+      ['namespace:ingress', 156, 1305],
       ['ingress/Deployment/gateway', 16, 44],
-      ['namespace:payments', 45, 691],
-      ['payments/Deployment/api', 97, 44],
-      ['payments/Deployment/postgres', 16, 188],
-      ['namespace:shop', 137, 189],
-      ['shop/Deployment/cart', 132, 188],
+      ['namespace:payments', 51, 755],
+      ['payments/Deployment/api', 103, 44],
+      ['payments/Deployment/postgres', 16, 204],
+      ['namespace:shop', 137, 205],
+      ['shop/Deployment/cart', 138, 204],
       ['shop/Deployment/frontend', 75, 44],
-      ['shop/Deployment/recommender', 16, 332],
-      ['outside', 160, 1044],
+      ['shop/Deployment/recommender', 16, 364],
+      ['outside', 172, 1140],
       ['outside-mesh', 241, 24],
-      ['unseen:shop/search', 366, 691],
+      ['unseen:shop/search', 378, 755],
     ],
   });
 });

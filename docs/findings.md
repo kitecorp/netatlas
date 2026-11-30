@@ -6,9 +6,9 @@ The Findings view shows what Kubescape found in each workload of a cluster: the 
 
 ## Install Kubescape
 
-Kubescape is a separate project. You install it in each cluster you want findings for. A cluster without it shows `Kubescape is not installed in this cluster` on its Findings page, with a link to this section.
+Kubescape is a separate project, which netatlas's chart can install for you in each cluster you want findings for: turn it on there first ([Kubescape](kubescape.md)). This section installs it with Kubescape's own chart instead, for a cluster that keeps a Kubescape of its own. A cluster without Kubescape shows `Kubescape is not installed in this cluster` on its Findings page, with a link to this section.
 
-netatlas 0.3.1 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
+netatlas 0.4.0 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
 
 ### The values
 
@@ -102,7 +102,7 @@ Each row has the workload's name, which opens its page, its kind, an `open` mark
 - Vulnerabilities are those in the images of the workload's own containers.
 - Failed controls are the controls Kubescape checked on the workload's configuration and that failed.
 
-A workload is open when no NetworkPolicy and no ALLOW AuthorizationPolicy restricts who may call it: none selects it for ingress, or the ones that do let every caller in. [Open workloads](open-workloads.md) says what the `open` mark means, and what `open and vulnerable` adds.
+A workload is open when no NetworkPolicy and no ALLOW AuthorizationPolicy restricts who may call it (none selects it for ingress, or the ones that do let every caller in) and no DENY AuthorizationPolicy refuses every request to it. [Open workloads](open-workloads.md) says what the `open` mark means, and what `open and vulnerable` adds.
 
 Where a side has no counts, its cell says `not scanned`, or `cannot read` when the result was there but netatlas could not read it ([When Kubescape cannot be read](#when-kubescape-cannot-be-read)). A group says `none scanned` when none of its rows has counts on that side. Under the scan time of the vulnerabilities, a row adds `1 of 2 containers scanned` when only some of the workload's own containers have a result: its counts then add up those containers alone.
 
@@ -156,7 +156,7 @@ netatlas asks Kubescape every 60 seconds. What each answer shows:
 |---|---|
 | `Reading Kubescape's results.` | netatlas has not finished its first read of the cluster. |
 | `Kubescape is not installed in this cluster` | The cluster has no Kubescape API. It links to [Install Kubescape](#install-kubescape). The results netatlas held are dropped. |
-| `netatlas may not read Kubescape's results here` | The login netatlas reads the cluster with has no rule for Kubescape's results. The page shows the command for each login, this cluster's first ([Grant the access again](#grant-the-access-again)). The results netatlas held are dropped. |
+| `netatlas may not read Kubescape's results here` | The login netatlas reads the cluster with has no rule for Kubescape's results. The page shows the commands that fit the cluster's login, its own first ([Grant the access again](#grant-the-access-again)). The results netatlas held are dropped. |
 | `Kubescape has not answered since 14:02: <reason>.` | The last read failed, for example `Kubescape's storage did not answer` while its storage restarts, or `the API server answered 500`. The page keeps the last results read, under `These are the findings read at 14:01.`, and the read goes on. |
 | `netatlas could not read 1 of Kubescape's results, so it is not counted.` or `netatlas could not read 3 of Kubescape's results, so none of them is counted.` | A result was emptied or lacks a field netatlas needs. Kubescape answers its lists with emptied results unless the request asks for the full ones, which netatlas does. If a Kubescape answers emptied results anyway, netatlas shows no zero for them. Under `Which results, and why`, one line gives each result's namespace, name, side and reason: `<namespace>/<name> (vulnerabilities): <reason>` or `<namespace>/<name> (configuration): <reason>`, or `A result with no name (<side>): <reason>` when its metadata has no namespace or no name. For example, `shop/deployment-recommender-app (vulnerabilities): it has no kubescape.io/timestamp annotation in seconds`. The reason of an emptied result is `Kubescape's API answered it without its results`. A result about a workload makes that side of the workload's row say `cannot read`, and a result about one of its own containers does so on that container's card too. A result about one of Istio's containers marks only that container's card, and a result that names no workload, or names a thing that is not a workload, marks no row. The banner links to this section. |
 
@@ -184,41 +184,41 @@ Full scans, which give the names of the failed controls and the paths to fix, ex
 
 ## Grant the access again
 
-netatlas reads Kubescape's results with the login it reads the cluster with, and that login needs rules for them. A cluster whose access was set up before 0.3.0 has no such rules, so its Findings page says `netatlas may not read Kubescape's results here`. New rules take effect when you apply them. netatlas then reads Kubescape on its next read, within a minute.
+netatlas reads Kubescape with the login it reads the cluster with, and that login needs rules for each kind it reads. A cluster whose access was set up before 0.4.0 has no rules for the connections Kubescape saw and the NetworkPolicies it suggests (`containerprofiles` and `generatednetworkpolicies`), so where netatlas would show them it says `netatlas may not read the connections Kubescape saw here`. One set up before 0.3.0 also has none for Kubescape's results, so its Findings page says `netatlas may not read Kubescape's results here`. New rules take effect when you apply them. netatlas then reads Kubescape's results on its next read, within a minute, and the connections within 5 minutes.
 
-Apply them the way you set the access up. The page shows the three ways, with the way for this cluster first, and each way needs its own command:
+Apply them the way you set the access up. Each way needs its own command, and each command names the cluster it acts on, so it does not act on whichever cluster your kubeconfig has current. The page shows the ways that fit the cluster's login, its own first: a cluster read with a token shows the two ways of a token, a cluster read through an EKS access entry shows the EKS way and then those two, and the cluster netatlas runs in shows its own way and then those two.
 
-- A cluster read with a token (`login.type: token`): apply the reader access again, as this release's tag holds it, so the rules are the ones this version reads with.
+- A cluster read with a token (`login.type: token`): if you installed netatlas's chart in reader mode in that cluster, upgrade that release. The page gives this way first:
 
   ```sh
-  kubectl --context <cluster-to-read> apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.3.1/deploy/reader-access.yaml
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
   ```
 
-- A cluster read with an EKS access entry (`login.type: eks`): apply the Terraform example of this release again, in `examples/terraform/eks-access` of that cluster's checkout, where Terraform keeps its state, with the inputs you gave it the first time ([EKS](eks.md#the-terraform-example)).
+  - Otherwise apply the reader access again, as this release's tag holds it, so the rules are the ones this version reads with:
+
+    ```sh
+    kubectl --context <cluster-to-read> apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.4.0/deploy/reader-access.yaml
+    ```
+
+- A cluster read with an EKS access entry (`login.type: eks`): install or upgrade netatlas's chart in reader mode in that cluster. It binds its ClusterRole to the group `netatlas.dev:netatlas`, which the access entry maps netatlas's IAM role to ([EKS](eks.md#access-in-each-cluster)). A cluster that the Terraform example of 0.3.1 or earlier set up follows [A cluster set up with an earlier example](eks.md#a-cluster-set-up-with-an-earlier-example) first.
 
   ```sh
-  git fetch https://github.com/kitecorp/netatlas.git tag v0.3.1 && git checkout v0.3.1 && terraform init && terraform apply
+  helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=reader --set token.create=false --reset-then-reuse-values
   ```
 
-  A new clone holds no state, so Terraform there would try to create the access entry, the ClusterRole and the ClusterRoleBinding again, and fail because they exist. Without that cluster's checkout, clone this release's tag as [EKS](eks.md#the-terraform-example) shows, run `terraform init` in the example's folder, and import the three with the inputs you gave the first time before you apply:
+  This command installs reader mode without the token, so the page shows it only for a cluster read through an EKS access entry: a cluster read with a token would lose the token netatlas reads it with.
+
+- The cluster netatlas runs in (`login.type: inCluster`): upgrade its chart. Here `<cluster-to-read>` is that cluster.
 
   ```sh
-  terraform import -var 'cluster_name=<cluster_name>' -var 'netatlas_role_arn=<netatlas_role_arn>' aws_eks_access_entry.netatlas '<cluster_name>:<netatlas_role_arn>'
-  terraform import -var 'cluster_name=<cluster_name>' -var 'netatlas_role_arn=<netatlas_role_arn>' kubernetes_cluster_role_v1.netatlas_reader netatlas-reader
-  terraform import -var 'cluster_name=<cluster_name>' -var 'netatlas_role_arn=<netatlas_role_arn>' kubernetes_cluster_role_binding_v1.netatlas_readers netatlas-readers
-  ```
-
-- The cluster netatlas runs in (`login.type: inCluster`): upgrade its chart.
-
-  ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.3.1 --namespace netatlas --reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values
   ```
 
 The rules are the same for all three. They are the last three rules of [reader-rules.yaml](../charts/netatlas/files/reader-rules.yaml), and [The role](traffic.md#the-role) lists everything the role grants.
 
 ## What netatlas reads from Kubescape
 
-netatlas reads four kinds of the API group `spdx.softwarecomposition.kubescape.io`, version `v1beta1`, with only the verbs it uses: `list` on `vulnerabilitymanifestsummaries` and `workloadconfigurationscansummaries`, `get` and `list` on `vulnerabilitymanifests`, and `get` on `workloadconfigurationscans`. It never watches them, because a watch sends the same emptied results as a plain list, and it never reads Secrets. It writes nothing to Kubescape and starts no scan.
+netatlas reads six kinds of the API group `spdx.softwarecomposition.kubescape.io`, version `v1beta1`, with only the verbs it uses: `list` on `vulnerabilitymanifestsummaries` and `workloadconfigurationscansummaries`, `get` and `list` on `vulnerabilitymanifests` and `containerprofiles`, and `get` on `workloadconfigurationscans` and `generatednetworkpolicies`. It never watches them, because a watch sends the same emptied results as a plain list and a generated policy cannot be watched at all, and it never reads Secrets. It writes nothing to Kubescape and starts no scan.
 
 | What it reads | When | What for |
 |---|---|---|
@@ -227,7 +227,9 @@ netatlas reads four kinds of the API group `spdx.softwarecomposition.kubescape.i
 | `workloadconfigurationscansummaries` | Every 60 seconds | One small result per scanned resource: its failed controls. |
 | `vulnerabilitymanifests`, one image's list | Only when a workload's page is opened | The image's list of vulnerabilities. |
 | `workloadconfigurationscans`, one workload's scan | Only when a workload's page is opened | The names of the failed controls and their paths to fix. |
+| `containerprofiles` | Every 5 minutes | The connections Kubescape's node agent saw, per container. A plain list with `limit=500`, and `continue` for each next page, names them, and only a profile whose `uid` or `resourceVersion` is new is read whole with `get` ([Connections](connections.md)). |
+| `generatednetworkpolicies`, one workload's suggestion | Only when its suggestion's page is opened | The NetworkPolicy Kubescape suggests for the workload ([Suggested policies](suggested-policies.md)). |
 
-The two lists of summaries are read with `resourceVersion=fullSpec` and `limit=500`, and with `continue` for each next page, because only that request gives the counts. The other two kinds are read only for the page that asks.
+The two lists of summaries are read with `resourceVersion=fullSpec` and `limit=500`, and with `continue` for each next page, because only that request gives the counts. The profiles are listed without `resourceVersion=fullSpec`, so the list carries each profile's metadata alone. The other three kinds are read only for the page that asks.
 
 Every read has a limit of 8 MiB and 10 seconds. An image's list can be large: when it is larger than the limit, netatlas shows the counts alone. It keeps the 16 lists read last, cut down to what the page shows. Before it uses a kept list, it asks Kubescape for the image's version, which is small, so a list that Kubescape has rewritten is read again. Each image's list is read once at a time, however many pages ask for it.

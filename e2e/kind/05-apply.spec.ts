@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { allowPodsIn, CART_ALLOW, changesLine } from './editor';
 import { createToken, kubectl } from './kube';
-import { fillSecret, isEmpty } from './secret';
+import { fillSecret, isEmpty, until } from './secret';
 
 // Changes cart-allow in atlas-a, and puts the shop's version back when it ends, pass or fail.
 const ingressApps = () => kubectl('kind-atlas-a', '--namespace', 'shop', 'get', 'networkpolicy', 'cart-allow', '-o', 'jsonpath={.spec.ingress[*].from[*].podSelector.matchLabels.app}');
@@ -27,9 +27,6 @@ const FORBIDDEN =
 // through fillSecret, and every wait while one may sit in the field polls a boolean. The page snapshot
 // Playwright adds to a failure is off for this run (playwright.kind.config.ts).
 test.use({ trace: 'off' });
-
-/** Waits until `check` holds; a failure prints only `false`. */
-const until = (check: () => Promise<boolean>) => expect.poll(check).toBe(true);
 
 const PAGE = `http://127.0.0.1:3000${CART_ALLOW}`;
 const APPLY = 'http://127.0.0.1:3000/api/clusters/atlas-a/namespaces/shop/networkpolicies/cart-allow';

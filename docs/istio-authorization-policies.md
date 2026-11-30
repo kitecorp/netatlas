@@ -4,7 +4,7 @@ netatlas reads the Istio AuthorizationPolicies of each cluster and works out, fo
 
 ## How Istio decides
 
-Istio denies a call when an ALLOW policy applies to the callee and no rule admits the caller, or when a DENY rule matches the caller. A callee with only DENY policies lets in every caller that no DENY rule names. Istio's own order says why: a matching CUSTOM policy that denies refuses the request, then a matching DENY policy refuses it, and then, where the workload has no ALLOW policy, the request is allowed; otherwise a matching ALLOW policy must allow it, or the request is refused.
+Istio denies a call when an ALLOW policy applies to the callee and no rule admits the caller, or when a DENY rule matches the caller. A callee with only DENY policies lets in every caller that no DENY rule matches, and an empty DENY rule (`rules: [{}]`) matches every caller. Istio's own order says why: a matching CUSTOM policy that denies refuses the request, then a matching DENY policy refuses it, and then, where the workload has no ALLOW policy, the request is allowed; otherwise a matching ALLOW policy must allow it, or the request is refused.
 
 Istio's reference says the same ([AuthorizationPolicy](https://istio.io/latest/docs/reference/config/security/authorization-policy/)): CUSTOM is evaluated first, then DENY, then ALLOW, and "If there are no ALLOW policies for the workload, allow the request."
 
@@ -14,6 +14,7 @@ Which policies apply to a workload:
 - A policy in Istio's root namespace applies to the workloads its selector matches in every namespace of the mesh. The root namespace is `istio-system` unless the cluster's `istio.rootNamespace` says otherwise ([Clusters](clusters.md#fields)).
 - A policy with no `action` is an ALLOW policy, as in Istio.
 - netatlas leaves out AUDIT policies. They decide whether to log a request and do not change whether Istio lets it in.
+- netatlas leaves out a policy annotated `istio.io/dry-run: "true"`. Istio does not enforce such a policy: it only reports, in the proxy's log, its metrics and its traces, what the policy would have done ([Dry Run](https://istio.io/latest/docs/tasks/security/authorization/authz-dry-run/)), so it allows no call, refuses none and closes no workload.
 
 ## What netatlas draws for each policy
 
@@ -32,7 +33,7 @@ A CUSTOM or DENY policy allows nothing, so netatlas never names one as what allo
 
 The Policy map draws a line to such a workload only from a caller that one of those policies may refuse. The line says `any request`, with the note `depends on the request`.
 
-A workload in the mesh that only CUSTOM or DENY policies select, and that no NetworkPolicy selects for ingress, is open. Its panel says which of the policies do not refuse ([Open workloads](open-workloads.md)).
+A workload in the mesh that CUSTOM or DENY policies select and no ALLOW policy does, and that no NetworkPolicy selects for ingress, is open. Its panel says which of the policies do not refuse ([Open workloads](open-workloads.md)). A DENY policy with an empty rule (`rules: [{}]`) is the exception: it refuses every request, so a workload it selects is not open.
 
 ## Calls Istio refused
 
@@ -52,4 +53,4 @@ A policy attached by `targetRef` or `targetRefs`, to a waypoint or to a Gateway 
 
 ## What netatlas does not edit
 
-Istio AuthorizationPolicies are shown as their YAML, not edited here: a policy's page says `Shown, not edited here.` netatlas does not create or delete policies either. Only a NetworkPolicy has an [editor](editing.md). Change an AuthorizationPolicy with kubectl or from git. netatlas reads them with get, list and watch ([Install](install.md)).
+Istio AuthorizationPolicies are shown as their YAML, not edited here: a policy's page says `Shown, not edited here.` netatlas creates only the NetworkPolicy Kubescape suggests ([Suggested policies](suggested-policies.md)), and deletes no policy. Only a NetworkPolicy has an [editor](editing.md). Change an AuthorizationPolicy with kubectl or from git. netatlas reads them with get, list and watch ([Install](install.md)).

@@ -1,7 +1,7 @@
-import type { V1Pod } from '@kubernetes/client-node';
+import type { V1DaemonSet, V1Pod } from '@kubernetes/client-node';
 import { expect, it } from 'vitest';
 import type { MeshSettings } from '@/model/types';
-import { trimMeshConfig, trimPod, trimPolicy } from './trim';
+import { trimDaemonSet, trimMeshConfig, trimPod, trimPolicy } from './trim';
 
 /** A cart pod as the API returns it, with the fields netatlas must not keep: env from a Secret, volumes, status detail. */
 const cartPod = (): V1Pod => ({
@@ -60,7 +60,19 @@ it('keeps only what the model reads from a pod', () =>
     ports: [{ name: 'http', port: 8080, protocol: 'TCP' }],
     mesh: 'sidecar',
     containers: ['cart', 'istio-init', 'istio-proxy'],
+    initContainers: ['istio-init', 'istio-proxy'],
   }));
+
+// Kubescape may hold no record of an init container that has ended (the node-agent job found none for one that ran
+// about a second; Istio's native sidecar, an init container that keeps running, has one). The model has to tell such a
+// container from an app container, so a pod names its init containers apart; containers keeps listing them after the
+// app's, as the findings page reads it.
+it("names a pod's init containers, which containers still lists after its app containers", () => {
+  const p = cartPod();
+  const trimmed = trimPod({ ...p, spec: { ...spec(p), initContainers: [{ name: 'fetch-config', image: 'ghcr.io/example/fetch:1.0.0' }], containers: [{ name: 'app', image: 'ghcr.io/example/app:1.0.0' }] } });
+
+  expect({ containers: trimmed.containers, initContainers: trimmed.initContainers }).toStrictEqual({ containers: ['app', 'fetch-config'], initContainers: ['fetch-config'] });
+});
 
 const withMesh = (change: (p: V1Pod) => V1Pod) => trimPod(change(cartPod())).mesh;
 const spec = (p: V1Pod) => p.spec ?? { containers: [] };
@@ -201,4 +213,36 @@ it('drops managedFields and status from a listed policy and names its kind', () 
     kind: 'NetworkPolicy',
     metadata: { name: 'cart-allow', namespace: 'shop', resourceVersion: '7' },
     spec: { podSelector: { matchLabels: { app: 'cart' } }, futureField: 'kept' },
+  }));
+
+/** Kubescape's node agent as the API returns its DaemonSet: scheduled on 3 nodes, ready on 2, with what netatlas does not keep. */
+const nodeAgentDaemonSet = (): V1DaemonSet => ({
+  apiVersion: 'apps/v1',
+  kind: 'DaemonSet',
+  metadata: {
+    name: 'node-agent',
+    namespace: 'kubescape',
+    resourceVersion: '7731',
+    labels: { 'app.kubernetes.io/part-of': 'kubescape', 'app.kubernetes.io/component': 'node-agent', app: 'node-agent' },
+    annotations: { 'deprecated.daemonset.template.generation': '1' },
+    managedFields: [{ manager: 'helm', operation: 'Update', apiVersion: 'apps/v1' }],
+  },
+  spec: {
+    selector: { matchLabels: { app: 'node-agent' } },
+    template: {
+      metadata: { labels: { app: 'node-agent' } },
+      spec: { containers: [{ name: 'node-agent', image: 'quay.io/kubescape/node-agent:v0.3.310', env: [{ name: 'NODE_NAME', valueFrom: { fieldRef: { fieldPath: 'spec.nodeName' } } }] }] },
+    },
+  },
+  status: { currentNumberScheduled: 3, desiredNumberScheduled: 3, numberMisscheduled: 0, numberReady: 2, numberAvailable: 2, numberUnavailable: 1 },
+});
+
+it("keeps a DaemonSet's labels and how many of its pods are scheduled and ready", () =>
+  expect(trimDaemonSet(nodeAgentDaemonSet())).toStrictEqual({
+    namespace: 'kubescape',
+    name: 'node-agent',
+    labels: { 'app.kubernetes.io/part-of': 'kubescape', 'app.kubernetes.io/component': 'node-agent', app: 'node-agent' },
+    containers: [{ name: 'node-agent', args: [] }],
+    desired: 3,
+    ready: 2,
   }));

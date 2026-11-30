@@ -1,0 +1,717 @@
+import { describe, expect, it } from 'vitest';
+import { compareText } from './classes';
+import { withLabel, withStatus } from './fixtures/findings';
+import {
+  CLIENT_TO_SERVER_ON_8078,
+  complete,
+  dataOf,
+  INIT_RECORDS,
+  initResources,
+  MESH_RECORDS,
+  meshed,
+  meshResources,
+  podOf,
+  RECORDS,
+  replacing,
+  SERVER_ALLOW,
+  SERVER_CANARY,
+  TRAFFIC_RECORDS,
+  trafficResources,
+  withAppContainers,
+  withInitContainers,
+  without,
+  withoutPods,
+  withPods,
+  withSpec,
+} from './fixtures/observed';
+import { app, authorizationPolicy, networkPolicy, withPolicies } from './fixtures/shop';
+import { clusterGraph, defaultHidden, type DetailLine } from './graph';
+import {
+  ALLOWED_NOT_SEEN_ONLY_COMPLETE,
+  earlierText,
+  emptyCallsText,
+  initWithoutRecordSentence,
+  NO_RECORD,
+  NONE_SEEN,
+  notRecordedSentence,
+  observedModel,
+  outsideText,
+  SIDECAR_WITHOUT_RECORD,
+  stateSentence,
+  WINDOW_LINE,
+  type ObservedLine,
+  type OutsideDestination,
+} from './observed';
+import { connectionsData, readProfile, unreadableProfile } from './profiles';
+import type { ClusterResources } from './types';
+
+const client = 'traffic/Deployment/client';
+const server = 'traffic/Deployment/server';
+const canary = 'traffic/Deployment/server-canary';
+const late = 'traffic/Deployment/late';
+const recommender = 'shop/Deployment/recommender';
+const meshClient = 'mesh/Deployment/client';
+const meshServer = 'mesh/Deployment/server';
+const starter = 'init/Deployment/starter';
+
+/** The model of `r` with these records, with the namespaces hidden that the map hides until someone shows them. */
+const modelOf = (r: ClusterResources, records: readonly unknown[], hidden: ReadonlySet<string> = defaultHidden(r)) => observedModel(r, clusterGraph(r), dataOf(records), hidden);
+
+/** A panel's lines as the peer and the ports the panel writes for each; null stays null. */
+const pairs = (lines: readonly DetailLine[] | null | undefined) => (lines === null ? null : lines?.map((l) => [l.peer, l.label]));
+/** The same pairs in text order, for a list whose order no row here is about. */
+const pairsInOrder = (lines: readonly DetailLine[] | undefined) => pairs(lines)?.toSorted((a, b) => compareText(a.join(' '), b.join(' ')));
+/** The lines by their ends, protocol and port: the order of the lines is not what any row here is about. */
+const inOrder = (lines: readonly ObservedLine[]) => lines.toSorted((a, b) => compareText(a.from, b.from) || compareText(a.to, b.to) || compareText(a.protocol, b.protocol) || a.port - b.port);
+const outsideInOrder = (list: readonly OutsideDestination[]) => list.toSorted((a, b) => compareText(a.address, b.address) || compareText(a.protocol, b.protocol) || a.port - b.port);
+
+interface Row {
+  readonly name: string;
+  readonly actual: () => unknown;
+  readonly expected: unknown;
+}
+
+// Rows named by whole sentences run as a loop, so Vitest does not cut their titles short.
+const rows = (list: readonly Row[]) => {
+  for (const { name, actual, expected } of list) it(name, () => expect(actual()).toStrictEqual(expected));
+};
+
+/**
+ * The lines run 3's records draw: each call once, though client and its callee both record it, and none to kube-dns,
+ * whose namespace the map hides. Kubescape saw client call the outside address on two ports.
+ */
+const LINES: readonly ObservedLine[] = [
+  { from: client, to: 'outside', protocol: 'TCP', port: 8078, mark: 'uncovered', oneOf: 1 },
+  { from: client, to: 'outside', protocol: 'TCP', port: 8080, mark: 'uncovered', oneOf: 1 },
+  // No policy restricts client's calls out or recommender's calls in.
+  { from: client, to: recommender, protocol: 'TCP', port: 8080, mark: 'uncovered', oneOf: 1 },
+  // server-allow lets client in on TCP 8080.
+  { from: client, to: server, protocol: 'TCP', port: 8080, mark: 'allowed', oneOf: 1 },
+];
+
+/** What client called, in the model's order: its own namespace, then the others, then the outside, Kubernetes DNS last. */
+const CLIENT_CALLS = [
+  ['traffic / server', 'TCP 8080'],
+  ['shop / recommender', 'TCP 8080'],
+  ['172.18.0.3', 'TCP 8078'],
+  ['outside-http.example (172.18.0.3)', 'TCP 8080'],
+  ['Kubernetes DNS', 'UDP 53'],
+];
+
+/** client's outside destinations: the address by the name it looked up on TCP 8080, and by its address alone on TCP 8078. */
+const OUTSIDE = [
+  { address: '172.18.0.3', protocol: 'TCP', port: 8078, names: [], callers: [{ id: client, learning: false }] },
+  { address: '172.18.0.3', protocol: 'TCP', port: 8080, names: ['outside-http.example.'], callers: [{ id: client, learning: false }] },
+];
+
+/** mesh/client's lines as their callee and port: its sidecar holds them, its app containers only their name lookups. */
+const MESH_CLIENT_LINES = [
+  [meshServer, 'TCP', 8080],
+  ['outside', 'TCP', 8078],
+  [recommender, 'TCP', 8080],
+];
+const MESH_CLIENT_CALLS = [
+  ['mesh / server', 'TCP 8080'],
+  ['shop / recommender', 'TCP 8080'],
+  ['172.18.0.3', 'TCP 8078'],
+  ['Kubernetes DNS', 'UDP 53'],
+];
+// No record of the meshed client holds its call by name on TCP 8080 (check B: why was not measured).
+const MESH_OUTSIDE = [{ address: '172.18.0.3', protocol: 'TCP', port: 8078, names: [], callers: [{ id: meshClient, learning: false }] }];
+
+const meshClientLines = (lines: readonly ObservedLine[]) => inOrder(lines.filter((l) => l.from === meshClient)).map((l) => [l.to, l.protocol, l.port]);
+/** The Istio containers of a workload that have a record, each with the traffic of its own the model lists apart. */
+const istioPart = (m: ReturnType<typeof observedModel>, id: string) => m.workloads.get(id)?.istio.map((i) => ({ container: i.container, calls: pairsInOrder(i.calls) }));
+
+describe('the join', () => {
+  // Kubescape writes the workload's kind capitalised; a record written lower case is about the same workload.
+  rows(
+    ['Deployment', 'deployment'].map((kind) => ({
+      name: `a record whose workload-kind is ${kind} joins traffic/Deployment/client`,
+      actual: () => {
+        const relabelled = TRAFFIC_RECORDS.map((x) => (x.metadata.labels['kubescape.io/workload-name'] === 'client' ? withLabel(x, 'kubescape.io/workload-kind', kind) : x));
+        return pairs(modelOf(trafficResources(), relabelled).workloads.get(client)?.itCalled);
+      },
+      expected: CLIENT_CALLS,
+    })),
+  );
+});
+
+describe('the running version', () => {
+  rows([
+    {
+      name: "the pods of 7bd77d9764 leave out run 1's record of c674bbff4",
+      actual: () => {
+        const w = modelOf(trafficResources({ client: '7bd77d9764' }), TRAFFIC_RECORDS).workloads.get(client);
+        return { earlierRecords: w?.earlierRecords, state: w?.state, text: earlierText(w?.earlierRecords ?? 0) };
+      },
+      expected: { earlierRecords: 1, state: { kind: 'started-late' }, text: '1 record from an earlier version of this workload is left out.' },
+    },
+    {
+      name: "the pods of c674bbff4, holding only outside-http, leave out run 3's four records",
+      actual: () => {
+        const r = withPods(trafficResources({ client: 'c674bbff4' }), client, (p) => withAppContainers(p, ['outside-http']));
+        const w = modelOf(r, TRAFFIC_RECORDS).workloads.get(client);
+        return { earlierRecords: w?.earlierRecords, state: w?.state };
+      },
+      expected: { earlierRecords: 4, state: { kind: 'complete' } },
+    },
+    {
+      // Run 1's record is of c674bbff4, which no pod runs now: unreadable, it is still an earlier record, and it says
+      // nothing of the running version's outside-http, whose record of 7bd77d9764 is read.
+      name: "run 1's record netatlas could not read is an earlier record, and leaves the running version as it was",
+      actual: () => {
+        const r = trafficResources();
+        const reads = [...without(TRAFFIC_RECORDS, RECORDS.clientRun1).map(readProfile), unreadableProfile(RECORDS.clientRun1, 'too large to read')];
+        const w = observedModel(r, clusterGraph(r), connectionsData(reads, { bytes: 0, ms: 0 }), defaultHidden(r)).workloads.get(client);
+        return { earlierRecords: w?.earlierRecords, state: w?.state };
+      },
+      expected: { earlierRecords: 1, state: { kind: 'started-late' } },
+    },
+    {
+      // A rollout half done: the pods of c674bbff4 have run 1's complete record of outside-http, and the pods of
+      // ffffffffff, which run outside-http too, have none yet, so what they call is in no record.
+      name: 'a running version whose container has no record yet keeps the workload from complete',
+      actual: () => {
+        const r = withPods(trafficResources({ client: 'c674bbff4' }), client, (p) => withAppContainers(p, ['outside-http']));
+        const rollingOut = { ...r, pods: [...r.pods, podOf({ namespace: 'traffic', name: 'client', hash: 'ffffffffff', labels: { app: 'client' }, containers: ['outside-http'] })] };
+        const w = modelOf(rollingOut, TRAFFIC_RECORDS).workloads.get(client);
+        return { earlierRecords: w?.earlierRecords, state: w?.state };
+      },
+      expected: { earlierRecords: 4, state: { kind: 'not-recorded', containers: [{ container: 'outside-http', word: null }] } },
+    },
+  ]);
+});
+
+describe('the states', () => {
+  rows([
+    {
+      // server's record was created at 11:32:22 with a learning period of 2m.
+      name: 'a record Kubescape still learns is still-learning until its start plus its learning period',
+      actual: () => modelOf(trafficResources(), replacing(TRAFFIC_RECORDS, RECORDS.server, withStatus(RECORDS.server, 'ready'))).workloads.get(server)?.state,
+      expected: { kind: 'still-learning', until: '2026-11-29T11:34:22.000Z' },
+    },
+    {
+      name: "run 3's client, whose containers ran before Kubescape started, started late",
+      actual: () => {
+        const w = modelOf(trafficResources(), TRAFFIC_RECORDS).workloads.get(client);
+        return { state: w?.state, sentence: w && stateSentence(w) };
+      },
+      expected: {
+        state: { kind: 'started-late' },
+        sentence: 'Kubescape started watching after these containers were already running: a connection opened before then and kept open is not here.',
+      },
+    },
+    {
+      name: 'late, which Kubescape watched from its start and which called nothing while it learned, is complete',
+      actual: () => {
+        const w = modelOf(trafficResources({ late: '66dbd65747' }), TRAFFIC_RECORDS).workloads.get(late);
+        return { state: w?.state, itCalled: pairs(w?.itCalled), empty: NONE_SEEN, window: w?.window, sentence: w && stateSentence(w), windowLine: WINDOW_LINE(w?.window ?? '') };
+      },
+      expected: {
+        state: { kind: 'complete' },
+        itCalled: [],
+        empty: 'None seen while Kubescape learned.',
+        window: '5m',
+        sentence: 'Kubescape watched these containers from their start for 5m.',
+        windowLine:
+          "Kubescape records a call when a connection opens, and only while it learns a container: 5m from the container's start. A call missing here may still happen: made less often, made after that, or over a connection that was already open when Kubescape started watching.",
+      },
+    },
+    {
+      name: 'a container with no record makes the workload not-recorded',
+      actual: () => {
+        const r = withPods(trafficResources(), client, (p) => withAppContainers(p, ['to-server', 'recommender', 'outside-http', 'outside-tcp', 'extra']));
+        const state = modelOf(r, TRAFFIC_RECORDS).workloads.get(client)?.state;
+        return { state, sentences: state?.kind === 'not-recorded' ? state.containers.map(notRecordedSentence) : state };
+      },
+      expected: { state: { kind: 'not-recorded', containers: [{ container: 'extra', word: null }] }, sentences: ['Kubescape has no record of extra.'] },
+    },
+    {
+      name: 'a record that reached its size limit makes the workload not-recorded, in the words of the board',
+      actual: () => {
+        const state = modelOf(trafficResources(), replacing(TRAFFIC_RECORDS, RECORDS.late, withStatus(RECORDS.late, 'too-large'))).workloads.get(late)?.state;
+        return state?.kind === 'not-recorded' ? { kind: state.kind, sentences: state.containers.map(notRecordedSentence) } : state;
+      },
+      expected: { kind: 'not-recorded', sentences: ['Kubescape did not record app: Kubescape stopped recording: the record reached its size limit.'] },
+    },
+    {
+      // Kubescape wrote this record; netatlas could not read it, which is not the same as no record.
+      name: 'a record netatlas could not read makes the workload not-recorded, with a sentence of its own',
+      actual: () => {
+        const reads = [
+          ...without(TRAFFIC_RECORDS, RECORDS.clientOutsideHttp).map(readProfile),
+          unreadableProfile(RECORDS.clientOutsideHttpListed, 'too large to read'),
+        ];
+        const r = trafficResources();
+        const state = observedModel(r, clusterGraph(r), connectionsData(reads, { bytes: 0, ms: 0 }), defaultHidden(r)).workloads.get(client)?.state;
+        return state?.kind === 'not-recorded' ? { kind: state.kind, sentences: state.containers.map(notRecordedSentence) } : state;
+      },
+      expected: { kind: 'not-recorded', sentences: ["Kubescape's record of outside-http is too large to read."] },
+    },
+    {
+      // A GET that storage answers with the spec emptied, as a plain list does, holds no connection: it is no record with
+      // no calls, it is one netatlas cannot read.
+      name: 'a GET answered with its spec emptied makes the workload not-recorded, and says why',
+      actual: () => {
+        const reads = [...without(TRAFFIC_RECORDS, RECORDS.clientOutsideHttp).map(readProfile), readProfile(RECORDS.clientOutsideHttpListed)];
+        const r = trafficResources();
+        const state = observedModel(r, clusterGraph(r), connectionsData(reads, { bytes: 0, ms: 0 }), defaultHidden(r)).workloads.get(client)?.state;
+        return state?.kind === 'not-recorded' ? { kind: state.kind, sentences: state.containers.map(notRecordedSentence) } : state;
+      },
+      expected: {
+        kind: 'not-recorded',
+        sentences: ["netatlas cannot read Kubescape's record of outside-http: Kubescape's storage answered it with its spec emptied, as a plain list does."],
+      },
+    },
+    {
+      name: 'a workload with no record at all has no record',
+      actual: () => ({
+        state: modelOf(trafficResources(), without(TRAFFIC_RECORDS, RECORDS.clientToServer, RECORDS.clientRecommender, RECORDS.clientOutsideHttp, RECORDS.clientOutsideTcp, RECORDS.clientRun1)).workloads.get(client)?.state,
+        text: NO_RECORD,
+      }),
+      expected: {
+        state: { kind: 'no-record' },
+        text: 'Kubescape has no record of this workload. It records a container a few minutes after it sees it start, and skips the workloads it is told to ignore.',
+      },
+    },
+  ]);
+});
+
+// A workload Kubescape has no record of shows only what the records of other workloads say of it, so an empty list there
+// says nothing of what Kubescape learned.
+it.each<[string, Parameters<typeof emptyCallsText>[0], string]>([
+  ['a complete record', { kind: 'complete' }, 'None seen while Kubescape learned.'],
+  ['a record that started late', { kind: 'started-late' }, 'None seen while Kubescape learned.'],
+  ['no record', { kind: 'no-record' }, "None in other workloads' records."],
+])('what an empty list of calls says %#: %s', (_name, state, expected) => expect(emptyCallsText(state)).toBe(expected));
+
+describe('records netatlas could not read that name no workload it shows', () => {
+  /** The model of run 3's records with late's that are given read in place of theirs, while late runs no pod. */
+  const lateGone = (lateReads: readonly ReturnType<typeof unreadableProfile>[]) => {
+    const r = withoutPods(trafficResources(), late);
+    const reads = [...without(TRAFFIC_RECORDS, RECORDS.late, RECORDS.lateOther).map(readProfile), ...lateReads];
+    return observedModel(r, clusterGraph(r), connectionsData(reads, { bytes: 0, ms: 0 }), defaultHidden(r)).unshownUnreadable;
+  };
+
+  rows([
+    {
+      name: 'one, named in a line above the records',
+      actual: () => lateGone([unreadableProfile(RECORDS.late, 'too large to read')]),
+      expected: '1 record netatlas could not read names no workload it shows.',
+    },
+    {
+      name: 'two, named in a line above the records',
+      actual: () => lateGone([unreadableProfile(RECORDS.late, 'too large to read'), unreadableProfile(RECORDS.lateOther, 'too large to read')]),
+      expected: '2 records netatlas could not read name no workload it shows.',
+    },
+    {
+      // Its workload's panel names it, so the line above the records does not.
+      name: "none, when the only one netatlas could not read is on a running workload's container",
+      actual: () => {
+        const r = trafficResources();
+        const reads = [...without(TRAFFIC_RECORDS, RECORDS.clientOutsideHttp).map(readProfile), unreadableProfile(RECORDS.clientOutsideHttpListed, 'too large to read')];
+        return observedModel(r, clusterGraph(r), connectionsData(reads, { bytes: 0, ms: 0 }), defaultHidden(r)).unshownUnreadable;
+      },
+      expected: null,
+    },
+  ]);
+});
+
+describe('an init container with no profile', () => {
+  rows([
+    {
+      name: "client's init container fetch-config, which has no record, is named apart",
+      actual: () => {
+        const w = modelOf(withPods(trafficResources(), client, (p) => withInitContainers(p, ['fetch-config'])), TRAFFIC_RECORDS).workloads.get(client);
+        return { state: w?.state, initWithoutRecord: w?.initWithoutRecord, sentences: w?.initWithoutRecord.map(initWithoutRecordSentence) };
+      },
+      expected: {
+        state: { kind: 'started-late' },
+        initWithoutRecord: ['fetch-config'],
+        sentences: ['Kubescape has no record of the init container fetch-config: it finished before Kubescape started watching, or ran too briefly.'],
+      },
+    },
+    {
+      // Ruling 28: an init container of the workload's own with no current record counts as a partial one.
+      name: "a real init container with no record: starter's restarted pod, its app watched from its start, started late",
+      actual: () => {
+        const w = modelOf(initResources('9c6c4c578'), INIT_RECORDS).workloads.get(starter);
+        return { state: w?.state, initWithoutRecord: w?.initWithoutRecord };
+      },
+      expected: { state: { kind: 'started-late' }, initWithoutRecord: ['fetch-config'] },
+    },
+  ]);
+});
+
+// Check B's ruling: in a meshed pod the sidecar holds the calls out, the callee's own container the calls in, and the
+// sidecar's own traffic is listed apart.
+describe("Istio's containers", () => {
+  /** mesh/client's sidecar record with two more calls out: to istiod for its configuration, and to its own admin port. */
+  const proxyWithIstiodAndLoopback = withSpec(RECORDS.meshClientProxy, {
+    egress: [
+      ...RECORDS.meshClientProxy.spec.egress,
+      {
+        identifier: 'to-istiod',
+        type: 'internal',
+        dns: '',
+        dnsNames: null,
+        ports: [{ name: 'TCP-15012', protocol: 'TCP', port: 15012 }],
+        podSelector: { matchLabels: { app: 'istiod', istio: 'pilot' } },
+        namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'istio-system' } },
+        ipAddress: '',
+      },
+      { identifier: 'to-loopback', type: 'external', dns: '', dnsNames: null, ports: [{ name: 'TCP-15000', protocol: 'TCP', port: 15000 }], podSelector: null, namespaceSelector: null, ipAddress: '127.0.0.1' },
+    ],
+  });
+  const appContainers = [RECORDS.meshClientToServer, RECORDS.meshClientRecommender, RECORDS.meshClientOutsideHttp, RECORDS.meshClientOutsideTcp];
+
+  rows([
+    {
+      name: "a meshed caller's calls are its sidecar's, and its name lookups its app containers'",
+      actual: () => {
+        const m = modelOf(meshResources(), MESH_RECORDS);
+        return { lines: meshClientLines(m.lines), itCalled: pairs(m.workloads.get(meshClient)?.itCalled), outside: outsideInOrder(m.outside) };
+      },
+      expected: { lines: MESH_CLIENT_LINES, itCalled: MESH_CLIENT_CALLS, outside: MESH_OUTSIDE },
+    },
+    {
+      // Its own pod on 15001 is the app containers' calls arriving at the sidecar, and 10.244.0.1 reaches its health port on 15021.
+      name: "a sidecar's own traffic is listed apart, and is no call into the workload",
+      actual: () => {
+        const m = modelOf(meshResources(), MESH_RECORDS);
+        const w = m.workloads.get(meshClient);
+        return {
+          istio: istioPart(m, meshClient),
+          calledIt: pairs(w?.calledIt),
+          calledFromOutside: pairs(w?.calledFromOutside),
+          linesIn: m.lines.filter((l) => l.to === meshClient),
+        };
+      },
+      expected: {
+        istio: [{ container: 'istio-proxy', calls: [['10.244.0.1', 'TCP 15021'], ['mesh / client', 'TCP 15001']] }],
+        calledIt: [],
+        calledFromOutside: [],
+        linesIn: [],
+      },
+    },
+    {
+      // server's own container records client and Istio's inbound source 127.0.0.6, a loopback address; its sidecar
+      // records only its own pod, which it forwards to, and the health port.
+      name: "a meshed callee's callers are its own container's",
+      actual: () => {
+        const m = modelOf(meshResources(), MESH_RECORDS);
+        const w = m.workloads.get(meshServer);
+        return {
+          calledIt: pairs(w?.calledIt),
+          calledFromOutside: pairs(w?.calledFromOutside),
+          lines: m.lines.filter((l) => l.from === meshClient && l.to === meshServer).map((l) => [l.protocol, l.port]),
+          istio: istioPart(m, meshServer),
+        };
+      },
+      expected: {
+        calledIt: [['mesh / client', 'TCP 8080']],
+        calledFromOutside: [],
+        lines: [['TCP', 8080]],
+        istio: [{ container: 'istio-proxy', calls: [['10.244.0.1', 'TCP 15021'], ['mesh / server', 'TCP 8080']] }],
+      },
+    },
+    {
+      name: 'istiod and a loopback address are not calls',
+      actual: () => {
+        const records = replacing(MESH_RECORDS, RECORDS.meshClientProxy, proxyWithIstiodAndLoopback);
+        const m = modelOf(meshResources(), records);
+        return {
+          lines: meshClientLines(m.lines),
+          itCalled: pairs(m.workloads.get(meshClient)?.itCalled),
+          outside: outsideInOrder(m.outside),
+          istio: istioPart(m, meshClient),
+        };
+      },
+      expected: {
+        lines: MESH_CLIENT_LINES,
+        itCalled: MESH_CLIENT_CALLS,
+        outside: MESH_OUTSIDE,
+        istio: [
+          {
+            container: 'istio-proxy',
+            calls: [
+              ['10.244.0.1', 'TCP 15021'],
+              ['127.0.0.1', 'TCP 15000'],
+              ['istio-system / istiod', 'TCP 15012'],
+              ['mesh / client', 'TCP 15001'],
+            ],
+          },
+        ],
+      },
+    },
+  ]);
+
+  // istio-proxy holds the workload's calls, so its record counts as the workload's own containers' records do. A sidecar
+  // with no record counts as a partial one, as an init container of the workload's own with no record does: atlas-b's
+  // meshed pods have records Kubescape made while they ran outside the mesh, and none of their sidecar. istio-init and
+  // istio-validation run before Kubescape can watch them and never count.
+  const stateOf = (r: ClusterResources, records: readonly unknown[]) => {
+    const w = modelOf(r, records).workloads.get(meshClient);
+    return { state: w?.state, sidecarWithoutRecord: w?.sidecarWithoutRecord, initWithoutRecord: w?.initWithoutRecord };
+  };
+  const appContainersComplete = appContainers.reduce<readonly unknown[]>((records, x) => replacing(records, x, complete(x)), MESH_RECORDS);
+  rows([
+    {
+      name: 'mesh/client as recorded started late',
+      actual: () => stateOf(meshResources(), MESH_RECORDS),
+      expected: { state: { kind: 'started-late' }, sidecarWithoutRecord: false, initWithoutRecord: [] },
+    },
+    {
+      name: "the sidecar's partial record counts though the app containers' are complete",
+      actual: () => stateOf(meshResources(), appContainersComplete),
+      expected: { state: { kind: 'started-late' }, sidecarWithoutRecord: false, initWithoutRecord: [] },
+    },
+    {
+      name: "a sidecar with no record counts as a partial one, though the app containers' are complete, and its Istio part says so",
+      actual: () => {
+        const w = modelOf(meshResources(), without(appContainersComplete, RECORDS.meshClientProxy)).workloads.get(meshClient);
+        return { state: w?.state, sidecarWithoutRecord: w?.sidecarWithoutRecord, initWithoutRecord: w?.initWithoutRecord, istio: w?.istio };
+      },
+      expected: {
+        state: { kind: 'started-late' },
+        sidecarWithoutRecord: true,
+        initWithoutRecord: [],
+        istio: [{ container: 'istio-proxy', state: 'not recorded', calls: [] }],
+      },
+    },
+    {
+      name: 'istio-init and istio-validation with no record count for nothing',
+      actual: () => stateOf(withPods(meshResources(), meshClient, (p) => withInitContainers(p, ['istio-init', 'istio-validation'])), MESH_RECORDS),
+      expected: { state: { kind: 'started-late' }, sidecarWithoutRecord: false, initWithoutRecord: [] },
+    },
+    {
+      // atlas-b's client runs istio-init and istio-proxy as init containers; its records are run 3's, made outside the mesh.
+      name: "atlas-b's client: in the mesh, with records made outside it",
+      actual: () => {
+        const m = modelOf(withPods(trafficResources(), client, (p) => withInitContainers(meshed(p), ['istio-init'])), TRAFFIC_RECORDS);
+        const w = m.workloads.get(client);
+        return { state: w?.state, sidecarWithoutRecord: w?.sidecarWithoutRecord, lines: inOrder(m.lines), itCalled: pairs(w?.itCalled), outside: outsideInOrder(m.outside) };
+      },
+      expected: { state: { kind: 'started-late' }, sidecarWithoutRecord: true, lines: LINES, itCalled: CLIENT_CALLS, outside: OUTSIDE },
+    },
+    {
+      name: 'the sentence for a sidecar with no record',
+      actual: () => SIDECAR_WITHOUT_RECORD,
+      expected: "Kubescape has no record of the sidecar istio-proxy. In a mesh the sidecar makes the workload's calls, so calls may be missing here.",
+    },
+  ]);
+});
+
+describe('peers', () => {
+  /** client's to-server record with one more call out: to client's own pods, on TCP 9090. */
+  const toOwnPods = withSpec(RECORDS.clientToServer, {
+    egress: [
+      ...RECORDS.clientToServer.spec.egress,
+      { identifier: 'to-own-pods', type: 'internal', dns: '', dnsNames: null, ports: [{ name: 'TCP-9090', protocol: 'TCP', port: 9090 }], podSelector: { matchLabels: { app: 'client' } }, namespaceSelector: null, ipAddress: '' },
+    ],
+  });
+
+  rows([
+    {
+      name: "run 3's lines, each call drawn once though both of its ends record it",
+      actual: () => inOrder(modelOf(trafficResources(), TRAFFIC_RECORDS).lines),
+      expected: LINES,
+    },
+    {
+      name: 'what client called, its own namespace first and Kubernetes DNS last, and who called server and recommender',
+      actual: () => {
+        const { workloads } = modelOf(trafficResources(), TRAFFIC_RECORDS);
+        return { client: pairs(workloads.get(client)?.itCalled), server: pairs(workloads.get(server)?.calledIt), recommender: pairs(workloads.get(recommender)?.calledIt) };
+      },
+      expected: { client: CLIENT_CALLS, server: [['traffic / client', 'TCP 8080']], recommender: [['traffic / client', 'TCP 8080']] },
+    },
+    {
+      // server-allow selects the canary's pods too, so it lets client in on TCP 8080 there as well.
+      name: 'a selector two running workloads match draws a line to each, one of 2',
+      actual: () => {
+        const r = trafficResources();
+        const m = modelOf({ ...r, pods: [...r.pods, SERVER_CANARY] }, TRAFFIC_RECORDS);
+        return { lines: inOrder(m.lines.filter((l) => l.to === server || l.to === canary)), selectors: m.workloads.get(client)?.selectors };
+      },
+      expected: {
+        lines: [
+          { from: client, to: server, protocol: 'TCP', port: 8080, mark: 'allowed', oneOf: 2 },
+          { from: client, to: canary, protocol: 'TCP', port: 8080, mark: 'allowed', oneOf: 2 },
+        ],
+        selectors: ['2 running workloads have these labels, traffic / server and traffic / server-canary'],
+      },
+    },
+    {
+      name: 'a selector no running workload matches draws no line',
+      actual: () => {
+        const m = modelOf(withoutPods(trafficResources(), server), TRAFFIC_RECORDS);
+        return { lines: inOrder(m.lines.filter((l) => l.from === client)), selectors: m.workloads.get(client)?.selectors };
+      },
+      expected: {
+        lines: LINES.filter((l) => l.to !== server),
+        selectors: ['pods labelled app=server in traffic: no running workload has these labels'],
+      },
+    },
+    {
+      name: 'a call to a namespace the map hides draws no line, and the panel says the peer is hidden',
+      actual: () => {
+        const r = trafficResources();
+        const m = modelOf(r, TRAFFIC_RECORDS, new Set([...defaultHidden(r), 'traffic']));
+        const line = m.workloads.get(client)?.itCalled.find((l) => l.peer === 'traffic / server');
+        return { lines: m.lines, toServer: line && [line.peer, line.label, line.note] };
+      },
+      expected: { lines: [], toServer: ['traffic / server', 'TCP 8080', 'hidden on the map'] },
+    },
+    {
+      // A workload's replicas calling each other: the map draws no line from a box to itself, and the call is still
+      // in client's panel, as a call out and as a call in.
+      name: 'a call from client to its own pods draws no line, and its panel lists the call both ways',
+      actual: () => {
+        const m = modelOf(trafficResources(), replacing(TRAFFIC_RECORDS, RECORDS.clientToServer, toOwnPods));
+        const w = m.workloads.get(client);
+        return { lines: inOrder(m.lines), itCalled: pairs(w?.itCalled), calledIt: pairs(w?.calledIt) };
+      },
+      expected: { lines: LINES, itCalled: [['traffic / client', 'TCP 9090'], ...CLIENT_CALLS], calledIt: [['traffic / client', 'TCP 9090']] },
+    },
+  ]);
+});
+
+describe('outside', () => {
+  rows([
+    {
+      // Kubescape names an outside address by the name it saw looked up for it on that port only.
+      name: "client's outside destinations, the one on TCP 8078 told the name Kubescape saw on another port",
+      actual: () => {
+        const outside = outsideInOrder(modelOf(trafficResources(), TRAFFIC_RECORDS).outside);
+        return { outside, texts: outside.map(outsideText) };
+      },
+      expected: { outside: OUTSIDE, texts: ['172.18.0.3, TCP 8078', 'outside-http.example (172.18.0.3), TCP 8080'] },
+    },
+  ]);
+});
+
+describe('called from outside', () => {
+  const outsideEntry = RECORDS.clientOutsideHttp.spec.egress.find((n) => n.type === 'external');
+
+  rows([
+    {
+      // Ingress from outside the cluster is listed in the panel only: it draws no line and is no outside destination.
+      name: "a call into server from an address outside the cluster is listed in server's panel only",
+      actual: () => {
+        const records = replacing(TRAFFIC_RECORDS, RECORDS.server, withSpec(RECORDS.server, { ingress: [...RECORDS.server.spec.ingress, outsideEntry] }));
+        const m = modelOf(trafficResources(), records);
+        return { calledFromOutside: pairs(m.workloads.get(server)?.calledFromOutside), lines: inOrder(m.lines), outside: outsideInOrder(m.outside) };
+      },
+      expected: { calledFromOutside: [['outside-http.example (172.18.0.3)', 'TCP 8080']], lines: LINES, outside: OUTSIDE },
+    },
+  ]);
+});
+
+describe('the marks', () => {
+  // LINES pins the first two marks: client to recommender no policy covers, client to server server-allow lets in.
+  const markOf = (r: ClusterResources, records: readonly unknown[], to: string, port: number) =>
+    modelOf(r, records)
+      .lines.filter((l) => l.from === client && l.to === to && l.port === port)
+      .map((l) => l.mark);
+  // netatlas does not check the ports an Istio rule names against a call, so a rule that names one cannot judge it.
+  const serverPortPolicy = authorizationPolicy('traffic', 'server-port', { selector: app('server'), action: 'ALLOW', rules: [{ to: [{ operation: { ports: ['8080'] } }] }] });
+  const meshedServerWithPolicy = withPolicies(withPods(trafficResources(), server, meshed), serverPortPolicy);
+  // client may call the outside address on TCP 8078 only.
+  const clientEgress = networkPolicy('traffic', 'client-egress', {
+    podSelector: app('client'),
+    policyTypes: ['Egress'],
+    egress: [{ to: [{ ipBlock: { cidr: '172.18.0.3/32' } }], ports: [{ protocol: 'TCP', port: 8078 }] }],
+  });
+
+  rows([
+    {
+      name: 'a call on a port server-allow does not open is refused',
+      actual: () => markOf(trafficResources(), replacing(TRAFFIC_RECORDS, RECORDS.clientToServer, CLIENT_TO_SERVER_ON_8078), server, 8078),
+      expected: ['refused'],
+    },
+    {
+      name: 'a call an AuthorizationPolicy decides by its port is not evaluated',
+      actual: () => markOf(meshedServerWithPolicy, TRAFFIC_RECORDS, server, 8080),
+      expected: ['not-evaluated'],
+    },
+    {
+      name: 'a call to an address is judged by the egress rules for that address: allowed on the port they open',
+      actual: () => markOf(withPolicies(trafficResources(), clientEgress), TRAFFIC_RECORDS, 'outside', 8078),
+      expected: ['allowed'],
+    },
+    {
+      name: 'a call to an address is judged by the egress rules for that address: refused on a port they do not open',
+      actual: () => markOf(withPolicies(trafficResources(), clientEgress), TRAFFIC_RECORDS, 'outside', 8080),
+      expected: ['refused'],
+    },
+    {
+      // A NetworkPolicy names TCP, UDP or SCTP only, so a call on another protocol is read and judged not evaluated, and
+      // the rest of the record stays readable: outside-tcp's call on TCP 8078 is still drawn.
+      name: 'a call on another protocol is not evaluated, and the record that holds it is still read',
+      actual: () => {
+        const icmp = { identifier: 'icmp', type: 'external', dns: '', dnsNames: null, ports: [{ name: 'ICMP-0', protocol: 'ICMP', port: 0 }], podSelector: null, namespaceSelector: null, ipAddress: '172.18.0.3' };
+        const records = replacing(TRAFFIC_RECORDS, RECORDS.clientOutsideTcp, withSpec(RECORDS.clientOutsideTcp, { egress: [...RECORDS.clientOutsideTcp.spec.egress, icmp] }));
+        const m = modelOf(trafficResources(), records);
+        return { state: m.workloads.get(client)?.state, outside: inOrder(m.lines.filter((l) => l.to === 'outside')).map((l) => [l.protocol, l.port, l.mark]) };
+      },
+      expected: {
+        state: { kind: 'started-late' },
+        outside: [
+          ['ICMP', 0, 'not-evaluated'],
+          ['TCP', 8078, 'uncovered'],
+          ['TCP', 8080, 'uncovered'],
+        ],
+      },
+    },
+  ]);
+});
+
+describe('allowed, not seen', () => {
+  // server-allow, with recommender let in on TCP 8080 too.
+  const serverAllowRecommender = networkPolicy('traffic', 'server-allow', {
+    ...SERVER_ALLOW.spec,
+    ingress: [
+      ...(SERVER_ALLOW.spec.ingress ?? []),
+      { from: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'shop' } }, podSelector: app('recommender') }], ports: [{ protocol: 'TCP', port: 8080 }] },
+    ],
+  });
+
+  rows([
+    {
+      // client called server, so its allowed call is no call not seen; no Prometheus runs here.
+      name: 'a workload Kubescape watched from its start lists the calls a policy allows that it did not see',
+      actual: () => {
+        const w = modelOf(withPolicies(trafficResources(), serverAllowRecommender), replacing(TRAFFIC_RECORDS, RECORDS.server, complete(RECORDS.server))).workloads.get(server);
+        return { state: w?.state, allowedNotSeen: pairs(w?.allowedNotSeen) };
+      },
+      expected: { state: { kind: 'complete' }, allowedNotSeen: [['shop / recommender', 'TCP 8080']] },
+    },
+    {
+      name: 'a workload that started before Kubescape lists none, and says why',
+      actual: () => ({
+        allowedNotSeen: pairs(modelOf(withPolicies(trafficResources(), serverAllowRecommender), TRAFFIC_RECORDS).workloads.get(server)?.allowedNotSeen),
+        text: ALLOWED_NOT_SEEN_ONLY_COMPLETE,
+      }),
+      expected: { allowedNotSeen: null, text: 'netatlas lists the allowed calls Kubescape did not see only for a workload it watched from the start.' },
+    },
+    {
+      // Kubescape writes a peer by its pod's labels. server's record names client by a label client's pods no longer
+      // carry, so no running workload matches it, and server-allow's call from client may be the very call it holds.
+      // client's own record of the call is gone, so nothing else shows it seen.
+      name: 'a workload whose record names a peer no running workload matches lists none, and says why',
+      actual: () => {
+        const versioned = withSpec(RECORDS.server, { ingress: RECORDS.server.spec.ingress.map((n) => ({ ...n, podSelector: { matchLabels: { app: 'client', version: '1' } } })) });
+        const r = withPods(trafficResources(), client, (p) => ({ ...p, labels: { ...p.labels, version: '2' } }));
+        const w = modelOf(r, without(replacing(TRAFFIC_RECORDS, RECORDS.server, complete(versioned)), RECORDS.clientToServer)).workloads.get(server);
+        return { state: w?.state, calledIt: pairs(w?.calledIt), allowedNotSeen: pairs(w?.allowedNotSeen), note: w?.allowedNotSeenNote };
+      },
+      expected: {
+        state: { kind: 'complete' },
+        calledIt: [],
+        allowedNotSeen: null,
+        note: 'netatlas lists the allowed calls Kubescape did not see only when it can match each peer of the record: one names labels no running workload has.',
+      },
+    },
+  ]);
+});

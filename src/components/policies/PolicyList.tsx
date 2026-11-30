@@ -1,16 +1,20 @@
 import { ClusterNote } from '@/components/frame/ClusterNote';
 import { ClusterSection } from '@/components/frame/ClusterSection';
+import { SuggestedList } from '@/components/suggestion/SuggestedList';
 import { count, POLICY_KIND_TEXT } from '@/model/format';
-import type { PolicyGroupRows } from '@/model/policies';
+import type { PolicyGroupRows, SuggestedRow } from '@/model/policies';
 import type { ClusterSnapshot } from '@/model/types';
 
 export interface PolicyGroup extends PolicyGroupRows {
   readonly snapshot: ClusterSnapshot;
+  /** The cluster's rows of Kubescape's suggestions. */
+  readonly suggested: readonly SuggestedRow[];
 }
 
 /**
  * The policies of each cluster, one table per cluster in the registry's order; a name opens the policy.
- * A cluster that is not live says how old its data is, and a kind netatlas may not read says so.
+ * A cluster that is not live says how old its data is, and a kind netatlas may not read says so. Under
+ * each, the NetworkPolicies Kubescape suggests for its workloads.
  */
 export function PolicyList({ groups, renderedAt }: { groups: readonly PolicyGroup[]; renderedAt: string }) {
   return (
@@ -59,6 +63,7 @@ export function PolicyList({ groups, renderedAt }: { groups: readonly PolicyGrou
           ) : g.empty ? (
             <p className="empty">{g.empty}</p>
           ) : null}
+          <SuggestedList cluster={g.cluster} rows={g.suggested} />
         </ClusterSection>
       ))}
     </>

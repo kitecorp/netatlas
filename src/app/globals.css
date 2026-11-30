@@ -13,15 +13,25 @@
   --line-strong: #3a4b69;
   --text: #e8edf5;
   --muted: #c3cfe0;
+  /* Text quieter than --muted, for a label over the lines it heads: 5.40:1 on --panel. */
+  --quiet: #7f93b2;
   --link: #6cb6ff;
   --link-hover: #9ccbff;
   --ok: #7bd88f;
+  --ok-text: #9be8a8;
+  --ok-bg: #12301f;
+  --refused: #ff7b72;
+  --refused-text: #ffa198;
   --open: #ffb3bd;
   --open-bg: #2a1920;
   --warn: #ffc97a;
   --warn-line: #ffb454;
   --warn-bg: #2b2315;
   --outside-line: #7f93b2;
+  /* The keyboard focus ring's width, and the gap that keeps it off its control: a control filled or edged in the
+     ring's colour, such as a primary button, would otherwise hide it. */
+  --ring-width: 2px;
+  --ring-gap: 2px;
   --sans: var(--font-inter), system-ui, sans-serif;
   --display: var(--font-space-grotesk), var(--font-inter), system-ui, sans-serif;
   --mono: var(--font-jetbrains-mono), ui-monospace, monospace;
@@ -41,6 +51,15 @@ body {
 
 a { color: var(--link); }
 a:hover { color: var(--link-hover); }
+/* One keyboard focus ring for every link, button, summary, field and focusable box, where each browser drew its own;
+   it follows each control's round corners and is 7.86:1 on --panel. */
+:focus-visible { outline: var(--ring-width) solid var(--link); outline-offset: var(--ring-gap); }
+/* A ring outside these controls would be cut, so each draws it inside itself, the same gap in from its edge: a table's
+   name link and Kubescape's control link fill their row's height down to the bottom of the box that scrolls the table,
+   the map's credit link sits in the map's corner, and the map's zoom buttons touch, so the next button would cover a
+   ring outside the one before it. The three links get room around their words for it in their own rules. */
+.table .name a:focus-visible, .control-link:focus-visible, .map-box .react-flow__attribution a:focus-visible,
+.map-box .react-flow__controls-button:focus-visible { outline-offset: calc(-1 * (var(--ring-width) + var(--ring-gap))); }
 
 .mono { font-family: var(--mono); font-size: 13px; }
 .muted { color: var(--muted); }
@@ -56,13 +75,26 @@ a:hover { color: var(--link-hover); }
 /* The views column. */
 .nav { flex: 1 1 224px; min-width: 0; padding: 20px 12px; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; gap: 24px; }
 .nav-brand { display: flex; flex-direction: column; gap: 8px; }
-.nav-name { padding: 0 12px; font-family: var(--display); font-size: 20px; line-height: 28px; font-weight: 600; }
+/* The column's head is netatlas's logo, built as its lockup file is: the mark's box 1.4 times the name's size and 0.2
+   of it away. The drawing starts 3px inside its box, so the head's left padding is 4px less than a view's, and the
+   mark's drawn edge sits about where the views' icons start. */
+.nav-name { display: flex; align-items: center; gap: 4px; padding: 0 12px 0 8px; font-family: var(--display); font-size: 20px; line-height: 28px; font-weight: 600; }
+.nav-name svg { flex: none; color: var(--link); }
 .nav-sub { font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--muted); }
 .nav-links { display: flex; flex-direction: column; gap: 4px; }
-.nav-link { display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 8px; color: var(--muted); text-decoration: none; }
+.nav-link { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; color: var(--muted); text-decoration: none; }
+/* A view's icon keeps its 16px beside a name of any length. */
+.nav-link .icon-stroke { flex: none; }
+/* Hover is a background, not the blue of a link in a sentence (a:hover), so a view under the pointer still reads
+   as a view. It comes before the current page's rule, which then wins at the same weight. */
+.nav-link:hover { background: var(--raised); color: var(--text); }
 .nav-link[aria-current='page'] { background: var(--selected); color: var(--text); font-weight: 600; }
-.nav-group, .eyebrow { font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
-.nav-group { padding: 12px 12px 4px; }
+.eyebrow { font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+/* The column's labels, a group's and Data sources, are smaller and quieter than a view, so each reads as the heading
+   of the lines under it and not as one more view. */
+.nav-label { font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--quiet); }
+/* A group's label sits under a hairline, at the icons' edge rather than the names'. */
+.nav-group { margin-top: 8px; padding: 12px 12px 4px; border-top: 1px solid var(--line); }
 .nav-sources { display: flex; flex-direction: column; gap: 8px; margin-top: auto; padding: 16px 12px 0; border-top: 1px solid var(--line); }
 .dot-line { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 /* The cluster dropdown under the name fills the column's width, and its menu opens inside the column, so
@@ -71,6 +103,16 @@ a:hover { color: var(--link-hover); }
 .nav .picker summary b, .nav .picker-menu a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav .picker-menu { right: 0; min-width: 0; }
 .nav .picker-menu a { display: block; line-height: 40px; }
+/* In the wide layout, where the column stands beside the page, it stays in view while a long page scrolls, so its
+   views and Data sources are always on screen. It is as tall as the window shows now (dvh, so a tablet's toolbar does
+   not hide its foot), and a window shorter than its content scrolls it on its own. 784px is where the column's 224px
+   and the page's 560px fit side by side (their flex bases above). The row stops wrapping at the same width, because a
+   media query counts a classic scrollbar and the row does not: between the two, the column would stay in view above
+   the page and cover it. No overscroll-behavior: on a column with nothing to scroll it keeps the wheel from the page. */
+@media (min-width: 784px) {
+  .frame { flex-wrap: nowrap; }
+  .nav { position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
+}
 
 /* The header row. */
 .header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 12px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
@@ -114,8 +156,9 @@ a:hover { color: var(--link-hover); }
 .table .num { text-align: right; }
 .table td.name, .table th.name { padding-top: 0; padding-bottom: 0; }
 /* A cluster's name stays on one line: broken at its hyphen, atlas-b reads as two words. A long name widens
-   the table, which then scrolls sideways in its box. */
-.table td.name a, .table th.name a { display: flex; align-items: center; min-height: 44px; font-family: var(--mono); font-size: 13px; white-space: nowrap; }
+   the table, which then scrolls sideways in its box. The link has room either side of the name for its focus ring,
+   drawn inside it; the negative margin keeps the name where the cell's padding puts it. */
+.table td.name a, .table th.name a { display: flex; align-items: center; min-height: 44px; padding-inline: 8px; margin-inline: -8px; font-family: var(--mono); font-size: 13px; white-space: nowrap; }
 /* An age stays on one line too: `10 s ago` broken after its number reads as two cells. */
 .table td.age { white-space: nowrap; }
 /* `0 · 9` broken at its dot reads as two figures. */
@@ -124,21 +167,21 @@ a:hover { color: var(--link-hover); }
 .table tr.row-down td, .table tr.row-down a { color: var(--open); }
 .side-title { margin: 0; font-family: var(--display); font-size: 20px; line-height: 28px; font-weight: 600; }
 .notice { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); }
-.notice h3 { margin: 0; font-size: 13px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.notice h3, .notice h4 { margin: 0; font-size: 13px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .notice ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 /* A linked item is as tall as the views' links, so a finger finds it. */
 .notice li a { display: flex; align-items: center; min-height: 44px; }
 .notice-warn { border-color: var(--warn-line); background: var(--warn-bg); }
-.notice-warn h3 { color: var(--warn); }
+.notice-warn h3, .notice-warn h4 { color: var(--warn); }
 .notice-open { border: 1px dashed var(--open); background: var(--open-bg); }
-.notice-open h3 { color: var(--open); }
+.notice-open h3, .notice-open h4 { color: var(--open); }
 .empty { color: var(--muted); }
 
 /* The policy map. */
 .banner { margin: 0; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); color: var(--muted); }
 .banner-open { border: 1px dashed var(--open); background: var(--open-bg); color: var(--open); }
 .plain-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
-.map-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
+.map-toolbar, .outbound-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
 .map-counts { display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); }
 .map-counts b { color: var(--text); }
 .map-counts b.open-text { color: var(--open); }
@@ -156,8 +199,20 @@ fieldset.picker-menu { display: flex; flex-direction: column; gap: 2px; padding:
 .legend-vulnerable { fill: var(--open); }
 .line-text-networkpolicy { color: var(--link-hover); }
 .line-text-istio { color: var(--warn); }
-/* The map is scaled to fit its box, so the box never scrolls; the person zooms and pans inside it. */
-.map-box { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-deep); }
+/* What Kubescape saw: a dotted line, in the status green when a policy allows the call and in its mark's colour
+   otherwise (the arrowheads' colours are PolicyMap's OBSERVED_COLOURS). */
+.toggle-observed[aria-pressed='true'] { border-color: var(--ok); background: var(--ok-bg); color: var(--text); }
+.line-observed { fill: none; stroke: var(--ok); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1 6; }
+.line-observed-uncovered { stroke: var(--open); }
+.line-observed-refused { stroke: var(--refused); }
+.line-observed-not-evaluated { stroke: var(--outside-line); }
+.line-text-observed { color: var(--ok-text); }
+.ok-text { color: var(--ok-text); }
+.warn-text { color: var(--warn); }
+/* The map is scaled to fit its box, so the box never scrolls; the person zooms and pans inside it. The box is a size
+   container, so the map's height inside it can be worked out from its width (`100cqw`, PolicyMap's fittedHeightCss)
+   before any script has measured it. */
+.map-box { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-deep); container-type: inline-size; }
 .map-box .react-flow {
   --xy-background-color: var(--bg-deep);
   --xy-controls-button-background-color: var(--raised);
@@ -168,6 +223,9 @@ fieldset.picker-menu { display: flex; flex-direction: column; gap: 2px; padding:
   background: var(--bg-deep);
 }
 .map-box .react-flow__controls-button { width: 32px; height: 32px; }
+/* The credit link fills its box, so the focus ring it draws inside itself has room around the words. */
+.map-box .react-flow__attribution { padding: 0; }
+.map-box .react-flow__attribution a { display: block; padding: 6px 8px; }
 /* React Flow's pane takes every touch (touch-action: none in @xyflow/react/dist/style.css), which would
    stop a phone from scrolling the page over the map. Up and down scroll the page; a sideways drag or a
    pinch moves the map. */
@@ -192,13 +250,23 @@ a.map-node:hover { color: var(--text); border-color: var(--link); }
 .map-node-open .map-node-sub { color: var(--open); }
 .map-node-outside { background: var(--bg-deep); border: 1px dashed var(--outside-line); }
 .map-node-selected { background: #1e2d47; border: 2px solid var(--text); }
-.map-node-match { box-shadow: 0 0 0 3px var(--link); }
+.map-node-match { --match-band: 3px; box-shadow: 0 0 0 var(--match-band) var(--link); }
+/* A matched node's band has the ring's colour, so its ring stands outside the band, with the ring's gap between them. */
+.map-node-match:focus-visible { outline-offset: calc(var(--match-band) + var(--ring-gap)); }
 .map-handle { opacity: 0; pointer-events: none; }
 .map-edge-networkpolicy path.react-flow__edge-path { stroke: var(--link); stroke-width: 2; }
 .map-edge-istio path.react-flow__edge-path { stroke: var(--warn-line); stroke-width: 2; stroke-dasharray: 6 6; }
 .map-edge .react-flow__edge-textbg { fill: var(--bg-deep); }
 .map-edge-networkpolicy .react-flow__edge-text { fill: var(--link-hover); font-family: var(--mono); font-size: 12px; }
 .map-edge-istio .react-flow__edge-text { fill: var(--warn); font-family: var(--mono); font-size: 12px; }
+.map-edge-observed path.react-flow__edge-path { stroke: var(--ok); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1 7; }
+.map-edge-observed-uncovered path.react-flow__edge-path { stroke: var(--open); }
+.map-edge-observed-refused path.react-flow__edge-path { stroke: var(--refused); }
+.map-edge-observed-not-evaluated path.react-flow__edge-path { stroke: var(--outside-line); }
+.map-edge-observed .react-flow__edge-text { fill: var(--ok-text); font-family: var(--mono); font-size: 12px; }
+.map-edge-observed-uncovered .react-flow__edge-text { fill: var(--open); }
+.map-edge-observed-refused .react-flow__edge-text { fill: var(--refused-text); }
+.map-edge-observed-not-evaluated .react-flow__edge-text { fill: var(--muted); }
 .map-legend { display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); font-size: 13px; }
 
 /* The traffic view. A traffic edge's colour and dashes come from its mark (components/traffic/look.ts). */
@@ -212,15 +280,38 @@ a.map-node:hover { color: var(--text); border-color: var(--link); }
 .stands-out-reason, .stands-out-note { font-size: 13px; color: var(--muted); }
 .stands-out-note { margin: 0; }
 
-/* The Outbound view: a cell lists its workloads one under another, each with its verdicts or its figure. */
-.outbound-lead { margin: 0; }
+/* The Traffic page, read top to bottom: the jump list with the page's notes, the Traffic map with What stands out
+   beside it, then Outbound. The parts' headings are larger than What stands out's, so they read above it. */
+.parts { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.parts-top { display: flex; flex-direction: column; gap: 12px; padding: 12px 24px; border-bottom: 1px solid var(--line); }
+.jump-list { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; }
+/* Each link as tall as a finger needs. */
+.jump-list a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+.jump-list svg { flex: none; }
+.jump-list b { font-weight: 600; }
+.part-map { display: flex; flex-wrap: wrap; }
+.part { display: flex; flex-direction: column; gap: 16px; padding: 24px; }
+.part-outbound { border-top: 1px solid var(--line); }
+/* With All clusters, each cluster's Outbound is a section of its own, set further apart. */
+.part-outbound:has(> .section) { gap: 24px; }
+
+/* Outbound, the last part of the Traffic page: its lead sentence beside its search, then the table, where a cell lists
+   its workloads one under another, each with its verdicts or its figure. */
+.outbound-lead { margin: 0; flex: 1 1 420px; min-width: 0; }
+.outbound-head .search { flex: 0 1 380px; }
 .outbound-table td, .outbound-table th[scope='row'] { vertical-align: top; }
-/* May call takes what the others leave: its verdicts are the longest lines. */
-.outbound-table .col-destination { width: 24%; }
-.outbound-table .col-ports { width: 10%; }
-.outbound-table .col-do { width: 22%; }
+/* May call takes what the others leave: its verdicts are the longest lines. Five columns need more than a laptop's
+   width, and the box scrolls sideways below it. */
+.outbound-table { min-width: 1100px; }
+.outbound-table .col-destination { width: 20%; }
+.outbound-table .col-ports { width: 9%; }
+.outbound-table .col-do, .outbound-table .col-seen { width: 18%; }
 .th-note { display: block; font-weight: 400; }
 .destination { min-width: 0; overflow-wrap: anywhere; }
+/* The names and addresses Kubescape saw at a destination, each on its own line under it. */
+.destination-also { display: block; margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--muted); overflow-wrap: anywhere; }
+/* A cell that holds only a note, as Do call does for a destination Istio has no record of, starts at its top. */
+.outbound-table td > .cell-note:first-child { margin-top: 0; }
 .cell-lines { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
 .cell-may { display: flex; flex-direction: column; gap: 2px; }
 .cell-more { font-size: 13px; line-height: 18px; color: var(--muted); }
@@ -231,10 +322,13 @@ a.map-node:hover { color: var(--text); border-color: var(--link); }
 /* The side panel of the map's Internet node. A destination wraps beside its figure, which stays on one line. */
 .internet-list li span:last-child { flex: none; white-space: nowrap; }
 .internet-link { align-self: flex-start; }
+.internet-counts { display: flex; flex-direction: column; gap: 4px; }
+/* A link of its own line, as tall as a finger needs. */
+.internet-count-link { display: flex; align-items: center; min-height: 44px; }
 
 /* The side panel of one workload. */
 .panel-head { display: flex; flex-direction: column; gap: 4px; }
-.panel-title { margin: 0; font-family: var(--display); font-size: 24px; line-height: 32px; font-weight: 600; }
+.panel-title, .part-title { margin: 0; font-family: var(--display); font-size: 24px; line-height: 32px; font-weight: 600; }
 .panel-section { display: flex; flex-direction: column; gap: 8px; }
 .panel-policy { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; min-height: 44px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--text); text-decoration: none; }
 .panel-policy span:last-child { font-size: 12px; }
@@ -243,6 +337,12 @@ a.map-node:hover { color: var(--text); border-color: var(--link); }
 .panel-note { font-size: 12px; color: var(--muted); }
 .panel-summary { margin: 0; }
 .panel-state { margin: 0; }
+.panel-suggests { margin: 0; }
+/* A list inside another section of the panel, such as Called it under Kubescape saw. */
+.panel-subtitle { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.panel-note-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.panel-istio { display: flex; flex-direction: column; }
+.panel-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin: 0; padding: 4px 0; border-bottom: 1px solid var(--line); }
 
 /* The policy list. */
 .cluster-title { margin: 0; font-family: var(--mono); font-size: 16px; line-height: 24px; font-weight: 600; }
@@ -278,7 +378,8 @@ a.map-node:hover { color: var(--text); border-color: var(--link); }
 .group-box { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
 .group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .add-rule { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
-.icon-stroke { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+/* Round joins as well as round ends, as the prototype boards draw the app's icons. */
+.icon-stroke { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .rule-menu { display: flex; flex-direction: column; gap: 4px; padding: 4px; border: 1px solid var(--link); border-radius: 10px; background: var(--button); }
 .rule-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 44px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .rule-option:hover { background: var(--selected); }
@@ -336,6 +437,23 @@ section.yaml-pane > pre.yaml { padding: 12px 16px; }
 .note-ok { border: 1px solid #3f7a52; background: #12301f; color: #9be8a8; }
 .note-warn { border: 1px solid var(--warn-line); background: var(--warn-bg); color: #ffe2b8; }
 .token-panel { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--warn-line); border-radius: 10px; background: #1f1a12; }
+/* Kubescape's suggestion in the editor: the name it is created under, what stands beside its rules, and the review's lines. */
+.name-field { max-width: 480px; }
+.name-hint { font-size: 13px; }
+.rule-note { font-size: 12px; line-height: 16px; color: var(--warn); }
+.box-note { font-size: 12px; line-height: 16px; color: var(--muted); }
+.review-line { margin: 0; }
+.suggestion-head { display: flex; flex-direction: column; gap: 6px; }
+.suggestion-head p { margin: 0; }
+/* What creating the draft would change, its lists side by side where there is room. */
+.effect { display: flex; flex-direction: column; gap: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.effect-title { margin: 0; font-family: var(--display); font-size: 18px; line-height: 28px; font-weight: 600; }
+.effect-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px 24px; }
+.effect-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.effect-list h4 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.effect-list p { margin: 0; }
+.effect-list ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.effect-note { display: block; font-size: 12px; line-height: 16px; color: var(--muted); }
 .token-text { font-size: 13px; }
 .token-hint { font-size: 12px; }
 .field { display: flex; flex-direction: column; gap: 6px; }
@@ -421,7 +539,8 @@ a.toggle { color: var(--text); text-decoration: none; }
 .table td.severity.open-text { font-weight: 600; }
 .controls-table td { vertical-align: top; }
 .table td.control-id { padding-top: 0; padding-bottom: 0; }
-.control-link { display: flex; width: max-content; align-items: center; gap: 6px; min-height: 44px; font-family: var(--mono); font-size: 13px; }
+/* Room either side for the focus ring, drawn inside the link, as a table's name link has it. */
+.control-link { display: flex; width: max-content; align-items: center; gap: 6px; min-height: 44px; padding-inline: 8px; margin-inline: -8px; font-family: var(--mono); font-size: 13px; }
 .path-lines { display: flex; flex-direction: column; gap: 4px; font-family: var(--mono); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
 .more-paths > summary { display: flex; align-items: center; min-height: 44px; color: var(--link); font-family: var(--sans); font-size: 13px; cursor: pointer; }
 .more-paths[open] > summary { min-height: 0; margin-bottom: 4px; }

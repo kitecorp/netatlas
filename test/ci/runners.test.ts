@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -94,7 +95,56 @@ it('every Dependabot entry waits 7 days before it proposes a release', () => {
   expect(updates.map((update) => ({ ecosystem: update['package-ecosystem'], cooldown: update.cooldown }))).toStrictEqual([
     { ecosystem: 'docker', cooldown: { 'default-days': 7 } },
     { ecosystem: 'github-actions', cooldown: { 'default-days': 7 } },
+    { ecosystem: 'helm', cooldown: { 'default-days': 7 } },
   ]);
+});
+
+// The jobs of ci.yml that Required does not wait for yet: a job that has not yet been green on the pool, named here with
+// why and what proves it, until it is green in two runs in a row there. Empty since node-agent, which needs fanotify's
+// permission events from the runner's kernel, was green twice in a row on the pool.
+const NOT_REQUIRED: readonly string[] = [];
+
+// Required is the one check the branch rules require, so a job it does not wait for can fail and a pull request still
+// merges. NOT_REQUIRED may name only jobs ci.yml has, so a job renamed or removed leaves no entry behind, and Required
+// must exist, so a ci.yml without it cannot pass with two empty lists.
+it('Required waits for every other job of ci.yml', () => {
+  const { jobs } = parse(workflow('ci.yml').text) as { jobs: Record<string, { needs?: string[] }> };
+  const others = Object.keys(jobs).filter((id) => id !== 'Required');
+  expect({
+    required: Object.hasOwn(jobs, 'Required'),
+    needs: [...(jobs.Required?.needs ?? [])].sort(),
+    unknown: NOT_REQUIRED.filter((id) => !others.includes(id)),
+  }).toStrictEqual({
+    required: true,
+    needs: others.filter((id) => !NOT_REQUIRED.includes(id)).sort(),
+    unknown: [],
+  });
+});
+
+// Without if: always(), a job that fails makes GitHub skip Required, and a required check skipped that way may not block
+// the merge (GitHub's "Troubleshooting required status checks"). So Required runs whatever its jobs ended with, and its
+// one step fails on any result but success. The step's script runs here as GitHub runs a bash step, with RESULTS as
+// GitHub joins the jobs' results into it.
+it('Required runs whatever its jobs ended with, and passes only when every one succeeded', () => {
+  const { jobs } = parse(workflow('ci.yml').text) as { jobs: Record<string, { if?: string; steps?: (Step & { shell?: string; env?: Record<string, string> })[] }> };
+  const steps = jobs.Required?.steps ?? [];
+  const gate = (results: string) =>
+    spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', steps[0]?.run ?? 'exit 99'], { env: { ...process.env, RESULTS: results } }).status;
+
+  expect({
+    if: jobs.Required?.if,
+    steps: steps.map((step) => ({ shell: step.shell, results: step.env?.RESULTS })),
+    status: {
+      success: gate('success success success'),
+      failure: gate('success failure success'),
+      cancelled: gate('success success cancelled'),
+      skipped: gate('skipped success success'),
+    },
+  }).toStrictEqual({
+    if: 'always()',
+    steps: [{ shell: 'bash', results: "${{ join(needs.*.result, ' ') }}" }],
+    status: { success: 0, failure: 1, cancelled: 1, skipped: 1 },
+  });
 });
 
 // setup-buildx starts its builder from a BuildKit image, which runs privileged and builds the image the release pushes.

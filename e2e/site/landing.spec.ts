@@ -13,6 +13,7 @@ const pages: { name: string; path: string; pictures: string[] }[] = [
 // there.
 const docs = [
   { path: '/docs/install.html', name: 'Install' },
+  { path: '/docs/reader-mode.html', name: 'Reader mode' },
   { path: '/docs/clusters.html', name: 'Clusters' },
   { path: '/docs/eks.html', name: 'EKS' },
   { path: '/docs/policy-map.html', name: 'Policy map' },
@@ -23,6 +24,9 @@ const docs = [
   { path: '/docs/traffic.html', name: 'Traffic' },
   { path: '/docs/outbound.html', name: 'Outbound' },
   { path: '/docs/findings.html', name: 'Findings' },
+  { path: '/docs/kubescape.html', name: 'Kubescape' },
+  { path: '/docs/connections.html', name: 'Connections' },
+  { path: '/docs/suggested-policies.html', name: 'Suggested policies' },
   { path: '/docs/todo.html', name: 'What netatlas does not do yet' },
 ];
 // Each width the site is opened at, with the most the home page's pictures may weigh together there, in bytes, as
@@ -166,12 +170,12 @@ test("the demo section's video plays the demo, between 20 and 90 seconds long, i
   for (const source of sources) expect(Math.abs((await lengthOf(page, source)) - played.seconds)).toBeLessThan(0.1);
   // The text the video names walks the same five views, in the order the video shows them.
   const text = await page.locator(`[id="${await video.getAttribute('aria-describedby')}"]`).innerText();
-  expect([...text.matchAll(/\b(Overview|Policy map|editor|Traffic map|Outbound view|Findings view)\b/g)].map((found) => found[1]).filter((name, at, all) => all.indexOf(name) === at)).toEqual([
+  expect([...text.matchAll(/\b(Overview|Policy map|editor|Traffic map|Outbound|Findings view)\b/g)].map((found) => found[1]).filter((name, at, all) => all.indexOf(name) === at)).toEqual([
     'Overview',
     'Policy map',
     'editor',
     'Traffic map',
-    'Outbound view',
+    'Outbound',
     'Findings view',
   ]);
 });

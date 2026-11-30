@@ -78,6 +78,7 @@ export function trimPod(p: V1Pod): RawPod {
     ),
     mesh: meshOf(p),
     containers: [...(p.spec?.containers ?? []), ...(p.spec?.initContainers ?? [])].map((c) => c.name),
+    initContainers: (p.spec?.initContainers ?? []).map((c) => c.name),
     ...(istioRevision && { istioRevision }),
     ...(proxyRole && { proxyRole }),
     ...(sharedMeshConfig && { sharedMeshConfig }),
@@ -178,6 +179,9 @@ export function trimDaemonSet(d: V1DaemonSet): DaemonSetInfo {
   return {
     namespace: d.metadata?.namespace ?? '',
     name: d.metadata?.name ?? '',
+    labels: d.metadata?.labels ?? {},
     containers: (d.spec?.template.spec?.containers ?? []).map((c) => ({ name: c.name, args: c.args ?? [] })),
+    desired: d.status?.desiredNumberScheduled ?? 0,
+    ready: d.status?.numberReady ?? 0,
   };
 }

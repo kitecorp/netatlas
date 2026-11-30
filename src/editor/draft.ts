@@ -1,3 +1,4 @@
+import { KUBE_DNS_TEXT } from '@/model/mesh-egress';
 import { policyTypesOf } from '@/model/netpol';
 import type { LabelSelector, NetworkPolicyObject, NetworkPolicySpec, Peer, PolicyPort, PolicyRule } from '@/model/types';
 import { parseCidr, parseLabels, parsePorts } from './parse';
@@ -20,6 +21,8 @@ export interface Row {
   readonly title: string;
   readonly detail: string;
   readonly kept: boolean;
+  /** The address block of a drawn row to an ipBlock, which the suggestion page names when Kubescape saw a name for it. */
+  readonly block?: string;
 }
 
 declare const opaque: unique symbol;
@@ -41,6 +44,13 @@ interface SideState {
 
 interface State {
   readonly base: NetworkPolicyObject;
+  /**
+   * What the cluster holds of the policy, which the draft is compared with: the base for a policy it has, null for one
+   * not created yet, and the policy as created once the create succeeds, while the base stays Kubescape's suggestion.
+   */
+  readonly held: NetworkPolicyObject | null;
+  /** The name the draft is saved under: the base's, or the one typed for a policy not created yet. */
+  readonly name: string;
   readonly in: SideState;
   readonly out: SideState;
 }
@@ -57,7 +67,6 @@ const GROUPS: readonly Group[] = ['outside', 'namespace', 'cluster'];
 const ANY_ADDRESS = '0.0.0.0/0';
 const ANYTHING = 'Anything, in this cluster or outside it';
 const KEPT = 'Kept as written';
-const DNS_TITLE = 'Kubernetes DNS';
 const DNS_DETAIL = 'kube-dns in kube-system, UDP and TCP 53';
 const NAMESPACE_NAME = 'kubernetes.io/metadata.name';
 const KUBE_DNS_PEER: Peer = { namespaceSelector: { matchLabels: { [NAMESPACE_NAME]: 'kube-system' } }, podSelector: { matchLabels: { 'k8s-app': 'kube-dns' } } };
@@ -128,12 +137,43 @@ export function draftFromPolicy(p: NetworkPolicyObject): Draft {
     open: baseOpen(p, s),
     rules: (p.spec[RULES_KEY[s]] ?? []).map((rule) => ({ rule, removedPeers: [], removed: false, added: false })),
   });
-  return draftOf({ base: p, in: side('in'), out: side('out') });
+  return draftOf({ base: p, held: p, name: p.metadata.name, in: side('in'), out: side('out') });
 }
 
-/** The policy the draft started from, as the cluster had it. */
+/** A draft of a policy the cluster does not have yet, such as Kubescape's suggestion, which a create would add. */
+export function draftToCreate(p: NetworkPolicyObject): Draft {
+  return draftOf({ ...stateOf(draftFromPolicy(p)), held: null });
+}
+
+/** The policy the draft started from: as the cluster had it, or as suggested for a policy not created yet. */
 export function baseOf(d: Draft): NetworkPolicyObject {
   return stateOf(d).base;
+}
+
+/** What the cluster holds of the draft's policy; null while it does not have it yet. */
+export function heldOf(d: Draft): NetworkPolicyObject | null {
+  return stateOf(d).held;
+}
+
+/**
+ * The draft once the cluster created the policy that was sent, `sent`: the name and spec of the request, which the
+ * draft may have moved on from while it was on its way. The rules keep their rows and ids, so what the page writes
+ * beside them stays on the rows Kubescape suggested.
+ */
+export function asCreated(d: Draft, sent: { readonly name: string; readonly spec: NetworkPolicySpec }): Draft {
+  const st = stateOf(d);
+  return draftOf({ ...st, held: { ...st.base, metadata: { ...st.base.metadata, name: sent.name }, spec: sent.spec } });
+}
+
+/** The draft under another name; its rules and its base stay as they are. */
+export function renamed(d: Draft, name: string): Draft {
+  return draftOf({ ...stateOf(d), name });
+}
+
+/** The policy the draft describes: its base's metadata under the draft's name, with the draft's spec. */
+export function policyOf(d: Draft): NetworkPolicyObject {
+  const st = stateOf(d);
+  return { ...st.base, metadata: { ...st.base.metadata, name: st.name }, spec: specOf(d) };
 }
 
 const withSide = (d: Draft, s: Side, change: (side: SideState) => SideState): Draft => {
@@ -167,12 +207,21 @@ export function addRule(d: Draft, s: Side, i: RuleInput): Draft {
   return withSide(d, s, (side) => ({ ...side, rules: [...side.rules, { rule, removedPeers: [], removed: false, added: true }] }));
 }
 
+/** A row's id: its side, its rule's index there, and the peer's index in the rule for a row of one peer. */
+const ROW_ID = /^(in|out):(\d+)(?::(\d+))?$/;
+
+/** The index of a row's rule on its side, which stays the rule's as rows are removed and added; null for an id of no row. */
+export function ruleOfRow(id: string): number | null {
+  const m = ROW_ID.exec(id);
+  return m ? Number(m[2]) : null;
+}
+
 /**
  * Removes the peer of a row, or the whole rule of a kept or peerless row. A rule whose last peer goes
  * is removed with it: left as `from: []` it would let every caller in.
  */
 export function removeRow(d: Draft, s: Side, id: string): Draft {
-  const m = /^(in|out):(\d+)(?::(\d+))?$/.exec(id);
+  const m = ROW_ID.exec(id);
   if (m?.[1] !== s) return d;
   const index = Number(m[2]), peer = m[3] === undefined ? undefined : Number(m[3]);
   return withSide(d, s, (side) => ({
@@ -200,10 +249,10 @@ export function groupsOf(d: Draft, s: Side): { group: Group; title: string; rows
     const peers = peersOf(r.rule, s);
     if (!drawn(r.rule, s)) add(groupOf(peers[0]), { id: `${s}:${i}`, title: KEPT, detail: toYaml(displayRule(r.rule)).trimEnd(), kept: true });
     else if (!peers.length) add('cluster', { id: `${s}:${i}`, title: ANYTHING, detail: portsText(r.rule), kept: false });
-    else if (isDns(r.rule, s)) add('cluster', { id: `${s}:${i}:0`, title: DNS_TITLE, detail: DNS_DETAIL, kept: false });
+    else if (isDns(r.rule, s)) add('cluster', { id: `${s}:${i}:0`, title: KUBE_DNS_TEXT, detail: DNS_DETAIL, kept: false });
     else
       peers.forEach((p, j) => {
-        if (!r.removedPeers.includes(j)) add(groupOf(p), { id: `${s}:${i}:${j}`, title: peerTitle(p, ns), detail: peerDetail(p, r.rule), kept: false });
+        if (!r.removedPeers.includes(j)) add(groupOf(p), { id: `${s}:${i}:${j}`, title: peerTitle(p, ns), detail: peerDetail(p, r.rule), kept: false, ...(p.ipBlock ? { block: p.ipBlock.cidr } : {}) });
       });
   });
   return GROUPS.map((g) => ({ group: g, title: g === 'namespace' ? `In namespace ${ns}` : GROUP_TITLES[g], rows: rows.get(g) ?? [] }));
@@ -248,7 +297,7 @@ export function menuOptions(s: Side, group: Group, ns: string): { kind: RuleInpu
   return [
     { kind: 'any', title: 'Every pod in every namespace', hint: 'On every port or the ones you choose' },
     { kind: 'labels', title: 'Pods in chosen namespaces', hint: 'By namespace labels, and pod labels if you want' },
-    ...(s === 'out' ? [{ kind: 'dns' as const, title: DNS_TITLE, hint: 'kube-dns in kube-system, port 53' }] : []),
+    ...(s === 'out' ? [{ kind: 'dns' as const, title: KUBE_DNS_TEXT, hint: 'kube-dns in kube-system, port 53' }] : []),
   ];
 }
 

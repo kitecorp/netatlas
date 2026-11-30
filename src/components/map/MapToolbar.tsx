@@ -1,22 +1,23 @@
 'use client';
 
 import { useReplaceParam } from '@/components/frame/useReplaceParam';
-import type { Flow } from '@/model/flow';
+import type { Flow, FlowOptions } from '@/model/flow';
 import { NamespacePicker, type NamespacePickerProps } from './NamespacePicker';
 
 export interface MapToolbarProps {
   readonly counts: Flow['counts'];
   readonly namespaces: NamespacePickerProps['namespaces'];
-  readonly show: { readonly networkpolicy: boolean; readonly istio: boolean };
+  readonly show: FlowOptions['show'];
 }
 
 const KINDS = [
   { kind: 'networkpolicy', label: 'NetworkPolicy' },
   { kind: 'istio', label: 'Istio' },
+  { kind: 'observed', label: 'Kubescape saw' },
 ] as const;
 
 /**
- * The counts of what the map shows, the namespaces it shows, and which kinds of policy it draws.
+ * The counts of what the map shows, the namespaces it shows, and which lines it draws: each kind of policy, and what Kubescape saw.
  * Each choice is written to the URL (`ns`, `show`), so the server draws the map again and a link
  * keeps it; the other parameters stay as they are.
  */

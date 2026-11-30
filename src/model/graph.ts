@@ -1,9 +1,12 @@
 import { compareText, OUTSIDE, uniqueRefs, workloadIdOf } from './classes';
 import { workloadIndex } from './destinations';
 import { cannotReadLine, capitalised, forbidden, joinNames, workloadText } from './format';
-import { evaluateAuthorizationPolicies, noAllowPolicyText, refusersPhrase, type IstioResult } from './istio';
+import { enforcedPolicies, evaluateAuthorizationPolicies, noAllowPolicyText, refusersPhrase, type IstioResult } from './istio';
 import { meshEgressGaps, meshEgressText, type MeshEgressGap } from './mesh-egress';
 import { evaluateNetworkPolicies, netpolEvaluator } from './netpol';
+// Types only: observed.ts reads this module's HIDDEN, so a value from it would be a circle.
+import type { ObservedWorkload } from './observed';
+import { suggestionHref, UNTIL, type ObservedLine, type OutsideDestination } from './observed-common';
 import { formatPorts } from './ports';
 import type { ClusterResources, Mesh, PolicyRef, WatchedKind } from './types';
 
@@ -20,8 +23,9 @@ export interface WorkloadNode {
   readonly noPolicy: boolean;
   /**
    * Nothing restricts who may call it: no NetworkPolicy selects it for ingress or the ones that do let any caller in on
-   * every port, and no enforced ALLOW AuthorizationPolicy selects it or one that does has a rule that matches every
-   * request. False while netatlas may not read either kind, which could hold what restricts it.
+   * every port, no enforced ALLOW AuthorizationPolicy selects it or one that does has a rule that matches every
+   * request, and no enforced DENY AuthorizationPolicy refuses every request to it (IstioResult `denyEvery`). False while
+   * netatlas may not read either kind, which could hold what restricts it.
    */
   readonly open: boolean;
   /** For an open workload, the CUSTOM and DENY policies that still refuse some of its callers; empty otherwise. */
@@ -81,7 +85,8 @@ export interface ClusterGraph {
 export interface DetailLine {
   readonly peer: string;
   readonly label: string;
-  readonly kind: 'networkpolicy' | 'istio';
+  /** What draws the line: a policy of either kind, or a call Kubescape saw (observed.ts). */
+  readonly kind: 'networkpolicy' | 'istio' | 'observed';
   readonly note?: string;
 }
 
@@ -99,11 +104,41 @@ export interface WorkloadDetail {
    * of its namespace, and those of the mesh's root namespace aimed at a GatewayClass; null when there are none.
    */
   readonly notEvaluated: string | null;
+  /**
+   * The NetworkPolicy Kubescape suggests for it, and where its review stands: `ready to review`, or for a record still
+   * learning `after Kubescape stops learning, about ` with UNTIL where the view writes the time; null while there is
+   * nothing to offer or netatlas has no records of the cluster.
+   */
+  readonly suggestion: { readonly href: string; readonly state: string } | null;
+  /** What Kubescape saw it do; null while netatlas has no records of the cluster. */
+  readonly observed: ObservedWorkload | null;
+}
+
+/** What Kubescape saw in one cluster, as observedModel gives it, with the cluster's name for the suggestion's address. */
+export interface ObservedOfCluster {
+  readonly cluster: string;
+  readonly model: { readonly lines: readonly ObservedLine[]; readonly workloads: ReadonlyMap<string, ObservedWorkload>; readonly outside: readonly OutsideDestination[] };
+}
+
+/** The panel's line after why a workload is open, when Kubescape's suggested NetworkPolicy for it is ready to review. */
+export const SUGGESTS_A_POLICY = 'Kubescape suggests a policy: review it';
+
+/**
+ * Where the review of Kubescape's suggestion stands: ready once the record ended, from the start or late, and
+ * otherwise only for a record still learning, which says when it ends. A record not recorded or missing is offered
+ * nothing here.
+ */
+function suggestionOf(cluster: string, node: WorkloadNode, w: ObservedWorkload | undefined): WorkloadDetail['suggestion'] {
+  if (!w) return null;
+  const href = suggestionHref(cluster, node);
+  if (w.offered) return { href, state: 'ready to review' };
+  return w.state.kind === 'still-learning' ? { href, state: `after Kubescape stops learning, about ${UNTIL}` } : null;
 }
 
 const NO_SIDES = { ingress: [], egress: [] } as const;
 const ANYTHING = 'Anything, in this cluster or outside it';
-const HIDDEN = 'hidden on the map';
+/** The note on a panel's peer in a namespace the map does not show, for a policy's line and a call Kubescape saw alike. */
+export const HIDDEN = 'hidden on the map';
 
 const sameRefs = (a: readonly PolicyRef[], b: readonly PolicyRef[]) => a.length === b.length && a.every((r, i) => JSON.stringify(r) === JSON.stringify(b[i]));
 
@@ -138,13 +173,13 @@ export function clusterGraph(r: ClusterResources): ClusterGraph {
   }
   const nodes: WorkloadNode[] = [...pods].map(([id, w]) => {
     const restrictedBy = netpol.covered.get(id) ?? NO_SIDES;
-    const applied = istio.applied.get(id) ?? [], notEnforced = istio.notEnforced.get(id) ?? [];
-    const enforced = applied.filter((a) => !notEnforced.some((n) => n.kind === a.kind && n.namespace === a.namespace && n.name === a.name));
+    const applied = istio.applied.get(id) ?? [], enforced = enforcedPolicies(istio, id);
     const mesh = index.mesh(id), ingressOpen = npRead && !restrictedBy.ingress.length;
     // NetworkPolicies add up, so the rules with no peers that together cover every port let any caller in whatever the others say.
     const anyCaller = netpol.anyCaller.get(id) ?? [];
     const allowEvery = istio.allowEvery.get(id);
-    const open = npRead && (!restrictedBy.ingress.length || anyCaller.length > 0) && apRead && (!istio.allowSelected.has(id) || !!allowEvery);
+    // Istio reads DENY policies before ALLOW ones, so one that refuses every request closes the workload whatever the ALLOW policies say.
+    const open = npRead && (!restrictedBy.ingress.length || anyCaller.length > 0) && apRead && (!istio.allowSelected.has(id) || !!allowEvery) && !istio.denyEvery.has(id);
     const refusers = allowEvery?.refusers ?? istio.withoutAllow.get(id) ?? [];
     return {
       id,
@@ -158,7 +193,7 @@ export function clusterGraph(r: ClusterResources): ClusterGraph {
       openRefusers: open ? (mesh === 'ambient' ? refusers.filter((p) => !custom.has(`${p.namespace}/${p.name}`)) : refusers) : [],
       openedBy: open ? { networkPolicies: anyCaller, allow: allowEvery?.allow ?? [] } : { networkPolicies: [], allow: [] },
       anyCaller,
-      istioNotEnforced: notEnforced.length > 0,
+      istioNotEnforced: istio.notEnforced.has(id),
       istioEnforced: enforced,
       anyPeer: netpol.anyPeer.filter((m) => m.workload === id).map((m) => ({ side: m.side, ports: formatPorts(m.ports) })),
       meshEgress: meshEgress.get(id) ?? [],
@@ -244,8 +279,8 @@ export function notEvaluatedText(own: readonly PolicyRef[], meshWide: readonly P
   return `${where.join(' and ')} ${one ? 'is' : 'are'} attached by targetRef or targetRefs, not by a selector, so netatlas does not evaluate ${one ? 'it: it' : 'them: they'} may restrict who may call this workload.`;
 }
 
-/** What the side panel shows for one workload; undefined when the graph has no such workload. */
-export function workloadDetail(g: ClusterGraph, id: string, hidden: ReadonlySet<string>): WorkloadDetail | undefined {
+/** What the side panel shows for one workload, with what Kubescape saw when `observed` is given; undefined when the graph has no such workload. */
+export function workloadDetail(g: ClusterGraph, id: string, hidden: ReadonlySet<string>, observed?: ObservedOfCluster): WorkloadDetail | undefined {
   const all = g.namespaces.flatMap((n) => n.workloads);
   const node = all.find((w) => w.id === id);
   if (!node) return undefined;
@@ -287,5 +322,7 @@ export function workloadDetail(g: ClusterGraph, id: string, hidden: ReadonlySet<
       g.notEvaluated.filter((r) => r.namespace === node.namespace),
       g.notEvaluatedMeshWide.filter((r) => r.namespace !== node.namespace),
     ),
+    suggestion: observed ? suggestionOf(observed.cluster, node, observed.model.workloads.get(id)) : null,
+    observed: observed?.model.workloads.get(id) ?? null,
   };
 }

@@ -6,6 +6,10 @@ export interface RuleGroupProps {
   readonly group: Group;
   readonly title: string;
   readonly rows: readonly Row[];
+  /** What the suggestion page writes beside a row, by its id. */
+  readonly notes: ReadonlyMap<string, readonly string[]>;
+  /** What the suggestion page writes under the box; null for nothing. */
+  readonly note: string | null;
   /** The side is open, so its rules apply only once it is restricted again. */
   readonly open: boolean;
   readonly menuOpen: boolean;
@@ -22,7 +26,7 @@ function emptyText(side: Side, open: boolean): string {
 }
 
 /** One box of a side (outside the cluster, the namespace, across the cluster): its rows and its Add rule menu. */
-export function RuleGroup({ side, group, title, rows, open, menuOpen, ns, onMenu, onAdd, onForm, onRemove }: RuleGroupProps) {
+export function RuleGroup({ side, group, title, rows, notes, note, open, menuOpen, ns, onMenu, onAdd, onForm, onRemove }: RuleGroupProps) {
   const line = open ? 'open' : rows.length ? 'restricted' : 'empty';
   const connector = <div className={`group-connector group-connector-${side} connector-${line}`} aria-hidden="true" />;
   return (
@@ -44,6 +48,11 @@ export function RuleGroup({ side, group, title, rows, open, menuOpen, ns, onMenu
             <div className="rule-text">
               <span className="rule-title">{r.title}</span>
               {r.kept ? <pre className="rule-detail">{r.detail}</pre> : <span className="rule-detail">{r.detail}</span>}
+              {(notes.get(r.id) ?? []).map((n) => (
+                <span key={n} className="rule-note">
+                  {n}
+                </span>
+              ))}
             </div>
             <button type="button" className="remove-rule" aria-label={`Remove the rule ${r.title}`} onClick={() => onRemove(r.id)}>
               <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" className="icon-stroke">
@@ -53,6 +62,7 @@ export function RuleGroup({ side, group, title, rows, open, menuOpen, ns, onMenu
           </div>
         ))}
         {rows.length ? null : <div className="empty group-empty">{emptyText(side, open)}</div>}
+        {note ? <div className="box-note">{note}</div> : null}
       </div>
       {side === 'in' ? connector : null}
     </div>

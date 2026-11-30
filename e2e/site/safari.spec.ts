@@ -1,9 +1,19 @@
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 
 // Safari's engine, WebKit, puts no box that scrolls sideways in the Tab order by itself, as Chromium and Firefox do, so
 // a Safari reader on the keyboard could not scroll a code block or a table to its end. Each such box takes focus
-// itself. The site's WebKit project runs this file alone (playwright.site.config.ts).
-const pages = ['/', ...['install', 'clusters', 'eks', 'policy-map', 'open-workloads', 'istio-authorization-policies', 'mesh-egress', 'editing', 'traffic', 'outbound', 'findings', 'todo'].map((name) => `/docs/${name}.html`)];
+// itself. The site's WebKit project runs this file alone (playwright.site.config.ts). The build writes each
+// docs/<name>.md as docs/<name>.html, so the pages are read from docs/ and a new page is never left out.
+// Playwright loads this file as CommonJS, so __dirname is this folder.
+const pages = [
+  '/',
+  ...readdirSync(join(__dirname, '../../docs'))
+    .filter((file) => file.endsWith('.md'))
+    .sort()
+    .map((file) => `/docs/${file.replace(/\.md$/, '')}.html`),
+];
 
 for (const width of [375, 1280]) {
   test(`at ${width} px, Tab reaches every code block and table that scrolls sideways, on every page`, async ({ page }) => {

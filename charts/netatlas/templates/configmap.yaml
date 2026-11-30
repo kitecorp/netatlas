@@ -1,3 +1,4 @@
+{{- if eq .Values.mode "ui" }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -7,3 +8,4 @@ metadata:
 data:
   clusters.yaml: |
     {{- include "netatlas.registry" . | nindent 4 }}
+{{- end }}

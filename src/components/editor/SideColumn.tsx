@@ -10,6 +10,8 @@ export interface SideColumnProps {
   readonly side: Side;
   readonly draft: Draft;
   readonly ns: string;
+  /** What the suggestion page writes beside the rows, by row id, and under the boxes, by `<side>:<group>`. */
+  readonly notes: { readonly rows: ReadonlyMap<string, readonly string[]>; readonly groups: ReadonlyMap<string, string> };
   /** The open Add rule menu, as `<side>:<group>`. */
   readonly menu: string | null;
   readonly onMenu: (menu: string | null) => void;
@@ -29,7 +31,7 @@ export function SideHead({ side, open }: { side: Side; open: boolean }) {
 }
 
 /** One side's three boxes, joined by a line to its lock. */
-export function SideColumn({ side, draft, ns, menu, onMenu, onAdd, onForm, onRemove }: SideColumnProps) {
+export function SideColumn({ side, draft, ns, notes, menu, onMenu, onAdd, onForm, onRemove }: SideColumnProps) {
   const open = isOpen(draft, side);
   return (
     <div className={`side-column side-column-${side} bus-${open ? 'open' : 'restricted'}`}>
@@ -42,6 +44,8 @@ export function SideColumn({ side, draft, ns, menu, onMenu, onAdd, onForm, onRem
             group={g.group}
             title={g.title}
             rows={g.rows}
+            notes={notes.rows}
+            note={notes.groups.get(key) ?? null}
             open={open}
             menuOpen={menu === key}
             ns={ns}

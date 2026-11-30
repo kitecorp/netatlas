@@ -1,12 +1,14 @@
-// The Outbound view's rows: each destination outside the cluster, the workloads that may call it by
-// NetworkPolicy and by Istio, and the workloads that do call it by their own proxies' reports; and the
-// short list the map's Internet node shows.
+// The rows of Outbound, the last part of the Traffic page: each destination outside the cluster, the workloads that may
+// call it by NetworkPolicy and by Istio, the workloads that do call it by their own proxies' reports, and the
+// workloads Kubescape saw call it; and the short list the map's Internet node shows.
 import { unreadViewKinds } from './cannot-read';
 import { compareText, workloadIdOf, type PodClass } from './classes';
 import { callerOf, destinationOf, workloadIndex, type Caller, type Destination, type WorkloadIndex } from './destinations';
-import { cannotReadDepends, forbidden, formatBytes, formatRequests, joinNames, workloadText } from './format';
+import { cannotReadDepends, count, forbidden, formatBytes, formatRequests, joinNames, workloadText } from './format';
 import { byOrder } from './graph';
 import { cidrText, netpolEvaluator, type NetpolEvaluator } from './netpol';
+import { nameOnOtherPortText, uniqueNames } from './observed';
+import { nameKey, nameText, STILL_LEARNING, type OutsideDestination } from './observed-common';
 import {
   entriesSeenFrom,
   istioLayer,
@@ -20,14 +22,14 @@ import {
   type PortTargets,
   type Verdict,
 } from './outbound-mode';
-import { formatPorts, NONE, union, type PortSet } from './ports';
+import { formatPorts, isProtocol, NONE, union, type PortSet } from './ports';
 import type { PromSample } from './prometheus-answer';
 import { fromSource } from './samples';
 import { OUTSIDE_MESH_NODE } from './traffic';
 import type { TrafficFigures, TrafficSnapshot } from './traffic-status';
 import type { ClusterResources, ServiceEntryObject } from './types';
 
-export type OutboundKind = 'named' | 'seen' | 'blocked' | 'unregistered' | 'unattributed' | 'egress-gateway' | 'mesh-cluster' | 'address-range' | 'any';
+export type OutboundKind = 'named' | 'seen' | 'blocked' | 'unregistered' | 'unattributed' | 'egress-gateway' | 'mesh-cluster' | 'address-range' | 'any' | 'kubescape';
 
 /** A workload that may call the destination, as `<namespace> / <name>`, with its verdict on each layer. */
 export interface MayCall {
@@ -62,6 +64,13 @@ export interface DoCall {
   readonly bytes: number;
 }
 
+/** A workload Kubescape saw call the destination, the ports it called it on (`TCP 8080`), and whether Kubescape still learns it. */
+export interface SeenCall {
+  readonly workload: string;
+  readonly ports: string;
+  readonly learning: boolean;
+}
+
 export interface OutboundRow {
   readonly kind: OutboundKind;
   readonly destination: string;
@@ -69,6 +78,14 @@ export interface OutboundRow {
   readonly mayCall: readonly MayCall[];
   readonly othersMay: number;
   readonly doCall: readonly DoCall[];
+  /** The workloads Kubescape saw call the destination, by workload. */
+  readonly seen: readonly SeenCall[];
+  /** The addresses Kubescape saw at the destination, listed under it; none where the destination is the address. */
+  readonly addresses: readonly string[];
+  /** The other names Kubescape saw for the destination's addresses, listed under it with them. */
+  readonly otherNames?: readonly string[];
+  /** Under an address with no name of its own, the name Kubescape saw for it on another port (`nameOnOtherPortText`). */
+  readonly nameOnOtherPort?: string;
   readonly note?: string;
 }
 
@@ -76,7 +93,8 @@ export interface ShortList {
   /** `kind` tells a host or an address range from a sentence, which the panel sets as the table does. */
   readonly top: readonly { readonly kind: OutboundKind; readonly destination: string; readonly text: string }[];
   readonly named: number;
-  readonly total: number;
+  /** The destinations only Kubescape saw: rows of kind `kubescape`. */
+  readonly onlyKubescape: number;
 }
 
 /** The kinds that get one row per caller, in the order the view lists them. */
@@ -90,14 +108,19 @@ type CalledKind = 'named' | 'seen' | PerCallerKind | 'mesh-cluster';
 const isPerCaller = (kind: CalledKind): kind is PerCallerKind => (PER_CALLER as readonly CalledKind[]).includes(kind);
 
 /** What each row says that its figures cannot: why netatlas names no host, counts nothing, or lists no calls. */
-const NOTES: Readonly<Record<PerCallerKind | 'address-range' | 'any', string>> = {
+const NOTES: Readonly<Record<PerCallerKind | 'address-range' | 'any' | 'kubescape', string>> = {
   blocked: 'Istio refused these calls: the host is not registered.',
   unregistered: 'Istio keeps no host, SNI or IP for these calls, so netatlas cannot name the destination.',
   unattributed: 'ztunnel recorded no destination for these calls.',
   'egress-gateway': "Istio splits this link in two: the gateway's own calls are listed under their hosts.",
   'address-range': 'Istio records no address, so calls to this range are not counted here.',
   any: 'What these workloads call is listed in the rows above.',
+  kubescape:
+    'Istio has no record of calls to this address. Istio names no destination for TCP or TLS to a host it does not know (the Unregistered rows may be these calls), and measures neither DNS over UDP nor callers outside the mesh.',
 };
+
+/** A row Kubescape saw no call to: no workload under Kubescape saw, and no address under the destination. */
+const NOTHING_SEEN: Pick<OutboundRow, 'seen' | 'addresses'> = { seen: [], addresses: [] };
 
 /** The map's Internet node lists the ten destinations with the most calls (design 5.8). */
 const SHORT_LIST_LENGTH = 10;
@@ -284,27 +307,25 @@ const distinct = (lines: readonly MayCall[]): MayCall[] => [...new Map(lines.map
 type Judge = (c: PodClass) => { readonly netpol: Verdict; readonly istio: Verdict };
 
 /**
- * A host's row: its callers first, then, for a ServiceEntry host, the other workloads a rule of either
- * layer lets call it, by workload id. Every other workload neither layer blocks is counted, not listed:
- * those are the workloads that may call any host, and listing them would repeat them on every row.
+ * A destination's May call: the workloads of `callers` first, then, when `listAllowed`, the other workloads a rule
+ * of either layer lets call it, by workload id. Every other workload neither layer blocks is counted, not listed:
+ * those are the workloads that may call any destination, and listing them would repeat them on every row.
  */
-function hostRow(ctx: Context, kind: 'named' | 'seen', destination: string, ports: string, judge: Judge, called: Called | undefined): OutboundRow {
-  const calling = callingOf(called);
+function mayCallOf(ctx: Context, judge: Judge, callers: readonly (string | undefined)[], listAllowed: boolean): Pick<OutboundRow, 'mayCall' | 'othersMay'> {
   const judged = new Map([...ctx.classes].map(([id, classes]) => [id, classes.map((c) => ({ c, ...judge(c) }))]));
   const linesOf = (id: string | undefined) => (id === undefined ? [] : (judged.get(id) ?? []).map((v) => line(ctx, v.c, v.netpol.text, v.istio.text)));
-  const callerIds = new Set(calling.map((x) => x.id));
+  const callerIds = new Set(callers);
   const others = [...judged].filter(([id]) => !callerIds.has(id));
-  const isListed = (verdicts: readonly { netpol: Verdict; istio: Verdict }[]) => kind === 'named' && verdicts.some((v) => v.netpol.outcome === 'allowed' || v.istio.outcome === 'allowed');
+  const isListed = (verdicts: readonly { netpol: Verdict; istio: Verdict }[]) => listAllowed && verdicts.some((v) => v.netpol.outcome === 'allowed' || v.istio.outcome === 'allowed');
   const listed = others.filter(([, verdicts]) => isListed(verdicts));
   const othersMay = others.filter(([, verdicts]) => !isListed(verdicts) && verdicts.some((v) => v.netpol.outcome !== 'blocked' && v.istio.outcome !== 'blocked')).length;
-  return {
-    kind,
-    destination,
-    ports,
-    mayCall: distinct([...calling.flatMap((x) => linesOf(x.id)), ...listed.flatMap(([id]) => linesOf(id))]),
-    othersMay,
-    doCall: calling.map((x) => x.call),
-  };
+  return { mayCall: distinct([...callers.flatMap(linesOf), ...listed.flatMap(([id]) => linesOf(id))]), othersMay };
+}
+
+/** A host's row: its callers lead its May call, and only a ServiceEntry host lists the other workloads a rule lets call it. */
+function hostRow(ctx: Context, kind: 'named' | 'seen', destination: string, ports: string, judge: Judge, called: Called | undefined): OutboundRow {
+  const calling = callingOf(called);
+  return { kind, destination, ports, ...mayCallOf(ctx, judge, calling.map((x) => x.id), kind === 'named'), doCall: calling.map((x) => x.call), ...NOTHING_SEEN };
 }
 
 /**
@@ -361,6 +382,7 @@ function callersRow(ctx: Context, called: Called): OutboundRow {
     mayCall: distinct(calling.flatMap((x) => classesOf(ctx, x.id).map((c) => layerLine(ctx, c)))),
     othersMay: 0,
     doCall: calling.map((x) => x.call),
+    ...NOTHING_SEEN,
     ...(isPerCaller(called.kind) && { note: NOTES[called.kind] }),
   };
 }
@@ -409,6 +431,7 @@ function rangeRows(ctx: Context): OutboundRow[] {
       ),
       othersMay: 0,
       doCall: [],
+      ...NOTHING_SEEN,
       note: NOTES['address-range'],
     }));
 }
@@ -431,22 +454,85 @@ function anyRows(ctx: Context): OutboundRow[] {
   if (!open.length) return [];
   // The sort is stable, so the lines of one workload during a rollout keep their order.
   const mayCall = distinct(open.map((c) => layerLine(ctx, c))).sort((a, b) => compareText(a.workload, b.workload));
-  return [{ kind: 'any', destination: 'Any other address or domain', ports: '', mayCall, othersMay: 0, doCall: [], note: NOTES.any }];
+  return [{ kind: 'any', destination: 'Any other address or domain', ports: '', mayCall, othersMay: 0, doCall: [], ...NOTHING_SEEN, note: NOTES.any }];
 }
 
-export function outboundRows(r: ClusterResources, t: TrafficSnapshot | undefined): OutboundRow[] {
+/** Ports as `TCP 8078, TCP 8080`: each once, by protocol, then number. */
+const portsText = (ports: readonly Pick<OutsideDestination, 'protocol' | 'port'>[]): string =>
+  [...new Set(ports.toSorted((a, b) => compareText(a.protocol, b.protocol) || a.port - b.port).map((p) => `${p.protocol} ${p.port}`))].join(', ');
+
+/** The workloads Kubescape saw call these destinations, each once with every port it called them on, by workload. */
+function seenOf(ctx: Context, destinations: readonly OutsideDestination[]): SeenCall[] {
+  const calls = destinations.flatMap((d) => d.callers.map((c) => ({ workload: ctx.names.get(c.id) ?? c.id, learning: c.learning, at: d })));
+  return [...Map.groupBy(calls, (c) => c.workload)]
+    .map(([workload, of]) => ({ workload, ports: portsText(of.map((c) => c.at)), learning: of.some((c) => c.learning) }))
+    .sort((a, b) => compareText(a.workload, b.workload));
+}
+
+/** Whether one of the destination's names is the host, compared as Kubescape's names are. */
+const isAt = (d: OutsideDestination, host: string) => d.names.some((n) => nameKey(n) === nameKey(host));
+
+/** A host's row with what Kubescape saw there: each destination one of whose names is the host, by its callers, its addresses and its other names. */
+function withSeen(ctx: Context, row: OutboundRow, outside: readonly OutsideDestination[]): OutboundRow {
+  const joined = outside.filter((d) => isAt(d, row.destination));
+  if (!joined.length) return row;
+  // Compared as recorded, then listed as a person reads them.
+  const otherNames = uniqueNames(joined.flatMap((d) => d.names))
+    .filter((n) => nameKey(n) !== nameKey(row.destination))
+    .map(nameText);
+  return { ...row, seen: seenOf(ctx, joined), addresses: [...new Set(joined.map((d) => d.address))], ...(otherNames.length > 0 && { otherNames }) };
+}
+
+/**
+ * A destination only Kubescape saw: its first name, else its address, with its other names and its address under it,
+ * and under an address with no name of its own the name Kubescape saw for it on another port. Its callers lead May
+ * call, judged as the map judges a line to an address: by the egress rules for that address and port, and by the
+ * caller's Istio layer, which knows no host there.
+ */
+function kubescapeRow(ctx: Context, d: OutsideDestination, outside: readonly OutsideDestination[]): OutboundRow {
+  const [name, ...otherNames] = d.names;
+  // A NetworkPolicy's port names TCP, UDP or SCTP only, so a call on another protocol is judged on its address alone.
+  const target: NetpolTarget = { addresses: [d.address], ...(isProtocol(d.protocol) && { port: { number: d.port, protocol: d.protocol } }) };
+  const judge: Judge = (c) => ({ netpol: netpolLine(ctx, c, [target]), istio: istioVerdict(ctx.layer(c), null, c.namespace) });
+  const nameOnOtherPort = nameOnOtherPortText(d, outside);
+  return {
+    kind: 'kubescape',
+    destination: name === undefined ? d.address : nameText(name),
+    ports: portsText([d]),
+    ...mayCallOf(ctx, judge, d.callers.map((c) => c.id), false),
+    doCall: [],
+    seen: seenOf(ctx, [d]),
+    addresses: name === undefined ? [] : [d.address],
+    ...(otherNames.length > 0 && { otherNames: otherNames.map(nameText) }),
+    ...(nameOnOtherPort !== null && { nameOnOtherPort }),
+    note: NOTES.kubescape,
+  };
+}
+
+/**
+ * The rows of a cluster's destinations outside it. `outside` is what Kubescape saw (`observedModel(...).outside`): a
+ * destination one of whose names is a host's joins that host's row, and every other one is a row of its own.
+ */
+export function outboundRows(r: ClusterResources, t: TrafficSnapshot | undefined, outside: readonly OutsideDestination[] = []): OutboundRow[] {
   const ctx = contextOf(r), hosts = externalHosts(r);
   const called = t?.figures ? calledOf(t.figures, ctx, workloadIndex(r), t.clusterDomain, new Map([...hosts.keys()].map((host) => [hostKey(host), host]))) : [];
   const toHost = new Map(called.flatMap((x) => (x.kind === 'named' ? [[x.destination, x] as const] : [])));
   const named = [...hosts].flatMap(([host, entries]) => namedRow(ctx, host, entries, toHost.get(host)));
   const seen = called.filter((x) => x.kind === 'seen').map((x) => seenRow(ctx, x));
   // Named and seen hosts are one list: the busiest hosts come first, whether a ServiceEntry names them or not.
-  const hostRows = [...named, ...seen].sort((a, b) => byRate(a, b) || compareText(a.destination, b.destination));
+  const hostRows = [...named, ...seen].sort((a, b) => byRate(a, b) || compareText(a.destination, b.destination)).map((x) => withSeen(ctx, x, outside));
   // A per-caller row has exactly one caller.
   const byCaller = byOrder<OutboundRow>((x) => x.doCall[0]?.workload ?? '', (x) => x.destination);
   const perCaller = PER_CALLER.flatMap((kind) => called.filter((x) => x.kind === kind).map((x) => callersRow(ctx, x)).sort(byCaller));
   const meshClusters = called.filter((x) => x.kind === 'mesh-cluster').map((x) => callersRow(ctx, x)).sort(byOrder((x) => x.destination));
-  return [...hostRows, ...perCaller, ...meshClusters, ...rangeRows(ctx), ...anyRows(ctx)];
+  // An address in a range a NetworkPolicy names keeps a row of its own: the range's row lists who may call it, not who did.
+  const onlyKubescape = outside
+    .filter((d) => !hostRows.some((x) => isAt(d, x.destination)))
+    // Sorted by the names as Kubescape recorded them, not as a row shows them, without the final dot.
+    .sort(byOrder((d) => d.names[0] ?? d.address))
+    .map((d) => kubescapeRow(ctx, d, outside));
+  // What only Kubescape saw comes before the any row, whose note sends the reader to the rows above it for what its workloads call.
+  return [...hostRows, ...perCaller, ...meshClusters, ...rangeRows(ctx), ...onlyKubescape, ...anyRows(ctx)];
 }
 
 /**
@@ -471,8 +557,20 @@ export function internetShortList(rows: readonly OutboundRow[]): ShortList {
     .sort((a, b) => byRate(a, b) || byBytes(a, b))
     .slice(0, SHORT_LIST_LENGTH)
     .map((x) => ({ kind: x.kind, destination: x.destination, text: figureText(sumOf(x.doCall, 'requests'), sumOf(x.doCall, 'bytes')) }));
-  return { top, named: rows.filter((x) => x.kind === 'named' || x.kind === 'address-range').length, total: rows.filter((x) => x.kind !== 'any').length };
+  return {
+    top,
+    named: rows.filter((x) => x.kind === 'named' || x.kind === 'address-range').length,
+    onlyKubescape: rows.filter((x) => x.kind === 'kubescape').length,
+  };
 }
+
+/** The Internet panel's link to the rows only Kubescape saw, `1 destination only Kubescape saw`; none while there are none. */
+export const onlyKubescapeText = (list: ShortList): string | undefined =>
+  list.onlyKubescape > 0 ? count(list.onlyKubescape, 'destination only Kubescape saw', 'destinations only Kubescape saw') : undefined;
+
+/** The lines of a row's Kubescape saw cell: each workload with its ports, and `still learning` beside one Kubescape still learns. */
+export const seenLines = (row: Pick<OutboundRow, 'seen'>): { readonly workload: string; readonly ports: string; readonly learning: string | null }[] =>
+  row.seen.map((s) => ({ workload: s.workload, ports: s.ports, learning: s.learning ? STILL_LEARNING : null }));
 
 /**
  * The entries that share both verdict texts, as one group each, in the order of each group's first entry;
@@ -492,28 +590,31 @@ export function mayCallGroups(mayCall: readonly MayCall[], cap = 12): MayCallGro
 /**
  * The rows a search keeps, in their order. Like the policy list's search, the query is matched ignoring
  * case and the spaces around it, and an empty query keeps every row. A row is kept whole when the query
- * is part of its destination or of a workload under May call or Do call; the `any` row, when its
- * destination does not match, keeps only the workloads that match, and goes when none does.
+ * is part of its destination, of a name or address Kubescape saw there, or of a workload under May call,
+ * Do call or Kubescape saw; the `any` row, when its destination does not match, keeps only the workloads
+ * that match, and goes when none does. The name Kubescape saw for an address on another port belongs to that
+ * port's row, so a search for it does not keep the address's own row.
  */
 export function searchOutboundRows(rows: readonly OutboundRow[], query: string): OutboundRow[] {
-  const q = query.trim().toLowerCase();
+  // A name as Kubescape recorded it ends in a dot the rows do not show (nameText), so a pasted one still finds its row.
+  const q = nameText(query.trim()).toLowerCase();
   if (!q) return [...rows];
   const holds = (text: string) => text.toLowerCase().includes(q);
   return rows.flatMap((x): OutboundRow[] => {
-    if (holds(x.destination)) return [x];
+    if ([x.destination, ...x.addresses, ...(x.otherNames ?? [])].some(holds)) return [x];
     // The any row lists every open workload, so a search for some of them keeps only those.
     if (x.kind === 'any') {
       const mayCall = x.mayCall.filter((m) => holds(m.workload));
       return mayCall.length ? [{ ...x, mayCall }] : [];
     }
-    return [...x.mayCall, ...x.doCall].some((c) => holds(c.workload)) ? [x] : [];
+    return [...x.mayCall, ...x.doCall, ...x.seen].some((c) => holds(c.workload)) ? [x] : [];
   });
 }
 
 /**
- * What the Outbound view says of a cluster for which it makes no row: that nothing leaves it only when netatlas read
- * every kind the view rests on; otherwise nothing, since a kind it may not read could hold what leaves the cluster,
- * and the view's Cannot read lines say why.
+ * What Outbound says of a cluster for which it makes no row: that nothing leaves it only when netatlas read every
+ * kind Outbound rests on; otherwise nothing, since a kind it may not read could hold what leaves the cluster, and the
+ * page's Cannot read lines say why.
  */
 export function noDestinationText(r: ClusterResources): string | undefined {
   return unreadViewKinds(r).length ? undefined : 'No destination outside the cluster.';

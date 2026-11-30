@@ -2,9 +2,9 @@ import { LocalTime } from '@/components/frame/LocalTime';
 import type { UnreadBanner, WithoutResultsNote } from '@/model/findings';
 import { lastData, type FindingsSnapshot } from '@/model/findings-status';
 import type { GrantHint } from '@/server/views';
-import { GRANT_THE_ACCESS_AGAIN, INSTALL_KUBESCAPE, WHEN_KUBESCAPE_CANNOT_BE_READ, WHY_A_SIDE_HAS_NO_RESULTS } from './help-links';
+import { GRANT_THE_ACCESS_AGAIN, INSTALL_KUBESCAPE, WHEN_KUBESCAPE_CANNOT_BE_READ, WHY_A_SIDE_HAS_NO_RESULTS } from '@/model/help-links';
 
-/** A link out to a section of the docs (./help-links), marked as leaving netatlas. */
+/** A link out to a section of the docs (src/model/help-links.ts), marked as leaving netatlas. */
 export function DocLink({ href, children }: { href: string; children: string }) {
   return (
     <a className="doc-link" href={href}>
@@ -15,6 +15,20 @@ export function DocLink({ href, children }: { href: string; children: string }) 
       </svg>
     </a>
   );
+}
+
+/** How to grant the read rules for Kubescape's kinds again, each way with its command (`grantHint`). */
+export function GrantHints({ hints }: { hints: readonly GrantHint[] }) {
+  return hints.map((h) => (
+    // Keyed by the command, because a token login's two hints share their login.
+    <div key={h.command} className="grant-hint">
+      <p>{h.text}</p>
+      {h.link ? <DocLink href={h.link.href}>{h.link.text}</DocLink> : null}
+      <pre className="command">
+        <code>{h.command}</code>
+      </pre>
+    </div>
+  ));
 }
 
 export interface FindingsStateProps {
@@ -48,14 +62,7 @@ export function FindingsState({ findings, hints }: FindingsStateProps) {
           <h2 id="findings-state-title" className="findings-state-title">
             netatlas may not read Kubescape&apos;s results here
           </h2>
-          {hints.map((h) => (
-            <div key={h.login} className="grant-hint">
-              <p>{h.text}</p>
-              <pre className="command">
-                <code>{h.command}</code>
-              </pre>
-            </div>
-          ))}
+          <GrantHints hints={hints} />
           <DocLink href={GRANT_THE_ACCESS_AGAIN}>How to grant the access again</DocLink>
         </section>
       );

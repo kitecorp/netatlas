@@ -16,7 +16,12 @@ export function formatAge(ms: number, style: 'short' | 'long'): string {
 
 /** `a`, `a and b`, `a, b and c`. */
 export function joinNames(names: readonly string[]): string {
-  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return joinedParts(names, (words) => words).join('');
+}
+
+/** The names with the words joinNames puts between them as parts of their own, so a page can make each name a link. */
+export function joinedParts<T>(names: readonly T[], words: (text: string) => T): T[] {
+  return names.flatMap((n, i) => (i === 0 ? [n] : [words(i === names.length - 1 ? ' and ' : ', '), n]));
 }
 
 /** The text with its first letter capitalised, so that the rest of a sentence stands on its own. */
@@ -66,6 +71,24 @@ export const POLICY_KIND_TEXT: Readonly<Record<'NetworkPolicy' | 'AuthorizationP
 
 /** What Apply says, in the editor and in the route's answer, for a cluster netatlas cannot reach now. */
 export const CANNOT_APPLY = 'netatlas cannot reach this cluster now, so it cannot apply. Copy YAML still works.';
+
+/** What Create policy says, in the editor and in the create route's answer, for a cluster netatlas cannot reach now. */
+export const CANNOT_CREATE = 'netatlas cannot reach this cluster now, so it cannot create the policy. Copy YAML still works.';
+
+// Kubernetes' two name rules (apimachinery IsDNS1123Subdomain and IsDNS1123Label), in one place for the
+// registry, the editor and the create route.
+const DNS_SUBDOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+const DNS_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const LONGEST_SUBDOMAIN = 253;
+
+/** A lowercase DNS subdomain of at most 253 characters: the name of a NetworkPolicy, as of most objects. */
+export const isKubernetesName = (name: string): boolean => name.length <= LONGEST_SUBDOMAIN && DNS_SUBDOMAIN.test(name);
+
+/** What netatlas says of a name that is not a Kubernetes name, built from the same limit as the check. */
+export const KUBERNETES_NAME_RULE = `Use lower case letters, digits, '-' and '.', starting and ending with a letter or digit, at most ${LONGEST_SUBDOMAIN} characters.`;
+
+/** A DNS label, at most 63 characters and no dot: the name of a namespace, and of a cluster in the registry. */
+export const isNamespaceName = (name: string): boolean => DNS_LABEL.test(name);
 
 /**
  * `n` with one decimal below `wholeFrom` and whole from it. It stays a number, so printing it drops a

@@ -50,7 +50,7 @@ async function firstStatus(config: ClusterConfig): Promise<{ status: ClusterStat
 const reasonOf = (s: ClusterStatus) => ({ state: s.state, reason: s.state === 'unreachable' ? s.reason : undefined });
 
 test('an API server address that refuses the connection is unreachable at once', async () => {
-  // A port that was just free and is closed again, so connecting to it is refused.
+  // A port that was just open and is closed again, so connecting to it is refused.
   const server = createServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as { port: number }).port;

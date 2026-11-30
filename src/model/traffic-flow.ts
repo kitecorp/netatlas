@@ -1,6 +1,7 @@
 import { compareText } from './classes';
 import { meshSub, trafficMarks, type Flow, type FlowEdge, type FlowNode } from './flow';
 import type { ClusterGraph } from './graph';
+import { UNCOVERED_WORDS } from './observed-common';
 import { allowedText, figureLabel, figureWords, OUTSIDE_MESH, OUTSIDE_MESH_NODE, type ExtraNode, type TrafficEdge, type TrafficMark, type TrafficModel } from './traffic';
 
 /** What `trafficEdges` needs from the page: the mode, the ids of the nodes drawn, and the name of each. */
@@ -58,17 +59,21 @@ export function trafficLayout(policyMap: Flow, m: TrafficModel): TrafficLayout {
 /** The marks of a call the policies let in, whose spoken label says first what lets it in (`allowedText`). */
 const LET_IN: ReadonlySet<TrafficMark> = new Set(['allowed', 'unused', 'quiet', 'not-measured']);
 
-/** What each mark adds to an edge's spoken label, after what lets the call in; an edge the policies were not compared with adds nothing. */
-const MARK_WORDS: Readonly<Record<TrafficMark, string | undefined>> = {
+/**
+ * What each mark adds to an edge's spoken label, after what lets the call in; an edge the policies were not compared with
+ * adds nothing. A call Kubescape saw that no policy covers is told in the same words (observed-common.ts).
+ */
+export const MARK_WORDS: Readonly<Record<TrafficMark, string | undefined>> = {
   allowed: undefined,
-  uncovered: 'covered by no policy',
+  uncovered: UNCOVERED_WORDS,
   unused: 'no calls recorded in the last 24 hours',
   quiet: 'no calls in the last 5 minutes',
   'not-measured': 'traffic not measured',
   'refused-istio': 'refused by Istio',
   'refused-network': 'refused by the network',
   'answered-denied': 'answered though the policies now deny it',
-  outbound: 'leaves the cluster: see the Outbound view',
+  // Outbound is the part of the Traffic page under the map, which lists where these calls go.
+  outbound: 'leaves the cluster: see Outbound below the map',
   'not-evaluated': undefined,
 };
 
@@ -80,7 +85,9 @@ export const TRAFFIC_LEGEND: readonly { readonly mark: TrafficMark; readonly tex
   { mark: 'refused-istio', text: 'refused by Istio' },
   { mark: 'refused-network', text: 'refused by the network' },
   { mark: 'answered-denied', text: 'answered though the policies now deny it' },
-  { mark: 'outbound', text: 'leaves the cluster' },
+  // In the legend this line and the allowed one are both solid and differ by colour alone, so the words say where it
+  // ends, as the map always draws it: on the labelled Internet node.
+  { mark: 'outbound', text: 'leaves the cluster, to the Internet node' },
   // The grey of the edges not compared with the policies, which the edges not measured share.
   { mark: 'not-evaluated', text: 'not compared with the policies, or not measured' },
 ];

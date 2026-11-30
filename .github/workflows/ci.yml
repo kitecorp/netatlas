@@ -81,7 +81,29 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.1
-      - run: helm lint charts/netatlas --values charts/netatlas/ci/two-clusters-values.yaml
+      # git ignores Kubescape's packaged chart, and Helm refuses to render or package a chart whose dependency is missing
+      # from charts/ (helm lint only warns), so it is fetched before every step that reads the chart, Artifact Hub's
+      # linter included. update, not build: build refuses a repository that this runner's Helm has not added, and
+      # Chart.yaml pins the version exactly, so update writes the committed Chart.lock again. The lock names the version
+      # only: its digest hashes the dependency's name, version and repository, and Helm compares no digest of the file it
+      # downloads. So the next step compares the archive's bytes with the sha256 the repository commits, and the step
+      # after it refuses a lock that names another version.
+      - name: Fetch Kubescape's chart
+        run: helm dependency update charts/netatlas
+      - name: Kubescape's chart is the archive the repository pins
+        run: bash scripts/kubescape-chart-digest.sh
+      - name: Chart.lock is the one committed
+        run: git diff --exit-code -- charts/netatlas/Chart.lock
+      # helm lint exits 0 when a template calls fail, so each lint has a helm template with the same values beside it,
+      # which exits 1 when one of the chart's checks refuses the values. Reader mode installs only in netatlas-access.
+      - name: Lint and render the chart for two clusters
+        run: |
+          helm lint charts/netatlas --values charts/netatlas/ci/two-clusters-values.yaml
+          helm template netatlas charts/netatlas --values charts/netatlas/ci/two-clusters-values.yaml > /dev/null
+      - name: Lint and render the chart in reader mode
+        run: |
+          helm lint charts/netatlas --values charts/netatlas/ci/reader-values.yaml --namespace netatlas-access
+          helm template netatlas charts/netatlas --values charts/netatlas/ci/reader-values.yaml --namespace netatlas-access > /dev/null
       # helm lint does not read the artifacthub.io annotations; Artifact Hub's own linter does. Its image is
       # pinned by digest, which cannot move, and is built for linux/amd64 only, so on these arm64 runners it runs under
       # QEMU. The image that installs QEMU for amd64 is pinned by digest too, rather than the action's default, latest,
@@ -173,6 +195,9 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.1
+      # kubescape.sh and install.sh fetch Kubescape's chart themselves and check its bytes and Chart.lock, so a person
+      # who runs them on a fresh clone gets the same as this job.
+      #
       # install.sh builds the image with buildx and loads it into docker. The BuildKit inside the runners' docker,
       # 0.12.5, fails on the Dockerfile's COPY --exclude of / ("/proc/mounts": not found), so the build runs in the
       # BuildKit container this action starts, with the buildx the package job uses. That container runs BuildKit
@@ -182,10 +207,14 @@ jobs:
         with:
           version: v0.39.1
           driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
-      # Node 26 for linux arm64 links libatomic, which the runners' Linux does not install by itself.
-      - name: Install libatomic
+      # Node 26 for linux arm64 links libatomic, and scripts/e2e/kubescape.sh reads Kubescape's storage objects with yq
+      # (mikefarah's, which the runners' Linux packages, as the package job installs it); neither is installed by itself.
+      # The version is printed because kubescape.sh relies on -p=json and sort_keys, which not every yq release takes.
+      - name: Install libatomic and yq
         timeout-minutes: 5
-        run: rpm -q libatomic >/dev/null || sudo dnf install -y libatomic
+        run: |
+          rpm -q libatomic yq >/dev/null || sudo dnf install -y libatomic yq
+          yq --version
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -193,8 +222,11 @@ jobs:
       - run: npm ci
       - run: npx playwright install chromium
       - run: bash scripts/e2e/up.sh
+      # kubescape.sh before install.sh: atlas-b's release in reader mode makes the token install.sh copies to atlas-a.
       - run: bash scripts/e2e/kubescape.sh
       - run: bash scripts/e2e/install.sh
+      # The chart's CRD check against atlas-b's release, which needs a cluster, so it runs here and not in package.
+      - run: npm run test:kind-chart
       - run: bash scripts/e2e/wait-traffic.sh
       - run: npm run e2e:kind
       - name: Gather what failed
@@ -258,12 +290,58 @@ jobs:
           path: playwright-report/
           if-no-files-found: ignore
 
+  # Kubescape's real node agent, in a kind cluster of its own with the chart installed in reader mode, and what netatlas
+  # relies on in what it records. Docker Desktop's kernel cannot run the agent, so this runs only here.
+  node-agent:
+    runs-on: netatlas-arm64
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.1
+      # Node 26 for linux arm64 links libatomic, which the runners' Linux does not install by itself.
+      - name: Install libatomic
+        timeout-minutes: 5
+        run: rpm -q libatomic >/dev/null || sudo dnf install -y libatomic
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: bash scripts/e2e/node-agent.sh "$RUNNER_TEMP/node-agent-records"
+      # In the job's log, not the artifact, which holds only the profiles. It runs on every result, a timeout's too
+      # (which GitHub counts as cancelled), because a green run's lines are what show which pods the agent recorded. A step
+      # before the script, or the script before it made the cluster or installed the chart, can be what failed, so the
+      # script prints what exists, says what does not and exits 0: a red step here would sit beside the step that failed
+      # and read as a second failure. Its kubectl calls wait for an API server that may have stopped answering, the very
+      # case it runs for, so it has a time limit of its own, well above the second it took on the pool.
+      - name: What the node agent saw
+        if: failure() || cancelled() || success()
+        timeout-minutes: 5
+        run: bash scripts/e2e/node-agent-report.sh
+      # The profiles of the meshed pod and of the init container that the tests saved, for a person to read. The
+      # repository is public, and so is the artifact.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() || cancelled() || success()
+        with:
+          name: node-agent-records
+          path: ${{ runner.temp }}/node-agent-records/
+          if-no-files-found: warn
+
   # The one check the branch rules require. Later jobs join `needs`, so this list is the whole gate.
+  # A new job joins it once it has been green in two runs in a row on these runners, as node-agent was; until then
+  # test/ci/runners.test.ts's NOT_REQUIRED names it.
   # It runs on the same runners as every other job; its time limit counts from when a runner takes it, not from the
   # machine's boot.
   Required:
     if: always()
-    needs: [checks, package, e2e, site]
+    needs: [checks, package, e2e, site, node-agent]
     runs-on: netatlas-arm64
     timeout-minutes: 5
     steps:

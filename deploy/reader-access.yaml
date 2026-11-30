@@ -6,9 +6,11 @@
 #   kubectl apply -f reader-access.yaml
 #
 # The ClusterRole's rules are the chart's files/reader-rules.yaml: read on the kinds netatlas
-# watches, on Istio's mesh config, the ConfigMap named istio, and on Kubescape's results, which
-# netatlas lists and reads but never watches, because a watch of them carries emptied bodies. No
-# Secrets and no verb that changes anything. A test holds the two files together.
+# watches, on Istio's mesh config, the ConfigMap named istio, and on Kubescape's results, its
+# container profiles and its generated network policies, which netatlas lists and reads but never
+# watches: a watch of the results or the profiles carries emptied bodies, and a generated policy
+# cannot be watched.
+# No Secrets and no verb that changes anything. A test holds the two files together.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -51,10 +53,10 @@ rules:
     resources: [vulnerabilitymanifestsummaries, workloadconfigurationscansummaries]
     verbs: [list]
   - apiGroups: [spdx.softwarecomposition.kubescape.io]
-    resources: [vulnerabilitymanifests]
+    resources: [vulnerabilitymanifests, containerprofiles]
     verbs: [get, list]
   - apiGroups: [spdx.softwarecomposition.kubescape.io]
-    resources: [workloadconfigurationscans]
+    resources: [workloadconfigurationscans, generatednetworkpolicies]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

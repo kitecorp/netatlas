@@ -6,6 +6,14 @@ import { expect, test } from '@playwright/test';
 // again from e2e/social/card.html after the Overview picture is taken again; the file it writes is committed.
 const file = 'site/static/social.png';
 
+// The card's name is netatlas's logo, the mark before the name, read as one picture named netatlas; the Overview's
+// picture has a name of its own.
+test('the card shows the logo, one picture named netatlas', async ({ page }) => {
+  await page.goto('/e2e/social/card.html');
+
+  await expect(page.getByRole('img', { name: 'netatlas', exact: true })).toHaveCount(1);
+});
+
 test('the Open Graph picture is drawn at 1280 by 640, with the name and its line in the fonts of the site', async ({ page }) => {
   await page.goto('/e2e/social/card.html');
   const ready = await page.evaluate(async () => {

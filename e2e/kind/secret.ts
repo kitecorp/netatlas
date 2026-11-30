@@ -1,4 +1,4 @@
-import type { Locator } from '@playwright/test';
+import { expect, type Locator } from '@playwright/test';
 
 /**
  * Puts a token in a field without a step that names it. Playwright titles each action by its values
@@ -16,3 +16,9 @@ export async function fillSecret(field: Locator, value: string): Promise<void> {
 
 /** Whether a field is empty, as a boolean, so a failing check prints no token. */
 export const isEmpty = async (field: Locator): Promise<boolean> => (await field.inputValue()) === '';
+
+/**
+ * Waits until `check` holds, for up to `timeout` ms (Playwright's expect timeout when not given). A failure prints only
+ * `false`, never a locator's aria snapshot, which would show a token in a password field.
+ */
+export const until = (check: () => Promise<boolean>, timeout?: number) => expect.poll(check, timeout === undefined ? {} : { timeout }).toBe(true);

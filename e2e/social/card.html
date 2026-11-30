@@ -1,6 +1,6 @@
 <!doctype html>
-<!-- The site's Open Graph picture, 1280 by 640: the name in the face the site's top bar sets it in, and one line under
-     it, over the Overview in a dark frame, in the site's light colours. The frame is as wide as the card's margins
+<!-- The site's Open Graph picture, 1280 by 640: netatlas's logo, the mark and the name in the face the site's top bar
+     sets it in, and one line under it, over the Overview in a dark frame, in the site's light colours. The frame is as wide as the card's margins
      allow, so the Overview's table and its list of what needs attention both show. site/hugo.toml's socialAlt says what
      the picture shows. e2e/social/social.spec.ts draws it to site/static/social.png. -->
 <html lang="en">
@@ -10,7 +10,11 @@
 <link rel="stylesheet" href="../../site/static/site.css">
 <style>
   .card { position: relative; width: 1280px; height: 640px; overflow: hidden; background: var(--bg); }
-  .card .brand { position: absolute; left: 56px; top: 34px; font-size: 40px; }
+  /* The logo, built as its lockup file is: the mark's box 1.4 times the name's 40px and 8px away. The row is as tall as
+     the mark, so it starts 8px higher to keep the name where it was, and 6px further left, where the drawing starts
+     inside its box, so the mark's drawn edge is in line with the line under it. */
+  .card .brand { position: absolute; left: 50px; top: 26px; font-size: 40px; }
+  .card .brand svg { width: 56px; height: 56px; color: var(--accent); }
   .card__line { position: absolute; left: 56px; top: 82px; color: var(--muted); font-size: 22px; font-weight: 500; line-height: 1.3; }
   /* The frame runs off the bottom edge, so the picture reads as the app's own screen. */
   .card__frame {
@@ -22,7 +26,8 @@
 </head>
 <body>
 <div class="card">
-  <p class="brand">netatlas</p>
+  <!-- The mark is the drawing of src/app/icon.svg, copied inline so it takes the site's accent blue. -->
+  <p class="brand" role="img" aria-label="netatlas"><svg aria-hidden="true" viewBox="0 0 32 32"><mask id="netatlas-a-knock" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"><rect width="32" height="32" fill="#fff"/><path d="M9 18.5C13 18.5 19 13 23 13" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round"/><circle cx="9" cy="18.5" r="2.75" fill="#000"/><circle cx="23" cy="13" r="2.75" fill="#000"/></mask><g mask="url(#netatlas-a-knock)" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M14 9C11.5 7.2 7.5 6.6 4 7V23C7.5 22.6 11.5 23.2 14 25Z"/><path d="M18 9C20.5 7.2 24.5 6.6 28 7V23C24.5 22.6 20.5 23.2 18 25Z"/></g></svg>netatlas</p>
   <p class="card__line">Open-source security UI for Kubernetes clusters</p>
   <div class="card__frame"><img src="../../docs/screenshots/overview.png" alt="The netatlas Overview"></div>
 </div>

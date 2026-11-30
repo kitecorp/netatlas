@@ -39,7 +39,7 @@ export interface SideVerdict {
   readonly via: readonly PolicyRef[];
 }
 
-/** An egress rule's address block and the ports it opens to it; `block` null is a rule with no peers, which reaches any address. */
+/** A rule's address block and the ports it opens to it, or from it on ingress; `block` null is a rule with no peers, which admits any address. */
 export interface AddressRule {
   readonly block: IPBlock | null;
   readonly ports: PortSet;
@@ -57,6 +57,8 @@ export interface NetpolEvaluator {
   between(a: PodClass, b: PodClass): PortSet;
   /** The address rules of a's egress; 'any' when no policy restricts it. */
   addresses(a: PodClass): 'any' | readonly AddressRule[];
+  /** The address rules of b's ingress, the callers outside the cluster it lets in; 'any' when no policy restricts it. Named ports resolve on b. */
+  sources(b: PodClass): 'any' | readonly AddressRule[];
 }
 
 type Side = 'ingress' | 'egress';
@@ -87,6 +89,9 @@ const add = (m: Map<string, Restricted>, self: PodClass, p: NetworkPolicyObject)
 
 const peersOf = (dir: Side, rule: PolicyRule) => (dir === 'ingress' ? rule.from : rule.to) ?? [];
 
+/** The label Kubernetes gives every namespace, its name. */
+export const NAMESPACE_NAME = 'kubernetes.io/metadata.name';
+
 function indexPolicies(r: ClusterResources): PolicyIndex {
   const nsLabels = new Map(r.namespaces.map((n) => [n.name, n.labels]));
   const classes = podClasses(r.pods);
@@ -102,7 +107,8 @@ function indexPolicies(r: ClusterResources): PolicyIndex {
   // A peer without namespaceSelector means the policy's own namespace; an ipBlock never selects a pod here.
   const selects = (peer: Peer, policyNs: string, c: PodClass) =>
     !peer.ipBlock &&
-    (peer.namespaceSelector ? matchesSelector(peer.namespaceSelector, nsLabels.get(c.namespace) ?? {}) : c.namespace === policyNs) &&
+    // Kubernetes gives every namespace its name as a label, which a role that may not read Namespaces still knows.
+    (peer.namespaceSelector ? matchesSelector(peer.namespaceSelector, { ...nsLabels.get(c.namespace), [NAMESPACE_NAME]: c.namespace }) : c.namespace === policyNs) &&
     (peer.podSelector ? matchesSelector(peer.podSelector, c.labels) : true);
   return { classes, of, selects };
 }
@@ -125,28 +131,35 @@ function evaluatorOf({ classes, of, selects }: PolicyIndex): NetpolEvaluator {
   };
   const egress = (a: PodClass, b: PodClass) => side('egress', a, b, b);
   const ingress = (b: PodClass, a: PodClass) => side('ingress', b, a, b);
-  // An address has no container ports to resolve a name on, so a rule left with no port admits no
-  // address and is not listed.
-  const addresses = (a: PodClass): 'any' | AddressRule[] => {
-    const ps = of.egress.get(a.id)?.policies;
+  // A call out goes to an address, which has no container ports to resolve a name on, so a rule left with no
+  // port admits no address and is not listed; a call in resolves it on self, as evaluateNetworkPolicies does.
+  const addressRules = (dir: Side, self: PodClass): 'any' | AddressRule[] => {
+    const ps = of[dir].get(self.id)?.policies;
     if (!ps) return 'any';
     return ps.flatMap((p) =>
-      (p.spec.egress ?? []).flatMap((rule): AddressRule[] => {
-        const ports = portsOfRule(rule.ports, undefined), via = refOf(p), peers = peersOf('egress', rule);
+      (p.spec[dir] ?? []).flatMap((rule): AddressRule[] => {
+        const ports = portsOfRule(rule.ports, dir === 'ingress' ? self : undefined), via = refOf(p), peers = peersOf(dir, rule);
         if (isEmpty(ports)) return [];
         if (!peers.length) return [{ block: null, ports, via }];
         return peers.flatMap((peer) => (peer.ipBlock ? [{ block: peer.ipBlock, ports, via }] : []));
       }),
     );
   };
-  return { classes, egress, ingress, between: (a, b) => intersect(egress(a, b).ports, ingress(b, a).ports), addresses };
+  return {
+    classes,
+    egress,
+    ingress,
+    between: (a, b) => intersect(egress(a, b).ports, ingress(b, a).ports),
+    addresses: (a) => addressRules('egress', a),
+    sources: (b) => addressRules('ingress', b),
+  };
 }
 
 export function netpolEvaluator(r: ClusterResources): NetpolEvaluator {
   return evaluatorOf(indexPolicies(r));
 }
 
-/** `203.0.113.0/24 except 203.0.113.128/25`: an address block as the map and the Outbound view name it. */
+/** `203.0.113.0/24 except 203.0.113.128/25`: an address block as the map and Outbound name it. */
 export const cidrText = (b: IPBlock): string => (b.except?.length ? `${b.cidr} except ${b.except.join(', ')}` : b.cidr);
 
 /** Ordered pairs of classes, each once. */

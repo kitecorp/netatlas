@@ -2,7 +2,8 @@ import type { FindingsRow } from '@/model/findings';
 import { configurationSummary, trimConfigScan, trimManifest, type ControlDetail, type Match } from '@/model/findings-details';
 import type { FindingsSnapshot } from '@/model/findings-status';
 import { field } from '@/model/is-record';
-import { KUBESCAPE_API, revisionOf, type RecordRef } from '@/model/kubescape';
+import { KUBESCAPE_API, recordPath, revisionOf, type RecordRef } from '@/model/kubescape';
+import { readGeneratedPolicy, type GeneratedRead } from '@/model/suggestion';
 import { atMost } from './at-most';
 import { keptPromises } from './kept-promises';
 import type { KubeAnswer, KubeGet } from './sources/kube-get';
@@ -36,6 +37,12 @@ export interface DetailsReader {
   manifest(ref: RecordRef): Promise<ManifestDetails>;
   /** `revision`: the revision of the workload's configuration summary (`ConfigSummary.revision`), which a kept scan is checked by; null reads it again. */
   configurationScan(ref: RecordRef, revision: string | null): Promise<ScanDetails>;
+  /**
+   * Kubescape's suggested NetworkPolicy `name` (`suggestionName`) in `namespace`. `key` (`suggestionKey`) names every
+   * profile of the workload, an earlier version's too, by uid and resourceVersion: storage builds the suggestion from
+   * them when it is asked, so a kept one is read again once one of them is written, deleted or created again.
+   */
+  generatedPolicy(namespace: string, name: string, key: string): Promise<GeneratedRead>;
 }
 
 type Miss = { kind: 'too-large' } | { kind: 'forbidden' } | { kind: 'unavailable'; reason: string };
@@ -52,8 +59,6 @@ function missOf(answer: Exclude<KubeAnswer, { type: 'ok' }>): Miss {
   }
 }
 
-const recordPath = (kind: string, ref: RecordRef): string => `${KUBESCAPE_API}/namespaces/${encodeURIComponent(ref.namespace)}/${kind}/${encodeURIComponent(ref.name)}`;
-
 /** The manifest's revision (`revisionOf`), as a list of it by name answers it, or why there is none to ask for. */
 async function revisionOfManifest(get: KubeGet, ref: RecordRef): Promise<{ revision: string } | ManifestDetails> {
   const answer = await get.get(`${KUBESCAPE_API}/namespaces/${encodeURIComponent(ref.namespace)}/vulnerabilitymanifests?fieldSelector=metadata.name%3D${encodeURIComponent(ref.name)}`);
@@ -66,7 +71,7 @@ async function revisionOfManifest(get: KubeGet, ref: RecordRef): Promise<{ revis
 }
 
 /** A detail worth keeping: one read, or one above the cap, which stays above it while its revision does not change. */
-const worthKeeping = (d: ManifestDetails | ScanDetails): boolean => d.kind === 'read' || d.kind === 'too-large';
+const worthKeeping = (d: ManifestDetails | ScanDetails | GeneratedRead): boolean => d.kind === 'read' || d.kind === 'too-large';
 
 // On globalThis for the reason store.ts gives, so that the bound holds for the whole process, whichever copy
 // of this module a page loads.
@@ -84,12 +89,14 @@ const manifestDownload = (downloadsHolder[DOWNLOADS] ??= atMost(MANIFEST_DOWNLOA
  * says by name and revision whether a kept list is stale. A configuration scan is kept the same way, by the
  * revision of the workload's configuration summary, which netatlas lists every minute anyway: Kubescape
  * writes the summary again right after each scan it writes (StorePostureReportResults), so a new scan
- * comes with a new summary revision, and the role grants no list of the scans to ask theirs.
+ * comes with a new summary revision, and the role grants no list of the scans to ask theirs. A suggested
+ * NetworkPolicy is kept by the key its caller gives, the revisions of the profiles it is built from.
  * Only a read detail or one above the cap is kept: anything else is asked again on the next call.
  */
 export function detailsReader(get: KubeGet, opts: { cacheSize?: number } = {}): DetailsReader {
   const keptManifests = keptPromises<ManifestDetails>(opts.cacheSize ?? DETAILS_CACHE_SIZE, worthKeeping);
   const keptScans = keptPromises<ScanDetails>(opts.cacheSize ?? DETAILS_CACHE_SIZE, worthKeeping);
+  const keptSuggestions = keptPromises<GeneratedRead>(opts.cacheSize ?? DETAILS_CACHE_SIZE, worthKeeping);
 
   async function fetchManifest(ref: RecordRef): Promise<ManifestDetails> {
     const answer = await manifestDownload(() => get.get(recordPath('vulnerabilitymanifests', ref)));
@@ -107,6 +114,13 @@ export function detailsReader(get: KubeGet, opts: { cacheSize?: number } = {}): 
     return missOf(answer);
   }
 
+  async function fetchSuggestion(namespace: string, name: string): Promise<GeneratedRead> {
+    const answer = await get.get(recordPath('generatednetworkpolicies', { namespace, name }));
+    if (answer.type === 'ok') return readGeneratedPolicy(answer.body);
+    if (answer.type === 'status' && answer.status === 404) return { kind: 'missing' };
+    return missOf(answer).kind === 'forbidden' ? { kind: 'forbidden' } : { kind: 'failed' };
+  }
+
   return {
     async manifest(ref) {
       const v = await revisionOfManifest(get, ref);
@@ -115,6 +129,9 @@ export function detailsReader(get: KubeGet, opts: { cacheSize?: number } = {}): 
     },
     async configurationScan(ref, revision) {
       return revision === null ? fetchScan(ref) : keptScans.get(`${ref.namespace}/${ref.name}@${revision}`, () => fetchScan(ref));
+    },
+    async generatedPolicy(namespace, name, key) {
+      return keptSuggestions.get(`${namespace}/${name}@${key}`, () => fetchSuggestion(namespace, name));
     },
   };
 }

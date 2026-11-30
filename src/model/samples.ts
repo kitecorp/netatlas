@@ -44,7 +44,7 @@ export function countOnce(samples: readonly PromSample[], w: WorkloadIndex): Pro
   return samples.filter((s) => reporterOf(s) === 'source' || (reporterOf(s) === 'destination' && (callerHasNoProxy(s, w) || callerClusterOf(s) !== undefined)));
 }
 
-/** The callers' reports only, which the Outbound view reads. */
+/** The callers' reports only, which Outbound reads. */
 export function fromSource(samples: readonly PromSample[]): PromSample[] {
   return samples.filter((s) => reporterOf(s) === 'source');
 }

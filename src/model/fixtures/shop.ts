@@ -40,10 +40,12 @@ export const deployment = (namespace: string, name: string, podNames: readonly s
     ports,
     mesh: MESHED.has(namespace) ? 'sidecar' : 'none',
     containers: MESHED.has(namespace) ? ['app', 'istio-init', 'istio-proxy'] : ['app'],
+    // Istio injects both of its containers as init containers: istio-proxy runs as a native sidecar.
+    initContainers: MESHED.has(namespace) ? ['istio-init', 'istio-proxy'] : [],
   }));
 
 const inNamespace = (ns: string) => ({ matchLabels: { 'kubernetes.io/metadata.name': ns } });
-const app = (name: string) => ({ matchLabels: { app: name } });
+export const app = (name: string) => ({ matchLabels: { app: name } });
 const tcp = (port: number) => ({ protocol: 'TCP' as const, port });
 
 /** The egress rule every policy carries, so that each workload can still resolve names. */
@@ -135,6 +137,8 @@ export const SHOP: ClusterResources = {
   serviceEntries: [],
   sidecars: [],
   meshConfig: { state: 'found', outbound: 'unset' },
+  // Kubescape is not installed here: no DaemonSet of its node agent runs.
+  nodeAgent: null,
 };
 
 /**
@@ -159,6 +163,13 @@ export const RECOMMENDER_DENY: AuthorizationPolicyObject = authorizationPolicy('
   action: 'DENY',
   rules: [{ from: [{ source: { ipBlocks: ['10.244.0.16/32'] } }], to: [{ operation: { ports: ['8078'] } }] }],
 });
+
+/**
+ * A DENY policy whose one rule names no source, no operation and no condition. "An empty rule is always matched" and
+ * Istio denies a request that any DENY policy matches (https://istio.io/latest/docs/reference/config/security/authorization-policy/),
+ * so it refuses every request to recommender, whoever makes it.
+ */
+export const RECOMMENDER_DENY_ALL: AuthorizationPolicyObject = authorizationPolicy('shop', 'recommender-deny-all', { selector: app('recommender'), action: 'DENY', rules: [{}] });
 
 /**
  * A DENY policy in the root namespace with no selector, so it applies to every workload in the mesh: it keeps
@@ -191,9 +202,10 @@ export const SHOP_LISTED: { readonly pods: readonly RawPod[]; readonly replicaSe
     ports: p.ports,
     mesh: p.mesh,
     containers: p.containers,
+    initContainers: p.initContainers,
   })),
   replicaSets: [...new Map(SHOP.pods.map((p) => [`${p.namespace}/${replicaSetOf(p)}`, { namespace: p.namespace, name: replicaSetOf(p), owner: p.workload }])).values()],
-  daemonSets: [{ namespace: 'calico-system', name: 'calico-node', containers: [{ name: 'calico-node', args: [] }] }],
+  daemonSets: [{ namespace: 'calico-system', name: 'calico-node', labels: { 'k8s-app': 'calico-node' }, containers: [{ name: 'calico-node', args: [] }], desired: 3, ready: 3 }],
 };
 
 const sameRef = (a: NetworkPolicyObject | AuthorizationPolicyObject, b: NetworkPolicyObject | AuthorizationPolicyObject) => {

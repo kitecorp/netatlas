@@ -23,12 +23,12 @@ it.each<[string, Label[], Rect[], Point[]]>([
   ['the label given first keeps its spot', [label(at(210, 100), at(300, 100)), label(at(200, 100), at(200, 200))], [], [at(210, 100), at(200, 200)]],
   // The second label is 10 wide: at x 225 it reaches 220, where the first one ends.
   ['each label is measured by its own size: one that only shares an edge with a label before it stays', [label(at(200, 100)), { candidates: [at(225, 100), at(300, 100)], width: 10, height: 10 }], [], [at(200, 100), at(225, 100)]],
-  ['no candidate is free: the first candidate', [label(at(100, 100), at(500, 500))], [{ x: 0, y: 0, width: 1000, height: 1000 }], [at(100, 100)]],
+  ['no candidate is clear: the first candidate', [label(at(100, 100), at(500, 500))], [{ x: 0, y: 0, width: 1000, height: 1000 }], [at(100, 100)]],
   // The first label touches the box at both candidates, so it stays at the first, reaching x 30 to 70;
   // at x 20 the second reaches 40, the box's edge, and overlaps the first label from 30 to 40.
   ['a label left at its first candidate still counts as placed', [label(at(50, 50), at(50, 52)), label(at(20, 50), at(20, 200))], [{ x: 40, y: 40, width: 20, height: 20 }], [at(50, 50), at(20, 200)]],
   ['no labels: no spots', [], [BOX], []],
-])('places each label at its first free spot %#: %s', (_name, labels, boxes, expected) => {
+])('places each label at its first clear spot %#: %s', (_name, labels, boxes, expected) => {
   expect(labelSpots(labels, boxes)).toStrictEqual(expected);
 });
 

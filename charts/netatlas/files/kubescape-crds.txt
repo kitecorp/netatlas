@@ -1,0 +1,6 @@
+clustersecurityexceptions.kubescape.io
+operatorcommands.kubescape.io
+rules.kubescape.io
+runtimerulealertbindings.kubescape.io
+securityexceptions.kubescape.io
+servicesscanresults.kubescape.io

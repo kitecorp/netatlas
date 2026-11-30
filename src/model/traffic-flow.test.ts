@@ -15,7 +15,7 @@ const api = 'payments/Deployment/api';
 const postgres = 'payments/Deployment/postgres';
 const search = 'unseen:shop/search';
 
-const BOTH = { networkpolicy: true, istio: true };
+const BOTH = { networkpolicy: true, istio: true, observed: false };
 
 const SHOP_CASE: TrafficCase = { resources: SHOP, traffic: SHOP_TRAFFIC };
 /** postgres to recommender with its closed connections alone: no request and no byte read. */
@@ -80,7 +80,7 @@ describe('trafficEdges', () => {
       'From Callers outside the mesh to frontend, 52 requests a second, the callers are outside the mesh, so netatlas cannot tell which workloads they are',
       '52 req/s',
     ],
-    [true, api, OUTSIDE, 'From api to Internet, 0.5 requests a second, leaves the cluster: see the Outbound view', '0.5 req/s'],
+    [true, api, OUTSIDE, 'From api to Internet, 0.5 requests a second, leaves the cluster: see Outbound below the map', '0.5 req/s'],
     [true, cart, recommender, 'From cart to recommender, 1 request a second, 100 percent errors, refused by the network', '1 req/s · 100% errors'],
     [true, frontend, search, 'From frontend to search, 1 request a second, not running now', '1 req/s'],
     // Without the comparison an edge says only what was measured.
@@ -151,7 +151,7 @@ it('explains every look of the comparison in eight lines, the grey one last', ()
     { mark: 'refused-istio', text: 'refused by Istio' },
     { mark: 'refused-network', text: 'refused by the network' },
     { mark: 'answered-denied', text: 'answered though the policies now deny it' },
-    { mark: 'outbound', text: 'leaves the cluster' },
+    { mark: 'outbound', text: 'leaves the cluster, to the Internet node' },
     { mark: 'not-evaluated', text: 'not compared with the policies, or not measured' },
   ]);
 });

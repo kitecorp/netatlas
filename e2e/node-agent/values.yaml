@@ -1,0 +1,35 @@
+# netatlas's chart in reader mode with Kubescape's node agent, for the node agent's cluster (scripts/e2e/node-agent.sh):
+# the agent records each container's connections in a ContainerProfile (runtimeObservability), and storage serves the
+# profiles and the NetworkPolicies it suggests from them (networkPolicyService). Every scan is off, so no vulnerability
+# database is downloaded, and no backend is set, so nothing reports to a vendor's service. Values given with --values win
+# over the chart's own values.yaml, which turns continuous scanning on and learns for 24 hours.
+kubescape-operator:
+  enabled: true
+  clusterName: netatlas-agent
+  capabilities:
+    operator: disable
+    configurationScan: disable
+    vulnerabilityScan: disable
+    continuousScan: disable
+    nodeScan: disable
+    nodeSbomGeneration: disable
+    relevancy: disable
+    runtimeObservability: enable
+    networkPolicyService: enable
+    networkEventsStreaming: disable
+    nodeProfileService: disable
+    runtimeDetection: disable
+    malwareDetection: disable
+    admissionController: disable
+    httpDetection: disable
+    seccompProfileService: disable
+    kubescapeOffline: enable
+  nodeAgent:
+    config:
+      # Short, so every profile ends within the job. The chart passes these to the node agent as they are
+      # (templates/node-agent/configmap.yaml in Kubescape's chart): learningPeriod is its initialDelay, the first save of
+      # a profile; updatePeriod its updateDataPeriod, each save after that; maxLearningPeriod its
+      # maxSniffingTimePerContainer, when the profile is completed.
+      learningPeriod: 1m
+      updatePeriod: 1m
+      maxLearningPeriod: 5m

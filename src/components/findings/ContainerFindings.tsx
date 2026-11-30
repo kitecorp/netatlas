@@ -6,7 +6,7 @@ import { capitalised } from '@/model/format';
 import type { Counts } from '@/model/kubescape';
 import type { ManifestDetails } from '@/server/findings-details';
 import { DocLink } from './FindingsState';
-import { GRANT_THE_ACCESS_AGAIN } from './help-links';
+import { GRANT_THE_ACCESS_AGAIN } from '@/model/help-links';
 
 /** `0 critical 9 high 3 medium 0 low 0 other`, every grade named, a zero too. */
 function CountsLine({ counts }: { counts: Counts }) {

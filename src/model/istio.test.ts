@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { authorizationPolicy, MESH_DENY_ADMIN, SHOP, withPolicies } from './fixtures/shop';
+import { authorizationPolicy, MESH_DENY_ADMIN, RECOMMENDER_DENY_ALL, SHOP, withPolicies } from './fixtures/shop';
 import { evaluateAuthorizationPolicies, istioMatch, type IstioEdge } from './istio';
 import type { AuthorizationPolicyObject, AuthorizationPolicySpec, ClusterResources, Mesh, PolicyRef } from './types';
 
@@ -104,6 +104,27 @@ describe('the workloads a policy applies to', () => {
   ])('applied %#: %s', (_name, p, expected) => {
     const { applied } = evaluateAuthorizationPolicies(withPolicies(SHOP, p));
     expect([...applied].filter(([, refs]) => refs.some((x) => x.name === 'mesh-wide')).map(([w]) => w)).toEqual(expected);
+  });
+});
+
+// Istio does not enforce a policy annotated istio.io/dry-run "true": it only logs what the policy would have done
+// (https://istio.io/latest/docs/tasks/security/authorization/authz-dry-run/, for ALLOW and DENY policies). So such a
+// policy closes no workload, refuses no pair and allows none.
+describe('a policy in dry-run mode', () => {
+  const dryRun = (p: AuthorizationPolicyObject): AuthorizationPolicyObject => ({ ...p, metadata: { ...p.metadata, annotations: { 'istio.io/dry-run': 'true' } } });
+  const denyShop = authorizationPolicy('shop', 'cart-deny-shop', { selector: onCart, action: 'DENY', rules: [{ from: [{ source: { namespaces: ['shop'] } }] }] });
+
+  it.each<[string, ClusterResources, unknown]>([
+    // Enforced, this DENY policy leaves frontend no edge into cart ('policies that leave no edge into cart').
+    ['a DENY policy refuses no call: frontend still calls cart', withPolicies(SHOP, dryRun(denyShop)), SHOP_EDGES],
+    // cart-callers is cart's only ALLOW policy: in dry-run it names no caller, and no edge into cart says who may call.
+    ['an ALLOW policy allows no call by name: no edge into cart', withPolicies(SHOP, dryRun(policy('cart-callers'))), [[cart, api, 'POST /pay', 'api-callers', '', '']]],
+  ])('edges %#: %s', (_name, r, expected) => expect(rows(r)).toEqual(expected));
+
+  it('a DENY policy with an empty rule closes nothing and refuses no pair', () => {
+    const result = evaluateAuthorizationPolicies(withPolicies(SHOP, dryRun(RECOMMENDER_DENY_ALL)));
+
+    expect({ closed: [...result.denyEvery.keys()], denied: result.denied.filter((d) => d.to === recommender) }).toStrictEqual({ closed: [], denied: [] });
   });
 });
 

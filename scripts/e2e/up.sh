@@ -9,15 +9,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
-# kind v0.33.0's node image, pinned by digest so a rerun gets the same Kubernetes.
-NODE_IMAGE='kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5'
-ISTIO_VERSION=1.32.0
-ISTIO_CHARTS=https://blob.istio.io/istio-release/charts
-# Istio's sample Prometheus at a fixed commit of the 1.32 line, so a rerun gets the same objects.
+# NODE_IMAGE, the kind node, and FORTIO_IMAGE, for the servers outside the clusters, the shop's recommender and the
+# traffic namespace.
+source scripts/e2e/images.sh
+# Istio's sample Prometheus at a fixed commit of the 1.32 line, the Istio that istio.sh installs, so a rerun gets the
+# same objects.
 PROMETHEUS=https://raw.githubusercontent.com/istio/istio/19cc19624069db78ce5c6940b7be94c540eecfb0/samples/addons/prometheus.yaml
-# fortio, for the servers outside the clusters, the shop's recommender and the traffic namespace: the one
-# place its image is written, which the manifests' FORTIO_IMAGE stands for.
-FORTIO_IMAGE='fortio/fortio:1.76.0@sha256:3dd31ddeb4f962a1dae8cc2a0bce62c408ac830c8435bbea51b1e0fd4c8f7181'
 MANIFESTS=e2e/manifests
 GENERATED=e2e/.generated
 APPLY=(apply --server-side --force-conflicts --field-manager netatlas-e2e)
@@ -42,17 +39,8 @@ for cluster in atlas-a atlas-b; do
   done
 done
 
-# Istio first, so the shop's pods start after the injection label and get their sidecars. Low
-# requests let both clusters fit on a CI runner.
-kubectl --context kind-atlas-b create namespace istio-system --dry-run=client -o yaml | kubectl --context kind-atlas-b apply -f -
-helm upgrade --install istio-base base --kube-context kind-atlas-b --namespace istio-system \
-  --repo "$ISTIO_CHARTS" --version "$ISTIO_VERSION" --set defaultRevision=default --wait
-helm upgrade --install istiod istiod --kube-context kind-atlas-b --namespace istio-system \
-  --repo "$ISTIO_CHARTS" --version "$ISTIO_VERSION" \
-  --set autoscaleEnabled=false \
-  --set resources.requests.cpu=100m --set resources.requests.memory=256Mi \
-  --set global.proxy.resources.requests.cpu=10m --set global.proxy.resources.requests.memory=32Mi \
-  --wait
+# Istio first, so the shop's pods start after the injection label and get their sidecars.
+bash scripts/e2e/istio.sh kind-atlas-b
 
 # The Prometheus that scrapes the sidecars every 15 s, and the NodePort netatlas reaches it through.
 kubectl --context kind-atlas-b "${APPLY[@]}" -f "$PROMETHEUS" -f "$MANIFESTS/prometheus-nodeport.yaml"
@@ -95,6 +83,8 @@ for cluster in atlas-a atlas-b; do
     done
     # Its ServiceEntry goes through the same validation, which istiod now answers.
     "${apply[@]}" -f "$GENERATED/traffic.yaml"
+    # After traffic.yaml, which makes the namespace these accounts live in.
+    "${apply[@]}" -f "$MANIFESTS/create-access.yaml"
     namespaces=(ingress shop payments traffic)
     policies=(-f "$MANIFESTS/network-policies.yaml" -f "$MANIFESTS/traffic-policies.yaml")
   else

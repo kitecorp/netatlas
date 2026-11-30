@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { authorizationPolicy, deployment, MESH_DENY_ADMIN, networkPolicy, RECOMMENDER_DENY, SHOP, withPolicies } from './fixtures/shop';
 import { AMBIENT, bytes, call, closed, EGRESS_GATEWAY, INGRESS, requests, SHOP_ROWS, SHOP_TRAFFIC, WAYPOINT, withFigures, type TrafficCase } from './fixtures/traffic';
-import { trafficModel, type EdgeFigures, type ExtraNode, type StandsOutGroup, type TrafficEdge, type TrafficMark } from './traffic';
+import { measuredPairs, trafficModel, type EdgeFigures, type ExtraNode, type StandsOutGroup, type TrafficEdge, type TrafficMark } from './traffic';
 import type { TrafficSnapshot } from './traffic-status';
 import type { ClusterResources, Mesh, PolicyRef } from './types';
 
@@ -267,6 +267,38 @@ it.each<[string, ClusterResources, TrafficSnapshot, TrafficEdge]>([
   ],
 ])('idle edges without the 24-hour pairs, and behind waypoints %#: %s', (_name, resources, traffic, expected) => {
   expect(trafficModel(resources, traffic)?.edges.find((e) => e.from === expected.from && e.to === expected.to)).toStrictEqual(expected);
+});
+
+/** SHOP_TRAFFIC's one 24-hour pair, by the ids of its two workloads. */
+const API_TO_POSTGRES = [{ from: 'payments/Deployment/api', to: 'payments/Deployment/postgres' }];
+
+// Ruling 16: what a draft policy is judged against claims which measured calls it would refuse, and an empty list
+// reads as "none". So the pairs follow the age rule of the idle edges above (the same two times), and an answer too
+// old, or none yet, gives null: no measurement, as without Prometheus.
+it.each<[string, TrafficSnapshot, { from: string; to: string }[] | null]>([
+  ['a 24-hour answer read with the figures gives its pairs', SHOP_TRAFFIC, API_TO_POSTGRES],
+  ['one read 30 minutes before the figures, at the limit, still gives them', pairsReadAt('2026-11-28T09:30:00Z'), API_TO_POSTGRES],
+  ['one read 30 minutes and 1 second before the figures gives null', pairsReadAt('2026-11-28T09:29:59Z'), null],
+  ['no 24-hour answer yet gives null', WITHOUT_RECENT, null],
+  // Istio reports a call at both ends, so the 24-hour answer has a series for each reporter: still one pair.
+  [
+    'a pair both of whose ends reported it is one pair',
+    {
+      ...SHOP_TRAFFIC,
+      recent: {
+        at: SHOP_TRAFFIC.recent?.at ?? new Date(0),
+        pairs: (SHOP_TRAFFIC.recent?.pairs ?? []).flatMap((pair) => [pair, { ...pair, labels: { ...pair.labels, reporter: 'destination' } }]),
+      },
+    },
+    API_TO_POSTGRES,
+  ],
+])('measuredPairs %#: %s', (_name, traffic, expected) => {
+  expect(measuredPairs(SHOP, traffic)).toStrictEqual(expected);
+});
+
+// The layout claims nothing, so it keeps the calls of an answer of any age: a call that comes and goes moves no box.
+it('the Traffic map is still laid out with the calls of a 24-hour answer too old to judge a policy by', () => {
+  expect(trafficModel(SHOP, pairsReadAt('2026-11-28T09:29:59Z'))?.recentCalls).toStrictEqual(API_TO_POSTGRES);
 });
 
 it.each<[string, ClusterResources, string[]]>([

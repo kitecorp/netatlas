@@ -35,9 +35,21 @@ export function startCluster(c: ClusterConfig, store: Store, every?: Every): { s
   };
 }
 
+// On globalThis, as the store is, and for the same reason (store.ts): start() runs from the instrumentation
+// bundle, and Next.js loads this module a second time for the route handlers, whose copy of a module
+// variable would never be set. A Map, so a name such as `__proto__` finds no cluster.
+const REGISTRY_KEY = Symbol.for('netatlas.registry');
+const holder = globalThis as typeof globalThis & { [REGISTRY_KEY]?: ReadonlyMap<string, ClusterConfig> };
+
 /** Reads the registry, makes the store and starts each cluster. A bad registry stops the server. */
 export function start(): void {
   const registry = loadRegistry();
   const store = initStore(registry);
+  holder[REGISTRY_KEY] = new Map(registry.clusters.map((c) => [c.name, c]));
   for (const c of registry.clusters) startCluster(c, store);
+}
+
+/** The registry's entry for a cluster, as start() read it; undefined for a name it does not hold, and before start() has run. */
+export function registeredCluster(name: string): ClusterConfig | undefined {
+  return holder[REGISTRY_KEY]?.get(name);
 }

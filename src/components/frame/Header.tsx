@@ -1,45 +1,23 @@
-'use client';
-
-import { useEffect, useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { LiveStatus, type LiveProps } from './LiveStatus';
-import { useReplaceParam } from './useReplaceParam';
-
-/** Typing waits this long for the next key before the page asks the server again. */
-const SEARCH_WAIT_MS = 250;
+import { SearchBox } from './SearchBox';
 
 export interface HeaderProps {
   readonly title: string;
-  /** Absent on the editor, which has no search. */
+  /** Absent on the pages with no search, such as the editor and the Traffic page, whose search is in Outbound. */
   readonly search?: { readonly value: string; readonly placeholder: string };
   readonly live: LiveProps;
   /** Controls after the title, such as the editor's policy picker. */
   readonly children?: ReactNode;
 }
 
-/**
- * The page's title, the search and the live status. The search is the `q`
- * parameter of the URL, so the server filters what it renders and a link keeps it; the other
- * parameters stay as they are.
- */
+/** The page's title, the search and the live status. */
 export function Header({ title, search, live, children }: HeaderProps) {
-  const replaceParam = useReplaceParam();
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const onSearch = (value: string) => {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => replaceParam('q', value.trim() || undefined), SEARCH_WAIT_MS);
-  };
   return (
     <header className="header">
       <h1 className="header-title">{title}</h1>
       {children}
-      {search ? (
-        <label className="search">
-          Search <input type="search" defaultValue={search.value} placeholder={search.placeholder} onChange={(e) => onSearch(e.target.value)} />
-        </label>
-      ) : (
-        <div className="header-gap" />
-      )}
+      {search ? <SearchBox value={search.value} placeholder={search.placeholder} /> : <div className="header-gap" />}
       <LiveStatus {...live} />
     </header>
   );

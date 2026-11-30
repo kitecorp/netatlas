@@ -61,6 +61,7 @@ const proxyPod = (namespace: string, name: string, labels: PodInfo['labels']): P
   ports: [],
   mesh: 'sidecar',
   containers: ['istio-proxy'],
+  initContainers: [],
 });
 
 const withPods = (r: ClusterResources, ...pods: readonly PodInfo[]): ClusterResources => ({ ...r, pods: [...r.pods, ...pods] });
@@ -99,6 +100,7 @@ const SHARED_ISTIOD: PodInfo = {
   ports: [{ name: 'grpc-xds', port: 15012, protocol: 'TCP' }],
   mesh: 'none',
   containers: ['discovery'],
+  initContainers: [],
   sharedMeshConfig: 'istio-shared',
 };
 

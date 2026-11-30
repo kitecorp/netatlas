@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { DEV, PROD } from './fixtures/clusters';
-import { authorizationPolicy, networkPolicy, SHOP, withPolicies } from './fixtures/shop';
-import { coverage, missingPolicyText, policyRows } from './policies';
+import { withStatus } from './fixtures/findings';
+import { dataOf, RECOMMENDER_IN_FROM_CLIENT, RECORDS, replacing, TRAFFIC_RECORDS, trafficResources, withAppContainers, withoutPods, withPods } from './fixtures/observed';
+import { app, authorizationPolicy, networkPolicy, SHOP, withPolicies } from './fixtures/shop';
+import { coverage, missingPolicyText, policyRows, suggestedRows } from './policies';
 import type { ClusterResources, ClusterSnapshot, NetworkPolicyObject, PolicyRef } from './types';
 
 const np = (namespace: string, name: string): PolicyRef => ({ kind: 'NetworkPolicy', namespace, name });
@@ -134,4 +136,104 @@ it.each<[string, NetworkPolicyObject, ClusterResources, ReturnType<typeof covera
   ],
 ])('coverage %#: %s', (_name, p, r, expected) => {
   expect(coverage(p, r)).toStrictEqual(expected);
+});
+
+// The section of the Policies view that lists the NetworkPolicy Kubescape suggests for each workload it has a record of.
+describe("Kubescape's suggestions in the Policies view", () => {
+  /** The cluster of `r`, with `records` read from Kubescape: the records of traffic and shop unless others are given. */
+  const observedCluster = (r: ClusterResources, records: readonly unknown[] = TRAFFIC_RECORDS): ClusterSnapshot => ({
+    ...PROD,
+    name: 'atlas-b',
+    resources: r,
+    connections: { state: 'read', at: new Date('2026-11-29T14:53:00Z'), data: dataOf(records) },
+  });
+  /** The observed fixture as atlas-b runs it: late's records name a workload atlas-b does not run (scripts/e2e/kubescape.sh). */
+  const AS_ATLAS_B = withoutPods(trafficResources(), 'traffic/Deployment/late');
+  const workloadsOf = (rows: ReturnType<typeof suggestedRows>) => rows.map((r) => `${r.namespace} / ${r.name}`);
+
+  // No policy restricts who may call recommender or client; server-allow restricts server. The second row tells the
+  // order apart from one by namespace and name: recommender, restricted there, comes after client.
+  it.each<[string, ClusterSnapshot[], { cluster?: string; query?: string }, string[]]>([
+    ['open workloads first, then the others', [observedCluster(AS_ATLAS_B)], {}, ['shop / recommender', 'traffic / client', 'traffic / server']],
+    ['a workload a policy restricts after the open ones, whatever its name', [observedCluster(withPolicies(AS_ATLAS_B, RECOMMENDER_IN_FROM_CLIENT))], {}, ['traffic / client', 'shop / recommender', 'traffic / server']],
+    ['the search server keeps one row', [observedCluster(AS_ATLAS_B)], { query: 'server' }, ['traffic / server']],
+    // Ruling 13: the search reads the namespace, the workload's name and Kubescape's name for the policy, as the policy
+    // list's own search reads its fields: part of one, ignoring case and the spaces around the query.
+    ['the search matches the namespace, ignoring case and spaces around it', [observedCluster(AS_ATLAS_B)], { query: '  SHOP  ' }, ['shop / recommender']],
+    ["the search matches Kubescape's name for the policy, ignoring case", [observedCluster(AS_ATLAS_B)], { query: 'Deployment-C' }, ['traffic / client']],
+    ['a cluster netatlas holds no records of offers none', [PROD], {}, []],
+  ])('suggestedRows %#: %s', (_name, clusters, filter, expected) => {
+    expect(workloadsOf(suggestedRows(clusters, filter))).toStrictEqual(expected);
+  });
+
+  it('each row names its cluster, the state of its record, how many NetworkPolicies select it, whether it is open, and its page', () => {
+    expect(suggestedRows([observedCluster(AS_ATLAS_B)], {})).toStrictEqual([
+      { cluster: 'atlas-b', namespace: 'shop', name: 'recommender', state: 'started late', selectedBy: 'selected by no NetworkPolicy', open: true, href: '/policies/atlas-b/shop/suggested/deployment/recommender' },
+      { cluster: 'atlas-b', namespace: 'traffic', name: 'client', state: 'started late', selectedBy: 'selected by no NetworkPolicy', open: true, href: '/policies/atlas-b/traffic/suggested/deployment/client' },
+      { cluster: 'atlas-b', namespace: 'traffic', name: 'server', state: 'started late', selectedBy: 'selected by 1 NetworkPolicy', open: false, href: '/policies/atlas-b/traffic/suggested/deployment/server' },
+    ]);
+  });
+
+  /** recommender's record as Kubescape writes it while it still learns the container. */
+  const RECOMMENDER_LEARNING = withStatus(RECORDS.recommender, 'ready');
+  /** client with a fifth container, extra, that Kubescape has no record of. */
+  const CLIENT_WITH_EXTRA = withPods(AS_ATLAS_B, 'traffic/Deployment/client', (p) => withAppContainers(p, ['to-server', 'recommender', 'outside-http', 'outside-tcp', 'extra']));
+
+  // Every workload with a current record has a row, offered or not; istiod and coredns, with none, have no row.
+  it.each<[string, ClusterSnapshot, [string, string][]]>([
+    // late runs in the observed fixture as the trial ran it, and Kubescape watched its container from the start.
+    [
+      "complete: a record Kubescape kept from each container's start",
+      observedCluster(trafficResources()),
+      [
+        ['shop / recommender', 'started late'],
+        ['traffic / client', 'started late'],
+        ['traffic / late', 'complete'],
+        ['traffic / server', 'started late'],
+      ],
+    ],
+    // recommender, open and still learning, comes after client, open and offered, though shop sorts first; and before
+    // server, offered but restricted by server-allow.
+    [
+      'still learning: listed among the open workloads after the offered ones',
+      observedCluster(AS_ATLAS_B, replacing(TRAFFIC_RECORDS, RECORDS.recommender, RECOMMENDER_LEARNING)),
+      [
+        ['traffic / client', 'started late'],
+        ['shop / recommender', 'still learning'],
+        ['traffic / server', 'started late'],
+      ],
+    ],
+    [
+      'not recorded: a container with no record',
+      observedCluster(CLIENT_WITH_EXTRA),
+      [
+        ['shop / recommender', 'started late'],
+        ['traffic / client', 'not recorded'],
+        ['traffic / server', 'started late'],
+      ],
+    ],
+  ])('the state of each record, %s', (_name, cluster, expected) => {
+    expect(suggestedRows([cluster], {}).map((r) => [`${r.namespace} / ${r.name}`, r.state])).toStrictEqual(expected);
+  });
+
+  // One is in the rows above: server-allow alone selects server.
+  it('counts the NetworkPolicies that select a workload: none, or several', () => {
+    const twoOnServer = withPolicies(AS_ATLAS_B, networkPolicy('traffic', 'server-nothing-in', { podSelector: app('server'), policyTypes: ['Ingress'], ingress: [] }));
+    expect(suggestedRows([observedCluster(twoOnServer)], {}).map((r) => [`${r.namespace} / ${r.name}`, r.selectedBy])).toStrictEqual([
+      ['shop / recommender', 'selected by no NetworkPolicy'],
+      ['traffic / client', 'selected by no NetworkPolicy'],
+      ['traffic / server', 'selected by 2 NetworkPolicies'],
+    ]);
+  });
+
+  // The reader gives a kind netatlas may not list as an empty list, which must not read as no policy: server-allow
+  // selects server in this cluster.
+  it('says it cannot read the NetworkPolicies where its role may not list them', () => {
+    const forbidden: ClusterResources = { ...AS_ATLAS_B, networkPolicies: [], readErrors: [...AS_ATLAS_B.readErrors, { kind: 'networkpolicies', reason: 'forbidden' }] };
+    expect(suggestedRows([observedCluster(forbidden)], {}).map((r) => [`${r.namespace} / ${r.name}`, r.selectedBy])).toStrictEqual([
+      ['shop / recommender', 'cannot read NetworkPolicies'],
+      ['traffic / client', 'cannot read NetworkPolicies'],
+      ['traffic / server', 'cannot read NetworkPolicies'],
+    ]);
+  });
 });
