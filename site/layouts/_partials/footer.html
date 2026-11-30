@@ -24,7 +24,7 @@ credit as the footer's first paragraph and checks it against the README, so the 
 <footer class="footer">
   <div class="wrap footer__inner">
     <div class="footer__about">
-      <a class="brand" href="{{ cond .page.IsHome "#top" .up }}">{{ site.Title }}</a>
+      <a class="brand" href="{{ cond .page.IsHome "#top" .up }}"><svg aria-hidden="true"><use href="#mk"/></svg>{{ site.Title }}</a>
       <p>{{ .page.RenderString (index $credit 0 1) }}</p>
     </div>
     <nav aria-labelledby="footer-docs">

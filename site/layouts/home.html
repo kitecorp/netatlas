@@ -1,275 +1,134 @@
 {{- define "main" -}}
-{{- /* The landing page, the site's first page: what netatlas shows, what it reads, how it works, how to install it and
-the questions people ask. The install command's version and the role's rules are read from charts/netatlas/ when the
+{{- /* The landing page, the site's first page: a first screen with a drawn map of two example clusters, the card that
+says what netatlas shows and the one thing to do, install it; then the Policy map, the demo, the install command and
+the questions people ask. Each section below the first screen has its words in the left column and its drawing,
+video, commands or answers in the right one. The install command's version is read from charts/netatlas/ when the
 site is built. */ -}}
-  <section class="hero" id="top" aria-labelledby="hero-title">
-    <div class="wrap">
-      <h1 id="hero-title">{{ site.Params.headline }}</h1>
-      <p class="hero__sub">{{ replace (htmlEscape site.Params.subhead) "read-only" `<span class="nb">read-only</span>` | safeHTML }}</p>
-      <div class="hero__actions">
-        {{ partial "install-command.html" . }}
-        <a class="btn" href="{{ site.Params.repository }}">{{ partial "star.html" }}Star on GitHub</a>
+  <section class="screen" id="top" aria-labelledby="hero-title">
+    <div class="wrap screen__grid">
+      {{- /* The key says what each shape of the map is, then switches its three layers on and off. The switches need no
+      script: site.css hides a layer while its box is unchecked. */}}
+      <fieldset class="key"><legend class="vh">Key to the map, with switches for its three layers</legend>
+        <span class="key__shape"><svg width="20" height="14" aria-hidden="true"><rect class="sw-cl" x="1" y="1" width="18" height="12" rx="4"/></svg>cluster</span>
+        <span class="key__shape"><svg width="20" height="14" aria-hidden="true"><rect class="sw-zn" x="1" y="1" width="18" height="12" rx="3"/></svg>namespace</span>
+        <span class="key__shape"><svg width="22" height="12" aria-hidden="true"><rect class="sw-wl" x="1" y="1.5" width="20" height="9" rx="4.5"/></svg>workload</span>
+        <span class="key__shape"><svg width="22" height="12" aria-hidden="true"><rect class="sw-op" x="1" y="1.5" width="20" height="9" rx="4.5"/></svg>open workload</span>
+        <span class="key__rule" aria-hidden="true"></span>
+        <span class="key__layers">
+          <label class="chip"><input type="checkbox" id="l-np" checked><span class="chip__tick"></span><svg width="22" height="10" aria-hidden="true"><path class="sw-np" d="M1 5h20" stroke-width="2.5" stroke-linecap="round"/></svg>NetworkPolicy</label>
+          <label class="chip"><input type="checkbox" id="l-is" checked><span class="chip__tick"></span><svg width="22" height="10" aria-hidden="true"><path class="sw-is" d="M1 5h20" stroke-width="2.5" stroke-dasharray="5 4"/></svg>Istio policy</label>
+          <label class="chip"><input type="checkbox" id="l-ks" checked><span class="chip__tick"></span><svg width="10" height="10" aria-hidden="true"><circle class="sw-ks" cx="5" cy="5" r="4.5"/></svg>Kubescape finding</label>
+        </span>
+      </fieldset>
+      {{- /* The card comes before the map in the markup, so a screen reader reads the headline before the map's long
+      description; site.css places each in its own grid row and column, beside the map from 900 px and under it below. */}}
+      <div class="screen__card">
+        <h1 id="hero-title">{{ site.Params.headline }}</h1>
+        <p>{{ site.Params.subhead }}</p>
+        <a class="go" href="docs/install.html">Install with Helm<svg width="16" height="16" aria-hidden="true"><use href="#ar"/></svg></a>
       </div>
-      <p class="hero__note">The chart reads a values.yaml that names your cluster first: <a href="#install">the three install steps</a>.</p>
-
-      {{- /* The demo video: the whole walk npm run demo records, an MP4 every browser plays, played with the browser's
-      own controls. Before it is played it loads its poster alone. site/data/demo.toml, which scripts/encode-demo.sh
-      writes, gives its length. It has no sound, so the steps under it, which it names, say what it shows. */}}
-      {{- $demo := index hugo.Data.demo "netatlas-demo" }}
-      {{- if not $demo.seconds }}{{ errorf "site/data/demo.toml has no length of netatlas-demo: record the demo with npm run demo" }}{{ end }}
-      <figure class="hero-shot">
-        <div class="hero-shot__frame">
-          <video controls preload="none" playsinline width="1280" height="720" poster="docs/demo/netatlas-demo.webp" aria-label="The netatlas demo, {{ $demo.seconds }} seconds, no sound" aria-describedby="demo-steps">
-            <source src="docs/demo/netatlas-demo.mp4" type="video/mp4">
-            <a href="docs/demo/netatlas-demo.mp4">The demo video, MP4</a>
-          </video>
-        </div>
-        <figcaption class="hero-shot__steps">
-          <p>The demo, {{ $demo.seconds }} seconds with no sound, on the two example clusters, atlas-a and atlas-b. What it shows:</p>
-          <ol id="demo-steps">
-            <li id="step-overview">The Overview: both clusters in one table, and the list of what needs attention, which starts with atlas-b's open workload with high vulnerabilities and names cart-allow as the policy that keeps cart from istiod.</li>
-            <li id="step-policy-map">The Policy map of atlas-b: recommender is marked open and vulnerable, and its panel says no policy restricts who may call it and counts its vulnerabilities and failed controls.</li>
-            <li id="step-editor">cart-allow in the editor: an egress rule to istiod on TCP 15012 is added as a draft, the review shows the added lines, and Copy YAML copies the policy. Nothing is applied.</li>
-            <li id="step-traffic">The Traffic map: the calls Istio measured, each line drawn around the boxes in its way, recommender's mark, and the list of what stands out.</li>
-            <li id="step-outbound">The Outbound view: outside-http.example and the TCP calls Istio cannot name, each with the workloads that may call it and the one that does.</li>
-            <li id="step-findings">The Findings view: atlas-b's workloads with what Kubescape found, then recommender's page with its vulnerabilities and its failed controls.</li>
-          </ol>
-        </figcaption>
-      </figure>
+      {{- /* The two clusters start 1 unit down, so the outer edge of their frame line is the drawing's top edge, where the
+      card beside it starts. The lines from the Internet start on that frame line. The order of the rects is read by the
+      site's tests: cluster-a's frame first, then the namespace around its first workload. */}}
+      <svg class="map" viewBox="0 0 560 440" role="img" aria-labelledby="map-t">
+        <title id="map-t">Two example clusters, cluster-a and cluster-b, run the same shop. In each, workloads sit in their namespaces; the Internet reaches gateway, and by NetworkPolicy gateway can call frontend, frontend cart, cart api and api postgres; recommender, which no policy restricts, can call postgres. In cluster-b, Istio policies also let frontend call cart and cart call api, and Kubescape found high vulnerabilities in recommender. netatlas runs in cluster-a and reads cluster-b too.</title>
+        <defs>
+          <marker id="m-np" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path class="m-np" d="M0 0L8 4L0 8z"/></marker>
+          <marker id="m-is" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path class="m-is" d="M0 0L8 4L0 8z"/></marker>
+          <marker id="m-rd" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="m-rd" d="M0 0L8 4L0 8z"/></marker>
+        </defs>
+        {{- /* cluster-a: netatlas runs here; NetworkPolicies only. */}}
+        <g transform="translate(10 1)">
+          <rect class="cl" width="250" height="410" rx="22"/>
+          <rect class="zn" x="25" y="40" width="150" height="50" rx="10"/><rect class="zn" x="15" y="115" width="225" height="140" rx="12"/><rect class="zn" x="15" y="282" width="130" height="113" rx="12"/><rect class="zn" x="160" y="300" width="80" height="95" rx="12"/>
+          <g class="np" marker-end="url(#m-np)"><path d="M60 0V54"/><path d="M60 73V134"/><path d="M60 153V209"/><path d="M60 228V294"/><path d="M60 313V349"/><path d="M178 220H118V360H81"/></g>
+          <rect class="wl" x="42" y="57" width="36" height="16" rx="8"/><rect class="wl" x="42" y="137" width="36" height="16" rx="8"/><rect class="wl" x="42" y="212" width="36" height="16" rx="8"/><circle class="reach" cx="196" cy="220" r="26"/><rect class="wl op" x="178" y="212" width="36" height="16" rx="8"/><rect class="wl" x="42" y="297" width="36" height="16" rx="8"/><rect class="wl" x="42" y="352" width="36" height="16" rx="8"/>
+          <circle class="ring" cx="200" cy="350" r="24"/><rect class="wl me" x="182" y="342" width="36" height="16" rx="8"/>
+          <text class="cn" x="232" y="26" text-anchor="end">cluster-a</text>
+        </g>
+        {{- /* netatlas reads cluster-b through its Kubernetes API. */}}
+        <path class="rd" d="M230 351H296" marker-end="url(#m-rd)"/>
+        {{- /* cluster-b: Istio and Kubescape as well; its workloads are named. It is 10 units taller than cluster-a, so
+        recommender's line runs inside payments, 16 or more from its edges, under the postgres label. */}}
+        <g transform="translate(300 1)">
+          <rect class="cl" width="250" height="420" rx="22"/>
+          <rect class="zn" x="25" y="40" width="150" height="50" rx="10"/><rect class="zn" x="15" y="115" width="225" height="140" rx="12"/><rect class="zn" x="15" y="282" width="210" height="122" rx="12"/>
+          <g class="np" marker-end="url(#m-np)"><path d="M60 0V54"/><path d="M60 73V134"/><path d="M53 153V209"/><path d="M53 228V294"/><path d="M60 313V349"/><path d="M196 228V388H60V371"/></g>
+          <g class="is" marker-end="url(#m-is)"><path d="M67 153V209"/><path d="M67 228V294"/></g>
+          <rect class="wl" x="42" y="57" width="36" height="16" rx="8"/><rect class="wl" x="42" y="137" width="36" height="16" rx="8"/><rect class="wl" x="42" y="212" width="36" height="16" rx="8"/><circle class="reach" cx="196" cy="220" r="26"/><rect class="wl op" x="178" y="212" width="36" height="16" rx="8"/><rect class="wl" x="42" y="297" width="36" height="16" rx="8"/><rect class="wl" x="42" y="352" width="36" height="16" rx="8"/>
+          <g class="ks"><circle cx="225" cy="220" r="5"/></g>
+          <text x="86" y="69">gateway</text><text x="86" y="149">frontend</text><text x="86" y="224">cart</text><text x="232" y="196" text-anchor="end">recommender</text><text x="86" y="309">api</text><text x="86" y="364">postgres</text>
+          <text class="cn" x="232" y="26" text-anchor="end">cluster-b</text>
+        </g>
+        <text class="hl" x="250" y="433" text-anchor="end">netatlas runs here</text>
+      </svg>
     </div>
   </section>
 
-  <section class="section section--band" id="views" aria-labelledby="views-title">
-    <div class="wrap">
-      <div class="section-head">
-        <h2 id="views-title">From every cluster to one call</h2>
-        <p class="lead">Each view is read live from your clusters and changes by itself when they do.</p>
+  <section class="section" id="views" aria-labelledby="views-title">
+    <div class="wrap section__grid">
+      <div>
+        <h2 id="views-title">Policy map</h2>
+        <p class="lede">The app draws each cluster this way: every workload in its namespace, with a line for each call a NetworkPolicy or an Istio policy allows. Pick a cluster, then a workload.</p>
+        <p class="lede"><a class="doc-link" href="docs/policy-map.html">How the Policy map works<svg width="16" height="16" aria-hidden="true"><use href="#ar"/></svg></a></p>
       </div>
-
-      {{- /* Each picture's sizes says how wide site.css draws it, at most: its frame's width (the page's column, or a part
-      of it from 860 or 960 pixels on) times its crop. */}}
-      <div class="views">
-        <article class="view view--wide">
-          <div class="view__text">
-            <h3>Overview</h3>
-            <p>Every cluster in one table: its Kubernetes version, workloads, policies, open workloads, and the critical and high findings Kubescape reports.</p>
-            <p>A list beside it says what needs attention first, such as open workloads with critical or high vulnerabilities.</p>
-            <p><a href="docs/open-workloads.html">What makes a workload open</a></p>
-            {{ partial "clip-link.html" (dict "clip" "overview" "what" "Overview" "steps" "step-overview") }}
-          </div>
-          <figure class="shot">
-            {{ partial "shot.html" (dict "path" "docs/screenshots/overview.png" "up" "" "sizes" "(min-width: 1200px) 720px, (min-width: 960px) 67vw, 100vw" "alt" "The Overview of the two example clusters, atlas-a and atlas-b: the totals, a row per cluster with its Kubernetes version, workloads, policies, open workloads, enforcer, Istio mode and critical and high findings, and the list of what needs attention, which starts with the open workloads that are vulnerable") }}
-          </figure>
-        </article>
-
-        <div class="views__pair">
-          <article class="view">
-            <div class="view__text">
-              <h3>Policy map</h3>
-              <p>Which workload may call which, by NetworkPolicy and by Istio, with every open workload marked.</p>
-              <p>Open a NetworkPolicy from the Policies list or a workload's panel, edit it as a draft, see the change line by line, then copy the YAML for git or apply it with your own token.</p>
-              <p><a href="docs/policy-map.html">How the Policy map works</a></p>
-              <p><a href="docs/editing.html">How the editor works</a></p>
-              {{ partial "clip-link.html" (dict "clip" "policy-map" "what" "Policy map" "steps" "step-policy-map step-editor") }}
-            </div>
-            <figure class="shot shot--map">
-              {{ partial "shot.html" (dict "path" "docs/screenshots/map.png" "up" "" "sizes" "(min-width: 1200px) 875px, (min-width: 860px) 80vw, 160vw" "alt" "The Policy map of atlas-b: its workloads in namespace boxes, the Internet as one node, and a line for each call a NetworkPolicy or an Istio AuthorizationPolicy allows, with the open workloads marked") }}
-            </figure>
-          </article>
-          <article class="view">
-            <div class="view__text">
-              <h3>Traffic</h3>
-              <p>The calls Istio measured in the last 5 minutes, each marked against what the policies allow.</p>
-              <p>See traffic no policy covers, calls that are refused, and access a policy allows that nobody used in 24 hours.</p>
-              <p><a href="docs/traffic.html">How the Traffic view works</a></p>
-              <p><a href="docs/istio-authorization-policies.html">How Istio decides who gets in</a></p>
-              <p><a href="docs/mesh-egress.html">The egress the mesh needs</a></p>
-              {{ partial "clip-link.html" (dict "clip" "traffic" "what" "Traffic view" "steps" "step-traffic") }}
-            </div>
-            <figure class="shot shot--traffic">
-              {{ partial "shot.html" (dict "path" "docs/screenshots/traffic.png" "up" "" "sizes" "(min-width: 1200px) 650px, (min-width: 860px) 60vw, 119vw" "alt" "The Traffic view of atlas-b: its workloads in namespace boxes, each call with its requests or bytes a second, a dashed line where no policy covers a call and a dotted one where a policy allows a call nobody made, and the list of what stands out beside the map") }}
-            </figure>
-          </article>
-        </div>
-
-        <div class="views__pair">
-          <article class="view">
-            <div class="view__text">
-              <h3>Outbound</h3>
-              <p>Every destination outside the cluster, with the workloads that may call it and the ones that do.</p>
-              <p>What NetworkPolicies allow by address and Istio allows by host name, side by side.</p>
-              <p><a href="docs/outbound.html">How the Outbound view works</a></p>
-              {{ partial "clip-link.html" (dict "clip" "outbound" "what" "Outbound view" "steps" "step-outbound") }}
-            </div>
-            <figure class="shot shot--outbound">
-              {{ partial "shot.html" (dict "path" "docs/screenshots/outbound.png" "up" "" "sizes" "(min-width: 1200px) 656px, (min-width: 860px) 60vw, 120vw" "alt" "The Outbound view of atlas-b: the ServiceEntry host outside-http.example with the workloads that may call it and the one that does, the TCP calls Istio cannot name, and the workloads that may call any other address or domain") }}
-            </figure>
-          </article>
-          <article class="view">
-            <div class="view__text">
-              <h3>Findings from Kubescape</h3>
-              <p>What Kubescape found in each workload: the vulnerabilities in its images and the controls its configuration fails, counted by severity.</p>
-              <p>Open workloads with a critical or high vulnerability are marked on both maps, and the Overview's list of what needs attention starts with them.</p>
-              <p><a href="docs/findings.html">How the Findings view works</a></p>
-              {{ partial "clip-link.html" (dict "clip" "findings" "what" "Findings view" "steps" "step-findings") }}
-            </div>
-            <figure class="shot shot--findings">
-              {{ partial "shot.html" (dict "path" "docs/screenshots/findings.png" "up" "" "sizes" "(min-width: 1200px) 656px, (min-width: 860px) 60vw, 120vw" "alt" "The Findings view of atlas-b: the time of Kubescape's newest scan, the filters, and its workloads in groups by namespace, each with its kind, an open mark, and its critical, high, medium and low counts of vulnerabilities and of failed controls, or not scanned") }}
-            </figure>
-          </article>
-        </div>
+      {{- /* The Policy map of one cluster, drawn in the first screen's marks: the namespaces shop and payments, as the app
+      lays them out. Columns: frontend, cart, api and postgres at x 38 to 170, their NetworkPolicy lines at 62 and Istio
+      lines at 146; recommender at 190 to 374, its line at 282. Each line breaks for its label (22 units) in a straight
+      part. recommender's two lines are 22 units apart, so they stay apart at every width from 320 px. The tests read
+      namespace shop as its first rect. */}}
+      <div class="view">
+        <svg class="pm" viewBox="0 0 404 510" role="img" aria-labelledby="pm-t">
+          <title id="pm-t">The Policy map of one cluster. Namespace shop holds frontend, cart and recommender; namespace payments holds api and postgres. Solid lines are calls a NetworkPolicy allows: into frontend from above on TCP 8080, frontend to cart on TCP 8080, cart to api on TCP 8443, api to postgres on TCP 5432, and recommender to postgres on TCP 5432. Dashed lines are calls an Istio policy allows: frontend to cart on GET /cart and cart to api on POST /pay. Recommender is marked open and vulnerable.</title>
+          <rect class="zn" x="14" y="60" width="376" height="200" rx="12"/>
+          <rect class="zn" x="14" y="316" width="376" height="180" rx="12"/>
+          <text x="374" y="78" text-anchor="end">shop</text>
+          <text x="374" y="334" text-anchor="end">payments</text>
+          <g class="np" marker-end="url(#m-np)"><path d="M62 0V19M62 41V89"/><path d="M62 124V138M62 160V185"/><path d="M62 220V277M62 299V341"/><path d="M104 376V390M104 412V437"/><path d="M282 240V277M282 299V456H173"/></g>
+          <g class="is" marker-end="url(#m-is)"><path d="M146 124V138M146 160V185"/><path d="M146 220V277M146 299V341"/></g>
+          <rect class="wl" x="38" y="92" width="132" height="32" rx="16"/><rect class="wl" x="38" y="188" width="132" height="32" rx="16"/>
+          <rect class="wl op" x="190" y="188" width="184" height="52" rx="16"/>
+          <rect class="wl" x="38" y="344" width="132" height="32" rx="16"/><rect class="wl" x="38" y="440" width="132" height="32" rx="16"/>
+          <g text-anchor="middle">
+            <text class="nm" x="104" y="108">frontend</text><text class="nm" x="104" y="204">cart</text><text class="nm" x="282" y="203">recommender</text><text class="t-op" x="282" y="225">● open and vulnerable</text><text class="nm" x="104" y="360">api</text><text class="nm" x="104" y="456">postgres</text>
+            <text class="t-np" x="62" y="30">TCP 8080</text><text class="t-np" x="62" y="149">TCP 8080</text><text class="t-is" x="146" y="149">GET /cart</text>
+            <text class="t-np" x="62" y="288">TCP 8443</text><text class="t-is" x="146" y="288">POST /pay</text><text class="t-np" x="282" y="288">TCP 5432</text><text class="t-np" x="104" y="401">TCP 5432</text>
+          </g>
+        </svg>
       </div>
     </div>
   </section>
 
-  <section class="section" id="trust" aria-labelledby="trust-title">
-    <div class="wrap">
-      <div class="section-head">
-        <h2 id="trust-title">What it reads, and what it never does</h2>
-        <p class="lead">netatlas only looks. A change happens only when you apply one, with your own token.</p>
+  {{- /* The demo video: the whole walk npm run demo records, an MP4 every browser plays, played with the browser's own
+  controls, the one place the site plays it. Before it is played it loads its poster alone. site/data/demo.toml, which
+  scripts/encode-demo.sh writes, gives its length. It has no sound, so the text beside it, which it names, says what it
+  shows; each view's docs page says the rest. */}}
+  {{- $demo := index hugo.Data.demo "netatlas-demo" }}
+  {{- if not $demo.seconds }}{{ errorf "site/data/demo.toml has no length of netatlas-demo: record the demo with npm run demo" }}{{ end }}
+  <section class="section" id="demo" aria-labelledby="demo-title">
+    <div class="wrap section__grid">
+      <div>
+        <h2 id="demo-title">The demo</h2>
+        <p class="lede" id="demo-steps">The demo, {{ $demo.seconds }} seconds with no sound, on the two example clusters, atlas-a and atlas-b. It shows the Overview, the Policy map, a NetworkPolicy drafted in the editor, the Traffic map, the Outbound view and the Findings view.</p>
       </div>
-      <div class="trust">
-        <ul class="promises">
-          <li class="promise">
-            <h3>Read-only</h3>
-            <p>Its role may only get, list and watch. It cannot create, change or delete anything.</p>
-          </li>
-          <li class="promise">
-            <h3>Never reads Secrets</h3>
-            <p>Its role has no rule for Secrets. The one ConfigMap it reads is Istio's mesh config, named istio.</p>
-          </li>
-          <li class="promise">
-            <h3>Apply uses your own token</h3>
-            <p>The only write is a NetworkPolicy you apply from the editor. Your token goes in that one request and is never stored, so Kubernetes decides what you may change.</p>
-          </li>
-          <li class="promise">
-            <h3>Sends nothing to us</h3>
-            <p>netatlas runs in your own cluster, needs no account and sends nothing to us. Outside your clusters it calls only the Prometheus you name and, for an EKS login through IAM roles for service accounts, AWS STS.</p>
-          </li>
-        </ul>
-        {{ partial "reader-rules.html" . }}
+      <div class="video-frame">
+        <video controls preload="none" playsinline width="1280" height="720" poster="docs/demo/netatlas-demo.webp" aria-label="The netatlas demo, {{ $demo.seconds }} seconds, no sound" aria-describedby="demo-steps">
+          <source src="docs/demo/netatlas-demo.mp4" type="video/mp4">
+          <a href="docs/demo/netatlas-demo.mp4">The demo video, MP4</a>
+        </video>
       </div>
     </div>
   </section>
 
-  <section class="section section--band" id="how" aria-labelledby="how-title">
-    <div class="wrap">
-      <div class="section-head">
-        <h2 id="how-title">How it works</h2>
-        <p class="lead">netatlas is installed once, in any one of your clusters. It reads each cluster only through its Kubernetes API and the Prometheus you name. For an EKS login through IAM roles for service accounts, it also asks AWS STS for its role's credentials.</p>
-      </div>
-
-      <figure class="diagram">
-        <div class="diagram__stage">
-          <svg class="diagram__wide" viewBox="0 0 1120 404" role="img" aria-labelledby="dw-title dw-desc">
-            <title id="dw-title">How netatlas works</title>
-            <desc id="dw-desc">You open netatlas in a browser. netatlas, one pod installed once, reads each cluster's Kubernetes API and its Prometheus. Kubescape stores its results in the Kubernetes API of each cluster. The only write is a NetworkPolicy you apply with your own token.</desc>
-            <defs>
-              <marker id="mw-read" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path class="mk-read" d="M0 0L10 5L0 10z"/></marker>
-              <marker id="mw-write" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path class="mk-write" d="M0 0L10 5L0 10z"/></marker>
-              <marker id="mw-store" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="mk-store" d="M0 0L10 5L0 10z"/></marker>
-            </defs>
-
-            <rect class="d-node d-node--you" x="1" y="172" width="150" height="60" rx="10"/>
-            <text class="d-label" x="76" y="207" text-anchor="middle">You, in a browser</text>
-            <path class="d-you" d="M151 202H229" marker-end="url(#mw-store)"/>
-
-            <rect class="d-node d-node--atlas" x="232" y="150" width="188" height="104" rx="12"/>
-            <text class="d-name d-name--atlas" x="326" y="196" text-anchor="middle">netatlas</text>
-            <text class="d-sub" x="326" y="220" text-anchor="middle">one install, one pod</text>
-
-            <rect class="d-cluster d-cluster--back" x="616" y="8" width="496" height="372" rx="16"/>
-            <rect class="d-cluster d-cluster--back" x="608" y="16" width="496" height="372" rx="16"/>
-            <rect class="d-cluster" x="600" y="24" width="496" height="372" rx="16"/>
-            <text class="d-name" x="624" y="62">Each cluster you list</text>
-            <text class="d-sub" x="624" y="84">netatlas runs in any one of them</text>
-
-            <rect class="d-node" x="640" y="167" width="236" height="70" rx="10"/>
-            <text class="d-label" x="758" y="198" text-anchor="middle">Kubernetes API</text>
-            <text class="d-sub" x="758" y="219" text-anchor="middle">policies, workloads, findings</text>
-
-            <rect class="d-node" x="912" y="167" width="168" height="70" rx="10"/>
-            <text class="d-label" x="996" y="198" text-anchor="middle">Kubescape</text>
-            <text class="d-sub" x="996" y="219" text-anchor="middle">scans images, settings</text>
-            <path class="d-store" d="M912 202H877" marker-end="url(#mw-store)"/>
-
-            <rect class="d-node" x="640" y="300" width="236" height="70" rx="10"/>
-            <text class="d-label" x="758" y="331" text-anchor="middle">Prometheus</text>
-            <text class="d-sub" x="758" y="352" text-anchor="middle">Istio's metrics</text>
-
-            <path class="d-read" d="M420 190H639" marker-end="url(#mw-read)"/>
-            <text class="d-edge" x="510" y="180" text-anchor="middle">reads, never Secrets</text>
-            <path class="d-write" d="M420 214H639" marker-end="url(#mw-write)"/>
-            <text class="d-edge" x="510" y="238" text-anchor="middle">Apply, with your token</text>
-            <path class="d-read" d="M326 254V303Q326 335 358 335H639" marker-end="url(#mw-read)"/>
-            <text class="d-edge" x="500" y="325" text-anchor="middle">reads call rates</text>
-          </svg>
-
-          <svg class="diagram__tall" viewBox="0 0 344 640" role="img" aria-labelledby="dt-title dt-desc">
-            <title id="dt-title">How netatlas works</title>
-            <desc id="dt-desc">You open netatlas in a browser. netatlas, one pod installed once, reads each cluster's Kubernetes API and its Prometheus. Kubescape stores its results in the Kubernetes API of each cluster. The only write is a NetworkPolicy you apply with your own token.</desc>
-            <defs>
-              <marker id="mt-read" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path class="mk-read" d="M0 0L10 5L0 10z"/></marker>
-              <marker id="mt-write" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path class="mk-write" d="M0 0L10 5L0 10z"/></marker>
-              <marker id="mt-store" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="mk-store" d="M0 0L10 5L0 10z"/></marker>
-            </defs>
-
-            <rect class="d-node d-node--you" x="96" y="1" width="152" height="52" rx="10"/>
-            <text class="d-label" x="172" y="32" text-anchor="middle">You, in a browser</text>
-            <path class="d-you" d="M172 53V91" marker-end="url(#mt-store)"/>
-
-            <rect class="d-node d-node--atlas" x="62" y="94" width="220" height="84" rx="12"/>
-            <text class="d-name d-name--atlas" x="172" y="131" text-anchor="middle">netatlas</text>
-            <text class="d-sub" x="172" y="155" text-anchor="middle">one install, one pod</text>
-
-            <rect class="d-cluster d-cluster--back" x="17" y="236" width="326" height="384" rx="16"/>
-            <rect class="d-cluster d-cluster--back" x="9" y="244" width="326" height="384" rx="16"/>
-            <rect class="d-cluster" x="1" y="252" width="326" height="386" rx="16"/>
-
-            <rect class="d-node" x="21" y="290" width="140" height="60" rx="10"/>
-            <text class="d-label" x="91" y="316" text-anchor="middle">Prometheus</text>
-            <text class="d-sub" x="91" y="336" text-anchor="middle">Istio's metrics</text>
-
-            <rect class="d-node" x="21" y="390" width="286" height="64" rx="10"/>
-            <text class="d-label" x="164" y="418" text-anchor="middle">Kubernetes API</text>
-            <text class="d-sub" x="164" y="439" text-anchor="middle">policies, workloads, findings</text>
-
-            <rect class="d-node" x="21" y="494" width="286" height="60" rx="10"/>
-            <text class="d-label" x="164" y="520" text-anchor="middle">Kubescape</text>
-            <text class="d-sub" x="164" y="540" text-anchor="middle">scans images, settings</text>
-            <path class="d-store" d="M164 494V455" marker-end="url(#mt-store)"/>
-
-            <text class="d-name" x="21" y="596">Each cluster you list</text>
-            <text class="d-sub" x="21" y="618">netatlas runs in any one of them</text>
-
-            <path class="d-read" d="M112 178C112 232 91 236 91 289" marker-end="url(#mt-read)"/>
-            <path class="d-read" d="M212 178V389" marker-end="url(#mt-read)"/>
-            <path class="d-write" d="M248 178V389" marker-end="url(#mt-write)"/>
-          </svg>
-        </div>
-        <ul class="legend">
-          <li><svg width="32" height="10" viewBox="0 0 32 10" aria-hidden="true"><path class="d-read" d="M0 5H32"/></svg>netatlas reads</li>
-          <li><svg width="32" height="10" viewBox="0 0 32 10" aria-hidden="true"><path class="d-write" d="M0 5H32"/></svg>The only write: a NetworkPolicy you apply with your own token</li>
-          <li><svg width="32" height="10" viewBox="0 0 32 10" aria-hidden="true"><path class="d-store" d="M0 5H32"/></svg>Kubescape stores its results in the Kubernetes API</li>
-        </ul>
-      </figure>
-
-      <p class="how-note">Because Kubescape stores its results in each cluster's Kubernetes API, findings arrive over the connection netatlas already has. netatlas does not install Kubescape: add it to each cluster with Kubescape's own Helm chart and the values netatlas needs, as <a href="docs/findings.html#install-kubescape">Install Kubescape</a> shows, with <a href="docs/findings.html#the-hosts-it-calls">the hosts Kubescape calls</a>. A cluster without it still shows its policies and traffic.</p>
-    </div>
-  </section>
-
-  <section class="section" id="install" aria-labelledby="install-title">
-    <div class="wrap">
-      <div class="section-head">
+  <section class="section section--top" id="install" aria-labelledby="install-title">
+    <div class="wrap section__grid">
+      <div>
         <h2 id="install-title">Install</h2>
-        <p class="lead">Install netatlas in a cluster and let it read that cluster with its own ServiceAccount.</p>
+        <p class="lede">Install netatlas in a cluster and let it read that cluster with its own ServiceAccount.</p>
       </div>
       <ol class="steps" role="list">
         <li class="step">
-          <div>
-            <h3>Write values.yaml</h3>
-            <p>Name the cluster netatlas runs in.</p>
-          </div>
+          <h3>Write values.yaml</h3>
           <div class="cmd">
             <pre tabindex="0"><code>clusters:
   - name: my-cluster
@@ -278,36 +137,26 @@ site is built. */ -}}
           </div>
         </li>
         <li class="step">
-          <div>
-            <h3>Install the chart</h3>
-            <p>One pod, in its own namespace.</p>
-          </div>
+          <h3>Install the chart</h3>
           {{ partial "install-command.html" . }}
         </li>
         <li class="step">
-          <div>
-            <h3>Open netatlas</h3>
-            <p>Then go to http://localhost:3000.</p>
-          </div>
+          <h3>Open netatlas</h3>
           <div class="cmd">
             <pre tabindex="0"><span class="cmd__prompt" aria-hidden="true">$ </span><code><span class="nb">kubectl -n netatlas</span> <span class="nb">port-forward svc/netatlas 3000:80</span></code></pre>
           </div>
+          <p>Then go to http://localhost:3000.</p>
         </li>
       </ol>
-      <p class="after-install">To show traffic and what leaves the cluster, name the cluster's Prometheus: <a href="docs/traffic.html#connect-netatlas-to-prometheus">Traffic</a>. To read more clusters, list each one with a token or an EKS login: <a href="docs/clusters.html">Clusters</a> and <a href="docs/eks.html">EKS</a>.</p>
     </div>
   </section>
 
-  <section class="section" id="questions" aria-labelledby="questions-title">
-    <div class="wrap">
-      <div class="section-head">
+  <section class="section section--top" id="questions" aria-labelledby="questions-title">
+    <div class="wrap section__grid">
+      <div>
         <h2 id="questions-title">Questions</h2>
       </div>
       <div class="faq">
-        <div class="faq__item">
-          <h3>Does netatlas change anything in my clusters?</h3>
-          <p>No. It may only get, list and watch, and never reads Secrets. The one write is a NetworkPolicy you apply from the editor with your own token, and Kubernetes decides whether you may.</p>
-        </div>
         <div class="faq__item">
           <h3>What does each cluster need?</h3>
           <p>Read access to its Kubernetes API. The Traffic view, and the calls the Outbound view measures, also need Istio and a Prometheus that scrapes its proxies, and findings need Kubescape; a cluster without them still shows its policies and workloads.</p>

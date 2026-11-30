@@ -230,10 +230,10 @@ if ((${#pages[@]} > 0)); then
   # every picture after a page's first loads lazily. A video has the browser's own controls and a poster, plays only when asked and
   # fetches nothing before (preload="none"), keeps its place with its width and height, and names with
   # aria-describedby a text of 80 characters or more that says what it shows, since it has no sound; the landing page
-  # has one, in its hero, before its first h2. The files a video plays are marked as played, not loaded, so a page's
-  # weight leaves them out. Outside comments, every page has a footer that holds the Made by paragraph, and no page
-  # says that paragraph twice. The reader also writes each page's title and head names, its visible text, the JSON-LD
-  # block, and every paragraph of 200 characters or more.
+  # has one, inside the element with id="demo", the one place the demo plays. The files a video plays are marked as
+  # played, not loaded, so a page's weight leaves them out. Outside comments, every page has a footer that holds the
+  # Made by paragraph, and no page says that paragraph twice. The reader also writes each page's title and head names,
+  # its visible text, the JSON-LD block, and every paragraph of 200 characters or more.
   if ! (cd "$site" && LC_ALL=C CREDIT=$paragraph IDS=$work/ids LINKS=$work/links HEAD=$work/head JSONLD=$work/jsonld PARAGRAPHS=$work/paragraphs VISIBLE=$work/visible awk '
     # The tag that starts s, the text after a "<": its name in tname, its attributes in aname and avalue (na of them),
     # and the position of the ">" that ends it, or 0 when s ends first, as it does at a "<" inside a quoted value.
@@ -337,7 +337,7 @@ if ((${#pages[@]} > 0)); then
     }
     function scan(    n, parts, i, s, stop, k, text, raw, rawtext, rel, kind, value, said, css, footer, at, end, \
         visible, gt, h1, html, images, pictures, picture, group, ld, ldseen, capture, type, name, content, rest, para, file, \
-        videos, invideo, described, videoat, firsth2, svg) {
+        videos, invideo, described, videoin, indemo, demotag, demodepth, svg) {
       if (page ~ /\.css$/) { styleurls(doc); return }
       svg = page ~ /\.svg$/
       n = split(doc, parts, /</)
@@ -373,6 +373,10 @@ if ((${#pages[@]} > 0)); then
           if (substr(s, 1, 1) == "/") {
             if (tolower(s) ~ /^\/picture[[:space:]>]/) picture = ""
             if (tolower(s) ~ /^\/video[[:space:]>]/) invideo = 0
+            # The end tag of the element whose id is demo, past the ones of its name opened inside it, ends it.
+            if (indemo && tolower(s) ~ ("^/" demotag "[[:space:]>]")) {
+              if (--demodepth == 0) indemo = 0
+            }
             gt = index(s, ">")
             visible = visible " " (gt ? substr(s, gt + 1) : "")
           } else visible = visible "<" s
@@ -382,6 +386,9 @@ if ((${#pages[@]} > 0)); then
         text = text "<" s
         if (stop == 0) continue
         raw = substr(s, 1, stop - 1)
+        # Inside the element whose id is demo, each element of its own name counts, so its end tag is found past theirs.
+        if (indemo && tname == demotag) demodepth++
+        if (!indemo && attr("id") == "demo") { indemo = 1; demotag = tname; demodepth = 1 }
         if (tname == "script") {
           type = tolower(attr("type"))
           gsub(/[[:space:]]/, "", type)
@@ -426,7 +433,7 @@ if ((${#pages[@]} > 0)); then
         if (tname == "video") {
           videos++
           invideo = 1
-          videoat[videos] = length(text)
+          videoin[videos] = indemo
           attr("controls")
           if (!had) refuse("video: " page " shows " shown(raw) " with no controls, so a reader cannot play it")
           attr("autoplay")
@@ -437,7 +444,6 @@ if ((${#pages[@]} > 0)); then
             refuse("video: " page " shows " shown(raw) " with no width and height, so the page moves when it loads")
           described[videos] = attr("aria-describedby")
         }
-        if (tname == "h2" && !firsth2) firsth2 = length(text)
         group = (tname ~ /^(img|source)$/) ? (picture != "" ? picture : (tname == "img" ? "img" images : "")) : ""
         rel = tolower(attr("rel"))
         for (k = 1; k <= na; k++) {
@@ -465,8 +471,8 @@ if ((${#pages[@]} > 0)); then
           refuse("video: " page " shows a video whose aria-describedby names no text of 80 characters or more, so a reader who cannot watch it has nothing in its place")
       }
       if (page == "index.html") {
-        if (videos != 1) refuse("video: index.html shows " videos + 0 " videos, want one, in its hero")
-        else if (firsth2 && videoat[1] > firsth2) refuse("video: the video of index.html is not in its hero, before its first h2")
+        if (videos != 1) refuse("video: index.html shows " videos + 0 " videos, want one, inside the element with id=\"demo\"")
+        else if (!videoin[1]) refuse("video: the video of index.html is not inside the element with id=\"demo\"")
       }
       # The visible text of docs/x.html is written to <folder>/docs__x.html.
       file = page

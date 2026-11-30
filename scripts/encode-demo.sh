@@ -4,7 +4,8 @@
 # H.264, which every browser plays. A video the walk chose a poster frame for, the whole walk, which the landing page and
 # the README show, also gets that frame as a WebP poster. The frames are JPEGs, each held for as long as the screen
 # showed it, and are made into 25 frames a second. It writes site/data/demo.toml, which the landing page reads for the
-# day the walk was recorded and each video's length. ffmpeg runs in the image pinned in ffmpeg-image beside this script
+# day the walk was recorded and the whole walk's length; nothing on the site reads the clips' lengths today, and no page
+# links the clips, which the site still publishes. ffmpeg runs in the image pinned in ffmpeg-image beside this script
 # by version and digest, so nothing is installed on the machine; the image's own entrypoint, which runs ffmpeg as the
 # owner of its input, is bypassed, and the files are written as the user who runs this.
 set -euo pipefail

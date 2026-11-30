@@ -1,6 +1,6 @@
-/* The look of every page of the site, the landing page and the docs pages alike. The light values are the base; the
-   dark ones are the product's own (src/app/globals.css). The page runs no script, so the scheme follows the reader's
-   system alone. */
+/* The look of every page of the site, the landing page and the docs pages alike. The colours are the cluster map's,
+   light in :root and dark when the reader's system asks for dark. The page runs no script, so the scheme follows the
+   reader's system alone. */
 
 /* The product's three families, served from the site with their licences beside them, latin letters only. They are
    the files of the @fontsource packages package.json pins; e2e/site/fonts.spec.ts fails when the two differ. */
@@ -17,24 +17,36 @@
   --font-display: 'Space Grotesk', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 
-  --bg: #f6f8fb;
-  --band: #edf1f6;
-  --surface: #ffffff;
-  --raised: #eef2f7;
-  --line: #d6dde7;
+  /* The map's colours: its ground and grid; a cluster's fill and line; a namespace's; a workload's; the NetworkPolicy
+     and Istio lines; an open workload's line and fill, also Kubescape's dot; the words and the quieter words; a card
+     and its line; the button and the words on it. */
+  --gr: #e7ecf2; --gd: #d5dde8;
+  --ld: #fbfcfe; --ed: #56657d;
+  --zn: #eef2f8; --zl: #7a889e;
+  --wl: #ffffff; --we: #56657d;
+  --np: #0b5fb8; --is: #9a5700;
+  --op: #ad2357; --opf: #fbe8ee;
+  --fg: #0e1420; --mu: #435066;
+  --cd: #ffffff; --cl: #c8d1dd;
+  --bt: #0b5fb8; --ob: #ffffff;
+
+  /* The names the docs pages and e2e/social/card.html read, which follow the map's colours. */
+  --bg: var(--gr);
+  --band: var(--ld);
+  --surface: var(--cd);
+  --raised: var(--zn);
+  --line: var(--cl);
+  --text: var(--fg);
+  --muted: var(--mu);
+  --accent: var(--np);
   --line-strong: #b4c0d0;
-  --text: #0e1420;
-  --muted: #3b475c;
-  --subtle: #56637a;
-  --accent: #0b5fb8;
   --accent-hover: #084a8f;
-  --accent-tint: #e3eefb;
-  --apply: #b5690a;
   --frame-line: #c9d3e0;
   --frame-shadow: 0 1px 2px rgb(14 20 32 / 6%), 0 28px 56px -28px rgb(14 20 32 / 38%);
-  --topbar-bg: rgb(246 248 251 / 88%);
+  /* The ground at 88%, so a docs page shows faintly under its sticky top bar. */
+  --topbar-bg: rgb(231 236 242 / 88%);
 
-  /* Terminal blocks and picture frames stay dark in both looks, as the product is. */
+  /* Terminal blocks stay dark in both looks, as the product is. */
   --term-bg: #0b111b;
   --term-line: #2c3a52;
   --term-text: #d5deeb;
@@ -45,22 +57,21 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0e1420;
-    --band: #0b111b;
-    --surface: #121a28;
-    --raised: #1b2537;
-    --line: #2c3a52;
+    --gr: #0a0f18; --gd: #131c2a;
+    --ld: #101826; --ed: #8a9cb8;
+    --zn: #162131; --zl: #62779a;
+    --wl: #1b2537; --we: #8597b3;
+    --np: #6cb6ff; --is: #ffc97a;
+    --op: #ffb3bd; --opf: #2a1920;
+    --fg: #e8edf5; --mu: #b4c1d4;
+    --cd: #111a28; --cl: #2c3a52;
+    --bt: #6cb6ff; --ob: #0a0f18;
+
     --line-strong: #3a4b69;
-    --text: #e8edf5;
-    --muted: #c3cfe0;
-    --subtle: #9aabc4;
-    --accent: #6cb6ff;
     --accent-hover: #9ccbff;
-    --accent-tint: #16253d;
-    --apply: #ffb454;
     --frame-line: #3a4b69;
     --frame-shadow: 0 28px 56px -28px rgb(0 0 0 / 70%);
-    --topbar-bg: rgb(14 20 32 / 88%);
+    --topbar-bg: rgb(10 15 24 / 88%);
     color-scheme: dark;
   }
 }
@@ -78,36 +89,31 @@ body {
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
-h1, h2, h3, h4, p, ul, ol, figure, pre, blockquote { margin: 0; }
+h1, h2, h3, h4, p, ul, ol, figure, pre, blockquote, fieldset { margin: 0; }
 h1, h2, h3, h4 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; }
 p, li { text-wrap: pretty; }
 img { display: block; max-width: 100%; height: auto; }
 a { color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
 a:hover { color: var(--accent-hover); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; border-radius: 6px; }
 code, pre { font-family: var(--font-mono); }
 /* What the page scrolls to stops below the top bar, not under it: a heading the address names, and an element that
    takes focus, which the browser scrolls to the top edge when focus moves back up the page. */
 html { scroll-padding-top: 80px; }
+/* Text for a screen reader alone. */
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The marks every page draws with <use>, defined once in the page and never drawn where they are defined. It is not
+   display: none, which would stop the mark's mask from applying where the mark is drawn. */
+.defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 
-.wrap { width: 100%; max-width: 1200px; margin-inline: auto; padding-inline: 16px; }
-@media (min-width: 640px) { .wrap { padding-inline: 24px; } }
-@media (min-width: 1024px) { .wrap { padding-inline: 32px; } }
+/* The one column every page sets its words in, 1120 px at most, with the side gutter that clears a phone's system bar. */
+.wrap {
+  width: 100%; max-width: calc(1120px + 2 * 16px); margin-inline: auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
 
 .skip { position: absolute; left: -9999px; top: 8px; z-index: 40; padding: 10px 14px; border-radius: 8px; background: var(--text); color: var(--bg); }
 .skip:focus { left: 16px; }
-
-/* Buttons */
-.btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 44px; padding: 0 18px;
-  border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; color: var(--text);
-  font: 500 15px/1 var(--font-sans); text-decoration: none; white-space: nowrap;
-  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
-}
-.btn:hover { background: var(--raised); color: var(--text); }
-.btn svg { flex: none; }
-.star { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
 
 /* Top bar. Its links stay in the bar at every width, so a phone reaches them with no menu and no script. */
 .topbar { position: sticky; top: 0; z-index: 20; background: var(--bg); background: var(--topbar-bg); border-bottom: 1px solid var(--line); }
@@ -118,171 +124,248 @@ html { scroll-padding-top: 80px; }
   html { scroll-padding-top: 0; }
 }
 @supports (backdrop-filter: blur(1px)) { .topbar { backdrop-filter: saturate(140%) blur(12px); } }
+/* On the landing page the bar sits on the map's grid, as the first screen is drawn, and scrolls away with it. */
+.home .topbar { position: static; background: none; border-bottom: 0; backdrop-filter: none; }
 .topbar__inner { display: flex; align-items: center; gap: 8px; height: 64px; }
-.brand { font: 600 22px/1 var(--font-display); letter-spacing: -0.01em; color: var(--text); text-decoration: none; }
+.brand { display: inline-flex; align-items: center; gap: 8px; font: 600 21px/1 var(--font-display); letter-spacing: -0.01em; color: var(--text); text-decoration: none; }
 .brand:hover { color: var(--text); }
-.topnav { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.brand svg { flex: none; width: 28px; height: 28px; color: var(--np); }
+.topnav { display: flex; margin-left: auto; padding: 3px; border: 1px solid var(--cl); border-radius: 12px; background: var(--cd); }
 .topnav a {
-  display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; border-radius: 8px;
-  color: var(--muted); text-decoration: none; font-size: 15px; font-weight: 500;
+  display: inline-flex; align-items: center; min-height: 40px; padding: 0 10px; border-radius: 8px;
+  color: var(--mu); font-size: 15px; font-weight: 500; line-height: 1; text-decoration: none;
 }
-.topnav a:hover { color: var(--text); background: var(--raised); }
-.topbar__star { flex: none; }
-/* Below 600 px the star button shows its star alone, and keeps its words for a screen reader: with the text spacing a
-   reader may set, its words would push the bar wider than the screen up to there. Below 360 px the top links sit
-   closer, for the same reason. */
-@media (max-width: 599.98px) {
+.topnav a:hover { color: var(--fg); }
+.topbar__star {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px;
+  border: 1px solid var(--cl); border-radius: 10px; background: var(--cd); color: var(--fg);
+  font: 500 15px/1 var(--font-sans); text-decoration: none; white-space: nowrap;
+  transition: border-color .2s ease;
+}
+.topbar__star:hover { border-color: var(--ed); color: var(--fg); }
+.star { flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+/* Below 900 px, over the one-column first screen, the star button shows its star alone, as the approved design draws
+   the bar there, and keeps its words for a screen reader; under about 470 px its words would not fit beside the name
+   and the links anyway. Below 400 px the bar's parts sit closer and below
+   360 px closer still, so the bar fits the screen with the text spacing a reader may set (WCAG 1.4.12; at 360 px it
+   was 8 px too wide, at 320 px 4 px). */
+@media (max-width: 899.98px) {
   .topbar__star { width: 44px; padding: 0; }
   .topbar__star-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
-@media (max-width: 359.98px) { .topnav a { padding: 0 6px; } }
-@media (min-width: 480px) {
-  .topbar__inner { gap: 16px; }
-  .topnav { gap: 4px; }
-  .topnav a { padding: 0 12px; }
+@media (max-width: 399.98px) {
+  .topbar__inner { gap: 4px; }
+  .topnav a { padding: 0 5px; }
+  .brand { gap: 6px; font-size: 19px; }
+  .brand svg { width: 24px; height: 24px; }
+}
+@media (max-width: 359.98px) {
+  .topnav { padding: 2px; }
+  .topnav a { padding: 0 4px; }
+  .brand svg { width: 22px; height: 22px; }
 }
 
-/* Sections of the landing page */
-.section { padding-block: clamp(64px, 9vw, 120px); border-top: 1px solid var(--line); }
-.section--band { background: var(--band); }
-.section-head { max-width: 46rem; margin-bottom: clamp(36px, 5vw, 56px); }
-.section-head h2 { font-size: clamp(1.75rem, 1.15rem + 2.2vw, 2.625rem); line-height: 1.12; letter-spacing: -0.02em; }
-.lead { margin-top: 16px; font-size: clamp(1.0625rem, 1rem + .3vw, 1.1875rem); line-height: 1.55; color: var(--muted); }
-
-/* Hero */
-.hero { padding-block: clamp(40px, 6vw, 80px) clamp(56px, 8vw, 104px); }
-.hero h1 {
-  max-width: 17.5em;
-  font-size: clamp(2rem, 1.2rem + 3.4vw, 3.5rem);
-  line-height: 1.06;
-  letter-spacing: -0.025em;
+/* The landing page: its words in 16 px, as the first screen is drawn, on the map's grid, which shows on the first
+   screen; every section under it lays its own ground over the grid. */
+.home { font-size: 16px; line-height: 1.55; }
+body.home {
+  background-color: var(--gr);
+  background-image: linear-gradient(var(--gd) 1px, transparent 1px), linear-gradient(90deg, var(--gd) 1px, transparent 1px);
+  background-size: 48px 48px;
+  background-position: center -1px;
 }
-.hero__sub { margin-top: 20px; font-size: clamp(1.125rem, 1.05rem + .35vw, 1.3125rem); color: var(--muted); }
-.hero__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 32px; }
-.hero__actions .cmd { flex: 1 1 520px; max-width: 920px; }
-.hero__note { margin-top: 12px; font-size: 15px; color: var(--subtle); }
+
+/* The first screen: one screen high with the bar above it, a drawn map of two clusters as its stage, the key above the
+   map and the words in one card beside it. */
+.screen { min-height: calc(100vh - 64px); min-height: calc(100svh - 64px); display: flex; overflow: hidden; color: var(--fg); }
+.screen__grid { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 24px 40px; padding-block: 20px 56px; }
+
+/* The key: what each shape is, then the three layers, which switch on and off. One key, one row on a laptop. */
+.key {
+  grid-column: 1 / -1; justify-self: start; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; min-width: 0;
+  padding: 6px 6px 6px 16px; border: 1px solid var(--cl); border-radius: 16px; background: var(--cd);
+  font: 500 13.5px/1 var(--font-mono);
+}
+.key__shape { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; }
+.key__rule { width: 1px; align-self: stretch; margin-inline: 2px; background: var(--cl); }
+.key__layers { display: flex; flex-wrap: wrap; gap: 6px; }
+.key svg { flex: none; overflow: visible; }
+.sw-cl { fill: var(--ld); stroke: var(--ed); stroke-width: 2; }
+.sw-zn { fill: var(--zn); stroke: var(--zl); stroke-width: 1; }
+.sw-wl { fill: var(--wl); stroke: var(--we); stroke-width: 1.25; }
+.sw-op { fill: var(--opf); stroke: var(--op); stroke-width: 1.25; stroke-dasharray: 3 2.5; }
+.sw-np { stroke: var(--np); }
+.sw-is { stroke: var(--is); }
+.sw-ks { fill: var(--op); }
+/* A switch: its box is hidden but keeps focus and Space, and the chip draws the tick and the focus mark. */
+.chip {
+  position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px 0 9px;
+  border: 1px solid var(--cl); border-radius: 10px; cursor: pointer; transition: border-color .2s ease;
+}
+.chip input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.chip__tick { display: grid; place-items: center; width: 16px; height: 16px; border: 1.5px solid var(--we); border-radius: 5px; }
+.chip__tick::after { content: ""; width: 8px; height: 4px; border: solid var(--ob); border-width: 0 0 2px 2px; transform: rotate(-45deg) translate(1px, -1px); opacity: 0; }
+.chip:hover, .chip:has(input:checked) { border-color: var(--ed); }
+.chip:has(input:checked) .chip__tick { background: var(--bt); border-color: var(--bt); }
+.chip:has(input:checked) .chip__tick::after { opacity: 1; }
+.chip:has(input:focus-visible) { outline: 2px solid var(--fg); outline-offset: 2px; }
+
+/* The card with the words, its top on the line where the map's top is. */
+.screen__card { grid-column: 1; grid-row: 2; align-self: start; display: grid; gap: 18px; padding: 28px 28px 30px; border: 1px solid var(--cl); border-radius: 18px; background: var(--cd); }
+.screen__card h1 { max-width: 620px; font-size: 46px; line-height: 1.04; letter-spacing: -0.025em; }
+.screen__card p { max-width: 34rem; color: var(--mu); font-size: 18px; line-height: 1.5; }
+.go {
+  justify-self: start; display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 20px; border-radius: 10px;
+  background: var(--bt); color: var(--ob); font-weight: 600; text-decoration: none; transition: transform .2s ease, filter .2s ease;
+}
+.go:hover { color: var(--ob); filter: brightness(1.08); }
+.go svg, .doc-link svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The two drawings, the map of two clusters and the Policy map of one, share their marks: a cluster, a namespace, a
+   workload, an open workload, the NetworkPolicy and Istio lines and Kubescape's dot. The lines of a cluster and of a
+   namespace are 2 screen pixels at every size, so each covers one pixel whole wherever it falls and stands out 3:1 from
+   the ground it is drawn on (WCAG 1.4.11): drawn in drawing units, a namespace's line falls between two pixels on a
+   phone and blends into its ground. */
+.map { grid-column: 2; grid-row: 2; align-self: start; width: 100%; height: auto; overflow: visible; }
+.map text { font: 500 12px var(--font-mono); fill: var(--mu); }
+.map .cn { fill: var(--fg); letter-spacing: .04em; }
+.map .hl { fill: var(--fg); paint-order: stroke; stroke: var(--gr); stroke-width: 5px; stroke-linejoin: round; }
+.map .cl { fill: var(--ld); stroke: var(--ed); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.map .zn, .pm .zn { fill: var(--zn); stroke: var(--zl); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.map .wl, .pm .wl { fill: var(--wl); stroke: var(--we); stroke-width: 1.25; }
+.map .reach { fill: var(--op); opacity: .13; }
+.map .op, .pm .op { fill: var(--opf); stroke: var(--op); stroke-dasharray: 3 2.5; }
+.map .me { fill: var(--np); stroke: var(--np); }
+.map .ring { fill: none; stroke: var(--np); stroke-width: 1.5; }
+.map .np, .map .is, .map .rd, .pm .np, .pm .is { fill: none; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+.map .np, .pm .np { stroke: var(--np); }
+.map .is, .pm .is { stroke: var(--is); stroke-dasharray: 5 4; }
+.map .rd { stroke: var(--mu); stroke-width: 1.5; stroke-dasharray: 1 5; }
+.map .ks circle { fill: var(--op); }
+.m-np { fill: var(--np); }
+.m-is { fill: var(--is); }
+.m-rd { fill: var(--mu); }
+/* A switch of the key unchecked hides its layer of the map. */
+.screen:has(#l-np:not(:checked)) .map .np,
+.screen:has(#l-is:not(:checked)) .map .is,
+.screen:has(#l-ks:not(:checked)) .map .ks { opacity: 0; }
+/* What moves by itself stops by itself within 5 seconds of the page opening (WCAG 2.2.2): the Istio lines flow twice,
+   two whole dash patterns each time, so they stop as they are drawn still; the ring pulses out once from netatlas's own
+   workload and comes back to its place, where reduced motion draws it. */
+@media (prefers-reduced-motion: no-preference) {
+  .map .np, .map .is, .map .ks { transition: opacity .25s ease; }
+  .go:hover { transform: translateY(-1px); }
+  .map .is { animation: flow 1.8s linear 2; }
+  .map .ring { transform-box: fill-box; transform-origin: center; animation: ping 4s ease-out 1; }
+}
+@keyframes flow { to { stroke-dashoffset: -18; } }
+@keyframes ping {
+  0% { transform: scale(.55); opacity: .9; }
+  55% { transform: scale(1.45); opacity: 0; }
+  56% { transform: scale(.85); opacity: 0; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+/* The Policy map, in a frame of its own. */
+.view { justify-self: center; width: 100%; max-width: 520px; overflow: hidden; border: 1px solid var(--cl); border-radius: 20px; background: var(--ld); }
+.pm { display: block; width: 100%; height: auto; }
+.pm text { font: 500 11.5px var(--font-mono); fill: var(--mu); dominant-baseline: central; }
+.pm .nm { fill: var(--fg); }
+.pm .t-np { fill: var(--np); }
+.pm .t-is { fill: var(--is); }
+.pm .t-op { fill: var(--op); }
+
+/* The sections under the first screen: the words in the first screen's left column, and the drawing, the video, the
+   commands or the answers in the right one, each on the map's ground with a line between them. */
+.section { padding-block: 88px 96px; border-top: 1px solid var(--cl); background: var(--gr); color: var(--fg); }
+.section__grid { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); align-items: center; gap: 28px 40px; }
+/* A long right column starts with its heading, rather than beside its middle. */
+.section--top .section__grid { align-items: start; }
+.section h2 { font-size: 32px; line-height: 1.1; letter-spacing: -0.015em; }
+.lede { max-width: 34rem; margin-top: 10px; color: var(--mu); }
+.doc-link { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
+
+/* The demo video. The frame cuts off what is drawn outside the video, the focus mark too, so the frame draws it. */
+.video-frame { aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--cl); border-radius: 20px; background: var(--term-bg); }
+.video-frame video { display: block; width: 100%; height: auto; }
+.video-frame:has(video:focus-visible) { outline: 2px solid var(--fg); outline-offset: 3px; }
 
 /* A command. One click selects all of it, without the prompt, ready to copy. */
 .cmd { min-width: 0; padding: 8px 16px; border: 1px solid var(--term-line); border-radius: 10px; background: var(--term-bg); }
 .cmd pre { padding: 8px 0; overflow-x: auto; font-size: 13px; line-height: 1.6; color: var(--term-text); white-space: pre-wrap; }
 @media (min-width: 640px) { .cmd pre { font-size: 13.5px; } }
 .cmd code { -webkit-user-select: all; user-select: all; }
+/* The focus mark of a command is drawn on its dark ground, where the page's focus colour would vanish in the light
+   scheme, so a command marks focus in the terminal's accent. */
+.cmd pre:focus-visible { outline-color: var(--term-accent); }
 /* A command breaks only between its parts, never inside a flag such as --create-namespace. */
 .nb { white-space: nowrap; }
 .cmd__prompt { color: var(--term-dim); -webkit-user-select: none; user-select: none; }
 
-/* The demo video on the first screen, and the steps it shows under it. */
-.hero-shot { margin-top: clamp(40px, 5vw, 56px); }
-.hero-shot__frame {
-  aspect-ratio: 16 / 9; overflow: hidden;
-  border: 1px solid var(--frame-line); border-radius: 14px; background: var(--term-bg); box-shadow: var(--frame-shadow);
-}
-.hero-shot__frame video { display: block; width: 100%; height: auto; }
-/* The frame cuts off what is drawn outside the video, the focus mark too, so the frame draws it. */
-.hero-shot__frame:has(video:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
-.hero-shot__steps { max-width: 46rem; margin-top: 20px; font-size: 15px; color: var(--muted); }
-.hero-shot__steps ol { margin-top: 8px; padding-left: 1.4em; }
-.hero-shot__steps li + li { margin-top: 4px; }
-
-/* The views */
-.views { display: grid; gap: clamp(56px, 8vw, 104px); }
-.view h3 { font-size: 1.375rem; line-height: 1.25; letter-spacing: -0.01em; }
-.view__text p { margin-top: 10px; color: var(--muted); max-width: 34rem; }
-.view__text p + p { margin-top: 6px; }
-.shot {
-  margin-top: 24px; overflow: hidden;
-  border: 1px solid var(--frame-line); border-radius: 12px; background: var(--bg); box-shadow: var(--frame-shadow);
-}
-.shot img { width: 100%; }
-/* Close crops: the app's views column is cut, so a map reads at half the page's width. Each crop is set for today's
-   pictures and needs a look when they are taken again. */
-.shot--map, .shot--traffic { aspect-ratio: 1 / 1; }
-.shot--map img { width: 160%; max-width: none; margin-left: -25.5%; }
-.shot--traffic img { width: 119%; max-width: none; margin-left: -19%; }
-.shot--outbound, .shot--findings { aspect-ratio: 16 / 10; }
-.shot--outbound img, .shot--findings img { width: 120%; max-width: none; margin-left: -19.8%; }
-.view--wide { display: grid; gap: 0 56px; }
-@media (min-width: 960px) {
-  .view--wide { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); align-items: center; }
-  .view--wide .shot { margin-top: 0; }
-}
-.views__pair { display: grid; gap: 64px 40px; }
-@media (min-width: 860px) {
-  /* The two cards of a pair share their rows, so both pictures start at the same height. */
-  .views__pair { grid-template-columns: 1fr 1fr; grid-template-rows: auto auto; row-gap: 0; }
-  .views__pair .view { display: grid; grid-row: span 2; grid-template-rows: subgrid; }
-}
-
-/* What it reads */
-.trust { display: grid; gap: 48px 56px; }
-@media (min-width: 1000px) { .trust { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; } }
-.promises { display: grid; gap: 32px; list-style: none; padding: 0; }
-@media (min-width: 600px) and (max-width: 999px) { .promises { grid-template-columns: 1fr 1fr; } }
-.promise { padding-top: 18px; border-top: 1px solid var(--line-strong); }
-.promise h3 { font-size: 1.1875rem; line-height: 1.3; }
-.promise p { margin-top: 8px; font-size: 16px; color: var(--muted); }
-.role { min-width: 0; overflow: hidden; border: 1px solid var(--term-line); border-radius: 12px; background: var(--term-bg); }
-.role figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 12px 16px; border-bottom: 1px solid var(--term-line); color: var(--term-dim); font-size: 13px; }
-.role figcaption b { color: var(--term-text); font-weight: 500; }
-.role figcaption code { font-size: 12px; overflow-wrap: anywhere; }
-.role pre { padding: 16px; overflow-x: auto; font-size: 13px; line-height: 1.7; color: var(--term-text); }
-.role pre:focus-visible { outline-color: var(--term-accent); outline-offset: -2px; }
-.y-key { color: var(--term-dim); }
-.y-verbs { color: var(--term-accent); }
-
-/* How it works */
-.diagram__stage { padding: clamp(16px, 3vw, 40px); border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
-/* One drawing for each width: the stage shows the tall one up to 1200 px and the wide one from there. Below 1200 px the
-   wide one would draw its smallest labels smaller than the tall one does on a phone (7.7 px at 820). */
-.diagram__wide, .diagram__tall { width: 100%; height: auto; }
-.diagram__tall { display: block; max-width: 420px; margin-inline: auto; }
-.diagram__wide { display: none; }
-@media (min-width: 1200px) { .diagram__wide { display: block; } .diagram__tall { display: none; } }
-/* The front cluster's outline shows what sits inside each cluster, so it stands out 3:1 from the stage at least. It is
-   1.5 screen pixels wide at every size: a narrow screen shows the tall drawing smaller than its own size, and a thinner
-   line falls between pixels and is blended into the stage (2.3:1 at 414 px); at 1.5 one pixel is always three
-   quarters covered (3.7:1 at least, measured from 320 to 1440 px). */
-.d-cluster { fill: var(--bg); stroke: var(--subtle); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.d-cluster--back { fill: var(--surface); stroke: var(--line); }
-.d-node { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1; }
-.d-node--you { fill: transparent; stroke: var(--subtle); stroke-dasharray: 5 4; }
-.d-node--atlas { fill: var(--accent-tint); stroke: var(--accent); stroke-width: 2; }
-.d-name { font: 600 17px var(--font-display); fill: var(--text); }
-.d-name--atlas { font-size: 21px; }
-.d-label { font: 500 15px var(--font-sans); fill: var(--text); }
-.d-sub { font: 400 12px var(--font-mono); fill: var(--subtle); }
-.d-edge { font: 400 12px var(--font-mono); fill: var(--muted); paint-order: stroke; stroke: var(--surface); stroke-width: 6px; stroke-linejoin: round; }
-.d-read { fill: none; stroke: var(--accent); stroke-width: 2; }
-.d-write { fill: none; stroke: var(--apply); stroke-width: 3.5; }
-.d-store { fill: none; stroke: var(--subtle); stroke-width: 1.5; }
-.d-you { fill: none; stroke: var(--subtle); stroke-width: 1.5; }
-.mk-read { fill: var(--accent); }
-.mk-write { fill: var(--apply); }
-.mk-store { fill: var(--subtle); }
-.legend { display: flex; flex-wrap: wrap; gap: 12px 32px; margin-top: 24px; padding: 0; list-style: none; font-size: 15px; color: var(--muted); }
-.legend li { display: flex; align-items: center; gap: 10px; }
-.legend svg { flex: none; }
-.how-note { max-width: 46rem; margin-top: 32px; color: var(--muted); }
-
-/* Install */
-.steps { display: grid; gap: 40px; padding: 0; list-style: none; counter-reset: step; }
-.step { display: grid; gap: 16px 48px; counter-increment: step; }
-@media (min-width: 900px) { .step { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); align-items: start; } }
+/* Install: three numbered steps, each a heading and its command. */
+.steps { display: grid; gap: 32px; padding: 0; list-style: none; counter-reset: step; }
+.step { display: grid; gap: 12px; counter-increment: step; }
 .step h3 { display: flex; align-items: center; gap: 14px; font-size: 1.25rem; line-height: 1.3; }
 .step h3::before {
   content: counter(step); flex: none; display: grid; place-items: center; width: 32px; height: 32px;
-  border: 1px solid var(--line-strong); border-radius: 50%; font: 500 14px/1 var(--font-mono); color: var(--muted);
+  border: 1px solid var(--line-strong); border-radius: 50%; font: 500 14px/1 var(--font-mono); color: var(--mu);
 }
-.step p { margin-top: 8px; padding-left: 46px; color: var(--muted); font-size: 16px; }
-.after-install { max-width: 46rem; margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--line); color: var(--muted); }
+.step p { color: var(--mu); }
 
 /* Questions */
-.faq { display: grid; max-width: 1040px; }
-.faq__item { display: grid; gap: 8px 56px; padding-block: 28px; border-top: 1px solid var(--line); }
-.faq__item:last-child { border-bottom: 1px solid var(--line); }
-@media (min-width: 900px) { .faq__item { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); } }
+.faq__item { display: grid; gap: 8px; padding-block: 24px; border-top: 1px solid var(--cl); }
+.faq__item:first-child { padding-top: 0; border-top: 0; }
 .faq h3 { font-size: 1.1875rem; line-height: 1.35; }
-.faq p { color: var(--muted); }
+.faq p { color: var(--mu); }
+
+/* Under 900 px the first screen and each section are one column: the key, the map, then the card; the words, then
+   the drawing, the video, the commands or the answers. */
+@media (max-width: 899.98px) {
+  .screen__grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; row-gap: 14px; padding-block: 8px 24px; }
+  /* Two columns on a phone, the shapes beside the layers, so the key stays four rows high. */
+  .key { display: grid; grid-template-columns: auto auto; justify-content: start; justify-self: stretch; gap: 4px 16px; padding: 8px 8px 8px 12px; border-radius: 14px; font-size: 12.5px; }
+  .key__shape { grid-column: 1; min-height: 26px; }
+  .key__rule { display: none; }
+  .key__layers { grid-column: 2; grid-row: 1 / 5; flex-direction: column; align-items: flex-start; justify-content: center; }
+  .chip { min-height: 32px; padding: 0 10px 0 8px; gap: 7px; }
+  .map { grid-column: 1; grid-row: 2; max-width: 600px; justify-self: center; }
+  .screen__card { grid-row: 3; gap: 12px; padding: 20px 20px 22px; }
+  .screen__card h1 { font-size: 38px; }
+  .screen__card p { font-size: 17px; }
+  .section { padding-block: 56px 64px; }
+  .section__grid { grid-template-columns: minmax(0, 1fr); }
+  .section h2 { font-size: 26px; }
+}
+/* Under 390 px the key's two columns sit closer, so "open workload" stays on one line beside the switches down to
+   375 px. */
+@media (max-width: 389.98px) {
+  .key { column-gap: 8px; padding-inline: 8px 6px; }
+  .chip { padding: 0 8px 0 6px; }
+}
+
+/* The size of each drawing's labels, in drawing units, for the width the drawing is shown at, so every label is drawn
+   at least 14 px tall at every width (e2e/site/access.spec.ts reads them from 320 to 1280 px). From 1100 px the map is
+   628 to 680 px wide, so 12 units are 13.5 px or more; from 900 to 1100 px it is 428 to 628 px wide, and 15 units are
+   11.5 px or more; from 600 to 900 px it is 568 to 600 px wide, and 14 units are 14.2 px or more; under 600 px it is 328 to 567
+   px wide, and 19 units are 11.1 px or more. The Policy map is 426 to 518 px wide from 900 px and 518 px from 600 to
+   900 px, where its 11.5 units are 12.1 px or more; under 600 px it is 326 to 518 px wide, and 13 units are 10.5 px or
+   more. A label 10.3 px or more is drawn at least 14 px tall in the site's mono face. */
+@media (min-width: 900px) and (max-width: 1099.98px) { .map text { font-size: 15px; } }
+@media (max-width: 899.98px) { .map text { font-size: 14px; } }
+@media (max-width: 599.98px) {
+  .map text { font-size: 19px; }
+  .map .hl { stroke-width: 6px; }
+  .pm text { font-size: 13px; }
+}
+/* Under 360 px a drawing as narrow as the column would draw its labels too small to fit where the drawing has room for
+   them: "netatlas runs here" under cluster-a's frame, and "● open and vulnerable" in recommender's box. There both
+   drawings take the whole width of the screen, the Policy map's frame losing its sides; the map is then 320 px wide or
+   more, and its 19 units are 10.9 px, and the Policy map's 13.4 units are 10.6 px. */
+@media (max-width: 359.98px) {
+  .map, .view { justify-self: stretch; width: calc(100% + 32px); max-width: none; margin-inline: -16px; }
+  .view { border-inline: 0; border-radius: 0; }
+  .pm text { font-size: 13.4px; }
+}
 
 /* A docs page: one column of text, short enough to read without losing the line. Code blocks and tables scroll inside
    their own box rather than widen the page. */
@@ -319,7 +402,7 @@ html { scroll-padding-top: 80px; }
 #TableOfContents a:hover { text-decoration: underline; }
 
 /* Footer */
-.footer { padding-block: 48px; border-top: 1px solid var(--line); background: var(--band); font-size: 15px; }
+.footer { padding-block: 48px; border-top: 1px solid var(--line); background: var(--band); font-size: 15px; line-height: 1.6; }
 /* On a phone the credit and the two lists are stacked, each as wide as the screen, so the longest page name, What
    netatlas does not do yet, fits one line; from 860 px they sit side by side, with room for it still. */
 .footer__inner { display: grid; gap: 32px 48px; }
