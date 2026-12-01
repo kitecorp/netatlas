@@ -24,6 +24,10 @@ export default defineConfig({
       // cluster netatlas-agent and runs this project in it. A test mints a token with kubectl and may GET every profile
       // of two namespaces through storage's aggregated API, which takes longer than Vitest's 5 seconds.
       { resolve: { alias }, test: { name: 'node-agent', include: ['test/node-agent/**/*.test.ts'], environment: 'node', testTimeout: 120_000 } },
+      // What scripts/build-site.sh refuses to build, built from changed copies of the repository by Hugo in docker: its
+      // own project, run in CI's site job, which builds the site with docker, so that npm test and npm run test:package
+      // need no docker. A test copies the repository and builds the site, which takes longer than Vitest's 5 seconds.
+      { resolve: { alias }, test: { name: 'site-build', include: ['test/site-build/**/*.test.ts'], environment: 'node', testTimeout: 120_000 } },
     ],
   },
 });

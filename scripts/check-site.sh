@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Checks the site scripts/build-site.sh built into the folder named, before it is published. It fails when a page has
-# no built page (docs/<name>.md is built as docs/<name>.html, and the landing page is index.html, the first page), when
-# the landing page does not link every other page, when its install command names another version than
+# no built page (docs/<name>.md is built as docs/<name>.html, the landing page is index.html, the first page, the docs
+# index docs/index.html and the privacy note privacy.html), when a page cannot be reached from the landing page by the
+# site's links, when a built page's footer does not link the privacy note and the docs index, when the docs index does
+# not link each docs page once, when the landing page's install command names another version than
 # charts/netatlas/Chart.yaml, when a built page's footer does not hold the README's "Made by" credit, when the site says
 # placeholder, coming soon or Company plan, or names a price, when a file the build wrote or a file a public page is
 # written from says one of the words scripts/site-words.sh finds, when a page shows a Mermaid block as code, when a page
@@ -47,14 +49,19 @@ chars() {
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/visible"
+# The docs pages, each as the page it is built as, which the docs index must link once each (below).
+: >"$work/docs-pages"
 listed=0
 while IFS= read -r page; do
   listed=$((listed + 1))
+  printf '%s\n' "${page%.md}.html" >>"$work/docs-pages"
   [[ -f $site/${page%.md}.html ]] || fail "missing page: $page has no ${page%.md}.html"
 done < <(git -C "$root" ls-files 'docs/*.md')
 # With no page listed the loop checks nothing, which would read as every page being built.
 ((listed > 0)) || fail "missing page: git lists no page under docs/"
 [[ -f $site/index.html ]] || fail "missing page: no index.html, the landing page"
+[[ -f $site/docs/index.html ]] || fail "missing page: no docs/index.html, the docs index"
+[[ -f $site/privacy.html ]] || fail "missing page: no privacy.html, the privacy note"
 
 pages=()
 while IFS= read -r page; do
@@ -134,7 +141,7 @@ done)
 # text, head and JSON-LD, the pictures' SVG text, the sitemap and robots.txt are all read, and every file named below,
 # which GitHub, Artifact Hub or the social picture shows or the site is written from. LICENSE, the fonts' licences and
 # the code under src/ are not public pages and are not read.
-word_sources=(README.md charts/netatlas/README.md charts/netatlas/Chart.yaml 'docs/*.md' site/hugo.toml 'site/data/*.toml' e2e/social/card.html)
+word_sources=(README.md charts/netatlas/README.md charts/netatlas/Chart.yaml 'docs/*.md' site/hugo.toml 'site/data/*.toml' site/privacy.md e2e/social/card.html)
 # A source renamed or moved would otherwise leave the check reading nothing there.
 for source in "${word_sources[@]}"; do
   [[ -n $(git -C "$root" ls-files -- "$source") ]] || fail "words: git lists no $source, which the word check reads"
@@ -176,13 +183,13 @@ if ((${#pages[@]} > 0)); then
     if grep -q -F 'class="language-mermaid"' "$site/$page"; then fail "diagram not drawn: $page shows a diagram's source as code"; fi
   done
   # Search engines and link previews: every page names one canonical address, its own (the site's address with the
-  # page's path under it, the first page as the address alone, so it has one address), a description and the Open
-  # Graph title, description, type and address; the sitemap lists each canonical address once, and robots.txt names
-  # the sitemap.
+  # page's path under it, a folder's index.html, the first page's and the docs index's, as its folder, so it has one
+  # address), a description and the Open Graph title, description, type and address; the sitemap lists each canonical
+  # address once, and robots.txt names the sitemap.
   : >"$work/canonical"
   for page in "${pages[@]}"; do
-    want=$base
-    [[ $page == index.html ]] || want=$base$page
+    want=$base$page
+    [[ $page == index.html || $page == */index.html ]] && want=$base${page%index.html}
     printf '%s\n' "$want" >>"$work/canonical"
     named=$(grep -o -E '<link rel="canonical" href="[^"]*">' "$site/$page" | sed -E 's/.*href="([^"]*)">/\1/' | tr '\n' ' ') || true
     [[ $named == "$want " ]] || fail "page head: $page names the canonical address(es) '$named', want one, $want"
@@ -227,11 +234,13 @@ if ((${#pages[@]} > 0)); then
   # one file of each picture. It refuses every script (a script element, an on... attribute, or a refresh, which moves
   # the reader to another address by itself), since the site publishes none, but the first JSON-LD block of the landing
   # page, which is data no browser runs; an element that brings in another page or program; and a base element, which
-  # moves every relative link. It reads each published SVG for these and for its ids and links, with its elements'
-  # prefixes dropped, as a browser runs svg:script too, and for nothing else, since a drawing is not a page. Every page
-  # has one h1 and names its language, every picture has alt text, a picture on the site has its width and height, and
-  # every picture after a page's first loads lazily. A video has the browser's own controls and a poster, plays only when asked and
-  # fetches nothing before (preload="none"), keeps its place with its width and height, and names with
+  # moves every relative link. Each link is marked with the part of the page it is in, the footer or the main part, for
+  # the rules on what every footer and the docs index link. It reads each published SVG for these and for its ids and
+  # links, with its elements' prefixes dropped, as a browser runs svg:script too, and for nothing else, since a drawing
+  # is not a page. Every page has one h1 and names its language, every picture has alt text, a picture on the site has
+  # its width and height, and every picture after a page's first loads lazily. A video has the browser's own controls
+  # and a poster, plays only when asked and fetches nothing before (preload="none"), keeps its place with its width and
+  # height, and names with
   # aria-describedby a text of 80 characters or more that says what it shows, since it has no sound; the landing page
   # has one, inside the element with id="demo", the one place the demo plays. The files a video plays are marked as
   # played, not loaded, so a page's weight leaves them out. Outside comments, every page has a footer that holds the
@@ -340,7 +349,7 @@ if ((${#pages[@]} > 0)); then
     }
     function scan(    n, parts, i, s, stop, k, text, raw, rawtext, rel, kind, value, said, css, footer, at, end, \
         visible, gt, h1, html, images, pictures, picture, group, ld, ldseen, capture, type, name, content, rest, para, file, \
-        videos, invideo, described, videoin, indemo, demotag, demodepth, svg) {
+        videos, invideo, described, videoin, indemo, demotag, demodepth, svg, infooter, inmain) {
       if (page ~ /\.css$/) { styleurls(doc); return }
       svg = page ~ /\.svg$/
       n = split(doc, parts, /</)
@@ -380,6 +389,9 @@ if ((${#pages[@]} > 0)); then
             if (indemo && tolower(s) ~ ("^/" demotag "[[:space:]>]")) {
               if (--demodepth == 0) indemo = 0
             }
+            # A footer or a main part ends at its end tag, past the ones of its name opened inside it.
+            if (infooter && tolower(s) ~ /^\/footer[[:space:]>]/) infooter--
+            if (inmain && tolower(s) ~ /^\/main[[:space:]>]/) inmain--
             gt = index(s, ">")
             visible = visible " " (gt ? substr(s, gt + 1) : "")
           } else visible = visible "<" s
@@ -392,6 +404,8 @@ if ((${#pages[@]} > 0)); then
         # Inside the element whose id is demo, each element of its own name counts, so its end tag is found past theirs.
         if (indemo && tname == demotag) demodepth++
         if (!indemo && attr("id") == "demo") { indemo = 1; demotag = tname; demodepth = 1 }
+        if (tname == "footer") infooter++
+        if (tname == "main") inmain++
         if (tname == "script") {
           type = tolower(attr("type"))
           gsub(/[[:space:]]/, "", type)
@@ -459,7 +473,7 @@ if ((${#pages[@]} > 0)); then
             kind = "loads"
             if (aname[k] == "href" && tname !~ /^(image|use|feimage)$/ && !(tname == "link" && rel != "canonical")) kind = "goes"
             if (aname[k] == "src" && (tname == "video" || (tname == "source" && invideo))) kind = "plays"
-            print page "\t" aname[k] "\t" value "\t" kind "\t" (kind == "loads" ? group : "") > links
+            print page "\t" aname[k] "\t" value "\t" kind "\t" (kind == "loads" ? group : "") "\t" (infooter ? "footer" : (inmain ? "main" : "")) > links
           }
           else if (aname[k] == "style") styleurls(value)
         }
@@ -518,8 +532,9 @@ if ((${#pages[@]} > 0)); then
     status=1
   fi
 
-  # Each page's title and description come from its row in site/data/pages.toml, keyed by the page's path on the site;
-  # every built page has a row, and every row a built page.
+  # Each page's title and description come from its row in site/data/pages.toml, keyed by the file the page is built as,
+  # as site/layouts/_partials/path.html gives it (docs/index.html for the docs index, whose address is docs/); every
+  # built page has a row, and every row a built page.
   printf '%s\n' "${pages[@]}" >"$work/built-pages"
   rows=$(grep -E '^[[:space:]]*\[' "$root/site/data/pages.toml" 2>/dev/null) || true
   [[ -n $rows ]] || fail "pages: site/data/pages.toml has no row"
@@ -728,7 +743,8 @@ site_links chart charts/netatlas/README.md
 site_links README README.md
 ((site_videos > 0)) || fail "README link: README.md links no video on the site, and the README's demo plays there"
 
-# Every file the build wrote, its size, then every id and every link the page reader found, read by one awk program.
+# Every file the build wrote, its size, then every id the page reader found, the docs pages, and every link the reader
+# found, read by one awk program.
 LC_ALL=C awk -F '\t' -v status="$status" '
   # The value of an attribute as the browser reads it, for the entities the generator writes in one.
   function unescape(s) {
@@ -761,7 +777,7 @@ LC_ALL=C awk -F '\t' -v status="$status" '
     if (out == "" || path ~ /\/$/ || (out in folder)) out = out (out == "" ? "" : "/") "index.html"
     return out
   }
-  function check(page, link, kind, group,    target, fragment, at, key) {
+  function check(page, link, kind, group, place,    target, fragment, at, key) {
     if (link ~ /^[A-Za-z][A-Za-z0-9+.-]*:/ || link ~ /^\/\//) {
       leaving++
       # Another host may answer anything and learns who reads the page, so the browser fetches and plays nothing from
@@ -786,8 +802,13 @@ LC_ALL=C awk -F '\t' -v status="$status" '
     if (target ~ /(^|\/)index\.html$/) { fault(page, link, "names index.html; a link to the folder gives the page one address"); return }
     if (target == "") target = page
     else if ((target = resolve(page, target)) == "") { fault(page, link, "climbs out of the site"); return }
+    # What each footer and the docs index link, for the rules below; a link to a file the build did not write fails
+    # here once, as a broken link, and not again as one missing.
+    if (kind == "goes" && place == "footer") footed[page SUBSEP target] = 1
+    if (kind == "goes" && place == "main" && page == "docs/index.html") listed[target]++
     if (!(target in built)) { fault(page, link, "leads to no built file"); return }
-    if (page == "index.html" && kind == "goes") linked[target] = 1
+    # Each step a reader can take from the page, for the walk from the landing page below.
+    if (kind == "goes") step[page SUBSEP (++steps[page])] = target
     if (fragment != "" && !((target "\t" decode(fragment)) in id)) fault(page, link, "names no id of " target)
     # A video plays only when the reader asks (preload="none"), or opens when a link to it is followed, so its files are
     # not in the weight of the first load; each one a page plays or links stays under the 10 MB a video file may weigh.
@@ -835,26 +856,54 @@ LC_ALL=C awk -F '\t' -v status="$status" '
     next
   }
   FILENAME ~ /ids$/ { id[$1 "\t" unescape($2)] = 1; next }
+  FILENAME ~ /docs-pages$/ { docspage[++docspages] = $0; next }
   {
     value = unescape($3)
-    if ($2 != "srcset") { check($1, value, $4, $5); next }
+    if ($2 != "srcset") { check($1, value, $4, $5, $6); next }
     # A srcset lists candidates separated by commas, each a URL and an optional width or density.
     n = split(value, candidates, ",")
     for (k = 1; k <= n; k++) {
       candidate = candidates[k]
       sub(/^[[:space:]]+/, "", candidate)
       sub(/[[:space:]].*$/, "", candidate)
-      if (candidate != "") check($1, candidate, $4, $5)
+      if (candidate != "") check($1, candidate, $4, $5, $6)
     }
   }
   END {
-    # The landing page is the way into the site: it links every other page, so no page is reachable only by its address.
+    # The landing page is the way into the site: every other page is reached from it by following the site'"'"'s links,
+    # the docs index and the privacy note from its footer and each docs page from the docs index, so no page is
+    # reachable only by its address.
+    reached["index.html"] = 1
+    queue[1] = "index.html"
+    last = 1
+    for (at = 1; at <= last; at++) {
+      from = queue[at]
+      for (k = 1; k <= steps[from]; k++) {
+        to = step[from SUBSEP k]
+        if (!(to in reached)) { reached[to] = 1; queue[++last] = to }
+      }
+    }
     for (k = 1; k <= files; k++) {
       file = order[k]
-      if (file ~ /\.html$/ && file != "index.html" && !(file in linked)) {
-        printf "landing page: index.html does not link %s\n", file
+      if (file ~ /\.html$/ && !(file in reached)) {
+        printf "landing page: no link from index.html leads to %s, directly or through other pages\n", file
         status = 1
       }
+    }
+    # Every page links the privacy note and the docs index from its footer, so each is one step from any page; a link
+    # in the top bar or the main part is not the footer'"'"'s.
+    for (k = 1; k <= files; k++) {
+      file = order[k]
+      if (file !~ /\.html$/) continue
+      if (!((file SUBSEP "privacy.html") in footed)) { printf "footer: %s does not link privacy.html in its footer\n", file; status = 1 }
+      if (!((file SUBSEP "docs/index.html") in footed)) { printf "footer: %s does not link docs/index.html in its footer\n", file; status = 1 }
+    }
+    # The docs index lists each docs page once, in its main part; its own top bar and footer link some of them too, and
+    # those links are not the list.
+    if ("docs/index.html" in built) for (k = 1; k <= docspages; k++) {
+      file = docspage[k]
+      if (!(file in listed)) { printf "docs index: docs/index.html does not link %s\n", file; status = 1 }
+      else if (listed[file] > 1) { printf "docs index: docs/index.html links %s %d times, want once\n", file, listed[file]; status = 1 }
     }
     # The most a page weighs: its HTML, each file it loads, a style sheet with every file the sheet names, and the
     # largest candidate of each picture. The budgets are the starting values of the SEO plan; one is raised only with
@@ -883,7 +932,7 @@ LC_ALL=C awk -F '\t' -v status="$status" '
     printf "checked %d built pages: %d links on the site, %d leaving it\n", pages, staying, leaving
     exit status
   }
-' "$work/sizes" "$work/files" "$work/ids" "$work/links" || status=1
+' "$work/sizes" "$work/files" "$work/ids" "$work/docs-pages" "$work/links" || status=1
 if ((status == 0)); then
   echo "site ok: $site"
 else

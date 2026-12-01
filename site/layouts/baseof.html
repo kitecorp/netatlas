@@ -1,6 +1,7 @@
-{{- /* Every page of the site: the landing page (home.html) and each page under docs/ (page.html), with one top bar, one
-footer and one style sheet. Every address of the site is written relative to the page, so $up climbs from the page's
-folder to the site's; the absolute ones, which search engines and link previews read, are under site.BaseURL. */ -}}
+{{- /* Every page of the site: the landing page (home.html), each page under docs/ and the privacy note (page.html), and
+the docs index (docs/section.html), with one top bar, one footer and one style sheet. Every address of the site is
+written relative to the page, so $up climbs from the page's folder to the site's; the absolute ones, which search
+engines and link previews read, are under site.BaseURL. */ -}}
 {{- $up := partial "up.html" . -}}
 {{- /* GitHub never runs a script a page writes, in a script element or an attribute such as onload, where the site
 would; a frame, an object or an embed brings in another page or program, and a base element moves every relative link.
@@ -8,8 +9,9 @@ The build refuses such a page rather than publish it. */ -}}
 {{- with findRE `(?i)<(?:script|iframe|frame|object|embed|applet|base)[\s/>]|<[a-z][^>]*\son[a-z]+\s*=` .Content 1 -}}
   {{- errorf "%s: the page writes %s, and the site publishes no script, on... attribute, frame, object, embed or base a page writes" $.File.Path (index . 0) -}}
 {{- end -}}
-{{- /* The page's title and description are its row in site/data/pages.toml, keyed by its path on the site. */ -}}
-{{- $path := strings.TrimPrefix site.BaseURL .Permalink | default "index.html" -}}
+{{- /* The page's title and description are its row in site/data/pages.toml, keyed by the file it is built as, as
+scripts/check-site.sh names it. */ -}}
+{{- $path := partial "path.html" . -}}
 {{- $row := index hugo.Data.pages $path -}}
 {{- if not (and $row.title $row.description) -}}
   {{- errorf "%s has no row with a title and a description in site/data/pages.toml" $path -}}
@@ -64,10 +66,11 @@ mark of the name in the top bar and the footer, and the landing page's arrow, ar
   </defs>
 </svg>
 <a class="skip" href="#main">Skip to content</a>
-{{ partial "topbar.html" (dict "page" . "up" $up) }}
+{{- /* The top bar and the footer are given the file the page is built as, so a link of theirs to this page says so. */}}
+{{ partial "topbar.html" (dict "page" . "up" $up "here" $path) }}
 <main id="main">
 {{ block "main" . }}{{ end }}
 </main>
-{{ partial "footer.html" (dict "page" . "up" $up) }}
+{{ partial "footer.html" (dict "page" . "up" $up "here" $path) }}
 </body>
 </html>

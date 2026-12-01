@@ -144,25 +144,14 @@ html { scroll-padding-top: 80px; }
 }
 .topbar__star:hover { border-color: var(--ed); color: var(--fg); }
 .star { flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
-/* Below 900 px, over the one-column first screen, the star button shows its star alone, as the approved design draws
-   the bar there, and keeps its words for a screen reader; under about 470 px its words would not fit beside the name
-   and the links anyway. Below 400 px the bar's parts sit closer and below
-   360 px closer still, so the bar fits the screen with the text spacing a reader may set (WCAG 1.4.12; at 360 px it
-   was 8 px too wide, at 320 px 4 px). */
-@media (max-width: 899.98px) {
+/* The star button shows its words wherever the bar's one row of the name, Docs and Star on GitHub fits the screen with
+   the text spacing a reader may set (WCAG 1.4.12): from 438 px, as measured in Chromium and WebKit on macOS and in the
+   Playwright image CI runs (without that spacing the words fit from 379 px). Narrower, it shows its star alone, 44 px
+   square, and keeps its words for a screen reader. With the star alone the row fits that spacing down to 300 px, so
+   the bar's parts keep their size and spacing at every width. */
+@media (max-width: 437.98px) {
   .topbar__star { width: 44px; padding: 0; }
   .topbar__star-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-}
-@media (max-width: 399.98px) {
-  .topbar__inner { gap: 4px; }
-  .topnav a { padding: 0 5px; }
-  .brand { gap: 6px; font-size: 19px; }
-  .brand svg { width: 24px; height: 24px; }
-}
-@media (max-width: 359.98px) {
-  .topnav { padding: 2px; }
-  .topnav a { padding: 0 4px; }
-  .brand svg { width: 22px; height: 22px; }
 }
 
 /* The landing page: its words in 16 px, as the first screen is drawn, on the map's grid, which shows on the first
@@ -403,8 +392,8 @@ body.home {
 
 /* Footer */
 .footer { padding-block: 48px; border-top: 1px solid var(--line); background: var(--band); font-size: 15px; line-height: 1.6; }
-/* On a phone the credit and the two lists are stacked, each as wide as the screen, so the longest page name, What
-   netatlas does not do yet, fits one line; from 860 px they sit side by side, with room for it still. */
+/* On a phone the credit and the two lists are stacked, each as wide as the screen, so each link, the longest being
+   Licence: Apache-2.0, fits one line; from 860 px they sit side by side, with room for it still. */
 .footer__inner { display: grid; gap: 32px 48px; }
 @media (min-width: 860px) {
   .footer__inner { grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 3fr); }

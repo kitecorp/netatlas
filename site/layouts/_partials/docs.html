@@ -1,0 +1,30 @@
+{{- /* Every docs page, in the order of the README's Documentation list, the one place the pages are listed: each by its
+file name under docs/ (name), its link's text (text) and the Markdown after the link and its colon (line, "" when the
+list gives none). A page's place, text and line come from its own item, the line of the list that starts with its
+link, never from a link to it inside another page's line. The docs index lists them all and the footer names five of
+them, so the build fails on a docs page with no item of its own, and on one the list links more than once, in two items
+or inside another page's line, where the reader would meet it twice. */ -}}
+{{- $readme := os.ReadFile "README.md" -}}
+{{- $list := "" -}}
+{{- with findRESubmatch `(?s)\n## Documentation\n(.*?)(?:\n## |$)` $readme 1 -}}
+  {{- $list = index . 0 1 -}}
+{{- else -}}
+  {{- errorf "README.md has no ## Documentation section to list the docs pages in the docs index and the footer" -}}
+{{- end -}}
+{{- $docs := slice -}}
+{{- range where site.RegularPages "Section" "docs" -}}
+  {{- $name := .File.ContentBaseName -}}
+  {{- /* Every link to the page in the list, its own item's and any in another page's line, with a fragment or none. */ -}}
+  {{- $links := len (findRE (printf `\]\(docs/%s\.md(?:#[^)]*)?\)` $name) $list) -}}
+  {{- with findRESubmatch (printf `(?m)^[-*+][ \t]+\[([^\]]+)\]\(docs/%s\.md\)(?::[ \t]*([^\n]*))?` $name) $list 1 -}}
+    {{- if gt $links 1 -}}
+      {{- errorf "README.md's Documentation list links docs/%s.md %d times, and the docs index lists each docs page once, by its own item there" $name $links -}}
+    {{- end -}}
+    {{- /* Where the list names the page: the length of the list before its own item. */ -}}
+    {{- $at := len (index (split $list (index . 0 0)) 0) -}}
+    {{- $docs = $docs | append (dict "key" (printf "%08d %s" $at $name) "name" $name "text" (index . 0 1) "line" (index . 0 2)) -}}
+  {{- else -}}
+    {{- errorf "README.md's Documentation list has no item for docs/%s.md, and the docs index lists each docs page by its own item there" $name -}}
+  {{- end -}}
+{{- end -}}
+{{- return sort $docs "key" -}}

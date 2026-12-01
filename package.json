@@ -15,6 +15,7 @@
     "test:kind-chart": "vitest run --project kind-chart",
     "test:kind-login": "vitest run --project kind-login",
     "test:node-agent": "vitest run --project node-agent",
+    "test:site-build": "vitest run --project site-build",
     "build": "next build",
     "start:standalone": "node scripts/start-standalone.mjs",
     "e2e:standalone": "playwright test",

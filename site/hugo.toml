@@ -1,10 +1,12 @@
 # The site, built by scripts/build-site.sh. Its first page is the landing page, written in site/layouts/home.html. Each
 # page under docs/ is built as it is, with no front matter and no copy, at its file's place: docs/<name>.md as
 # docs/<name>.html, so a relative link between pages keeps its meaning. Every link between pages is relative, so the
-# site works wherever it is served. The README is GitHub's first page and is not built; the site reads its Made by
-# section for every footer and its Documentation list for the order and the short names of the docs pages there. The
-# project root is the repository's, so the link render hook can tell a folder from a file anywhere in it, and the
-# landing page reads the chart's version from charts/netatlas/ when it is built.
+# site works wherever it is served. The docs index, docs/index.html, is written in site/layouts/docs/section.html, and
+# the privacy note is site/privacy.md, built as privacy.html. The README is GitHub's first page and is not built; the
+# site reads its Made by section for every footer and its Documentation list for the docs index, in its order, and for
+# the short names of the docs pages the footer links. The project root is the repository's, so the link render hook can
+# tell a folder from a file anywhere in it, and the landing page reads the chart's version from charts/netatlas/ when it
+# is built.
 title = 'netatlas'
 # The site's address, the one line to change when it is served at another: every absolute address the build writes
 # comes from it (the canonical address and the Open Graph addresses of each page, the sitemap, robots.txt and the
@@ -14,8 +16,10 @@ baseURL = 'https://netatlas.dev/'
 uglyURLs = true
 # A page whose file name holds a capital is built under that name, so the links GitHub follows to it work here too.
 disablePathToLower = true
-# The pages and the sitemap alone: no list of the docs folder, no feed and no 404 page that no page links.
-disableKinds = ['section', 'taxonomy', 'term', 'rss', '404']
+# The pages, the docs index and the sitemap alone: no taxonomy, no feed and no 404 page that no page links. The docs
+# folder is the one section, whose page is the docs index; a section of another folder would find no layout, and the
+# build fails on that warning.
+disableKinds = ['taxonomy', 'term', 'rss', '404']
 enableRobotsTXT = true
 # The repository is mounted read-only, so the build writes nothing into it: the pictures it makes smaller and the files
 # it processes are kept in its cache, outside the repository, which build-site.sh names.
@@ -39,6 +43,10 @@ socialAlt = 'netatlas, open-source security UI for Kubernetes clusters, over its
 # The landing page's headline and the line under it. Each page's title and description are in site/data/pages.toml.
 headline = 'See which workloads can call each other'
 subhead = 'A map of every Kubernetes cluster you run. Open-source and self-hosted.'
+# The docs pages the footer links, by their file names under docs/, in this order, each by its link's text in the
+# README's Documentation list; the footer then links the docs index, which lists every docs page. A name that is no docs
+# page fails the build.
+footerDocs = ['install', 'clusters', 'policy-map', 'editing', 'findings']
 
 # The pages are written for GitHub's renderer, so the extensions it lacks are off: they would read a line that starts
 # with ": " as a definition, a heading that ends in {...} as attributes, and turn ' and -- into other characters.
@@ -55,6 +63,11 @@ unsafe = true
 source = 'docs'
 target = 'content/docs'
 files = ['*.md']
+# The privacy note, at the site's root as privacy.html. It is not under docs/, so it is no docs page: the docs index and
+# the README's Documentation list do not name it, and every footer links it.
+[[module.mounts]]
+source = 'site/privacy.md'
+target = 'content/privacy.md'
 # The pictures under docs/screenshots/, published as they are at the place the README shows them from, so the address
 # the landing page's JSON-LD names and a docs page's relative link to one lead to the file. The pages show smaller
 # copies (site/layouts/_partials/shot.html), which the build makes from the same files read as assets.

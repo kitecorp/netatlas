@@ -1,7 +1,9 @@
 {{- /* The footer of every page: the README's "Made by" section, rendered, so the credit reads the same everywhere and is
-written once; the list of the docs pages, each by its short name, its link's text in the README's Documentation list,
-and in that list's order, so each fits one line on a phone; and the project's links. scripts/check-site.sh reads the
-credit as the footer's first paragraph and checks it against the README, so the paragraph stays on one line. */ -}}
+written once; five docs pages, which site/hugo.toml names, each by its short name, its link's text in its own item of
+the README's Documentation list, so each fits one line on a phone, then the docs index, which lists them all; and the
+project's links, the privacy note among them. scripts/check-site.sh reads the credit as the footer's first paragraph and
+checks it against the README, so the paragraph stays on one line, and checks that every footer links the docs index and
+the privacy note. A link to the page the reader is on tells a screen reader so (aria-current). */ -}}
 {{- $readme := os.ReadFile "README.md" -}}
 {{- $credit := findRESubmatch `(?s)\n## Made by\n+(.+?)(?:\n\n|\n*$)` $readme 1 -}}
 {{- if not $credit -}}{{- errorf "README.md has no ## Made by section for the footer" -}}{{- end -}}
@@ -9,17 +11,18 @@ credit as the footer's first paragraph and checks it against the README, so the 
 {{- range findRESubmatch `\]\(([^)]*)\)` (index $credit 0 1) -}}
   {{- if not (findRE `^https?://` (index . 1)) -}}{{- errorf "README.md's Made by section links %s; every page's footer renders it, so it links only full http or https addresses" (index . 1) -}}{{- end -}}
 {{- end -}}
-{{- $listed := findRESubmatch `(?s)\n## Documentation\n(.*?)(?:\n## |$)` $readme 1 -}}
-{{- if not $listed -}}{{- errorf "README.md has no ## Documentation section to order the docs pages in the footer" -}}{{- end -}}
-{{- $docs := slice -}}
-{{- range where site.RegularPages "Section" "docs" -}}
-  {{- $name := .File.ContentBaseName -}}
-  {{- $link := findRESubmatch (printf `\[([^\]]+)\]\(docs/%s\.md\)` $name) (index $listed 0 1) 1 -}}
-  {{- if not $link -}}{{- errorf "README.md's Documentation list does not link docs/%s.md, and the footer names each docs page by its link there" $name -}}{{- end -}}
-  {{- /* Where the list names the page: the length of the list before it. */ -}}
-  {{- $at := len (index (split (index $listed 0 1) (printf "(docs/%s.md)" $name)) 0) -}}
-  {{- $short := $.page.RenderString (index $link 0 1) | plainify | htmlUnescape -}}
-  {{- $docs = $docs | append (dict "key" (printf "%08d %s" $at $name) "name" $name "short" $short) -}}
+{{- $docs := partialCached "docs.html" . -}}
+{{- if not site.Params.footerDocs -}}{{- errorf "site/hugo.toml names no footerDocs, the docs pages the footer links" -}}{{- end -}}
+{{- $shown := slice -}}
+{{- range $name := site.Params.footerDocs -}}
+  {{- with where $docs "name" $name -}}
+    {{- $shown = $shown | append (dict "name" $name "short" ($.page.RenderString (index . 0).text | plainify | htmlUnescape)) -}}
+  {{- else -}}
+    {{- /* A docs page with no item of its own in the README's list fails in docs.html, with a sentence of its own. */ -}}
+    {{- if not (site.GetPage (printf "/docs/%s" $name)) -}}
+      {{- errorf "site/hugo.toml's footerDocs names %s, and no docs page is docs/%s.md, so the footer would link a page the site does not build" $name $name -}}
+    {{- end -}}
+  {{- end -}}
 {{- end -}}
 <footer class="footer">
   <div class="wrap footer__inner">
@@ -30,18 +33,19 @@ credit as the footer's first paragraph and checks it against the README, so the 
     <nav aria-labelledby="footer-docs">
       <p class="footer__label" id="footer-docs">Documentation</p>
       <ul class="footer__links">
-        {{- range sort $docs "key" }}
-        <li><a href="{{ $.up }}docs/{{ .name }}.html">{{ .short }}</a></li>
+        {{- range $shown }}
+        <li><a href="{{ $.up }}docs/{{ .name }}.html"{{ if eq $.here (printf "docs/%s.html" .name) }} aria-current="page"{{ end }}>{{ .short }}</a></li>
         {{- end }}
+        <li><a href="{{ .up }}docs/"{{ if eq .here "docs/index.html" }} aria-current="page"{{ end }}>All documentation</a></li>
       </ul>
     </nav>
     <nav aria-labelledby="footer-project">
       <p class="footer__label" id="footer-project">Project</p>
       <ul class="footer__links">
-        <li><a href="{{ .up }}docs/install.html">Docs</a></li>
         <li><a href="{{ site.Params.repository }}">GitHub</a></li>
         <li><a href="{{ site.Params.artifactHub }}">Artifact Hub</a></li>
         <li><a href="{{ site.Params.repository }}/{{ site.Params.licence }}">Licence: Apache-2.0</a></li>
+        <li><a href="{{ .up }}privacy.html"{{ if eq .here "privacy.html" }} aria-current="page"{{ end }}>Privacy</a></li>
       </ul>
     </nav>
   </div>

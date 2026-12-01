@@ -132,14 +132,16 @@ const SOURCES = {
   'e2e/social/card.html': '<p>netatlas</p>\n',
   'site/data/pages.toml': "['index.html']\n",
   'site/hugo.toml': "baseURL = 'https://netatlas.dev/'\n",
+  'site/privacy.md': '# Privacy\n',
 };
 
 /**
  * Runs a copy of scripts/check-site.sh, with scripts/site-words.sh beside it, in a new git repository that lists these
- * sources, on a built folder holding these files: the lines of the word check it printed. Its other checks refuse a
- * site this small, so only the lines starting "words: " are kept, and its status is not read.
+ * sources, on a built folder holding these files: the lines of the checks named by their prefixes that it printed. Its
+ * other checks refuse a site this small, so only the lines starting with one of the prefixes are kept, and its status
+ * is not read.
  */
-function checkSiteWords(sources: Record<string, string>, built: Record<string, string>): string[] {
+function checkSiteSays(prefixes: string[], sources: Record<string, string>, built: Record<string, string>): string[] {
   const work = mkdtempSync(join(tmpdir(), 'netatlas-check-site-'));
   try {
     const repo = join(work, 'repo');
@@ -153,11 +155,14 @@ function checkSiteWords(sources: Record<string, string>, built: Record<string, s
     spawnSync('git', ['init', '--quiet', repo]);
     spawnSync('git', ['-C', repo, 'add', '--all']);
     const run = spawnSync('bash', [join(repo, 'scripts', 'check-site.sh'), site], { encoding: 'utf8' });
-    return run.stdout.split('\n').filter((line) => line.startsWith('words: '));
+    return run.stdout.split('\n').filter((line) => prefixes.some((prefix) => line.startsWith(prefix)));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 }
+
+/** The lines of the word check that scripts/check-site.sh printed. */
+const checkSiteWords = (sources: Record<string, string>, built: Record<string, string>) => checkSiteSays(['words: '], sources, built);
 
 /** Each source saying the word, and LICENSE too, which is not a public page. */
 const SAID_IN_SOURCES = { ...Object.fromEntries(Object.keys(SOURCES).map((path) => [path, `${WORD} to read\n`])), LICENSE: `${WORD} of charge\n` };
@@ -178,6 +183,7 @@ it.each<[string, Record<string, string>, Record<string, string>, string[]]>([
       said('e2e/social/card.html', 1, `${WORD} to read`),
       said('site/data/pages.toml', 1, `${WORD} to read`),
       said('site/hugo.toml', 1, `${WORD} to read`),
+      said('site/privacy.md', 1, `${WORD} to read`),
     ],
   ],
   [
@@ -198,4 +204,113 @@ it.each<[string, Record<string, string>, Record<string, string>, string[]]>([
   ],
 ])('check-site.sh runs the word check on %s', (_name, sources, built, expected) => {
   expect(checkSiteWords(sources, built)).toStrictEqual(expected);
+});
+
+/** The sources of a site of two docs pages, which git lists and the README's Documentation list names in this order. */
+const TWO_DOCS_PAGES = {
+  ...SOURCES,
+  'README.md': ['# netatlas', '', '## Documentation', '', '- [Install](docs/install.md): the chart.', '- [Clusters](docs/clusters.md): adding a cluster.', ''].join('\n'),
+  'docs/clusters.md': '# Clusters\n',
+};
+
+/**
+ * A built page of that site: a top bar that links the docs index, its main part, and a footer that by default links a
+ * docs page, the docs index and the privacy note, every address relative to the page; up climbs from its folder to the
+ * site's.
+ */
+function builtPage(up: string, { main = '', footer }: { main?: string; footer?: string } = {}): string {
+  const links = footer ?? `<a href="${up}docs/install.html">Install</a> <a href="${up}docs/">All documentation</a> <a href="${up}privacy.html">Privacy</a>`;
+  return [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<head><title>netatlas</title></head>',
+    '<body>',
+    `<header><a href="${up}docs/">Docs</a></header>`,
+    `<main id="main"><h1>netatlas</h1>${main}</main>`,
+    `<footer><p>credit</p><nav>${links}</nav></footer>`,
+    '</body>',
+    '</html>',
+    '',
+  ].join('\n');
+}
+
+/** The docs index's list, linking each docs page named, by its file name under docs/, in the order given. */
+const docsList = (...names: string[]) => `<ul>${names.map((name) => `<li><a href="${name}.html">${name}</a></li>`).join('')}</ul>`;
+
+/** The site built: the landing page, the privacy note, the two docs pages and the docs index, each with these changes. */
+const twoPageSite = (changes: Record<string, string> = {}) => ({
+  'index.html': builtPage(''),
+  'privacy.html': builtPage(''),
+  'docs/install.html': builtPage('../'),
+  'docs/clusters.html': builtPage('../'),
+  'docs/index.html': builtPage('../', { main: docsList('install', 'clusters') }),
+  ...changes,
+});
+
+// Every page stays reachable: the footer of every built page links the privacy note and the docs index, and the docs
+// index links every docs page once. A link in the top bar or the main part is not the footer's. The docs index's own
+// footer links a docs page too, and the footer's links are not the list's, so that page is still linked once.
+it.each<[string, Record<string, string>, string[]]>([
+  ['a site whose footers link both and whose docs index links each docs page once', twoPageSite(), []],
+  [
+    'a page whose footer does not link the privacy note',
+    twoPageSite({ 'docs/clusters.html': builtPage('../', { footer: '<a href="../docs/">All documentation</a>' }) }),
+    ['footer: docs/clusters.html does not link privacy.html in its footer'],
+  ],
+  [
+    'a page that links the docs index in its top bar alone',
+    twoPageSite({ 'index.html': builtPage('', { footer: '<a href="privacy.html">Privacy</a>' }) }),
+    ['footer: index.html does not link docs/index.html in its footer'],
+  ],
+  [
+    'a page that links the privacy note in its main part alone',
+    twoPageSite({ 'docs/install.html': builtPage('../', { main: '<p><a href="../privacy.html">Privacy</a></p>', footer: '<a href="../docs/">All documentation</a>' }) }),
+    ['footer: docs/install.html does not link privacy.html in its footer'],
+  ],
+  [
+    'a docs index that does not link a docs page',
+    twoPageSite({ 'docs/index.html': builtPage('../', { main: docsList('install') }) }),
+    ['docs index: docs/index.html does not link docs/clusters.html'],
+  ],
+  [
+    'a docs index that links a docs page twice',
+    twoPageSite({ 'docs/index.html': builtPage('../', { main: docsList('install', 'clusters', 'install') }) }),
+    ['docs index: docs/index.html links docs/install.html 2 times, want once'],
+  ],
+])('check-site.sh holds the footers and the docs index on %s', (_name, built, expected) => {
+  expect(checkSiteSays(['footer: ', 'docs index: '], TWO_DOCS_PAGES, built)).toStrictEqual(expected);
+});
+
+/** The site built with one of its files left out. */
+const twoPageSiteWithout = (path: string) => Object.fromEntries(Object.entries(twoPageSite()).filter(([file]) => file !== path));
+
+// The landing page is the way into the site: every page is reached from it by following the site's links, directly or
+// through other pages. In the site above, docs/clusters.html is linked from the docs index alone. A page linked only
+// from a page no link leads to is not reached either.
+it.each<[string, Record<string, string>, string[]]>([
+  ['a site where a docs page is reached through the docs index alone', twoPageSite(), []],
+  [
+    'a page that no page links',
+    twoPageSite({ 'old.html': builtPage('') }),
+    ['landing page: no link from index.html leads to old.html, directly or through other pages'],
+  ],
+  [
+    'a page linked only from a page that no page links',
+    twoPageSite({ 'old.html': builtPage('', { main: '<p><a href="older.html">Older</a></p>' }), 'older.html': builtPage('') }),
+    [
+      'landing page: no link from index.html leads to old.html, directly or through other pages',
+      'landing page: no link from index.html leads to older.html, directly or through other pages',
+    ],
+  ],
+])('check-site.sh walks from the landing page on %s', (_name, built, expected) => {
+  expect(checkSiteSays(['landing page: '], TWO_DOCS_PAGES, built)).toStrictEqual(expected);
+});
+
+// The docs index and the privacy note are pages every build writes, as the landing page is.
+it.each<[string, Record<string, string>, string[]]>([
+  ['a site that holds both', twoPageSite(), []],
+  ['a site with no docs index', twoPageSiteWithout('docs/index.html'), ['missing page: no docs/index.html, the docs index']],
+  ['a site with no privacy note', twoPageSiteWithout('privacy.html'), ['missing page: no privacy.html, the privacy note']],
+])('check-site.sh names a missing page on %s', (_name, built, expected) => {
+  expect(checkSiteSays(['missing page: '], TWO_DOCS_PAGES, built)).toStrictEqual(expected);
 });
