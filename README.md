@@ -155,7 +155,7 @@ The pictures in this README are committed under `docs/screenshots/`. `npm run sc
 
 The demo video, on the site's home page and linked at the top of this README, is recorded from the same clusters by `npm run demo`: a Playwright walk through the Overview, the Policy map and the editor, Traffic, Outbound and Findings that applies nothing, then `scripts/encode-demo.sh`, which makes the walk and a clip of each view into MP4 files under `docs/demo/`, with the poster of the whole walk, and their lengths in `site/data/demo.toml`. ffmpeg runs in docker, in the image `scripts/ffmpeg-image` pins by digest. Run it after `wait-traffic.sh` and before `npm run e2e:kind`, and before each release is tagged, so the video shows the release. GitHub plays no video a README names, so this README shows the poster and links the video on the site.
 
-The documentation site is the home page under `site/`, the pages under `docs/`, the pictures under `docs/screenshots/` and the demo under `docs/demo/`, built with Hugo in docker and then checked. Its footer reads this README's Documentation list and Made by section:
+The documentation site is the home page under `site/`, the pages under `docs/`, the pictures under `docs/screenshots/` and the demo under `docs/demo/`, built with Hugo in docker and then checked. Its docs index lists the pages of this README's Documentation list, in its order, each from its own item there, the line that starts with its link, with the text after that link. So the build fails on a page under `docs/` that has no item of its own, and on a page the list links more than once, in two items or inside another page's line; its footer reads the Made by section:
 
 ```sh
 scripts/build-site.sh <empty folder>
@@ -166,6 +166,12 @@ The check reads Ubuntu's grep and awk, which differ from a Mac's and from those 
 
 ```sh
 scripts/e2e-site-linux.sh <that folder>
+```
+
+What the build refuses is tested apart from the built site: each test builds a changed copy of the repository with that copy's own `scripts/build-site.sh` and compares the error with the sentence that names the fault. It needs docker, and CI runs it in the `site` job:
+
+```sh
+npm run test:site-build
 ```
 
 ## Made by

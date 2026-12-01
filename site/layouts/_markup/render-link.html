@@ -5,8 +5,15 @@ repository. A built page keeps that place, so the link written is relative to th
 site is served. */ -}}
 {{- $url := urls.Parse .Destination -}}
 {{- $href := .Destination -}}
-{{- if and (not $url.IsAbs) $url.Path -}}
-  {{- /* The landing page has no file: the only Markdown it renders is the README's, in the footer. */ -}}
+{{- /* The one page with a file outside docs/ is the privacy note, written in site/privacy.md and built at the site's
+root: a link written from its file's place would lead elsewhere on the site, and one written from the root would be
+broken where GitHub shows the file. So the note links only full addresses, and the build refuses any other link it
+holds. */ -}}
+{{- if and .Page.File (ne .Page.Section "docs") (not $url.IsAbs) -}}
+  {{- errorf "site/privacy.md: the link %s is relative, and the privacy note links only mailto: and https: addresses" .Destination -}}
+{{- else if and (not $url.IsAbs) $url.Path -}}
+  {{- /* A page with no file, the landing page or the docs index, renders only the README's Markdown (the footer's
+  credit, and the docs index's link texts and lines), so its links are resolved from the README's place. */ -}}
   {{- $page := "README.md" -}}
   {{- with .Page.File -}}{{- $page = .Path -}}{{- end -}}
   {{- $target := path.Join (path.Dir $page) $url.Path -}}
@@ -14,7 +21,7 @@ site is served. */ -}}
   {{- $up := partial "up.html" .Page -}}
   {{- if eq $target "README.md" -}}
     {{- /* The folder, not index.html, so the first page has one address. */ -}}
-    {{- $href = printf "%s%s" (cond (eq $up "") "./" $up) $fragment -}}
+    {{- $href = printf "%s%s" $up $fragment -}}
   {{- else if findRE `^docs/[^/]+\.md$` $target -}}
     {{- $href = printf "%s%s.html%s" $up (strings.TrimSuffix ".md" $target) $fragment -}}
   {{- else -}}

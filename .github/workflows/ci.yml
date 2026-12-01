@@ -287,6 +287,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # What scripts/build-site.sh refuses to build, built from changed copies of the repository with docker, as above.
+      - run: npm run test:site-build
       # In Playwright's image, which holds the Chromium and the WebKit of the installed Playwright and their libraries:
       # WebKit, Safari's engine, which the site's tests open for what it does its own way, does not run on the runners'
       # own Linux.

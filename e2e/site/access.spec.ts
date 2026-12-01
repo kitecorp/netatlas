@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // What a keyboard, a screen reader or a zoomed screen meets on the built site, measured in the browser as a person
 // would find it: where a focused element is drawn, what changes on the screen when focus arrives, the names the
@@ -174,18 +174,84 @@ test('the list of sections of a docs page is a navigation named On this page', a
   await expect(page.getByRole('navigation', { name: 'On this page' }).getByRole('link').first()).toHaveText('Install Kubescape');
 });
 
-// WCAG 1.4.12: with the text spacing a reader may set (line height 1.5, letters 0.12 em, words 0.16 em, paragraphs
-// 2 em apart), no width from 320 to 700 pixels makes the page scroll sideways; the top bar is the widest row.
-test('with wider text spacing, the page does not scroll sideways at any width from 320 to 700 px', async ({ page }) => {
-  await page.goto('/docs/install.html');
+/**
+ * Sets on the page the text spacing WCAG 1.4.12 says a reader may set (line height 1.5, letters 0.12 em, words 0.16 em,
+ * paragraphs 2 em apart), as a reader's own style sheet would, and waits for the fonts it is drawn in.
+ */
+async function widenTextSpacing(page: Page) {
   await page.addStyleTag({ content: '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }' });
   await page.evaluate(() => document.fonts.ready);
+}
+
+// WCAG 1.4.12: with that text spacing, no width from 320 to 700 pixels makes the page scroll sideways; the top bar is
+// the widest row.
+test('with wider text spacing, the page does not scroll sideways at any width from 320 to 700 px', async ({ page }) => {
+  await page.goto('/docs/install.html');
+  await widenTextSpacing(page);
   const sideways: number[] = [];
   for (let width = 320; width <= 700; width += 10) {
     await page.setViewportSize({ width, height: 800 });
     if ((await page.evaluate(() => document.documentElement.scrollWidth)) > width) sideways.push(width);
   }
   expect(sideways).toEqual([]);
+});
+
+/**
+ * Whether the words of a link are drawn, and on how many lines. They are drawn when their text runs, from side to side,
+ * within the element that holds them, which clips what overflows it, and the browser finds that element at the middle
+ * of the text, so nothing covers it and it is on the screen. Words kept for a screen reader alone sit in a box of a
+ * pixel that clips them away. Only the sides are compared: an inline element's box can be shorter than its text's (in
+ * this bar by 2 px above and below), with nothing clipped.
+ */
+const wordsOf = (link: Locator) =>
+  link.evaluate((anchor) => {
+    const walker = document.createTreeWalker(anchor, NodeFilter.SHOW_TEXT);
+    let text: Node | null = walker.nextNode();
+    while (text && !text.textContent?.trim()) text = walker.nextNode();
+    const holder = text?.parentElement;
+    if (!text || !holder) return 'no words';
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const words = range.getBoundingClientRect();
+    const box = holder.getBoundingClientRect();
+    const within = words.width > 0 && words.left >= box.left - 0.5 && words.right <= box.right + 0.5;
+    const found = document.elementFromPoint(words.left + words.width / 2, words.top + words.height / 2);
+    if (!within || !found || !holder.contains(found)) return 'not drawn';
+    const lines = new Set([...range.getClientRects()].map((line) => Math.round(line.top))).size;
+    return `drawn on ${lines} line${lines === 1 ? '' : 's'}`;
+  });
+
+// The top bar's Star on GitHub shows its words wherever the bar's one row fits them with the text spacing above too,
+// from 438 px; narrower it shows its star alone, and a screen reader still names the link Star on GitHub. Which of the
+// two the bar shows follows the screen's width alone, so 437 and 438 px read the same in CI's Linux Chromium as on a
+// Mac. With the spacing, the row with the words fits from 438 px in Linux Chromium and from 437 px on a Mac, so 438 px
+// is the narrowest width where both hold it.
+test('Star on GitHub shows its words from 438 px, on one line and within the screen, with and without wider text spacing', async ({ page }) => {
+  const read = [];
+  for (const spacing of ['without', 'with'] as const) {
+    await page.setViewportSize({ width: 437, height: 800 });
+    await page.goto('/docs/install.html');
+    // The words' width is the width of their face, so it is measured once the faces have loaded.
+    await page.evaluate(() => document.fonts.ready);
+    if (spacing === 'with') await widenTextSpacing(page);
+    for (const width of [437, 438]) {
+      await page.setViewportSize({ width, height: 800 });
+      const star = page.getByRole('banner').getByRole('link', { name: 'Star on GitHub', exact: true });
+      read.push({
+        spacing,
+        width,
+        named: await star.count(),
+        words: await wordsOf(star),
+        scrollWidth: await page.evaluate(() => document.documentElement.scrollWidth),
+      });
+    }
+  }
+  expect(read).toEqual([
+    { spacing: 'without', width: 437, named: 1, words: 'not drawn', scrollWidth: 437 },
+    { spacing: 'without', width: 438, named: 1, words: 'drawn on 1 line', scrollWidth: 438 },
+    { spacing: 'with', width: 437, named: 1, words: 'not drawn', scrollWidth: 437 },
+    { spacing: 'with', width: 438, named: 1, words: 'drawn on 1 line', scrollWidth: 438 },
+  ]);
 });
 
 /** The home page's two drawings, each by the start of the title that names it for a screen reader. */

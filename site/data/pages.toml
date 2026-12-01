@@ -1,10 +1,20 @@
-# The search title (60 characters at most) and description (155 at most) of each page of the site, keyed by the page's
-# path on the site. The pages carry no front matter, so GitHub shows them as written; their search words live here.
-# site/layouts/baseof.html fails the build of a page that has no row, and scripts/check-site.sh fails a row that names
-# no built page, two pages that share a title or a description, and a title or a description of another length.
+# The search title (60 characters at most) and description (155 at most) of each page of the site, keyed by the file
+# the page is built as: index.html for the landing page and docs/index.html for the docs index, though links and search
+# engines name each by its folder. The pages carry no front matter, so GitHub shows them as written; their search words
+# live here. site/layouts/baseof.html fails the build of a page that has no row, and scripts/check-site.sh fails a row
+# that names no built page, two pages that share a title or a description, and a title or a description of another
+# length.
 ['index.html']
 title = 'netatlas: open-source security UI for Kubernetes clusters'
 description = 'See the NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings of all your Kubernetes clusters in one place. Self-hosted.'
+
+['docs/index.html']
+title = 'netatlas documentation: every page in one list'
+description = 'Every netatlas docs page with one line about it: install, clusters, the Policy map, editing and Apply, traffic, findings and Kubescape.'
+
+['privacy.html']
+title = 'Privacy: who runs netatlas.dev and what its host logs'
+description = 'Who runs netatlas.dev, which request data its host receives when you open a page, the legal basis, your rights and where to complain.'
 
 ['docs/policy-map.html']
 title = 'Kubernetes network policy viewer and map · netatlas'

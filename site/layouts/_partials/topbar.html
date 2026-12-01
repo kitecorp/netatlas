@@ -1,11 +1,12 @@
-{{- /* The top bar of every page: the mark and the name, which lead to the landing page, Docs and GitHub, and Star on
-GitHub. The links stay in the bar at every width, so a phone reaches them with no menu and no script. */ -}}
+{{- /* The top bar of every page: the mark and the name, which lead to the landing page, Docs, which leads to the docs
+index, and Star on GitHub, the bar's one link to the repository. The links stay in the bar at every width, so a phone
+reaches them with no menu and no script. On the docs index, Docs tells a screen reader it is the page the reader is
+on (aria-current). */ -}}
 <header class="topbar">
   <div class="wrap topbar__inner">
     <a class="brand" href="{{ cond .page.IsHome "#top" .up }}"><svg aria-hidden="true"><use href="#mk"/></svg>{{ site.Title }}</a>
     <nav class="topnav" aria-label="Main">
-      <a href="{{ .up }}docs/install.html">Docs</a>
-      <a href="{{ site.Params.repository }}">GitHub</a>
+      <a href="{{ .up }}docs/"{{ if eq .here "docs/index.html" }} aria-current="page"{{ end }}>Docs</a>
     </nav>
     <a class="topbar__star" href="{{ site.Params.repository }}">{{ partial "star.html" }}<span class="topbar__star-label">Star on GitHub</span></a>
   </div>

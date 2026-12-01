@@ -1,5 +1,6 @@
-{{- /* The path that climbs from a page's folder to the site's, "" for the landing page and "../" for a page under docs/,
-so every address of the site is written relative to the page. */ -}}
-{{- $up := "" -}}
-{{- with .File -}}{{- $up = strings.Repeat (len (findRE "/" .Path)) "../" -}}{{- end -}}
-{{- return $up -}}
+{{- /* The path that climbs from a page's folder to the site's: "./" for a page at the site's root, the landing page and
+the privacy note, and "../" for a page under docs/, the docs index too, so every address of the site is written relative
+to the page. Alone it leads to the landing page, which a link written as "" would not: that link leads to the page it is
+on. The depth is read from the file the page is built as, since the docs index is built from no file. */ -}}
+{{- $depth := len (findRE "/" (partial "path.html" .)) -}}
+{{- return cond (eq $depth 0) "./" (strings.Repeat $depth "../") -}}

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // The built site at a phone's width and a laptop's, in light and in dark: the landing page and a docs page.
 // pictures lists, in page order, the picture every <img> shows: the path of the file under docs/screenshots/ it is made
@@ -9,26 +9,78 @@ const pages: { name: string; path: string; pictures: string[] }[] = [
   { name: 'the home page', path: '/', pictures: [] },
   { name: 'docs/install.html', path: '/docs/install.html', pictures: [] },
 ];
-// The docs pages the footer of every page lists, in the order of the README's Documentation list, each by its name
-// there.
+// Every kind of page the site builds: those above, and the two pages not built from a file under docs/, the docs index
+// (docs/index.html, which a link names by its folder) and the privacy note. Each has the same top bar and footer.
+const everyPage = [...pages, { name: 'the docs index', path: '/docs/' }, { name: 'the privacy note', path: '/privacy.html' }];
+// The docs pages the docs index lists, in the order of the README's Documentation list, each by its link text there and
+// with the line the README gives it there, the text after the colon, as a reader sees it. The last page has no line.
 const docs = [
-  { path: '/docs/install.html', name: 'Install' },
-  { path: '/docs/access-mode.html', name: 'Access mode' },
-  { path: '/docs/clusters.html', name: 'Clusters' },
-  { path: '/docs/eks.html', name: 'EKS' },
-  { path: '/docs/policy-map.html', name: 'Policy map' },
-  { path: '/docs/open-workloads.html', name: 'Open workloads' },
-  { path: '/docs/istio-authorization-policies.html', name: 'Istio AuthorizationPolicies' },
-  { path: '/docs/mesh-egress.html', name: 'Egress the mesh needs' },
-  { path: '/docs/editing.html', name: 'Editing and Apply' },
-  { path: '/docs/traffic.html', name: 'Traffic' },
-  { path: '/docs/outbound.html', name: 'Outbound' },
-  { path: '/docs/findings.html', name: 'Findings' },
-  { path: '/docs/kubescape.html', name: 'Kubescape' },
-  { path: '/docs/connections.html', name: 'Connections' },
-  { path: '/docs/suggested-policies.html', name: 'Suggested policies' },
-  { path: '/docs/todo.html', name: 'What netatlas does not do yet' },
+  { path: '/docs/install.html', name: 'Install', line: 'the chart, its values, signing in, port-forward, health, the ingress and upgrading.' },
+  { path: '/docs/access-mode.html', name: 'Access mode', line: 'the chart in a cluster netatlas reads, with only the read access.' },
+  { path: '/docs/clusters.html', name: 'Clusters', line: 'adding a cluster on the page, removing it, the clusters value, and reading a cluster with a token.' },
+  { path: '/docs/eks.html', name: 'EKS', line: "reading EKS clusters with the pod's AWS role." },
+  { path: '/docs/policy-map.html', name: 'Policy map', line: 'which workload may call which, by NetworkPolicy and by Istio, and how to move around the map.' },
+  { path: '/docs/open-workloads.html', name: 'Open workloads', line: 'what open means, where netatlas shows it, and how to close one.' },
+  {
+    path: '/docs/istio-authorization-policies.html',
+    name: 'Istio AuthorizationPolicies',
+    line: 'how Istio decides, what netatlas draws for each policy, and the calls Istio refused.',
+  },
+  { path: '/docs/mesh-egress.html', name: 'Egress the mesh needs', line: 'egress policies that cut a workload off from istiod or DNS, and the rule that fixes each.' },
+  { path: '/docs/editing.html', name: 'Editing and Apply', line: "the editor, Copy YAML, and Apply with netatlas's account or your own token." },
+  { path: '/docs/traffic.html', name: 'Traffic', line: "Prometheus access, what the figures and marks mean, and what Istio's metrics cannot tell." },
+  {
+    path: '/docs/outbound.html',
+    name: 'Outbound',
+    line: 'the part of the Traffic page for what leaves a cluster: each destination, the workloads that may call it and the ones that do.',
+  },
+  { path: '/docs/findings.html', name: 'Findings', line: "Kubescape's results per workload, installing Kubescape for netatlas, and what each state means." },
+  { path: '/docs/kubescape.html', name: 'Kubescape', line: "installing Kubescape with netatlas's chart, and what its node agent needs from each node." },
+  { path: '/docs/connections.html', name: 'Connections', line: 'the calls Kubescape saw, on the Policy map, in the panel and in Outbound, and what it cannot see.' },
+  { path: '/docs/suggested-policies.html', name: 'Suggested policies', line: "Kubescape's suggested NetworkPolicy per workload, what it would change, and creating it." },
+  { path: '/docs/todo.html', name: 'What netatlas does not do yet', line: '' },
 ];
+// The footer's Documentation column: five docs pages, by their names in the README's Documentation list, then the docs
+// index. The whole list is on the docs index, so the footer stays short.
+const footerDocs = [
+  { path: '/docs/install.html', name: 'Install' },
+  { path: '/docs/clusters.html', name: 'Clusters' },
+  { path: '/docs/policy-map.html', name: 'Policy map' },
+  { path: '/docs/editing.html', name: 'Editing and Apply' },
+  { path: '/docs/findings.html', name: 'Findings' },
+  { path: '/docs/', name: 'All documentation' },
+];
+// The footer's Project column, each link with where it leads: its path when it stays on the site, its address when it
+// leaves.
+const project = [
+  { name: 'GitHub', to: 'https://github.com/kitecorp/netatlas' },
+  { name: 'Artifact Hub', to: 'https://artifacthub.io/packages/helm/netatlas/netatlas' },
+  { name: 'Licence: Apache-2.0', to: 'https://github.com/kitecorp/netatlas/blob/master/LICENSE' },
+  { name: 'Privacy', to: '/privacy.html' },
+];
+// The privacy note's paragraphs, word for word, as a reader sees them, and its links in the order the text gives them.
+const privacy = {
+  paragraphs: [
+    'netatlas.dev is run by EchoStream SRL, Cluj-Napoca, Romania, the company behind Transferify. EchoStream SRL is the controller of the processing described here, except for the logs GitHub keeps for its own purposes, described below. Contact: support@transferify.eu.',
+    'This site sets no cookies and runs no analytics or tracking script.',
+    "When you open a page, your browser sends the usual request data, including your IP address, the page address, your browser's user agent and, if you followed a link, the address of the page or site you came from. GitHub, Inc. hosts our pages and, through the content delivery network it uses, receives this data to deliver them. No law or contract requires you to provide this data, but no page can be delivered to your browser without your IP address and the page address.",
+    'Our legal basis is our legitimate interest in publishing the netatlas documentation and keeping it available (Article 6(1)(f) GDPR).',
+    "We keep none of this data ourselves. GitHub's documentation says that the IP address of every visitor to a GitHub Pages site is logged and stored for security purposes. The GitHub Privacy Statement describes how GitHub handles personal data: GitHub keeps it as needed to fulfil contractual obligations, comply with legal requirements, resolve disputes and enforce agreements, and names no fixed period. GitHub is in the United States and is certified under the EU-U.S. Data Privacy Framework, for which the European Commission adopted an adequacy decision on 10 July 2023 (Decision (EU) 2023/1795).",
+    "You may ask us for access to your data, its correction or erasure, or the restriction of its processing. We do not receive GitHub's logs and keep no record of individual visits, so we hold no data about your visits that we could give you, correct, erase or restrict. To ask GitHub about the logs it keeps, use the contact details in its Privacy Statement. We make no automated decisions about you.",
+    'Your right to object: you may object at any time, on grounds relating to your situation, to the processing we are responsible for, described above, by writing to support@transferify.eu.',
+    'You may also complain to a data protection authority, in particular in the EU country where you live, where you work or where you believe the law was broken. In Romania this is ANSPDCP (dataprotection.ro).',
+    'Last updated: 1 December 2026',
+  ],
+  links: [
+    { name: 'support@transferify.eu', to: 'mailto:support@transferify.eu' },
+    { name: "GitHub's documentation", to: 'https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages' },
+    { name: 'GitHub Privacy Statement', to: 'https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement' },
+    { name: 'Decision (EU) 2023/1795', to: 'https://eur-lex.europa.eu/eli/dec_impl/2023/1795/oj' },
+    { name: 'Privacy Statement', to: 'https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement' },
+    { name: 'support@transferify.eu', to: 'mailto:support@transferify.eu' },
+    { name: 'dataprotection.ro', to: 'https://www.dataprotection.ro/' },
+  ],
+};
 // Each width the site is opened at, with the most the home page's pictures may weigh together there, in bytes, as
 // Chromium fetches them at a device pixel ratio of 1.
 const widths = [
@@ -46,6 +98,22 @@ const policyMap = (page: Page) => page.getByRole('img', { name: /^The Policy map
 
 /** Two frames of the page drawn, so what a change of state redraws is on the screen. */
 const twoFrames = (page: Page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+/** Where a link leads, as the browser resolves it: its path when it stays on the site, its whole address when it leaves. */
+const whereTo = (link: Locator) =>
+  link.evaluate((anchor: HTMLAnchorElement) => {
+    const address = new URL(anchor.href);
+    return address.origin === location.origin ? address.pathname : address.href;
+  });
+
+/** An element by its role and its name in the browser's accessibility tree, such as "link Docs". */
+async function named(element: Locator): Promise<string> {
+  const snapshot = await element.ariaSnapshot();
+  return /^- (\w+) "([^"]*)"/.exec(snapshot)?.slice(1, 3).join(' ') ?? snapshot;
+}
+
+/** The element that has focus, as named gives it. */
+const focused = (page: Page) => named(page.locator(':focus'));
 
 /**
  * How many pixels of two screenshots of one element differ by more than half of a colour channel's range. A mark drawn
@@ -95,7 +163,8 @@ const lengthOf = (page: Page, src: string) =>
   );
 
 // The home page draws one view, the Policy map, and links the docs page that explains it, by a link that names that
-// page. Every other docs page is linked from the footer of every page, which its own test below holds.
+// page. Every docs page is linked from the docs index, which the footer of every page links; their own tests below hold
+// both.
 test('the Policy map on the home page links its docs page', async ({ page }) => {
   await page.goto('/');
   const linked = [];
@@ -122,6 +191,86 @@ test('the install guide says what netatlas sends and what it calls outside your 
   expect(paragraphs.filter((text) => sentences.some((sentence) => text.includes(sentence)))).toEqual([sentences.join(' ')]);
 });
 
+// The docs index, where Docs in the top bar and All documentation in the footer lead, is the one list of the docs pages:
+// each once, in the order of the README's Documentation list, by its link text there and followed by the line the README
+// gives it. The privacy note is not a docs page, so it is not listed.
+test("the docs index lists every docs page once, in the README's order, each followed by its line there", async ({ page }) => {
+  await page.goto('/docs/');
+  const main = page.getByRole('main');
+  const listed = [];
+  for (const item of await main.getByRole('listitem').all()) {
+    const link = item.getByRole('link');
+    const name = await link.innerText();
+    const text = (await item.innerText()).replace(/\s+/g, ' ').trim();
+    // What the item says after the link, past the colon or the line end that may part them.
+    listed.push({ path: await whereTo(link), name, line: text.startsWith(name) ? text.slice(name.length).replace(/^[\s:]+/, '') : text });
+  }
+  const linked = [];
+  for (const link of await main.getByRole('link').all()) linked.push(await whereTo(link));
+  expect({
+    h1: await page.getByRole('heading', { level: 1 }).allInnerTexts(),
+    listed,
+    // Each link of the page's main part to a docs page: a page linked twice there would show twice.
+    linked: linked.filter((to) => /^\/docs\/[^/]+\.html$/.test(to)),
+  }).toEqual({ h1: ['Documentation'], listed: docs, linked: docs.map((doc) => doc.path) });
+});
+
+// The privacy note says its text word for word, the address to write to as a link that opens mail to it. What it says of
+// the site, that it sets no cookie and asks no other host for anything, is read from the browser that opened it: its
+// cookies, and the host of every request it made once the page and its fonts had loaded.
+test('the privacy note says its text word for word, and its page sets no cookie and asks no other host for anything', async ({ page, baseURL }) => {
+  const requested: string[] = [];
+  page.on('request', (request) => requested.push(request.url()));
+  await page.goto('/privacy.html');
+  await page.evaluate(() => document.fonts.ready);
+  await twoFrames(page);
+  const main = page.getByRole('main');
+  const links = [];
+  for (const link of await main.getByRole('link').all()) links.push({ name: await link.innerText(), to: await whereTo(link) });
+  expect({
+    h1: await page.getByRole('heading', { level: 1 }).allInnerTexts(),
+    paragraphs: await main.getByRole('paragraph').allInnerTexts(),
+    links,
+    cookies: await page.context().cookies(),
+    hosts: [...new Set(requested.map((address) => new URL(address).origin))],
+  }).toEqual({ h1: ['Privacy'], ...privacy, cookies: [], hosts: [new URL(baseURL ?? '').origin] });
+});
+
+// In the top bar's Main navigation and the footer's two lists, a link to the page the reader is on tells a screen reader
+// so, with aria-current="page", and no other link of those lists does. The brand is outside the rule. The home page and
+// a docs page the footer does not name are the page of none of those links.
+test('the links of the bar and the footer to the page a reader is on say so, and no others do', async ({ page }) => {
+  const visited = ['/', '/docs/', '/privacy.html', '/docs/install.html', '/docs/clusters.html', '/docs/policy-map.html', '/docs/editing.html', '/docs/findings.html', '/docs/eks.html'];
+  const read = [];
+  for (const path of visited) {
+    await page.goto(path);
+    const lists = [
+      { list: 'Main', within: page.getByRole('banner').getByRole('navigation', { name: 'Main', exact: true }) },
+      { list: 'Documentation', within: page.getByRole('contentinfo').getByRole('navigation', { name: 'Documentation', exact: true }) },
+      { list: 'Project', within: page.getByRole('contentinfo').getByRole('navigation', { name: 'Project', exact: true }) },
+    ];
+    const current: string[] = [];
+    for (const { list, within } of lists) {
+      for (const link of await within.getByRole('link').all()) {
+        const value = await link.getAttribute('aria-current');
+        if (value !== null) current.push(`${list}: ${await link.innerText()} (${value})`);
+      }
+    }
+    read.push({ path, current });
+  }
+  expect(read).toEqual([
+    { path: '/', current: [] },
+    { path: '/docs/', current: ['Main: Docs (page)', 'Documentation: All documentation (page)'] },
+    { path: '/privacy.html', current: ['Project: Privacy (page)'] },
+    { path: '/docs/install.html', current: ['Documentation: Install (page)'] },
+    { path: '/docs/clusters.html', current: ['Documentation: Clusters (page)'] },
+    { path: '/docs/policy-map.html', current: ['Documentation: Policy map (page)'] },
+    { path: '/docs/editing.html', current: ['Documentation: Editing and Apply (page)'] },
+    { path: '/docs/findings.html', current: ['Documentation: Findings (page)'] },
+    { path: '/docs/eks.html', current: [] },
+  ]);
+});
+
 // From 0.5.0 a person signs in, so the home page answers who can open netatlas with the sentence every public page of
 // netatlas uses for it (design section 15), in place of 0.4.0's answer. Each question is paired with the paragraph under
 // it, in the order the page gives them.
@@ -143,7 +292,8 @@ test('the home page answers who can open netatlas with its sign-in page', async 
 // the address the site is published at. robots.txt is read there too, since crawlers read it only at a host's root.
 test('the pages, the sitemap and robots.txt name the site at https://netatlas.dev/', async ({ page }) => {
   const named = [];
-  for (const path of ['/', '/docs/install.html']) {
+  // The docs index is named by its folder, as the home page is, and the privacy note by its file.
+  for (const path of ['/', '/docs/install.html', '/docs/', '/privacy.html']) {
     await page.goto(path);
     const head = (selector: string, attribute: string) => page.locator(selector).getAttribute(attribute);
     named.push({
@@ -155,6 +305,8 @@ test('the pages, the sitemap and robots.txt name the site at https://netatlas.de
   expect(named).toEqual([
     { canonical: 'https://netatlas.dev/', url: 'https://netatlas.dev/', image: 'https://netatlas.dev/social.png' },
     { canonical: 'https://netatlas.dev/docs/install.html', url: 'https://netatlas.dev/docs/install.html', image: 'https://netatlas.dev/social.png' },
+    { canonical: 'https://netatlas.dev/docs/', url: 'https://netatlas.dev/docs/', image: 'https://netatlas.dev/social.png' },
+    { canonical: 'https://netatlas.dev/privacy.html', url: 'https://netatlas.dev/privacy.html', image: 'https://netatlas.dev/social.png' },
   ]);
   await page.goto('/');
   const graph = JSON.parse((await page.locator('script[type="application/ld+json"]').textContent()) ?? '{}')['@graph'];
@@ -164,7 +316,7 @@ test('the pages, the sitemap and robots.txt name the site at https://netatlas.de
   const sitemap = await (await page.request.get('/sitemap.xml')).text();
   const listed = [...sitemap.matchAll(/<loc>([^<]*)<\/loc>/g)].flatMap((match) => match[1] ?? []);
   expect(listed.filter((address) => !address.startsWith('https://netatlas.dev/'))).toEqual([]);
-  expect(listed).toContain('https://netatlas.dev/docs/install.html');
+  expect(listed).toEqual(expect.arrayContaining(['https://netatlas.dev/docs/install.html', 'https://netatlas.dev/docs/', 'https://netatlas.dev/privacy.html']));
 });
 
 // The demo section plays the demo with the browser's own controls, the one place the site plays it; it has no sound,
@@ -202,7 +354,13 @@ for (const { width, budget } of widths) {
     test.describe(`${width} px wide, ${colorScheme}`, () => {
       test.use({ viewport: { width, height: 800 }, colorScheme });
 
-      for (const { name, path, pictures } of pages) {
+      /** Whether the element is drawn, the whole of its box within the screen's width. */
+      const withinScreen = async (element: Locator) => {
+        const box = await element.boundingBox();
+        return (await element.isVisible()) && box !== null && box.x >= 0 && box.x + box.width <= width;
+      };
+
+      for (const { name, path } of everyPage) {
         test(`${name} does not scroll sideways`, async ({ page }) => {
           await page.goto(path);
           const widths = await page.evaluate(() => ({
@@ -212,6 +370,65 @@ for (const { width, budget } of widths) {
           expect(widths).toEqual({ scrollWidth: width, clientWidth: width });
         });
 
+        // The bar links the repository once, as Star on GitHub, which keeps that name in the accessibility tree at every
+        // width, where under 438 px it shows its star alone (e2e/site/access.spec.ts holds where its words show); Docs
+        // leads to the docs index, and the name to the home page.
+        test(`the top bar of ${name} shows Docs and Star on GitHub, and the keyboard reaches them`, async ({ page }) => {
+          await page.goto(path);
+          const links = [];
+          for (const link of await page.getByRole('banner').getByRole('link').all()) {
+            links.push({ link: await named(link), to: await whereTo(link), shown: await withinScreen(link) });
+          }
+          // Tab from the top of the page, naming each element it reaches by its text; the list above holds the names
+          // the accessibility tree gives the same links.
+          const reached: string[] = [];
+          for (let step = 0; step < 4; step++) {
+            await page.keyboard.press('Tab');
+            reached.push(await page.evaluate(() => document.activeElement?.textContent?.replace(/\s+/g, ' ').trim() ?? ''));
+          }
+          expect({ links, reached }).toEqual({
+            links: [
+              { link: 'link netatlas', to: '/', shown: true },
+              { link: 'link Docs', to: '/docs/', shown: true },
+              { link: 'link Star on GitHub', to: 'https://github.com/kitecorp/netatlas', shown: true },
+            ],
+            reached: ['Skip to content', 'netatlas', 'Docs', 'Star on GitHub'],
+          });
+        });
+
+        test(`the footer of ${name} links five docs pages and the docs index by their short names, each on one line within the screen`, async ({ page }) => {
+          await page.goto(path);
+          const list = page.getByRole('contentinfo').getByRole('navigation', { name: 'Documentation' });
+          const links = [];
+          for (const link of await list.getByRole('link').all()) {
+            links.push({
+              path: await whereTo(link),
+              name: await link.innerText(),
+              // The lines its words are set on: one box of the text for each.
+              lines: await link.evaluate((anchor) => {
+                const text = document.createRange();
+                text.selectNodeContents(anchor);
+                return new Set([...text.getClientRects()].map((line) => Math.round(line.top))).size;
+              }),
+              shown: await withinScreen(link),
+            });
+          }
+          expect(links).toEqual(footerDocs.map((doc) => ({ ...doc, lines: 1, shown: true })));
+        });
+
+        // Docs left this column for the Documentation column's All documentation, which leads to the same page.
+        test(`the footer of ${name} links GitHub, Artifact Hub, the licence and the privacy note`, async ({ page }) => {
+          await page.goto(path);
+          const list = page.getByRole('contentinfo').getByRole('navigation', { name: 'Project' });
+          const links = [];
+          for (const link of await list.getByRole('link').all()) {
+            links.push({ name: await link.innerText(), to: await whereTo(link), shown: await withinScreen(link) });
+          }
+          expect(links).toEqual(project.map((link) => ({ ...link, shown: true })));
+        });
+      }
+
+      for (const { name, path, pictures } of pages) {
         test(`every picture on ${name} loads`, async ({ page }) => {
           await page.goto(path);
           // A picture below the first screen loads only when it comes near the viewport.
@@ -224,46 +441,6 @@ for (const { width, budget } of widths) {
             })),
           );
           expect(shown).toEqual(pictures.map((picture) => ({ path: picture, loaded: true })));
-        });
-
-        test(`the top bar of ${name} shows Docs and GitHub, and the keyboard reaches them`, async ({ page }) => {
-          await page.goto(path);
-          const bar = page.getByRole('banner');
-          const docs = bar.getByRole('link', { name: 'Docs', exact: true });
-          const github = bar.getByRole('link', { name: 'GitHub', exact: true });
-          expect([await docs.isVisible(), await github.isVisible()]).toEqual([true, true]);
-          expect([new URL(await docs.evaluate((link: HTMLAnchorElement) => link.href)).pathname, await github.getAttribute('href')]).toEqual([
-            '/docs/install.html',
-            'https://github.com/kitecorp/netatlas',
-          ]);
-          // Tab from the top of the page, naming each element it reaches.
-          const reached: string[] = [];
-          for (let step = 0; step < 5; step++) {
-            await page.keyboard.press('Tab');
-            reached.push(await page.evaluate(() => document.activeElement?.textContent?.replace(/\s+/g, ' ').trim() ?? ''));
-          }
-          expect(reached).toEqual(['Skip to content', 'netatlas', 'Docs', 'GitHub', 'Star on GitHub']);
-        });
-
-        test(`the footer of ${name} links every docs page by its short name, each on one line within the screen`, async ({ page }) => {
-          await page.goto(path);
-          const list = page.getByRole('contentinfo').getByRole('navigation', { name: 'Documentation' });
-          const links = [];
-          for (const link of await list.getByRole('link').all()) {
-            const box = await link.boundingBox();
-            links.push({
-              path: new URL(await link.evaluate((anchor: HTMLAnchorElement) => anchor.href)).pathname,
-              name: await link.innerText(),
-              // The lines its words are set on: one box of the text for each.
-              lines: await link.evaluate((anchor) => {
-                const text = document.createRange();
-                text.selectNodeContents(anchor);
-                return new Set([...text.getClientRects()].map((line) => Math.round(line.top))).size;
-              }),
-              shown: (await link.isVisible()) && box !== null && box.x >= 0 && box.x + box.width <= width,
-            });
-          }
-          expect(links).toEqual(docs.map((doc) => ({ ...doc, lines: 1, shown: true })));
         });
 
         test(`the fonts of ${name} load from the site`, async ({ page }) => {
@@ -453,10 +630,9 @@ test('the headline comes before the map in reading order, and the Tab order stay
   // compareDocumentPosition gives 4, DOCUMENT_POSITION_FOLLOWING, when the map comes after the h1, and 2 when before.
   const position = await page.getByRole('heading', { level: 1 }).evaluate((h1, other) => h1.compareDocumentPosition(other as Node), map);
   const stops: string[] = [];
-  for (let step = 0; step < 10; step++) {
+  for (let step = 0; step < 9; step++) {
     await page.keyboard.press('Tab');
-    const snapshot = await page.locator(':focus').ariaSnapshot();
-    stops.push(/^- (\w+) "([^"]*)"/.exec(snapshot)?.slice(1, 3).join(' ') ?? snapshot);
+    stops.push(await focused(page));
   }
   expect({ position, stops }).toEqual({
     position: 4,
@@ -464,7 +640,6 @@ test('the headline comes before the map in reading order, and the Tab order stay
       'link Skip to content',
       'link netatlas',
       'link Docs',
-      'link GitHub',
       'link Star on GitHub',
       'checkbox NetworkPolicy',
       'checkbox Istio policy',

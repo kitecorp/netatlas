@@ -1,0 +1,7 @@
+{{- /* The file a page is built as, under the site's folder: its address under the site's, with index.html after a folder.
+The landing page is index.html and the docs index docs/index.html, though each is named by its folder (address.html).
+Its row in site/data/pages.toml, its climb to the site's folder (up.html) and the file scripts/check-site.sh reads all
+name the page by this path. */ -}}
+{{- $path := strings.TrimPrefix site.BaseURL .Permalink -}}
+{{- if or (eq $path "") (strings.HasSuffix $path "/") -}}{{- $path = printf "%sindex.html" $path -}}{{- end -}}
+{{- return $path -}}

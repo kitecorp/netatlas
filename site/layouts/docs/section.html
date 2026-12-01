@@ -1,0 +1,18 @@
+{{- define "main" -}}
+{{- /* The docs index, docs/index.html, the docs folder's own page: every docs page in the order of the README's
+Documentation list, by its link's text there, then the line the list gives it. It is built from that list (docs.html)
+and from no file under docs/, where every page is a docs page the list must name, and GitHub shows that folder's
+files as written. The line is the README's Markdown, so a link in it is resolved from the README's place, which is
+where a page with no file is resolved from (render-link.html). */ -}}
+{{- $up := partial "up.html" . -}}
+<div class="wrap doc">
+<article class="prose">
+<h1>Documentation</h1>
+<ul>
+{{- range partialCached "docs.html" . }}
+<li><a href="{{ $up }}docs/{{ .name }}.html">{{ $.RenderString .text }}</a>{{ with .line }}: {{ $.RenderString . }}{{ end }}</li>
+{{- end }}
+</ul>
+</article>
+</div>
+{{- end -}}

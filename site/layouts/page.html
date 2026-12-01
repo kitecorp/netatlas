@@ -1,7 +1,7 @@
 {{- define "main" -}}
-{{- /* A page under docs/, as its Markdown writes it. A page of four sections and subsections or more starts with the
-list of them (Hugo's list holds the second and third heading levels), under its title: a navigation of its own, named
-On this page, beside the top bar's and the footer's. */ -}}
+{{- /* A page under docs/, or the privacy note, as its Markdown writes it. A page of four sections and subsections or
+more starts with the list of them (Hugo's list holds the second and third heading levels), under its title: a navigation
+of its own, named On this page, beside the top bar's and the footer's. */ -}}
 {{- $content := .Content -}}
 {{- if ge (len (findRE `<h[23] id=` $content)) 4 -}}
   {{- $sections := replace .TableOfContents `<nav id="TableOfContents">` `<nav id="TableOfContents" aria-label="On this page">` 1 -}}

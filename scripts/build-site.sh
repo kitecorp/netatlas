@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds the site into the folder named: the landing page from site/layouts, the pages under docs/, the pictures under
-# docs/screenshots/, the demo videos under docs/demo/, the style sheet, fonts and icon under site/static, and each
+# Builds the site into the folder named: the landing page and the docs index from site/layouts, the pages under docs/,
+# the privacy note from site/privacy.md, the pictures under docs/screenshots/, the demo videos under docs/demo/, the
+# style sheet, fonts and icon under site/static, and each
 # page's title and description and the demo's lengths from site/data (site/hugo.toml says how), with the Hugo release
 # pinned in hugo-image beside this script. The landing page reads the chart's version from
 # charts/netatlas/, and every footer the README's Made by section. The repository is mounted read-only, so a build
@@ -32,12 +33,13 @@ fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 # Hugo reads {{< and {{% as the start of its own shortcode anywhere in Markdown it renders, in a code block too, and
 # the first text of a page as front matter when it starts with -, +, { or #+: it refuses a line that is not its
-# delimiter and drops the text up to the closing one. GitHub shows each as written. The pages are built as they are,
-# and every footer renders a section of the README, so a page or a README that holds a shortcode, or a page that would
-# start with front matter, is refused here, before Hugo runs, with the line that holds it.
+# delimiter and drops the text up to the closing one. GitHub shows each as written. The pages under docs/ and the
+# privacy note, site/privacy.md, are built as they are, and every footer renders a section of the README, so a page or a
+# README that holds a shortcode, or a page that would start with front matter, is refused here, before Hugo runs, with
+# the line that holds it.
 found=$(cd "$root" && {
-  grep -n -H -F -e '{{<' -e '{{%' README.md docs/*.md | sed 's/^/shortcode:/' || true
-  awk 'FNR == 1 { looking = 1 } looking && /[^[:space:]]/ { looking = 0; if (/^[[:space:]]*([-+{]|#\+)/) print "front matter:" FILENAME ":" FNR ":" $0 }' docs/*.md
+  grep -n -H -F -e '{{<' -e '{{%' README.md docs/*.md site/privacy.md | sed 's/^/shortcode:/' || true
+  awk 'FNR == 1 { looking = 1 } looking && /[^[:space:]]/ { looking = 0; if (/^[[:space:]]*([-+{]|#\+)/) print "front matter:" FILENAME ":" FNR ":" $0 }' docs/*.md site/privacy.md
 }) || true
 if [[ -n $found ]]; then
   while IFS= read -r line; do
