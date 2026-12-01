@@ -25,8 +25,8 @@ interface Versions {
   icon: string;
   /** The version the docs' helm command installs. */
   docsChart: string;
-  /** The tag in the address of the grant file the docs give. */
-  grantTag: string;
+  /** The tag in the address of Kubescape's CRDs file the docs give. */
+  crdsTag: string;
   /** The tag the docs fetch the Terraform example at: in a new clone, and again in that clone. */
   exampleTag: string;
   /**
@@ -53,7 +53,7 @@ const AGREE: Versions = {
   screenshot: 'v1.2.3',
   icon: 'https://raw.githubusercontent.com/kitecorp/netatlas/v1.2.3/docs/logo/netatlas-icon.svg',
   docsChart: '1.2.3',
-  grantTag: 'v1.2.3',
+  crdsTag: 'v1.2.3',
   exampleTag: 'v1.2.3',
   kubescape: '1.42.0',
   lock: '1.42.0',
@@ -98,13 +98,13 @@ function chart(v: Versions) {
 }
 
 /**
- * A docs page with the three commands that name the release: the chart to install, the grant file to apply, and the tag
+ * A docs page with the three commands that name the release: the chart to install, Kubescape's CRDs file to apply, and the tag
  * to fetch the Terraform example at.
  */
-function docs(v: Pick<Versions, 'docsChart' | 'grantTag' | 'exampleTag'>) {
+function docs(v: Pick<Versions, 'docsChart' | 'crdsTag' | 'exampleTag'>) {
   return [
     `helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version ${v.docsChart} --namespace netatlas --reset-then-reuse-values`,
-    `kubectl --context <cluster-to-read> apply -f https://raw.githubusercontent.com/kitecorp/netatlas/${v.grantTag}/deploy/reader-access.yaml`,
+    `kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/${v.crdsTag}/deploy/kubescape-crds.yaml`,
     `git clone --branch ${v.exampleTag} --depth 1 https://github.com/kitecorp/netatlas.git`,
     `git fetch https://github.com/kitecorp/netatlas.git tag ${v.exampleTag} && git checkout ${v.exampleTag} && terraform init && terraform apply`,
     '',
@@ -182,7 +182,7 @@ const PUSHES = 'the release pushes ghcr.io/kitecorp/netatlas:1.2.3';
 const AT_TAG = 'each address must be a file at the tag v1.2.3 on raw.githubusercontent.com';
 const TRAFFIC = 'https://raw.githubusercontent.com/kitecorp/netatlas/v1.2.3/docs/screenshots/traffic.png';
 const OVERVIEW = 'https://raw.githubusercontent.com/kitecorp/netatlas/v1.2.3/docs/screenshots/overview.png';
-const GRANT = 'https://raw.githubusercontent.com/kitecorp/netatlas/v1.2.3/deploy/reader-access.yaml';
+const CRDS_FILE = 'https://raw.githubusercontent.com/kitecorp/netatlas/v1.2.3/deploy/kubescape-crds.yaml';
 const EXAMPLE = 'the example must be the one at the tag v1.2.3';
 
 // The release publishes the image and the chart under one version, so every place that names it must agree before a tag
@@ -267,16 +267,16 @@ it.each<[string, Partial<Versions>, string[], unknown[]]>([
     [1, '', [`::error::docs/findings.md line 1 installs the chart at --version 1.2.4 where ${PACKAGE}`]],
   ],
   [
-    'the docs give the grant file at another tag',
-    { grantTag: 'v1.2.4' },
+    "the docs give Kubescape's CRDs file at another tag",
+    { crdsTag: 'v1.2.4' },
     [],
-    [1, '', [`::error::docs/findings.md line 2 names https://raw.githubusercontent.com/kitecorp/netatlas/v1.2.4/deploy/reader-access.yaml where ${PACKAGE}: ${AT_TAG}`]],
+    [1, '', [`::error::docs/findings.md line 2 names https://raw.githubusercontent.com/kitecorp/netatlas/v1.2.4/deploy/kubescape-crds.yaml where ${PACKAGE}: ${AT_TAG}`]],
   ],
   [
-    'the docs give the grant file on a branch',
-    { grantTag: 'master' },
+    "the docs give Kubescape's CRDs file on a branch",
+    { crdsTag: 'master' },
     [],
-    [1, '', [`::error::docs/findings.md line 2 names https://raw.githubusercontent.com/kitecorp/netatlas/master/deploy/reader-access.yaml where ${PACKAGE}: ${AT_TAG}`]],
+    [1, '', [`::error::docs/findings.md line 2 names https://raw.githubusercontent.com/kitecorp/netatlas/master/deploy/kubescape-crds.yaml where ${PACKAGE}: ${AT_TAG}`]],
   ],
   // A person applies the example the docs fetch: another tag gives the role another version's rules, and a branch moves after the release.
   [
@@ -344,7 +344,7 @@ it.each<[string, Partial<Versions>, string[], unknown[]]>([
         `::error::Chart.yaml artifacthub.io/screenshots names ${OVERVIEW} where the tag is v1.2.4: each address must be a file at the tag v1.2.4 on raw.githubusercontent.com`,
         '::error::Chart.yaml icon is https://raw.githubusercontent.com/kitecorp/netatlas/v1.2.3/docs/logo/netatlas-icon.svg where the tag is v1.2.4: the icon must be a file at the tag v1.2.4 on raw.githubusercontent.com',
         '::error::docs/findings.md line 1 installs the chart at --version 1.2.3 where the tag is v1.2.4',
-        `::error::docs/findings.md line 2 names ${GRANT} where the tag is v1.2.4: each address must be a file at the tag v1.2.4 on raw.githubusercontent.com`,
+        `::error::docs/findings.md line 2 names ${CRDS_FILE} where the tag is v1.2.4: each address must be a file at the tag v1.2.4 on raw.githubusercontent.com`,
         '::error::docs/findings.md line 3 fetches the Terraform example at v1.2.3 where the tag is v1.2.4: the example must be the one at the tag v1.2.4',
         '::error::docs/findings.md line 4 fetches the Terraform example at v1.2.3 where the tag is v1.2.4: the example must be the one at the tag v1.2.4',
         '::error::docs/findings.md line 4 fetches the Terraform example at v1.2.3 where the tag is v1.2.4: the example must be the one at the tag v1.2.4',
@@ -401,7 +401,7 @@ it('refuses docs that name no chart version, no file at a release tag and no tag
 const CLONE = 'git clone --branch v1.2.3 --depth 1 https://github.com/kitecorp/netatlas.git';
 const FETCH = 'git fetch https://github.com/kitecorp/netatlas.git tag v1.2.3 && git checkout v1.2.3 && terraform init && terraform apply';
 
-/** A docs page whose chart and grant file are those of 1.2.3, on lines 1 and 2, followed by these lines. */
+/** A docs page whose chart and Kubescape's CRDs file are those of 1.2.3, on lines 1 and 2, followed by these lines. */
 function pageWith(...lines: string[]) {
   return [docs(AGREE).split('\n').slice(0, 2), ...lines, ''].flat().join('\n');
 }
@@ -522,7 +522,7 @@ it.each<[string, string, Record<string, string>, unknown[]]>([
     findingsWith(
       'A cluster whose access was set up before 1.2.3 has no rules for the connections Kubescape saw. One set up before 1.2.1 also has none for its results.',
       'A cluster that the Terraform example of 1.2.2 or earlier set up follows the steps below first.',
-      "From 1.2.3 the chart's reader mode holds the read access.",
+      "From 1.2.3 the chart's access mode holds the read access.",
       "`This release's values lack netatlas 1.2.2's defaults. Run the upgrade again with --reset-then-reuse-values in its place.`",
       'A cluster that netatlas 1.2.2 set up keeps the role it made.',
       '1.2.2 adds the Findings view, and what Kubescape found shows in the Overview.',

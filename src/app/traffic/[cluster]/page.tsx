@@ -18,6 +18,7 @@ import { trafficModel } from '@/model/traffic';
 import { extraFlowNodes, trafficEdges, trafficLayout, trafficNodes } from '@/model/traffic-flow';
 import { trafficNote } from '@/model/traffic-status';
 import { layoutFlow, withRoutes } from '@/server/layout';
+import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { snapshotOf } from '@/server/views';
 
@@ -37,16 +38,17 @@ const BOTH_KINDS = { networkpolicy: true, istio: true, observed: false } as cons
  * it again.
  */
 export default async function ClusterTraffic({ params, searchParams }: { params: Promise<{ cluster: string }>; searchParams: Promise<Params> }) {
+  const signedIn = await requireSession();
   const { cluster } = await params;
   const query = await searchParams;
-  const store = getStore();
+  const store = getStore(signedIn);
   const c = store ? snapshotOf(store, cluster) : undefined;
   if (!c) notFound();
   const renderedAt = new Date().toISOString();
   const frame = { view: 'traffic', title: 'Traffic', cluster, traffic: true, renderedAt } as const;
   if (!c.resources) {
     return (
-      <Frame {...frame}>
+      <Frame signedIn={signedIn} {...frame}>
         <main className="page">
           <ClusterNotRead c={c} renderedAt={renderedAt} />
         </main>
@@ -77,7 +79,7 @@ export default async function ClusterTraffic({ params, searchParams }: { params:
   const nodes = trafficNodes(placed.nodes.filter((n) => drawn.has(n.id)), g);
   const edges = m ? withRoutes(placed, trafficEdges(m, { compare, visible, names })) : [];
   return (
-    <Frame {...frame} findings connections>
+    <Frame signedIn={signedIn} {...frame} findings connections>
       <main className="parts">
         <div className="parts-top">
           <TrafficJump cluster={cluster} />
@@ -97,7 +99,7 @@ export default async function ClusterTraffic({ params, searchParams }: { params:
           <TrafficLegend compare={compare} findings={legendFindings(c)} />
         </TrafficMapPart>
         {/* The namespaces picked filter the map only: Outbound lists what every namespace calls outside the cluster. */}
-        <OutboundPart cluster={cluster} query={firstValue(query.q) ?? ''} renderedAt={renderedAt} />
+        <OutboundPart signedIn={signedIn} cluster={cluster} query={firstValue(query.q) ?? ''} renderedAt={renderedAt} />
       </main>
     </Frame>
   );

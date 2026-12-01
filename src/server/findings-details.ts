@@ -6,14 +6,16 @@ import { KUBESCAPE_API, recordPath, revisionOf, type RecordRef } from '@/model/k
 import { readGeneratedPolicy, type GeneratedRead } from '@/model/suggestion';
 import { atMost } from './at-most';
 import { keptPromises } from './kept-promises';
+import { assertSignedIn, type SignedIn } from './signed-in';
 import type { KubeAnswer, KubeGet } from './sources/kube-get';
 import { statusReason } from './sources/kubescape';
 
 export const DETAILS_CACHE_SIZE = 16;
 /**
  * Manifest downloads at a time, in the whole process. A body near the 8 MiB cap takes several times its size
- * once parsed, a workload's page asks for every container's list at once, and netatlas has no login to
- * bound how many pages render at once, so without a bound a few pages could take the pod's 512Mi.
+ * once parsed, a workload's page asks for every container's list at once, and the sign-in does not bound
+ * how many pages render at once (whoever is signed in may open many), so without a bound a few pages could
+ * take the pod's 512Mi.
  */
 export const MANIFEST_DOWNLOADS_AT_ONCE = 2;
 
@@ -178,7 +180,11 @@ export function registerDetails(cluster: string, reader: DetailsReader | null): 
   else readers.delete(cluster);
 }
 
-/** The cluster's reader, or undefined while its cluster is not started. */
-export function detailsOf(cluster: string): DetailsReader | undefined {
+/**
+ * The cluster's reader, or undefined while its cluster is not started, for a request requireSession let in: given
+ * any other object it throws, as getStore does.
+ */
+export function detailsOf(signedIn: SignedIn, cluster: string): DetailsReader | undefined {
+  assertSignedIn(signedIn);
   return holder[KEY]?.get(cluster);
 }

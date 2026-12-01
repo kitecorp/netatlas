@@ -17,6 +17,7 @@ import { observedModel } from '@/model/observed';
 import { internetShortList, outboundRows } from '@/model/outbound';
 import { trafficNote } from '@/model/traffic-status';
 import { layoutFlow } from '@/server/layout';
+import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { grantHint, RELEASE_VERSIONS, snapshotOf } from '@/server/views';
 
@@ -31,16 +32,17 @@ type Params = Record<string, string | string[] | undefined>;
  * them follow the connections, so each change of those renders it again.
  */
 export default async function ClusterMap({ params, searchParams }: { params: Promise<{ cluster: string }>; searchParams: Promise<Params> }) {
+  const signedIn = await requireSession();
   const { cluster } = await params;
   const query = await searchParams;
-  const store = getStore();
+  const store = getStore(signedIn);
   const c = store ? snapshotOf(store, cluster) : undefined;
   if (!c) notFound();
   const renderedAt = new Date().toISOString();
   const frame = { view: 'map', title: 'Policy map', cluster, search: { value: firstValue(query.q) ?? '', placeholder: 'workload or policy' }, renderedAt } as const;
   if (!c.resources) {
     return (
-      <Frame {...frame}>
+      <Frame signedIn={signedIn} {...frame}>
         <main className="page">
           <ClusterNotRead c={c} renderedAt={renderedAt} />
         </main>
@@ -85,7 +87,7 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
     ...g.notEvaluated.filter((r) => !state.hidden.has(r.namespace)).map((r) => `${r.namespace} / ${r.name}: ${NOT_EVALUATED}`),
   ];
   return (
-    <Frame {...frame} traffic={internet} findings connections>
+    <Frame signedIn={signedIn} {...frame} traffic={internet} findings connections>
       <div className="frame-body">
         <main className="page">
           <ClusterNote c={c} renderedAt={renderedAt} />

@@ -128,15 +128,6 @@ site is built. */ -}}
       </div>
       <ol class="steps" role="list">
         <li class="step">
-          <h3>Write values.yaml</h3>
-          <div class="cmd">
-            <pre tabindex="0"><code>clusters:
-  - name: my-cluster
-    login:
-      type: inCluster</code></pre>
-          </div>
-        </li>
-        <li class="step">
           <h3>Install the chart</h3>
           {{ partial "install-command.html" . }}
         </li>
@@ -146,6 +137,13 @@ site is built. */ -}}
             <pre tabindex="0"><span class="cmd__prompt" aria-hidden="true">$ </span><code><span class="nb">kubectl -n netatlas</span> <span class="nb">port-forward svc/netatlas 3000:80</span></code></pre>
           </div>
           <p>Then go to http://localhost:3000.</p>
+        </li>
+        <li class="step">
+          <h3>Sign in</h3>
+          <div class="cmd">
+            <pre tabindex="0"><span class="cmd__prompt" aria-hidden="true">$ </span><code><span class="nb">kubectl -n netatlas</span> <span class="nb">get secret netatlas-login</span> <span class="nb">-o jsonpath='{.data.password}'</span> <span class="nb">| base64 -d</span></code></pre>
+          </div>
+          <p>Sign in as admin with the password netatlas made, which this command reads.</p>
         </li>
       </ol>
     </div>
@@ -159,7 +157,7 @@ site is built. */ -}}
       <div class="faq">
         <div class="faq__item">
           <h3>What does each cluster need?</h3>
-          <p>Read access to its Kubernetes API, which netatlas's chart installs in reader mode in a cluster netatlas does not run in. The Traffic page, and the calls its Outbound part measures, also need Istio and a Prometheus that scrapes its proxies; findings need Kubescape, and the connections Kubescape saw need its node agent; a cluster without them still shows its policies and workloads.</p>
+          <p>Read access to its Kubernetes API. netatlas reads the cluster it runs in from the start. Add another cluster on the page by pasting a kubeconfig for it once: netatlas makes its own account there and keeps only that account's token. Or install netatlas's chart in <a href="docs/access-mode.html">access mode</a> in that cluster and list it in netatlas's values. The Traffic page, and the calls its Outbound part measures, also need Istio and a Prometheus that scrapes its proxies; findings need Kubescape, and the connections Kubescape saw need its node agent; a cluster without them still shows its policies and workloads.</p>
         </div>
         <div class="faq__item">
           <h3>Does it work with EKS?</h3>
@@ -167,7 +165,7 @@ site is built. */ -}}
         </div>
         <div class="faq__item">
           <h3>Who can open netatlas?</h3>
-          <p>Anyone who can reach it: netatlas has no login of its own, so open it through port-forward or protect its ingress with your identity proxy.</p>
+          <p>netatlas has a sign-in page with one username and password per install. Everyone who signs in sees every cluster and may apply NetworkPolicies as the mode allows. Serve it over TLS, or open it through kubectl port-forward.</p>
         </div>
         <div class="faq__item">
           <h3>What licence does netatlas have?</h3>

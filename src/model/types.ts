@@ -290,4 +290,9 @@ export interface ClusterSnapshot {
   readonly findings?: FindingsSnapshot;
   /** The connections Kubescape saw, from the same source. */
   readonly connections?: ConnectionsSnapshot;
+  /**
+   * What a person should do about netatlas's access to a cluster added on the page, from its record and netatlas's
+   * check of it at start: set it up again, or why netatlas never reads it. Absent when there is nothing to do.
+   */
+  readonly setupNote?: string;
 }

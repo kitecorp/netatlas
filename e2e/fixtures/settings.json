@@ -1,0 +1,13 @@
+{
+  "mode": "writer",
+  "release": "t",
+  "namespace": "default",
+  "username": "admin",
+  "makesPassword": false,
+  "passwordSecret": "t-login-values",
+  "passwordFile": "../.generated/standalone/password",
+  "clustersSecret": "t-clusters",
+  "addedDir": "../.generated/standalone/added",
+  "refusedNamespaces": ["kube-system", "kube-public", "kube-node-lease", "netatlas-access", "default"],
+  "hosts": ["t", "t.default.svc", "t.default.svc.cluster.local"]
+}

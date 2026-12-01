@@ -20,6 +20,7 @@ import {
 } from '@/model/findings';
 import { lastData } from '@/model/findings-status';
 import type { ClusterResources } from '@/model/types';
+import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { grantHint, snapshotOf } from '@/server/views';
 
@@ -72,9 +73,10 @@ function Findings({ cluster, r, f, filter }: { cluster: string; r: ClusterResour
  * other resources, filtered by the URL. The page reads the store only; each findings change renders it again.
  */
 export default async function ClusterFindingsPage({ params, searchParams }: { params: Promise<{ cluster: string }>; searchParams: Promise<Params> }) {
+  const signedIn = await requireSession();
   const { cluster } = await params;
   const filter = findingsFilter(await searchParams);
-  const store = getStore();
+  const store = getStore(signedIn);
   const entry = store?.clusters.get(cluster);
   const c = store ? snapshotOf(store, cluster) : undefined;
   if (!entry || !c) notFound();
@@ -83,6 +85,7 @@ export default async function ClusterFindingsPage({ params, searchParams }: { pa
   const f = last && c.resources ? clusterFindings(c.resources, last.data) : null;
   return (
     <Frame
+      signedIn={signedIn}
       view="findings"
       title="Findings"
       cluster={cluster}

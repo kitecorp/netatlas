@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs netatlas's chart in atlas-b as a cluster netatlas reads would have it: reader mode, which makes the read
+# Installs netatlas's chart in atlas-b as a cluster netatlas reads would have it: access mode, which makes the read
 # access install.sh takes the token of, with Kubescape on and its storage alone (e2e/kubescape-values.yaml). Then it
 # writes the fixed results of src/model/fixtures/kubescape/ into storage, so the findings journeys read the same figures
 # on every run, and the connection profiles Kubescape's node agent recorded in a trial, and checks that storage builds
@@ -31,7 +31,7 @@ git diff --exit-code -- charts/netatlas/Chart.lock
 # back.
 kubectl --context kind-atlas-b apply -f deploy/kubescape-crds.yaml
 helm upgrade --install netatlas charts/netatlas --kube-context kind-atlas-b --namespace netatlas-access --create-namespace \
-  --set mode=reader --values e2e/kubescape-values.yaml --wait --timeout 5m
+  --set mode=access --values e2e/kubescape-values.yaml --wait --timeout 5m
 kubectl --context kind-atlas-b wait --for=condition=Available apiservice/v1beta1.spdx.softwarecomposition.kubescape.io --timeout=180s
 
 # Storage starts its cleanup as it starts, beside its API, and the API answers before that pass ends: after a restart of

@@ -5,13 +5,14 @@ import { LinkPicker } from '@/components/frame/LinkPicker';
 import { compareText } from '@/model/classes';
 import { policyHref } from '@/model/policies';
 import type { ClusterSnapshot, PolicyRef } from '@/model/types';
+import type { SignedIn } from '@/server/signed-in';
 
 /**
  * The frame of one policy's page: the views, the header with the policy picker (no search), and the cluster's note when
  * it is not live. A suggestion's page has no `current` policy, so no picker. `connections` renders the page again when
  * the records Kubescape saw change.
  */
-export function PolicyFrame({ c, current, connections, renderedAt, children }: { c: ClusterSnapshot; current?: PolicyRef; connections?: boolean; renderedAt: string; children: ReactNode }) {
+export function PolicyFrame({ signedIn, c, current, connections, renderedAt, children }: { signedIn: SignedIn; c: ClusterSnapshot; current?: PolicyRef; connections?: boolean; renderedAt: string; children: ReactNode }) {
   const r = c.resources;
   const refs: PolicyRef[] = r
     ? [
@@ -29,7 +30,7 @@ export function PolicyFrame({ c, current, connections, renderedAt, children }: {
     />
   ) : undefined;
   return (
-    <Frame view="policies" title="Policies" cluster={c.name} picker={picker} {...(connections ? { connections } : {})} renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="policies" title="Policies" cluster={c.name} picker={picker} {...(connections ? { connections } : {})} renderedAt={renderedAt}>
       <main className="page">
         <ClusterNote c={c} renderedAt={renderedAt} />
         {children}

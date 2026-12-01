@@ -6,6 +6,7 @@ import type { TrafficSnapshot } from '@/model/traffic-status';
 import type { ClusterSnapshot } from '@/model/types';
 import { messageOf } from './message-of';
 import { clusterDomainOf, type ClusterConfig, type Registry } from './registry';
+import { assertSignedIn, type SignedIn } from './signed-in';
 
 /** One cluster: its registry entry, and what the views read of it (`syncedAt` and `synced` move by reduceSync). */
 export interface ClusterEntry extends Omit<ClusterSnapshot, 'name' | 'findings' | 'connections'> {
@@ -28,6 +29,14 @@ export type FollowedKinds = { readonly [K in Exclude<ChangeKind, 'cluster'>]: bo
 
 export interface Store {
   readonly clusters: ReadonlyMap<string, ClusterEntry>;
+  /**
+   * Puts a cluster in, as nothing was read of it yet, with the note its setup gives the pages, in place of any cluster of
+   * that name: a cluster set up again starts afresh, where the other one stood. Then tells every listener the cluster's
+   * name, as a `cluster` change.
+   */
+  add(config: ClusterConfig, setupNote?: string): void;
+  /** Takes the cluster out and tells every listener its name, as a `cluster` change; a name the store does not hold changes nothing. */
+  remove(name: string): void;
   /** Replaces the cluster's entry with the patch applied, then tells every listener the cluster's name, as a `cluster` change. */
   update(name: string, patch: Partial<Omit<ClusterEntry, 'config' | 'traffic' | 'findings' | 'connections'>>): void;
   /**
@@ -77,12 +86,11 @@ export function createStore(r: Registry): Store {
   /** Each cluster's last announced change of each kind, by its count: what changedSince compares a page's count with. */
   const lastChange = new Map<string, Record<ChangeKind, number>>();
   const lastOf = (name: string): Record<ChangeKind, number> => lastChange.get(name) ?? { cluster: 0, traffic: 0, findings: 0, connections: 0 };
-  /** Applies `change` to the cluster's entry, then tells every listener, unless `kind` is null (nothing they show moved). */
-  const replace = (name: string, change: (entry: ClusterEntry) => ClusterEntry, kind: ChangeKind | null) => {
-    const entry = clusters.get(name);
-    if (!entry) throw new Error(`store: no cluster named "${name}"`);
-    clusters.set(name, change(entry));
-    if (kind === null) return;
+  /**
+   * Tells every listener of a change of `kind` to the cluster. A removed cluster keeps its last change, so a stream of
+   * every cluster that a page opens after the removal is told the cluster went.
+   */
+  const announce = (name: string, kind: ChangeKind) => {
     // Before the listeners hear it, so a listener that reads the version sees the change it is hearing.
     changes += 1;
     lastChange.set(name, { ...lastOf(name), [kind]: changes });
@@ -95,8 +103,22 @@ export function createStore(r: Registry): Store {
       }
     }
   };
+  /** Applies `change` to the cluster's entry, then tells every listener, unless `kind` is null (nothing they show moved). */
+  const replace = (name: string, change: (entry: ClusterEntry) => ClusterEntry, kind: ChangeKind | null) => {
+    const entry = clusters.get(name);
+    if (!entry) throw new Error(`store: no cluster named "${name}"`);
+    clusters.set(name, change(entry));
+    if (kind !== null) announce(name, kind);
+  };
   return {
     clusters,
+    add(config, setupNote) {
+      clusters.set(config.name, { ...firstEntry(config), ...(setupNote === undefined ? {} : { setupNote }) });
+      announce(config.name, 'cluster');
+    },
+    remove(name) {
+      if (clusters.delete(name)) announce(name, 'cluster');
+    },
     // Wider than the interface on purpose: its type keeps `config`, `traffic`, `findings` and `connections`
     // out only at compile time, and a caller that spreads the entry it read (the runner's reduceSync does)
     // would write back the sources it read, undoing an update made since. So all four are dropped here.
@@ -147,17 +169,27 @@ const holder = globalThis as typeof globalThis & { [KEY]?: Store };
 const versionAtFirstRead = cache((): string | undefined => holder[KEY]?.version());
 
 /**
- * The store register() made, or undefined while it has not run. Never starts anything. Every page reads the
- * store through here, so the version of the request is taken before any of its data (renderedVersion).
+ * The store register() made, or undefined while it has not run, for a request requireSession let in: given any
+ * other object it throws, so no cluster data is read without a session. Never starts anything. Every page reads
+ * the store through here, so the version of the request is taken before any of its data (renderedVersion).
  */
-export function getStore(): Store | undefined {
+export function getStore(signedIn: SignedIn): Store | undefined {
+  assertSignedIn(signedIn);
   versionAtFirstRead();
   return holder[KEY];
 }
 
 /**
- * The version of the store a page is rendered from, for its change stream: read at the request's first
- * getStore(), before the page read anything, so it is never newer than what the page shows. A version read
+ * Whether register() has made the store, for the probe, which asks with no session: it is told only that, so no
+ * function hands the store to code that holds no SignedIn.
+ */
+export function storeExists(): boolean {
+  return holder[KEY] !== undefined;
+}
+
+/**
+ * The version of the store a page is rendered from, for its change stream: read at the request's first read
+ * of the store, before the page read anything, so it is never newer than what the page shows. A version read
  * after the data could include a change the data missed, and the stream would then see nothing to send.
  * Undefined before register() has made the store.
  */

@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import kind from './playwright.kind.config';
+import kind, { SESSION_FILE, signInProject } from './playwright.kind.config';
 
 // The demo video (npm run demo): one walk through netatlas, recorded against the kind clusters through the kind
 // journeys' own port-forward and settings, after scripts/e2e/install.sh. It is not one of the journeys and runs in no
@@ -16,5 +16,6 @@ export default defineConfig({
   // A trace records the page's screencast at 800 by 450 pixels, and the recorder then sends the walk's frames at that
   // size too, so the walk keeps no trace.
   use: { ...kind.use, trace: 'off' },
-  projects: [{ name: 'demo' }],
+  // Signed in through the page first, as the journeys are; the walk records the pages after it.
+  projects: [signInProject, { name: 'demo', dependencies: ['sign-in'], use: { storageState: SESSION_FILE } }],
 });

@@ -9,6 +9,7 @@ import { lastData } from '@/model/findings-status';
 import { firstValue } from '@/model/flow';
 import { clusterGraph, openText } from '@/model/graph';
 import { detailsOf, workloadDetails } from '@/server/findings-details';
+import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { grantHint, snapshotOf } from '@/server/views';
 
@@ -23,16 +24,17 @@ type Route = { cluster: string; namespace: string; kind: string; name: string };
  * change renders it again.
  */
 export default async function WorkloadFindingsPage({ params, searchParams }: { params: Promise<Route>; searchParams: Promise<Params> }) {
+  const signedIn = await requireSession();
   const { cluster, namespace, kind, name } = await params;
   const fixedOnly = firstValue((await searchParams).fixed) === '1';
-  const store = getStore();
+  const store = getStore(signedIn);
   const entry = store?.clusters.get(cluster);
   const c = store ? snapshotOf(store, cluster) : undefined;
   if (!entry || !c) notFound();
   const renderedAt = new Date().toISOString();
   if (!c.resources) {
     return (
-      <Frame view="findings" title="Findings" cluster={cluster} findings renderedAt={renderedAt}>
+      <Frame signedIn={signedIn} view="findings" title="Findings" cluster={cluster} findings renderedAt={renderedAt}>
         <main className="page">
           <ClusterNotRead c={c} renderedAt={renderedAt} />
         </main>
@@ -47,11 +49,12 @@ export default async function WorkloadFindingsPage({ params, searchParams }: { p
   const f = last ? clusterFindings(c.resources, last.data) : null;
   const row = f?.rows.find((r) => r.id === workload.id) ?? null;
   // The reader is registered with the cluster's sources when the cluster starts, so a cluster in the store has one.
-  const { manifests, scan } = await workloadDetails(detailsOf(cluster), entry.findings, row);
+  const { manifests, scan } = await workloadDetails(detailsOf(signedIn, cluster), entry.findings, row);
   const scanRef = row?.controls.kind === 'counts' ? row.configuration : null;
   const summary = last && scanRef && scan?.kind === 'not-stored' ? configurationSummary(last.data, scanRef) : undefined;
   return (
     <Frame
+      signedIn={signedIn}
       view="findings"
       title="Findings"
       cluster={cluster}

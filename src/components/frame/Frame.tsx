@@ -1,11 +1,14 @@
 import type { ReactNode } from 'react';
 import { allClustersLabel, clusterLabel } from '@/model/freshness';
+import type { SignedIn } from '@/server/signed-in';
 import { getStore, renderedVersion } from '@/server/store';
 import { frameOf, snapshotOf } from '@/server/views';
 import { Header } from './Header';
 import { clusterChoices, Nav, type View } from './Nav';
 
 export interface FrameProps {
+  /** The page's session, which the frame reads the store with. */
+  readonly signedIn: SignedIn;
   readonly view: View;
   readonly title: string;
   /** The cluster the page shows; every cluster when absent. */
@@ -25,8 +28,8 @@ export interface FrameProps {
 }
 
 /** Every page's frame: the views column with the cluster dropdown under the name, and the header with the search and the live status. */
-export function Frame({ view, title, cluster, traffic, findings, connections, search, picker, renderedAt, children }: FrameProps) {
-  const store = getStore();
+export function Frame({ signedIn, view, title, cluster, traffic, findings, connections, search, picker, renderedAt, children }: FrameProps) {
+  const store = getStore(signedIn);
   // The version taken at the request's first read of the store, before the page read any of what it shows.
   const since = renderedVersion();
   const { names, reachable, trafficSources, findingsSources } = frameOf(store);

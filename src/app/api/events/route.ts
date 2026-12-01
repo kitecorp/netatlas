@@ -1,8 +1,12 @@
 import { eventsResponse } from '@/server/events';
+import { requireSession, stillSignedIn } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 
 export const dynamic = 'force-dynamic';
 
-export function GET(request: Request): Response {
-  return eventsResponse(getStore(), request.url, request.signal);
+/** The change stream, to a session, which it asks after again while it runs. */
+export async function GET(request: Request): Promise<Response> {
+  const signedIn = await requireSession(request);
+  if (signedIn instanceof Response) return signedIn;
+  return eventsResponse(getStore(signedIn), request.url, request.signal, () => stillSignedIn(request));
 }

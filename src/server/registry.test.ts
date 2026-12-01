@@ -60,7 +60,13 @@ clusters:
   });
 
   test.each([
-    ['clusters: []', 'registry: no clusters are listed'],
+    // clusters must be a list, which may be empty (the chart writes `clusters: []` for none): a file that is empty, lacks
+    // the key or holds something else under it is damaged or written by hand, and is no install of no cluster.
+    ['', 'registry: clusters must be a list'],
+    ['other: 1', 'registry: clusters must be a list'],
+    ['clusters:', 'registry: clusters must be a list'],
+    ['clusters: local', 'registry: clusters must be a list'],
+    ['clusters: {name: local}', 'registry: clusters must be a list'],
     [`clusters:${tokenCluster('a')}${tokenCluster('a')}`, 'registry: cluster name "a" appears twice'],
     [`clusters:${tokenCluster('Prod EU')}`, 'registry: cluster name "Prod EU" must be 1 to 63 lowercase letters, digits or dashes'],
     [
@@ -229,5 +235,14 @@ describe('loadRegistry', () => {
         },
       ],
     });
+  });
+
+  // An install may list no cluster: netatlas then reads only the clusters added on the page, and its first screen asks
+  // to add one.
+  test('a file that lists no clusters loads as a registry of none', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'netatlas-registry-')), 'clusters.yaml');
+    writeFileSync(file, 'clusters: []\n');
+
+    expect(loadRegistry(file)).toStrictEqual({ clusters: [] });
   });
 });

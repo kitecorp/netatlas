@@ -8,7 +8,7 @@ The Findings view shows what Kubescape found in each workload of a cluster: the 
 
 Kubescape is a separate project, which netatlas's chart can install for you in each cluster you want findings for: turn it on there first ([Kubescape](kubescape.md)). This section installs it with Kubescape's own chart instead, for a cluster that keeps a Kubescape of its own. A cluster without Kubescape shows `Kubescape is not installed in this cluster` on its Findings page, with a link to this section.
 
-netatlas 0.4.0 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
+netatlas 0.5.0 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
 
 ### The values
 
@@ -184,41 +184,37 @@ Full scans, which give the names of the failed controls and the paths to fix, ex
 
 ## Grant the access again
 
-netatlas reads Kubescape with the login it reads the cluster with, and that login needs rules for each kind it reads. A cluster whose access was set up before 0.4.0 has no rules for the connections Kubescape saw and the NetworkPolicies it suggests (`containerprofiles` and `generatednetworkpolicies`), so where netatlas would show them it says `netatlas may not read the connections Kubescape saw here`. One set up before 0.3.0 also has none for Kubescape's results, so its Findings page says `netatlas may not read Kubescape's results here`. New rules take effect when you apply them. netatlas then reads Kubescape's results on its next read, within a minute, and the connections within 5 minutes.
+netatlas reads Kubescape with the login it reads the cluster with, and that login needs rules for each kind it reads. A login whose access an earlier release gave can lack a rule this release reads; netatlas then says `netatlas may not read the connections Kubescape saw here` where it would show the connections and the NetworkPolicies Kubescape suggests (the rules for `containerprofiles` and `generatednetworkpolicies`), or `netatlas may not read Kubescape's results here` on the Findings page. New rules take effect when you apply them. netatlas then reads Kubescape's results on its next read, within a minute, and the connections within 5 minutes.
 
-Apply them the way you set the access up. Each way needs its own command, and each command names the cluster it acts on, so it does not act on whichever cluster your kubeconfig has current. The page shows the ways that fit the cluster's login, its own first: a cluster read with a token shows the two ways of a token, a cluster read through an EKS access entry shows the EKS way and then those two, and the cluster netatlas runs in shows its own way and then those two.
+Apply them the way you set the access up. Each way needs its own command, and each command names the cluster it acts on, so it does not act on whichever cluster your kubeconfig has current. The page shows the ways that fit the cluster's login, its own first: a cluster read with a token shows the way of a token, a cluster read through an EKS access entry shows the EKS way and then that one, and the cluster netatlas runs in shows its own way and then that one.
 
-- A cluster read with a token (`login.type: token`): if you installed netatlas's chart in reader mode in that cluster, upgrade that release. The page gives this way first:
-
-  ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
-  ```
-
-  - Otherwise apply the reader access again, as this release's tag holds it, so the rules are the ones this version reads with:
-
-    ```sh
-    kubectl --context <cluster-to-read> apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.4.0/deploy/reader-access.yaml
-    ```
-
-- A cluster read with an EKS access entry (`login.type: eks`): install or upgrade netatlas's chart in reader mode in that cluster. It binds its ClusterRole to the group `netatlas.dev:netatlas`, which the access entry maps netatlas's IAM role to ([EKS](eks.md#access-in-each-cluster)). A cluster that the Terraform example of 0.3.1 or earlier set up follows [A cluster set up with an earlier example](eks.md#a-cluster-set-up-with-an-earlier-example) first.
+- A cluster read with a token (`login.type: token`): if you installed netatlas's chart in access mode in that cluster, upgrade that release:
 
   ```sh
-  helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=reader --set token.create=false --reset-then-reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
   ```
 
-  This command installs reader mode without the token, so the page shows it only for a cluster read through an EKS access entry: a cluster read with a token would lose the token netatlas reads it with.
+- A cluster read with an EKS access entry (`login.type: eks`): install or upgrade netatlas's chart in access mode in that cluster. It binds its ClusterRole to the group `netatlas.dev:netatlas`, which the access entry maps netatlas's IAM role to ([EKS](eks.md#access-in-each-cluster)). A cluster that the Terraform example of 0.3.1 or earlier set up follows [A cluster set up with an earlier example](eks.md#a-cluster-set-up-with-an-earlier-example) first.
+
+  ```sh
+  helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set token.create=false --reset-then-reuse-values
+  ```
+
+  This command installs access mode without the token, so the page shows it only for a cluster read through an EKS access entry: a cluster read with a token would lose the token netatlas reads it with.
+
+- A cluster added on the page: a banner on its pages asks for it. Set the cluster up again with a pasted kubeconfig ([Set it up again](clusters.md#set-it-up-again)).
 
 - The cluster netatlas runs in (`login.type: inCluster`): upgrade its chart. Here `<cluster-to-read>` is that cluster.
 
   ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values
   ```
 
-The rules are the same for all three. They are the last three rules of [reader-rules.yaml](../charts/netatlas/files/reader-rules.yaml), and [The role](traffic.md#the-role) lists everything the role grants.
+The rules are the same for all of them. They are the last three rules of [reader-rules.yaml](../charts/netatlas/files/reader-rules.yaml), and [The role](traffic.md#the-role) lists everything the role grants.
 
 ## What netatlas reads from Kubescape
 
-netatlas reads six kinds of the API group `spdx.softwarecomposition.kubescape.io`, version `v1beta1`, with only the verbs it uses: `list` on `vulnerabilitymanifestsummaries` and `workloadconfigurationscansummaries`, `get` and `list` on `vulnerabilitymanifests` and `containerprofiles`, and `get` on `workloadconfigurationscans` and `generatednetworkpolicies`. It never watches them, because a watch sends the same emptied results as a plain list and a generated policy cannot be watched at all, and it never reads Secrets. It writes nothing to Kubescape and starts no scan.
+netatlas reads six kinds of the API group `spdx.softwarecomposition.kubescape.io`, version `v1beta1`, with only the verbs it uses: `list` on `vulnerabilitymanifestsummaries` and `workloadconfigurationscansummaries`, `get` and `list` on `vulnerabilitymanifests` and `containerprofiles`, and `get` on `workloadconfigurationscans` and `generatednetworkpolicies`. It never watches them, because a watch sends the same emptied results as a plain list and a generated policy cannot be watched at all, and the role it reads with grants nothing on Secrets. It writes nothing to Kubescape and starts no scan.
 
 | What it reads | When | What for |
 |---|---|---|

@@ -4,9 +4,12 @@ import type { FindingsPoll } from '@/model/findings-status';
 import type { TrafficSnapshot } from '@/model/traffic-status';
 import page1 from '@/model/fixtures/kubescape/vulnerabilitymanifestsummaries.fullspec-list-page1.raw.json';
 import wcssRec from '@/model/fixtures/kubescape/workloadconfigurationscansummaries.shop-recommender.get.json';
+import { addedConfig } from './added';
 import { findingsSink } from './findings';
+import type { ClusterConfig } from './registry';
+import { RECORD } from './setup.fixture';
 import type { SourceUpdate } from './sources/source';
-import { createStore, type ChangeKind, type ClusterEntry, type Store } from './store';
+import { createStore, type ChangeKind, type ClusterEntry, type FollowedKinds, type Store } from './store';
 
 const ISTIO = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
 
@@ -126,3 +129,45 @@ it('two stores made one after the other never share a version', () => {
   const second = createStore(registry);
   expect(first.version() === second.version()).toBe(false);
 });
+
+const B: ClusterConfig = { name: 'b', login: { type: 'inCluster' }, istio: ISTIO };
+/** A stream that follows no kind beside a cluster's own changes. */
+const CLUSTER_ONLY: FollowedKinds = { traffic: false, findings: false, connections: false };
+
+/**
+ * What a store of `clusters` holds of atlas-b-added once `change` ran, what its listeners heard, and whether a stream of
+ * every cluster that a page rendered before the change opens after it is told of the change.
+ */
+function afterChange(clusters: ClusterConfig[], change: (store: Store) => void) {
+  const store = createStore({ clusters });
+  const heard: [string, ChangeKind][] = [];
+  store.on((cluster, kind) => heard.push([cluster, kind]));
+  const before = store.version();
+  change(store);
+  const entry = store.clusters.get('atlas-b-added');
+  return { names: [...store.clusters.keys()], state: entry?.status.state, setupNote: entry?.setupNote, heard, told: store.changedSince(before, null, CLUSTER_ONLY) };
+}
+
+// A cluster set up on the page joins the store while the server runs, and a removed one leaves it. Each is one cluster
+// change, so every page that lists the clusters learns of it, also one rendered before the change whose stream opens
+// after it.
+it.each<[string, () => ClusterConfig[], (store: Store) => void, ReturnType<typeof afterChange>]>([
+  [
+    'adding a cluster makes it readable at once',
+    () => [B],
+    (store) => store.add(addedConfig('atlas-b-added', RECORD)),
+    { names: ['b', 'atlas-b-added'], state: 'connecting', setupNote: undefined, heard: [['atlas-b-added', 'cluster']], told: true },
+  ],
+  [
+    'a cluster added with a note keeps the note for the page',
+    () => [B],
+    (store) => store.add(addedConfig('atlas-b-added', RECORD), 'a note the page shows'),
+    { names: ['b', 'atlas-b-added'], state: 'connecting', setupNote: 'a note the page shows', heard: [['atlas-b-added', 'cluster']], told: true },
+  ],
+  [
+    'removing a cluster forgets it',
+    () => [B, addedConfig('atlas-b-added', RECORD)],
+    (store) => store.remove('atlas-b-added'),
+    { names: ['b'], state: undefined, setupNote: undefined, heard: [['atlas-b-added', 'cluster']], told: true },
+  ],
+])('the clusters %#: %s', (_n, clusters, change, expected) => expect(afterChange(clusters(), change)).toStrictEqual(expected));

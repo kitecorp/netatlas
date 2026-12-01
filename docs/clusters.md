@@ -1,10 +1,151 @@
 # Clusters
 
-The chart's `clusters` value lists every cluster netatlas reads and how it logs in to each. netatlas checks the list when it starts and refuses one that breaks a rule below, naming the cluster and the rule.
+netatlas reads the cluster it runs in from the start. You add each other cluster on the page, or list it in the chart's `clusters` value, which says how netatlas logs in to it. netatlas checks the list when it starts and refuses one that breaks a rule below, naming the cluster and the rule.
+
+## Add a cluster on the page
+
+In writer and viewer mode you add a cluster from the page: Add cluster on the overview, which opens `/clusters/add`. While netatlas reads only the cluster it runs in, the overview opens with `Add a cluster: paste a kubeconfig for it. netatlas uses it once and keeps only its own access.` and the same button. netatlas uses the kubeconfig you paste for that one request, to make its own account in the cluster. It keeps only that account's token, in the Secret `<release>-clusters`, and forgets the paste. The cluster shows up without a restart.
+
+A cluster added on the page takes no Prometheus, and netatlas reads its Istio with the defaults: the root namespace `istio-system`, the trust domain `cluster.local` and the cluster domain `cluster.local`. It shows no traffic, because the Traffic page needs a Prometheus ([Connect netatlas to Prometheus](traffic.md#connect-netatlas-to-prometheus)). A cluster that needs a Prometheus or other Istio values goes in the `clusters` value instead ([Fields](#fields)).
+
+### What to paste
+
+Print the cluster's kubeconfig with its credential written in it:
+
+```sh
+kubectl config view --minify --flatten --context <context>
+```
+
+Paste it into the form with a name for the cluster: a DNS label, lower case letters, digits and `-`, at most 63 characters, that no other cluster uses. The page sends it only over https, or on http://localhost through kubectl port-forward, and otherwise says `netatlas takes a kubeconfig only over https, or on http://localhost through kubectl port-forward.`
+
+The kubeconfig of an EKS or a GKE cluster runs a program to sign in, which netatlas cannot run. Fill the token box too, with a token from the same identity: on EKS, which prints one good for 15 minutes, and on GKE:
+
+```sh
+aws eks get-token --cluster-name <name> --region <region> --query status.token --output text
+gcloud auth print-access-token
+```
+
+On another cluster whose kubeconfig runs a program, a token of a ServiceAccount that holds the rights below works the same way: `kubectl create token <account> --namespace <namespace> --duration 15m`. With a token in the box, netatlas ignores the program and reads only the server and the CA from the kubeconfig.
+
+netatlas reads these fields of the current context and no others: its cluster's `server` and `certificate-authority-data`, and its user's `token`, or `client-certificate-data` with `client-key-data`. The server must be an `https://` address with no user, password, query or fragment. netatlas refuses, and names the field and never its value, a kubeconfig that names a file (`token-file`, `certificate-authority`, `client-certificate`, `client-key`), has no `certificate-authority-data`, or sets a field it would drop (`insecure-skip-tls-verify`, `proxy-url`, `tls-server-name`, `username`, `password`, `as`, `as-groups`, `as-uid`, `as-user-extra`). It never connects to a loopback or a metadata address, and checks the address again at every connection, so a name that later resolves to one is refused too.
+
+### The rights the pasted kubeconfig needs
+
+Cluster-admin is the easy choice. At the least, the identity behind the kubeconfig needs:
+
+- every rule of the two roles netatlas makes, cluster-wide, because Kubernetes lets you create a role, and bind it, only when you hold what it grants, or hold `escalate` and `bind`. [The role](traffic.md#the-role) lists the reader's rules. The writer's is create and update on NetworkPolicies.
+- `get` on the Namespace `kube-system`, which netatlas reads first.
+- `create` on namespaces, serviceaccounts, secrets, clusterroles and clusterrolebindings. Kubernetes cannot limit `create` by name, so this is cluster-wide.
+- `get` and `update` on the ServiceAccount `netatlas`, the Secret `netatlas-token`, and the clusterroles and clusterrolebindings `netatlas-reader` and `netatlas-writer`.
+- In viewer mode, `delete` on the clusterrole and the clusterrolebinding `netatlas-writer`.
+
+A kubeconfig that lacks one answers `setup failed: the pasted kubeconfig may not <verb> <kind> <name> in <cluster>. Paste one with cluster-admin, or the rights docs/clusters.md lists.`
+
+### What netatlas makes in the cluster
+
+Each object carries the label `app.kubernetes.io/managed-by=netatlas-setup` and the annotation `netatlas.dev/set-up-by: <release>.<namespace>`, which names the netatlas that made it:
+
+- The Namespace `netatlas-access`, only when it is missing. A Namespace that exists is used as it is and is never labelled.
+- The ServiceAccount `netatlas`, and its token Secret `netatlas-token`, which Kubernetes fills with a token that does not expire.
+- The ClusterRole and ClusterRoleBinding `netatlas-reader`: get, list and watch on what netatlas shows, and never Secrets.
+- In writer mode, the ClusterRole and ClusterRoleBinding `netatlas-writer`: create and update on NetworkPolicies, in every namespace, and no delete. In viewer mode netatlas deletes them when they carry its label, as an earlier writer setup left them.
+
+Both bindings name the ServiceAccount only. netatlas reads the cluster with that ServiceAccount's token. An access release of the chart binds the group `netatlas.dev:netatlas` too, which a setup from the page does not.
+
+netatlas changes no object it did not make. It updates one that carries its label, uses as it is one that an access release of the chart made, and says `upgrade the access release in <cluster>` beside the steps when that one lacks a rule this release needs. For any other object of the same name it stops: `setup failed: <kind> <name> in <cluster> was not made by netatlas. Delete it, or list this cluster in values with a login you made.`
+
+### What the page shows
+
+The page shows each step as it happens, as `<action> <kind> <name>: <HTTP status>`, then `set up`, or `setup failed: <reason>`. A setup that creates everything shows:
+
+```
+get Namespace kube-system: 200
+create Namespace netatlas-access: 201
+create ServiceAccount netatlas in netatlas-access: 201
+create Secret netatlas-token in netatlas-access: 201
+create ClusterRole netatlas-reader: 201
+create ClusterRoleBinding netatlas-reader: 201
+create ClusterRole netatlas-writer: 201
+create ClusterRoleBinding netatlas-writer: 201
+get Secret netatlas-token in netatlas-access: 200
+create SelfSubjectReview: 201
+create SelfSubjectAccessReview list pods: 201
+create SelfSubjectAccessReview get secrets: 201
+create SelfSubjectAccessReview list secrets: 201
+create SelfSubjectAccessReview watch secrets: 201
+create SelfSubjectAccessReview update networkpolicies: 201
+patch Secret netatlas-clusters in netatlas: 200
+set up
+```
+
+After it creates the objects, netatlas waits up to 30 seconds for Kubernetes to fill `netatlas-token`, and reads it once. It then asks the cluster as its new account who it is, which must be `system:serviceaccount:netatlas-access:netatlas`, and what it may do, cluster-wide: list pods, not get, list or watch Secrets, and update NetworkPolicies in writer mode and not in viewer mode. A setup takes at most 60 seconds. The first answer that is wrong stops it:
+
+- `setup failed: netatlas's account in <cluster> may read Secrets through another binding (checked cluster-wide); netatlas will not use it.`
+- In viewer mode, `setup failed: netatlas's account in <cluster> may still change NetworkPolicies through another binding.`
+- `setup failed: netatlas-token in <cluster> belongs to another account.`
+
+Other results the page shows before or instead of a setup:
+
+- `setup failed: the kubeconfig runs a program (<command>) for its credential, which netatlas cannot run. Paste a token from it in the token box, or a kubeconfig with a token or a client certificate.` The `<command>` is the base name of the program, never its arguments.
+- `setup failed: the kubeconfig signs in through an auth provider (<name>), which netatlas does not use. Paste a token from it in the token box, or a kubeconfig with a token or a client certificate.` The `<name>` is the provider's name, `oidc` for example.
+- `setup failed: <server> is a loopback or metadata address, which netatlas never connects to.`
+- `setup failed: netatlas cannot reach <server> from its pod: <reason>.`
+- `setup failed: this is netatlas's own cluster, which netatlas reads as <name>.`
+- `<cluster> is being set up.`, when that name is already in a setup, and also when you remove it while that setup runs, and `netatlas sets up two clusters at a time. Try again when one is done.`
+- `netatlas is starting. Try again in a moment.` While netatlas starts, before it has read its cluster list, a setup answers 503 with `{"status":"starting","message":"netatlas is starting. Try again in a moment."}` and sends nothing to the cluster.
+- `netatlas already reads a cluster named <name> from its values.`
+
+Once a cluster is set up, its row on the overview says `Connecting` until netatlas has read it, and then shows its counts. A cluster whose record names a server netatlas refuses to connect to shows `Unreachable since` and the reason from the start, not `Connecting`. A cluster that stops answering shows `Unreachable since` and the reason, as any cluster does ([A cluster netatlas cannot reach](#a-cluster-netatlas-cannot-reach)).
+
+### Set it up again
+
+A cluster's row has Set it up again when a banner on its pages asks for it, which opens the same form with the name filled in. Set it up again with a pasted kubeconfig for the same server. It updates the objects that carry netatlas's label. Two banners ask for it:
+
+- `netatlas's access in <cluster> was set up by netatlas <version>, and this release needs other rules. Set it up again: paste a kubeconfig for <cluster>.` netatlas goes on reading the cluster with the access it has.
+- In viewer mode, `netatlas's account in <name> may still change NetworkPolicies, from an earlier writer setup. Use your own kubectl context for <name> in place of <cluster>. Set it up again with a pasted kubeconfig, or run: kubectl --context <cluster> delete clusterrolebinding,clusterrole netatlas-writer` Here `<name>` stands for the cluster's name in netatlas, and the page prints `<cluster>` as it is, for you to replace with your own kubectl context.
+
+A paste for another server than the one the cluster was set up for is refused: `<cluster> is set up for <host>. Remove it first to set it up with another server.`
+
+### Remove a cluster
+
+Remove, on the row of a cluster added on the page, asks first, because it stops netatlas reading the cluster for everyone who is signed in. netatlas then forgets the cluster. What it made there stays until someone with admin there runs the commands the page prints, and the same commands are in the notes of the install. The page prints `<cluster>` after `--context`, with the sentence `Use your own kubectl context for <name> in place of <cluster>.` above them, because netatlas's name for a cluster is not necessarily the name of your kubectl context for it. A cluster listed in your values is removed from the values.
+
+Before `helm uninstall`, list the clusters added on the page. `helm uninstall` removes `<release>-login` and `<release>-clusters` with the release, but leaves what netatlas made in each of those clusters, whose tokens stay valid:
+
+```sh
+kubectl -n netatlas get secret netatlas-clusters -o go-template='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}'
+```
+
+Then, for each cluster, someone with admin there runs:
+
+```sh
+kubectl --context <cluster> -n netatlas-access delete serviceaccount,secret -l app.kubernetes.io/managed-by=netatlas-setup
+kubectl --context <cluster> delete clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup
+# Last, and only when no Helm release is left there (helm --kube-context <cluster> -n netatlas-access list prints none):
+kubectl --context <cluster> delete namespace -l app.kubernetes.io/managed-by=netatlas-setup
+```
+
+They remove only what carries the label, so an access release there, a Namespace that existed before, and its records stay. Two netatlas installs that added one cluster share its objects, and these commands remove the access of both.
+
+A cluster you added on the page and later listed in your values under the same name keeps its record in `<release>-clusters`, with its token. netatlas ignores the record and reads the cluster as the values say. It writes `cluster {"event":"record-ignored","cluster":"<name>"}` once at start, and the page cannot remove the cluster, because the values list it. To drop the record, delete its key from the Secret. If the values read the cluster with another login than netatlas's account there, also run the commands above in that cluster, because that account's token stays valid until they remove it:
+
+```sh
+kubectl -n netatlas patch secret netatlas-clusters --type json -p '[{"op":"remove","path":"/data/<name>"}]'
+```
+
+### Rotate the token of a cluster
+
+The token netatlas keeps for a cluster added on the page never expires: it is a ServiceAccount token Secret, which Kubernetes calls a legacy, long-lived credential ([ServiceAccount token Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#serviceaccount-token-secrets)). Deleting the Secret alone does not replace it, because Kubernetes puts the same token in the Secret it makes again, so delete the ServiceAccount with it:
+
+```sh
+kubectl --context <cluster> -n netatlas-access delete secret/netatlas-token serviceaccount/netatlas
+```
+
+The API server then refuses the old token, and netatlas shows the cluster as unreachable until you add it again: Add cluster, with the same name and a kubeconfig for the same server. That makes both objects again, with a new token.
 
 ## Fields
 
-Each entry of `clusters` has these fields:
+A cluster you list in your values instead of adding it on the page is one entry of `clusters`. Each entry has these fields:
 
 - `name`: how netatlas shows the cluster, and the cluster's part of each address in the app. It is 1 to 63 lowercase letters, digits or dashes, and each name appears once.
 - `server`: the cluster's API server, starting with `https://`. Every cluster but an `inCluster` one needs it.
@@ -42,28 +183,22 @@ clusters:
 
 ## A cluster read with a token
 
-netatlas reads a `token` cluster with the ServiceAccount `netatlas-reader`, which netatlas's chart installs in reader mode in the namespace `netatlas-access` ([Reader mode](reader-mode.md)). Its ClusterRole is the one the chart gives netatlas: it only gets, lists and watches, and never reads Secrets ([The role](traffic.md#the-role) lists what it grants, Kubescape's results, the connections it saw and the NetworkPolicies it suggests among it). Its Secret `netatlas-reader-token` holds a token that does not expire and the cluster's CA, which Kubernetes fills in. A cluster you set up before 0.4.0 lacks the rules for the connections Kubescape saw and the NetworkPolicies it suggests until it gets its access again: install reader mode there ([Moving from the reader access file](reader-mode.md#moving-from-the-reader-access-file)), or apply this release's file. One set up before 0.3.0 also lacks the rules for Kubescape's results, and says `netatlas may not read Kubescape's results here` on its Findings page until then ([Grant the access again](findings.md#grant-the-access-again)).
+netatlas reads a `token` cluster with the ServiceAccount `netatlas`, which netatlas's chart installs in access mode in the namespace `netatlas-access` ([Access mode](access-mode.md)). Its ClusterRole is the one the chart gives netatlas in access mode: get, list and watch on what netatlas shows, and never Secrets ([The role](traffic.md#the-role) lists what it grants, Kubescape's results, the connections it saw and the NetworkPolicies it suggests among it). Its Secret `netatlas-token` holds a token that does not expire and the cluster's CA, which Kubernetes fills in.
 
-1. Install netatlas's chart in reader mode in the cluster to read, and wait until Kubernetes has filled in the token. The chart binds the role to the ServiceAccount and to the group `netatlas.dev:netatlas` ([What to know before you install it](reader-mode.md#what-to-know-before-you-install-it)):
+1. Install netatlas's chart in access mode in the cluster to read, and wait until Kubernetes has filled in the token. The chart binds the role to the ServiceAccount and to the group `netatlas.dev:netatlas` ([What to know before you install it](access-mode.md#what-to-know-before-you-install-it)):
 
    ```sh
-   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=reader
-   until [ -n "$(kubectl --context <cluster-to-read> -n netatlas-access get secret netatlas-reader-token -o go-template='{{if .data}}{{if .data.token}}filled{{end}}{{end}}')" ]; do
+   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
+   until [ -n "$(kubectl --context <cluster-to-read> -n netatlas-access get secret netatlas-token -o go-template='{{if .data}}{{if .data.token}}filled{{end}}{{end}}')" ]; do
      sleep 1
    done
-   ```
-
-   Where you do not use Helm, apply [deploy/reader-access.yaml](../deploy/reader-access.yaml) as this release's tag holds it, then wait as above. It creates the namespace, the ServiceAccount, the role and the token Secret, and binds the role to the ServiceAccount only:
-
-   ```sh
-   kubectl --context <cluster-to-read> apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.4.0/deploy/reader-access.yaml
    ```
 
 2. Copy the token and the CA into a Secret beside netatlas, in the cluster where netatlas runs. The values go from one cluster to the other through a pipe, still in base64, and are never printed:
 
    ```sh
    kubectl --context <netatlas-cluster> create namespace netatlas --dry-run=client -o yaml | kubectl --context <netatlas-cluster> apply -f -
-   kubectl --context <cluster-to-read> -n netatlas-access get secret netatlas-reader-token -o go-template='apiVersion: v1
+   kubectl --context <cluster-to-read> -n netatlas-access get secret netatlas-token -o go-template='apiVersion: v1
    kind: Secret
    type: Opaque
    metadata:
@@ -86,11 +221,9 @@ A reader token reads its cluster from wherever that cluster's API server can be 
 1. The token never expires: it is a ServiceAccount token Secret, which Kubernetes calls a legacy, long-lived credential ([ServiceAccount token Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#serviceaccount-token-secrets)), and `helm uninstall` deletes it. To replace it, delete the Secret and the ServiceAccount, upgrade the release, which makes both again with a new token, and wait for the token as in step 1:
 
    ```sh
-   kubectl --context <cluster-to-read> -n netatlas-access delete secret/netatlas-reader-token serviceaccount/netatlas-reader
-   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values --wait
+   kubectl --context <cluster-to-read> -n netatlas-access delete secret/netatlas-token serviceaccount/netatlas
+   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values --wait
    ```
-
-   A cluster set up with [deploy/reader-access.yaml](../deploy/reader-access.yaml) has no release to upgrade: delete both, then apply the file again as in step 1, which makes both again with a new token, and wait for the token.
 
    Then copy it again with step 2. The API server then refuses the old token within seconds: in netatlas's own measurement it still answered right after the upgrade, and was refused 20 seconds later. Deleting the Secret alone does not replace the token: Kubernetes puts the same token in the Secret it makes again. netatlas reads its copied token file again a minute after its last read, so it takes the new one without a restart once Kubernetes has updated the mounted file.
 
@@ -98,18 +231,18 @@ A reader token reads its cluster from wherever that cluster's API server can be 
 
 3. The token reads every Pod, ReplicaSet, DaemonSet and Job in every namespace, so a secret written as a literal value in a pod spec can be read with it: keep such values in Secrets. It also reads Kubescape's container profiles, which keep the commands a container ran with their arguments, so a secret passed as an argument can be read too: pass it in a file or a Secret.
 
-4. netatlas's own namespace holds a copy of every read cluster's token (step 2's Secrets), so whoever may read Secrets there can read every cluster netatlas reads: give that right there only to those who run netatlas.
+4. netatlas's own namespace holds a copy of every read cluster's token (step 2's Secrets, and `<release>-clusters`, which holds the token of each cluster added on the page), so whoever may read Secrets there can read every cluster netatlas reads: give that right there only to those who run netatlas.
 
 5. Kubescape's own accounts can read every Secret of the cluster Kubescape runs in, by Kubescape's default, which netatlas's chart keeps: in the cluster netatlas runs in that includes every copied token, and in a read cluster the reader token. `kubescape-operator.global.enableClusterWideSecretAccess=false` takes that away ([Kubescape and Secrets](kubescape.md#kubescape-and-secrets)).
 
 6. An upgrade can widen what an existing token reads: a later release binds new rules to the same ServiceAccount, and the token stays the same (0.4.0 adds `containerprofiles` and `generatednetworkpolicies`). Read the release notes' access changes before `helm upgrade`.
 
-7. The chart is not signed, so whoever can push to `oci://ghcr.io/kitecorp/charts` decides the access reader mode installs. `--version` names a tag, which keeps a later release out but not the same version pushed again, and `helm template` and `helm install` each download the chart, so the copy you read and the copy you install can differ. Download it once, into an empty folder, read the roles and bindings it renders, and install that copy:
+7. The chart is not signed, so whoever can push to `oci://ghcr.io/kitecorp/charts` decides the access that access mode installs. `--version` names a tag, which keeps a later release out but not the same version pushed again, and `helm template` and `helm install` each download the chart, so the copy you read and the copy you install can differ. Download it once, into an empty folder, read the roles and bindings it renders, and install that copy:
 
    ```sh
-   helm pull oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --untar
-   helm template netatlas ./netatlas --namespace netatlas-access --set mode=reader
-   helm install netatlas ./netatlas --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=reader
+   helm pull oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --untar
+   helm template netatlas ./netatlas --namespace netatlas-access --set mode=access
+   helm install netatlas ./netatlas --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
    ```
 
 ## A cluster netatlas cannot reach

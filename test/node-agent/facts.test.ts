@@ -1,53 +1,18 @@
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { field, isRecord, text } from '@/model/is-record';
+import { field } from '@/model/is-record';
 import { KUBESCAPE_API } from '@/model/kubescape';
-import type { KubeGet } from '@/server/sources/kube-get';
-import { asReader, given, readerGet } from './cluster';
+import { asReader, given, isSeriesCopy, labelOf, listed, read, readerGet } from './cluster';
 
 // What netatlas relies on in Kubescape's records, read from the real node agent in the cluster that
 // scripts/e2e/node-agent.sh starts. The script runs these tests only after its wait has ended: every profile of the
 // four namespaces of e2e/node-agent/workloads.yaml says completed, incomplete, failed or too-large.
 
 const NAMESPACES = ['traffic', 'shop', 'mesh', 'init'];
-const SERIES = 'kubescape.io/report-series-id';
-
-/** The body of one GET; any other answer stops the test with what it was. kubeGetter builds no reason from the login. */
-async function read(get: KubeGet, path: string): Promise<unknown> {
-  const answer = await get.get(path);
-  switch (answer.type) {
-    case 'ok':
-      return answer.body;
-    case 'status':
-      throw new Error(`GET ${path}: the API server answered ${answer.status}`);
-    case 'too-large':
-      throw new Error(`GET ${path}: the answer was larger than kubeGetter's cap`);
-    case 'failed':
-      throw new Error(`GET ${path}: ${answer.reason}`);
-  }
-}
-
-/**
- * The profiles a plain list of one namespace gives, asked as netatlas asks, a page of up to 500. A namespace here holds
- * a few, so a second page means the list is not what the test thinks it read.
- */
-async function listed(get: KubeGet, namespace: string): Promise<unknown[]> {
-  const path = `${KUBESCAPE_API}/namespaces/${namespace}/containerprofiles?limit=500`;
-  const list = await read(get, path);
-  if (text(field(field(list, 'metadata'), 'continue'))) throw new Error(`GET ${path}: the list has a second page`);
-  const items = field(list, 'items');
-  if (!Array.isArray(items)) throw new Error(`GET ${path}: the answer is not a list`);
-  return items;
-}
 
 const profilePath = (namespace: string, name: string) => `${KUBESCAPE_API}/namespaces/${namespace}/containerprofiles/${name}`;
 const nameOf = (profile: unknown) => String(field(field(profile, 'metadata'), 'name'));
-const labelOf = (profile: unknown, label: string) => field(field(field(profile, 'metadata'), 'labels'), label);
-const isSeriesCopy = (profile: unknown) => {
-  const annotations = field(field(profile, 'metadata'), 'annotations');
-  return isRecord(annotations) && SERIES in annotations;
-};
 /** A list's length, or the value itself when it is not a list, so a failure shows what storage answered. */
 const lengthOf = (value: unknown) => (Array.isArray(value) ? value.length : value);
 

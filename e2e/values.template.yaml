@@ -3,6 +3,8 @@
 # address there. atlas-a is the cluster netatlas runs in, read with its own ServiceAccount; atlas-b is
 # read with the reader token install.sh copies into the Secret netatlas-atlas-b, and its traffic comes
 # from Istio's sample Prometheus through the NodePort 30090 (e2e/manifests/prometheus-nodeport.yaml).
+# The password is not here: install.sh passes login.password with --set-file from the git-ignored
+# e2e/.generated/login-password, which scripts/e2e/test-password.mjs makes for this machine.
 clusters:
   - name: atlas-a
     login:

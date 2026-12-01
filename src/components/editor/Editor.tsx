@@ -5,12 +5,13 @@ import { AgainstThePolicies } from '@/components/suggestion/AgainstThePolicies';
 import { NameField } from '@/components/suggestion/NameField';
 import { WhatWouldChange } from '@/components/suggestion/WhatWouldChange';
 import { isOpen, policyOf, type RuleInput, type Side } from '@/editor/draft';
-import { applyBody, createBody, createdHref, createLines, noAnswerText, reduce, reviewOf, saveState, staleNote, startCreate, startSession, type SessionAction } from '@/editor/session';
+import { applyBody, createBody, createdHref, createLines, noAnswerText, reduce, reviewOf, saveState, staleNote, startCreate, startSession, type SessionAction, type WriteAs } from '@/editor/session';
 import type { ObservedWorkload } from '@/model/observed';
 import type { Coverage } from '@/model/policies';
 import { policyEffect } from '@/model/policy-effect';
 import { draftNotes, type Suggestion } from '@/model/suggestion';
 import type { ClusterResources, NetworkPolicyObject } from '@/model/types';
+import type { Settings } from '@/server/settings';
 import { copyYaml } from './copy';
 import { CoverageCard } from './CoverageCard';
 import { Lock } from './Lock';
@@ -49,7 +50,14 @@ export interface EditorProps {
   readonly policy: NetworkPolicyObject;
   readonly coverage: Coverage;
   readonly tokenHint: string;
+  /**
+   * Where a token of the person's own goes (tokenDestination), which the token panel and the create review say. The page
+   * passes the sentence alone: the cluster's entry holds netatlas's own token for a cluster added on the page.
+   */
+  readonly tokenGoesTo: string;
   readonly reachable: boolean;
+  /** The install's mode (settings.json): in writer the token panel also offers netatlas's own account, in viewer only the token. */
+  readonly installMode: Settings['mode'];
   /** Set on a suggestion's page: the editor creates the policy, which the cluster does not have yet. */
   readonly create?: CreateContext;
 }
@@ -61,9 +69,9 @@ export interface EditorProps {
  * cluster moved on. In create mode the draft is Kubescape's suggestion, named in a field of its own,
  * and what it would change is worked out again on every edit.
  */
-export function Editor({ cluster, policy, coverage, tokenHint, reachable, create }: EditorProps) {
+export function Editor({ cluster, policy, coverage, tokenHint, tokenGoesTo, reachable, installMode, create }: EditorProps) {
   const [s, dispatch] = useReducer(reduce, policy, create ? startCreate : startSession);
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState<WriteAs | null>(null);
   const status = useRef<HTMLDivElement>(null);
   // The server cannot know, so it renders Apply as not offered; the browser says whether the page is a secure context.
   const secure = useSyncExternalStore(never, () => window.isSecureContext, () => false);
@@ -79,19 +87,19 @@ export function Editor({ cluster, policy, coverage, tokenHint, reachable, create
   const formSide = s.form && s.menu ? (s.menu.split(':')[0] as Side) : undefined;
   const effect = useMemo(() => create && policyEffect(create.resources, create.workload.id, policyOf(s.draft), create.observed, create.measured), [create, s.draft]);
   const notes = useMemo(() => (create ? draftNotes(s.draft, create.suggestion) : NO_NOTES), [create, s.draft]);
-  const [title = '', ...lines] = create ? createLines(s, cluster) : [];
+  const [title = '', ...lines] = create ? createLines(s, cluster, tokenGoesTo) : [];
 
   const copy = () => copyYaml(review.yaml, (ok) => dispatch({ type: 'copied', ok }));
 
-  const apply = async () => {
-    setSending(true);
+  const apply = async (as: WriteAs) => {
+    setSending(as);
     try {
       const url = `/api/clusters/${encodeURIComponent(cluster)}/namespaces/${encodeURIComponent(namespace)}/networkpolicies`;
       // A create is a POST, which Kubernetes refuses for a name that exists; a change is a PUT of the version it began from.
       // What a create sends is kept, since the draft stays live while the request is on its way.
-      const sent = createBody(s);
+      const sent = createBody(s, as);
       const res = editing
-        ? await fetch(`${url}/${encodeURIComponent(name)}`, { method: 'PUT', headers: JSON_BODY, body: JSON.stringify(applyBody(s)) })
+        ? await fetch(`${url}/${encodeURIComponent(name)}`, { method: 'PUT', headers: JSON_BODY, body: JSON.stringify(applyBody(s, as)) })
         : await fetch(url, { method: 'POST', headers: JSON_BODY, body: JSON.stringify(sent) });
       const answer = (await res.json().catch(() => ({}))) as { policy?: NetworkPolicyObject; name?: string; message?: string };
       const done: SessionAction | null = !res.ok
@@ -111,7 +119,7 @@ export function Editor({ cluster, policy, coverage, tokenHint, reachable, create
     } catch {
       dispatch({ type: 'refused', message: noAnswerText(s) });
     } finally {
-      setSending(false);
+      setSending(null);
     }
   };
 
@@ -191,13 +199,15 @@ export function Editor({ cluster, policy, coverage, tokenHint, reachable, create
         {s.tokenOpen && s.phase === 'reviewing' ? (
           <TokenPanel
             mode={s.mode}
+            offersNetatlas={installMode === 'writer'}
             token={s.token}
             hint={tokenHint}
+            tokenGoesTo={tokenGoesTo}
             sending={sending}
             allowed={save.apply}
             onToken={(token) => dispatch({ type: 'token', token })}
             onCancel={() => dispatch({ type: 'token-panel', open: false })}
-            onApply={() => void apply()}
+            onApply={(as) => void apply(as)}
           />
         ) : null}
       </YamlPane>

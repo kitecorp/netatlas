@@ -29,7 +29,7 @@ const API = '/apis/spdx.softwarecomposition.kubescape.io/v1beta1';
 const VULN = `${API}/vulnerabilitymanifestsummaries?resourceVersion=fullSpec&limit=10`;
 const CONF = `${API}/workloadconfigurationscansummaries?resourceVersion=fullSpec&limit=10`;
 
-const ok = (body: unknown): KubeAnswer => ({ type: 'ok', body });
+const ok = (body: unknown): KubeAnswer => ({ type: 'ok', status: 200, body });
 /** One item and no `continue`: the last page of a list. */
 const page2 = { metadata: {}, items: [page1.items[0]] };
 /** One item, and `token` to ask for the next page with. */

@@ -14,6 +14,7 @@ if (existsSync(resolve(root, 'public'))) cpSync(resolve(root, 'public'), resolve
 // server.js changes its working directory to its own folder, so every path it gets must be absolute.
 const env = { ...process.env };
 if (env.NETATLAS_CLUSTERS_FILE) env.NETATLAS_CLUSTERS_FILE = resolve(env.NETATLAS_CLUSTERS_FILE);
+if (env.NETATLAS_SETTINGS_FILE) env.NETATLAS_SETTINGS_FILE = resolve(env.NETATLAS_SETTINGS_FILE);
 
 const server = spawn(process.execPath, [resolve(standalone, 'server.js')], { env, stdio: 'inherit' });
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => server.kill(signal));

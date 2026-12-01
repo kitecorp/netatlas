@@ -13,7 +13,7 @@ const pages: { name: string; path: string; pictures: string[] }[] = [
 // there.
 const docs = [
   { path: '/docs/install.html', name: 'Install' },
-  { path: '/docs/reader-mode.html', name: 'Reader mode' },
+  { path: '/docs/access-mode.html', name: 'Access mode' },
   { path: '/docs/clusters.html', name: 'Clusters' },
   { path: '/docs/eks.html', name: 'EKS' },
   { path: '/docs/policy-map.html', name: 'Policy map' },
@@ -110,15 +110,32 @@ test('the Policy map on the home page links its docs page', async ({ page }) => 
 });
 
 // The two sentences that said what netatlas sends and calls outside your clusters left the home page with its section
-// on what netatlas reads; the install guide says them, word for word, as one paragraph of their own.
+// on what netatlas reads; the install guide says them, word for word, as one paragraph of their own. From 0.5.0 netatlas
+// has a sign-in page, beside which "needs no account" would read as "needs no sign-in", so the account is one with us.
 test('the install guide says what netatlas sends and what it calls outside your clusters', async ({ page }) => {
   await page.goto('/docs/install.html');
   const sentences = [
-    'netatlas runs in your own cluster, needs no account and sends nothing to us.',
+    'netatlas runs in your own cluster, needs no account with us and sends nothing to us.',
     'Outside your clusters it calls only the Prometheus you name and, for an EKS login through IAM roles for service accounts, AWS STS.',
   ];
   const paragraphs = await page.getByRole('main').getByRole('paragraph').allInnerTexts();
   expect(paragraphs.filter((text) => sentences.some((sentence) => text.includes(sentence)))).toEqual([sentences.join(' ')]);
+});
+
+// From 0.5.0 a person signs in, so the home page answers who can open netatlas with the sentence every public page of
+// netatlas uses for it (design section 15), in place of 0.4.0's answer. Each question is paired with the paragraph under
+// it, in the order the page gives them.
+test('the home page answers who can open netatlas with its sign-in page', async ({ page }) => {
+  await page.goto('/');
+  const questions = page.getByRole('region', { name: 'Questions', exact: true });
+  const asked = await questions.getByRole('heading', { level: 3 }).allInnerTexts();
+  const answers = await questions.getByRole('paragraph').allInnerTexts();
+  expect(asked.map((question, i) => [question, answers[i]]).filter(([question]) => question === 'Who can open netatlas?')).toEqual([
+    [
+      'Who can open netatlas?',
+      'netatlas has a sign-in page with one username and password per install. Everyone who signs in sees every cluster and may apply NetworkPolicies as the mode allows. Serve it over TLS, or open it through kubectl port-forward.',
+    ],
+  ]);
 });
 
 // The site is served at the root of its own domain, so every address search engines and link previews read names it
@@ -336,14 +353,17 @@ for (const { width, budget } of widths) {
         expect(before === null ? null : { right: before.x + before.width <= width, ratio: Math.round((before.width / before.height) * 100) / 100 }).toEqual({ right: true, ratio: 1.78 });
       });
 
-      test('a click on the command in the Install section selects the whole command', async ({ page }) => {
+      // A first install needs no values file: the chart reads the cluster it runs in by default, so the command ends with
+      // its namespace and names none.
+      test('a click on the command in the Install section selects the whole command, which names no values file', async ({ page }) => {
         await page.goto('/');
         const install = page.getByRole('region', { name: 'Install', exact: true });
         await install.getByText('helm install netatlas', { exact: true }).click();
         const selected = await page.evaluate(() => window.getSelection()?.toString() ?? '');
-        expect([selected.slice(0, 'helm install netatlas'.length), selected.slice(-'-f values.yaml'.length)]).toEqual([
+        expect([selected.slice(0, 'helm install netatlas'.length), selected.slice(-'--create-namespace'.length), selected.includes('values.yaml')]).toEqual([
           'helm install netatlas',
-          '-f values.yaml',
+          '--create-namespace',
+          false,
         ]);
       });
 

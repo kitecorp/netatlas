@@ -1,0 +1,89 @@
+import { globSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { beforeAll, expect, it, vi } from 'vitest';
+import { GET as clustersGET } from '@/app/api/clusters/route';
+import { POST } from '@/app/api/session/route';
+import { detailsOf, registerDetails, type DetailsReader } from './findings-details';
+import { bodyOf, cookieOf, signInRequest, withSession } from './session.fixture';
+import { requireSession, SignedIn } from './signed-in';
+import { getStore, initStore, type Store } from './store';
+
+// Before any module loads: requireSession reads the settings NETATLAS_SETTINGS_FILE names, as the server does.
+const server = await vi.hoisted(async () => {
+  const { serverSettingsFile } = await import('./session.fixture');
+  return serverSettingsFile();
+});
+
+const NOT_SIGNED_IN = new Error('netatlas: cluster data read without a session');
+
+// A cast compiles, so the two ways to cluster data check at run time that requireSession made the object they are given.
+it.each<[string, () => unknown]>([
+  ['getStore, given an object cast to SignedIn', () => getStore({} as unknown as SignedIn)],
+  ["detailsOf, given an object with SignedIn's prototype that requireSession never made", () => detailsOf(Object.create(SignedIn.prototype), 'atlas-a')],
+])('%s, throws', (_name, read) => {
+  expect(read).toThrow(NOT_SIGNED_IN);
+});
+
+/** A reader no row asks anything of: only which object detailsOf hands back is compared. */
+const READER: DetailsReader = {
+  manifest: () => Promise.reject(new Error('not asked')),
+  configurationScan: () => Promise.reject(new Error('not asked')),
+  generatedPolicy: () => Promise.reject(new Error('not asked')),
+};
+
+// One store and one session for the file: the store lives on globalThis for the whole worker and initStore runs once.
+let store: Store;
+let cookie: string;
+beforeAll(async () => {
+  store = initStore({ clusters: [{ name: 'atlas-a', login: { type: 'inCluster' }, istio: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' } }] });
+  registerDetails('atlas-a', READER);
+  cookie = cookieOf(await POST(signInRequest({ password: server.password() })));
+});
+
+it('the SignedIn requireSession gives for a live session cookie reads the store and the details', async () => {
+  const signedIn = await requireSession(withSession('http://netatlas.test/api/clusters', cookie));
+  if (signedIn instanceof Response) throw new Error(`requireSession answered ${signedIn.status} to a live session`);
+  expect(getStore(signedIn)).toBe(store);
+  expect(detailsOf(signedIn, 'atlas-a')).toBe(READER);
+});
+
+// The probe names no cluster (src/app/api/health/route.test.ts); the names and states need a session.
+it('GET /api/clusters with a session answers each cluster with its state', async () => {
+  const answer = await clustersGET(withSession('http://netatlas.test/api/clusters', cookie));
+  expect([answer.status, await bodyOf(answer)]).toStrictEqual([200, { clusters: [{ name: 'atlas-a', state: 'connecting' }] }]);
+});
+
+// The doors to cluster data, read from the files on disk. The data lives on globalThis under Symbol.for keys, which any
+// module could read; a server function, which the use server directive makes, answers a POST that no route's check
+// sees; and a cast to SignedIn compiles. So the holders are exactly these, no file holds the directive, and no file but
+// signed-in.ts, test files aside, casts to SignedIn. Each pattern is written so that this file's own text matches none.
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const SYMBOL_FOR = /Symbol\.for\(([^)]*)\)/g;
+const DIRECTIVE = /(['"`])use server\1/;
+const CAST = /\bas\s+(?:unknown\s+as\s+)?SignedIn\b/;
+/** A key's name after `netatlas.`, or the call's whole argument when that is no such literal (a variable, say). */
+const holderName = (argument: string): string => /^\s*(['"`])netatlas\.(.*)\1\s*$/.exec(argument)?.[2] ?? argument.trim();
+const HOLDERS = [
+  ['src/server/findings-details.ts', 'details'],
+  ['src/server/findings-details.ts', 'manifest-downloads'],
+  ['src/server/session-deps.ts', 'password'],
+  ['src/server/sessions.ts', 'sessions'],
+  ['src/server/setup.ts', 'setup-slots'],
+  ['src/server/signed-in.ts', 'signed-in'],
+  ['src/server/start.ts', 'registry'],
+  ['src/server/store.ts', 'store'],
+];
+
+it('the doors to cluster data: the holders on globalThis are these, no file holds the use server directive, and no other file casts to SignedIn', () => {
+  const files = globSync(['src/**/*.ts', 'src/**/*.tsx'], { cwd: ROOT })
+    .sort()
+    .map((file) => ({ file, text: readFileSync(join(ROOT, file), 'utf8'), test: /\.test\.tsx?$/.test(file) }));
+  const code = files.filter((f) => !f.test);
+  const holders = code.flatMap(({ file, text }) => [...text.matchAll(SYMBOL_FOR)].map((m) => [file, holderName(m[1] ?? '')]));
+  expect({
+    holders: holders.sort((a, b) => (a.join(' ') < b.join(' ') ? -1 : 1)),
+    directives: files.filter(({ text }) => DIRECTIVE.test(text)).map(({ file }) => file),
+    casts: code.filter(({ file, text }) => file !== 'src/server/signed-in.ts' && CAST.test(text)).map(({ file }) => file),
+  }).toStrictEqual({ holders: HOLDERS, directives: [], casts: [] });
+});

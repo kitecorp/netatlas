@@ -15,8 +15,15 @@ const pages = [
     .map((file) => `/docs/${file.replace(/\.md$/, '')}.html`),
 ];
 
+// Each row visits every page and presses Tab through it, so its time grows with the pages and their links, and
+// Playwright's default of 30 s for one test stops being enough as pages are added. On CI's Linux WebKit, where Tab
+// stops at every link, a page took up to about 2 s (on 1 December 2026 the 1280 px row passed 30 s with 17 pages). A
+// page gets several times that, so a slow runner does not fail a row, and a page that hangs still does.
+const ALLOWANCE_PER_PAGE_MS = 10_000;
+
 for (const width of [375, 1280]) {
   test(`at ${width} px, Tab reaches every code block and table that scrolls sideways, on every page`, async ({ page }) => {
+    test.setTimeout(pages.length * ALLOWANCE_PER_PAGE_MS);
     await page.setViewportSize({ width, height: 800 });
     const missed: string[] = [];
     let boxes = 0;

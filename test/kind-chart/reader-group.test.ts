@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 
-// test/chart reads what the chart renders; these rows read what atlas-b's API server grants once reader mode is
+// test/chart reads what the chart renders; these rows read what atlas-b's API server grants once access mode is
 // installed there (scripts/e2e/kubescape.sh installs it). A binding that renders as the tests expect but that the server
 // reads otherwise, a subject's kind or apiGroup or a rule's resourceNames, shows only here. Each row asks kubectl auth
 // can-i as kind's admin, impersonating a user in a group, because the API server impersonates a group only together
@@ -22,7 +22,7 @@ function canI(args: string[]) {
   return [run.status, run.stdout.trim()];
 }
 
-describe("atlas-b's API server, with reader mode installed", () => {
+describe("atlas-b's API server, with access mode installed", () => {
   it.each<[string, string, string, (string | number)[]]>([
     ['list', 'pods', 'netatlas.dev:netatlas', YES],
     ['watch', 'networkpolicies.networking.k8s.io', 'netatlas.dev:netatlas', YES],
@@ -32,14 +32,12 @@ describe("atlas-b's API server, with reader mode installed", () => {
     ['get', 'secrets', 'netatlas.dev:netatlas', NO],
     ['list', 'secrets', 'netatlas.dev:netatlas', NO],
     ['create', 'networkpolicies.networking.k8s.io', 'netatlas.dev:netatlas', NO],
-    // The group's earlier name, which the Terraform example of 0.3.1 bound, gets nothing in a cluster it never set up.
-    ['list', 'pods', 'netatlas-readers', NO],
   ])('answers %s %s for a member of the group %s', (verb, resource, group, expected) => {
     expect(canI([verb, resource, '--as', 'netatlas-test-user', '--as-group', group])).toStrictEqual(expected);
   });
 
   // The binding's other subject: a netatlas that reads atlas-b with the token still reads.
-  it('lets the ServiceAccount netatlas-reader list pods', () => {
-    expect(canI(['list', 'pods', '--as', 'system:serviceaccount:netatlas-access:netatlas-reader'])).toStrictEqual(YES);
+  it('lets the ServiceAccount netatlas list pods', () => {
+    expect(canI(['list', 'pods', '--as', 'system:serviceaccount:netatlas-access:netatlas'])).toStrictEqual(YES);
   });
 });

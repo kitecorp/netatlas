@@ -1,0 +1,16 @@
+{{- if and (ne .Values.mode "access") (include "netatlas.networkPolicy" .) }}
+# Only a port-forward reaches the sign-in page: the policy selects netatlas's pod and, with no ingress rule, admits no
+# other pod, so no pod in the cluster can guess the password or flood the sign-in. Traffic from the node is not refused,
+# so the kubelet's probes still pass. A cluster with no NetworkPolicy enforcer ignores it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "netatlas.name" . }}
+  labels:
+    {{- include "netatlas.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "netatlas.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress]
+{{- end }}

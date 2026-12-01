@@ -1,4 +1,4 @@
-# netatlas's chart in reader mode with Kubescape's node agent, for the node agent's cluster (scripts/e2e/node-agent.sh):
+# netatlas's chart in access mode with Kubescape's node agent, for the node agent's cluster (scripts/e2e/node-agent.sh):
 # the agent records each container's connections in a ContainerProfile (runtimeObservability), and storage serves the
 # profiles and the NetworkPolicies it suggests from them (networkPolicyService). Every scan is off, so no vulnerability
 # database is downloaded, and no backend is set, so nothing reports to a vendor's service. Values given with --values win

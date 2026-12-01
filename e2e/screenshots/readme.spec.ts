@@ -70,7 +70,7 @@ test('connections.png: Connections: the calls Kubescape saw, beside what the pol
   await take(page, 'connections.png', { fullPage: true });
 });
 
-test("suggestion.png: Suggested NetworkPolicy: Kubescape's policy for one workload, what it would change, and creating it with your own token", async ({ page }) => {
+test("suggestion.png: Suggested NetworkPolicy: Kubescape's policy for one workload, what it would change, and creating it with netatlas's account or your own token", async ({ page }) => {
   await page.goto('/policies/atlas-b/traffic/suggested/deployment/client');
   await expect(page.getByRole('heading', { name: 'Suggested NetworkPolicy for traffic / client', exact: true })).toBeVisible();
   // journey 19's sentence for client's record as atlas-b holds it, which shows once netatlas has read the records.

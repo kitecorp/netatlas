@@ -1,4 +1,6 @@
-{{- if eq .Values.mode "ui" }}
+{{- if ne .Values.mode "access" }}
+# What the server reads: the registry, its settings, and both rules files, which the setup of a cluster added on the
+# page grants there and whose hash each cluster's record keeps.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,4 +10,10 @@ metadata:
 data:
   clusters.yaml: |
     {{- include "netatlas.registry" . | nindent 4 }}
+  settings.json: |
+    {{- include "netatlas.settings" . | nindent 4 }}
+  reader-rules.yaml: |
+    {{- .Files.Get "files/reader-rules.yaml" | trimSuffix "\n" | nindent 4 }}
+  writer-rules.yaml: |
+    {{- .Files.Get "files/writer-rules.yaml" | trimSuffix "\n" | nindent 4 }}
 {{- end }}

@@ -4,7 +4,7 @@ import { initWithoutRecordSentence, observedModel } from '@/model/observed';
 import type { ConnectionsData } from '@/model/profiles';
 import type { ClusterResources } from '@/model/types';
 import { directSource } from '@/server/sources/direct';
-import { AGENT_CLUSTER, firstConnectionsPoll, given, readerConfig } from './cluster';
+import { AGENT_CLUSTER, firstConnectionsPoll, given, isSeriesCopy, labelOf, listed, readerConfig, readerGet } from './cluster';
 
 // The observed model of the cluster that scripts/e2e/node-agent.sh starts, built from what netatlas's own sources read
 // there as the reader: the resources through the direct source, the connections the real node agent saw through the
@@ -70,16 +70,31 @@ it('traffic / client started late, and its calls are in the order the model sort
   });
 });
 
-// Whether traffic / server recorded the call fetch-config makes depends on when the restarted pod's init container ran,
-// so starter's calls are not asserted.
-it('init / starter started late: its init container fetch-config has no record', () => {
+// Whether the agent keeps a record of the restarted pod's init container is the agent's to decide: fetch-config ends
+// within a second, and on 1 December 2026 pull request 71's first run (like the job's green runs before it) had no
+// profile of it, while its second run had one, completed and complete. So the row reads, from the reader's list of init
+// (short-lived copies left out), whether a profile of fetch-config carries the running pod's pod-template-hash, and
+// asserts netatlas's answer for that case. The state is asserted only with no record: with one, it says complete only
+// when the agent also calls every record of the pod complete, which is the agent's to decide too. Whether traffic /
+// server recorded the call fetch-config makes depends on when the restarted pod's init container ran, so starter's
+// calls are not asserted.
+it('init / starter names its init container fetch-config as without a record exactly when the agent kept none, and then reads as started late', async () => {
+  const hashes = new Set(resources.pods.filter((p) => p.namespace === 'init' && p.labels.app === 'starter').flatMap((p) => p.labels['pod-template-hash'] ?? []));
+  const kept = (await listed(readerGet(), 'init')).some(
+    (p) => !isSeriesCopy(p) && labelOf(p, 'kubescape.io/workload-container-name') === 'fetch-config' && hashes.has(String(labelOf(p, 'kubescape.io/instance-template-hash'))),
+  );
   const w = model.workloads.get('init/Deployment/starter');
+  const answer = { initWithoutRecord: w?.initWithoutRecord, sentences: w?.initWithoutRecord.map(initWithoutRecordSentence) };
 
-  expect({ state: w?.state, initWithoutRecord: w?.initWithoutRecord, sentences: w?.initWithoutRecord.map(initWithoutRecordSentence) }).toStrictEqual({
-    state: { kind: 'started-late' },
-    initWithoutRecord: ['fetch-config'],
-    sentences: ['Kubescape has no record of the init container fetch-config: it finished before Kubescape started watching, or ran too briefly.'],
-  });
+  expect(kept ? answer : { state: w?.state, ...answer }).toStrictEqual(
+    kept
+      ? { initWithoutRecord: [], sentences: [] }
+      : {
+          state: { kind: 'started-late' },
+          initWithoutRecord: ['fetch-config'],
+          sentences: ['Kubescape has no record of the init container fetch-config: it finished before Kubescape started watching, or ran too briefly.'],
+        },
+  );
 });
 
 // The first run recorded no call on TCP 8080 to the outside server by name for the meshed client (check B), so neither

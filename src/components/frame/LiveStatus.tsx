@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import { afterStreamClosed } from '@/model/sign-in';
 import { Age } from './Age';
 import { eventsAddress, type EventsQuery } from './events-address';
 import { StateDot } from './StateDot';
@@ -24,7 +25,8 @@ export interface LiveProps extends EventsQuery {
  * page follows, made between the render and the stream's opening, is sent at once instead of waiting for
  * the next one. Changes that arrive within 2 s of a refresh are gathered into one refresh at the end of
  * that window. Only the state is a live region: the age after it changes every second, and a screen
- * reader would read each one out.
+ * reader would read each one out. A stream closed for good is opened again unless GET /api/clusters, asked once for
+ * each closed stream, answers 401 (afterStreamClosed); then the page goes to the sign-in page.
  */
 export function LiveStatus({ cluster, traffic, findings, connections, since, state, age, renderedAt }: LiveProps) {
   const router = useRouter();
@@ -41,6 +43,7 @@ export function LiveStatus({ cluster, traffic, findings, connections, since, sta
     let pending: ReturnType<typeof setTimeout> | undefined;
     let reopen: ReturnType<typeof setTimeout> | undefined;
     let source: EventSource | undefined;
+    const stop = new AbortController();
     const refresh = () => {
       pending = undefined;
       last = Date.now();
@@ -63,16 +66,33 @@ export function LiveStatus({ cluster, traffic, findings, connections, since, sta
         if (reopened) refresh();
       });
       // The browser reconnects by itself after a network error, but gives up for good on an answer
-      // other than 200 (a 502 from an ingress while the pod restarts, or 503 before the store exists):
-      // "if res's status is not 200 ... fail the connection" (https://html.spec.whatwg.org/multipage/server-sent-events.html).
+      // other than 200 (a 502 from an ingress while the pod restarts, 503 before the store exists, or the 401 of a
+      // session that ended): "if res's status is not 200 ... fail the connection"
+      // (https://html.spec.whatwg.org/multipage/server-sent-events.html).
       source.addEventListener('error', () => {
         setConnected(false);
-        if (source?.readyState !== EventSource.CLOSED) return;
-        reopen = setTimeout(() => open(true), REOPEN_MS);
+        if (source?.readyState === EventSource.CLOSED) void closedForGood();
       });
+    };
+    // The closed stream does not say which answer closed it, so the page asks the clusters once: a stream opened again
+    // after the session ended would be refused every few seconds, under a status that says the page is reconnecting.
+    // No answer at all is a network fault, after which the stream is opened again as after a 502.
+    const closedForGood = async () => {
+      const status = await fetch('/api/clusters', { cache: 'no-store', signal: stop.signal }).then(
+        (answer) => answer.status,
+        () => null,
+      );
+      if (stop.signal.aborted) return;
+      if (status !== null && afterStreamClosed(status) === 'sign-in') {
+        // replace: Back from the sign-in page then skips the page whose session ended.
+        window.location.replace('/sign-in');
+        return;
+      }
+      reopen = setTimeout(() => open(true), REOPEN_MS);
     };
     open(false);
     return () => {
+      stop.abort();
       source?.close();
       clearTimeout(pending);
       clearTimeout(reopen);

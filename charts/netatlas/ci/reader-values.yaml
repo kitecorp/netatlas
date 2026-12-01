@@ -1,3 +1,0 @@
-# The chart's lint values for reader mode, which installs only the read access in a cluster netatlas reads. Lint it
-# with --namespace netatlas-access, the one namespace reader mode installs in.
-mode: reader
