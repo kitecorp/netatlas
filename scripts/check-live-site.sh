@@ -54,7 +54,8 @@ saved=0
 for n in "${!paths[@]}"; do
   address=$origin${paths[n]}
   : >"$work/problems-$n"
-  # Emptied first, as curl may write no file for an answer with no body.
+  # Emptied first, as curl may write no file for an answer with no body. The request asks for HTML, as a browser's
+  # does, so an answer the proxy changes by what was asked for is the one a reader gets.
   : >"$work/page"
   if ! code=$(curl -sS --max-time "$limit" -H 'Accept: text/html' -D "$work/headers" -o "$work/page" -w '%{http_code}' "$address"); then
     problem "gives no answer, want 200"
@@ -70,7 +71,8 @@ for n in "${!paths[@]}"; do
     if grep -q -x -F -e "$header" <<<"$named"; then problem "answers with the header $header, which the site does not send"; fi
   done
   if grep -q -F '/cdn-cgi/' "$work/page"; then problem "holds the text /cdn-cgi/, which the proxy adds to a page it changes"; fi
-  # Named by its place in the arguments, so check-site.sh reads every page as a page and no name is special to it.
+  # Named by its place among the paths, which leads check-site.sh's lines back to the path, and ending in .html, the
+  # files check-site.sh reads as pages, whatever the path is (/docs/ names no file).
   mv "$work/page" "$work/pages/page-$n.html"
   saved=$((saved + 1))
 done
