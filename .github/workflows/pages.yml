@@ -5,7 +5,9 @@
 # the Pages settings. The site is served at the root of its own domain, the custom domain set in the Pages settings; a
 # workflow that publishes needs no CNAME file. Once deployed, the deploy job checks that the home page answers at the
 # address the deployment reports and names that address as its canonical one, and that the project's old address and
-# one docs page under it redirect there with their paths kept.
+# one docs page under it redirect there with their paths kept. Then the live job reads the home page, the privacy note
+# and the docs index at that address as a reader's browser gets them, with scripts/check-live-site.sh, because the
+# proxy in front of the domain can add to an answer what the build never wrote.
 name: Pages
 on:
   push:
@@ -19,7 +21,7 @@ permissions: {}
 concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: false
-# Both jobs run on the maintainer's own runners, as every job of this repository does (ci.yml says what they are).
+# Every job runs on the maintainer's own runners, as every job of this repository does (ci.yml says what they are).
 jobs:
   build:
     runs-on: netatlas-arm64
@@ -53,6 +55,9 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    # For the live job, which reads the pages at the address this job proved.
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
@@ -99,3 +104,20 @@ jobs:
             fi
             sleep 10
           done
+  # A job of its own, so the job that can publish still runs no code of the repository. The paths are the canonical
+  # addresses of the three pages every build has, each of which answers 200: the check refuses a redirect, since it
+  # reads the address it is given and not where the proxy sends it. live-site.yml runs the same check once a week.
+  live:
+    needs: deploy
+    runs-on: netatlas-arm64
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the published pages hold nothing the proxy adds
+        env:
+          PAGE_URL: ${{ needs.deploy.outputs.page_url }}
+        run: scripts/check-live-site.sh "${PAGE_URL%/}" / /privacy.html /docs/

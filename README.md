@@ -125,7 +125,7 @@ npm run test:package
 npm run e2e:standalone
 ```
 
-`npm run e2e:standalone` runs the built server, so it comes after `npm run build`. Both browser runs need the Chromium that `npx playwright install chromium` downloads. `npm run test:package` renders the chart with helm and tests the release's version check, `scripts/release-versions.sh`, which reads the files with yq, so it needs both. It also tests `scripts/release-github.sh`, which creates the GitHub Release with curl and jq.
+`npm run e2e:standalone` runs the built server, so it comes after `npm run build`. Both browser runs need the Chromium that `npx playwright install chromium` downloads. `npm run test:package` renders the chart with helm and tests the release's version check, `scripts/release-versions.sh`, which reads the files with yq, so it needs both. It also tests `scripts/release-github.sh`, which creates the GitHub Release with curl and jq, and `scripts/check-live-site.sh`, which reads the published site with curl, against a site the test starts on this machine.
 
 The kind battery starts two kind clusters with an example shop. The one with Istio also runs Istio's sample Prometheus and a load generator, which calls servers in that cluster and servers outside both clusters, in one docker container. The battery installs netatlas in the other cluster with its chart, waits until Prometheus has recorded the load generator's calls, and runs the browser journeys against both clusters. `kubescape.sh` installs netatlas's chart in the cluster with Istio as a person would in a cluster netatlas reads: in access mode, with Kubescape's storage alone, so nothing scans. It writes fixed results into storage, which the findings journeys read, and `install.sh` copies the reader token that release makes to the other cluster, so it runs after `kubescape.sh`. `npm run test:kind-chart` then tests the chart's checks that need a cluster against that release. The journeys sign in with a test password that `install.sh` makes once into a git-ignored file under `e2e/.generated/`. `npm run test:kind-login` runs after the journeys: it installs a second release in atlas-a, where netatlas runs, with no password given, as a person does, and tests the sign-in, the NetworkPolicy and an upgrade against it. `down.sh` deletes the clusters and the container. It needs docker, kind, helm, kubectl, yq and Playwright's Chromium:
 
@@ -172,6 +172,12 @@ What the build refuses is tested apart from the built site: each test builds a c
 
 ```sh
 npm run test:site-build
+```
+
+Once published, the site reaches readers through a proxy in front of its domain, which can add to an answer what the build never wrote. `scripts/check-live-site.sh` reads pages of the published site as a reader's browser gets them, and refuses an answer other than 200, a header that sets a cookie, sends reports or fetches pages ahead, the proxy's `/cdn-cgi/` text, and an address fetched from outside the site, by the rule `scripts/check-site.sh` holds the build to. `pages.yml` runs it after each publish and `live-site.yml` every Monday:
+
+```sh
+scripts/check-live-site.sh https://netatlas.dev / /privacy.html /docs/
 ```
 
 ## Made by
