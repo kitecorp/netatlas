@@ -1,9 +1,9 @@
 # Checks the published site once a week, as pages.yml's live job checks it after each publish: scripts/check-live-site.sh
 # reads the home page, the privacy note and the docs index as a reader's browser gets them. The site reaches readers
-# through a proxy in front of its domain, whose owner can change what it adds to an answer without a commit here, and
-# the privacy note's claims (no cookie, no tracking script, no other host asked for anything) depend on what it adds,
-# so a change shows within a week even when nothing is published. A run can also be started by hand. The address is
-# the one site/hugo.toml names as baseURL, without its closing /, and the paths are the canonical addresses of the three
+# through a proxy in front of its domain, whose owner can change what it adds to an answer without a commit here. The
+# privacy note says our pages set no cookies and run no analytics or tracking script, and names the proxy and the host
+# as the ones a page's request reaches, so what the proxy adds can make it untrue; a change shows within a week even
+# when nothing is published. A run can also be started by hand. The paths are the canonical addresses of the three
 # pages, each of which answers 200: the check refuses a redirect.
 name: Live site
 on:
@@ -24,5 +24,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The site's address is written once, as baseURL in site/hugo.toml, which scripts/check-site.sh holds to
+      # https://<host>/; the check wants it without its closing /. A line it cannot read leaves the origin empty, which
+      # the check refuses with its usage line.
       - name: Check the published pages hold nothing the proxy adds
-        run: scripts/check-live-site.sh https://netatlas.dev / /privacy.html /docs/
+        run: |
+          base=$(sed -n "s/^baseURL = '\(.*\)'\$/\1/p" site/hugo.toml)
+          scripts/check-live-site.sh "${base%/}" / /privacy.html /docs/

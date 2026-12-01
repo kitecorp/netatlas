@@ -174,7 +174,7 @@ What the build refuses is tested apart from the built site: each test builds a c
 npm run test:site-build
 ```
 
-Once published, the site reaches readers through a proxy in front of its domain, which can add to an answer what the build never wrote. `scripts/check-live-site.sh` reads pages of the published site as a reader's browser gets them, and refuses an answer other than 200, a header that sets a cookie, sends reports or fetches pages ahead, the proxy's `/cdn-cgi/` text, and an address fetched from outside the site, by the rule `scripts/check-site.sh` holds the build to. `pages.yml` runs it after each publish and `live-site.yml` every Monday:
+Once published, the site reaches readers through a proxy in front of its domain, which can add to an answer what the build never wrote. `scripts/check-live-site.sh` reads pages of the published site as a reader's browser gets them, and refuses an answer other than 200 (naming the proxy's check page when it shows one), a header the host never sends, such as one that sets a cookie or sends reports, the proxy's `/cdn-cgi/` text, and an address fetched from outside the site, by the rule `scripts/check-site.sh` holds the build to. `pages.yml` runs it after each publish and `live-site.yml` every Monday:
 
 ```sh
 scripts/check-live-site.sh https://netatlas.dev / /privacy.html /docs/
