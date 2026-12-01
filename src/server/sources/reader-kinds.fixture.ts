@@ -48,3 +48,10 @@ export const READ_ONLY: [string, string[], string[]][] = [
   ...EXPECTED.map((k): [string, string[], string[]] => [k, ['get', 'list', 'watch'], []]),
   ...grants(KUBESCAPE_RESULTS),
 ];
+
+/**
+ * Every writer role grants exactly this, beside a reader role: create and update on NetworkPolicies, the
+ * one kind Apply writes. No delete, no get (Apply reads the policy from netatlas's cache, and the reader
+ * role grants get) and no other kind, so no Secrets.
+ */
+export const WRITES: [string, string[], string[]][] = [['networking.k8s.io/networkpolicies', ['create', 'update'], []]];

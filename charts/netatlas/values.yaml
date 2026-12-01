@@ -1,17 +1,89 @@
-image:
-  repository: ghcr.io/kitecorp/netatlas
-  # Empty means the chart's appVersion.
-  tag: ""
-  pullPolicy: IfNotPresent
+# mode: what this install does. One of writer (the default), viewer or access.
+# <release> below is the release name you give helm install.
+#
+# writer (the default)
+#   Installs netatlas in this namespace, behind a sign-in page (login below). netatlas reads
+#   this cluster from the start (clusters below). A signed-in person adds other clusters on
+#   the page: they paste a kubeconfig for the cluster once, netatlas makes its own account
+#   there, keeps only that account's token, and forgets the paste.
+#   netatlas's own account, in this cluster and in each cluster added on the page:
+#     reads  the kinds in the chart's files/reader-rules.yaml (get, list, watch). Of yours,
+#            never Secrets.
+#     writes NetworkPolicies: create and update, in every namespace. It never deletes one,
+#            but policies add up: one new policy can open a namespace to all traffic, and an
+#            update can make a policy select nothing.
+#   In this namespace it also patches its own two Secrets, in every mode (below).
+#   In a cluster listed below with login type token or eks, netatlas has only the rights you
+#   gave it there yourself.
+#   Apply writes a policy with netatlas's account for whoever is signed in, or with the
+#   person's own token. netatlas refuses to apply with its account in the namespaces of
+#   apply.refusedNamespaces, and in any namespace named like this one, in every cluster.
+#   That is netatlas's own check: in Kubernetes the account may write NetworkPolicies in
+#   every namespace.
+#   The program that serves the page holds that write access, so a flaw in netatlas could
+#   change NetworkPolicies in every cluster.
+#
+# viewer
+#   Like writer, but netatlas's account changes no NetworkPolicy, in this cluster or in a
+#   cluster added on the page. Apply always takes the person's own token.
+#
+# access
+#   Installs no netatlas. Use it in a cluster that a netatlas elsewhere reads through the list
+#   below rather than the page. Install it in the namespace netatlas-access. It makes the
+#   ServiceAccount netatlas, its token Secret netatlas-token, and the ClusterRole and
+#   ClusterRoleBinding netatlas-reader (get, list and watch), bound to that ServiceAccount and to the
+#   group netatlas.dev:netatlas. Then either copy the token beside netatlas (this install's
+#   notes print the command) and list this cluster there with login type token, or on EKS
+#   give netatlas's IAM role an access entry with that group (docs/eks.md) and list it with
+#   login type eks.
+#
+# In this namespace netatlas's account may patch two Secrets, and so read them: <release>-login
+# (the password, when netatlas makes it) and <release>-clusters (each cluster added on the page,
+# with netatlas's token there). Whoever can read Secrets, create pods, or exec into netatlas's
+# pod in this namespace holds what netatlas holds: the password and its access to every
+# cluster. Install netatlas in a namespace of its own.
+# The tokens in <release>-clusters never expire. Whoever gets a copy of that Secret, or of a
+# backup of it, reaches every cluster added on the page until you rotate its token
+# (docs/clusters.md).
+# helm uninstall removes nothing in the other clusters; docs/clusters.md gives the commands.
+mode: writer
 
-serviceAccount:
-  # On EKS, eks.amazonaws.com/role-arn names the role whose identity signs netatlas's tokens.
-  annotations: {}
+# login: the one username and password of this install's sign-in page. Everyone who signs in
+# may do all that the mode allows, and netatlas's log cannot tell them apart.
+#   With password and existingSecret both empty (the default), netatlas makes a random
+#   password on its first start and keeps it in the Secret <release>-login. The notes print
+#   the command that reads it.
+#   password: a password set here is kept in the Secret <release>-login-values, apart from the
+#     one netatlas fills, and in Helm's release record, a Secret in this namespace that whoever
+#     can read Secrets here can read. Prefer existingSecret.
+#   Setting password or existingSecret on an install that made its password removes
+#   <release>-login and the made password with it.
+#   existingSecret: the name of a Secret you make in this namespace, with the key password.
+# A password of your own needs 15 characters or more; a shorter one is refused.
+# A changed password ends every session once netatlas reads it again (within a few minutes).
+# Signing in needs https, or http://localhost through kubectl port-forward.
+login:
+  username: admin
+  password: ""
+  existingSecret: ""
 
-podAnnotations: {}
+# networkPolicy: with the ingress off, a NetworkPolicy on netatlas's pod keeps other pods off
+# it, except a pod that runs in its node's own network; kubectl port-forward still reaches it.
+# A cluster with no NetworkPolicy enforcer ignores it. With the ingress on, it is not made.
+networkPolicy:
+  enabled: true
 
-# The clusters netatlas reads. In ui mode list at least one, or the install fails with "clusters is empty";
-# reader mode takes none.
+# allowedHosts: names netatlas also answers to, for a proxy in front of it, each a host name
+# without a scheme or a port. It always answers to localhost, an IP address, its Service's
+# names <release>, <release>.<namespace>.svc and <release>.<namespace>.svc.cluster.local, and
+# ingress.host while the ingress is on; any other name gets 421. A proxy in a pod of its own,
+# rather than this chart's ingress, also needs networkPolicy.enabled: false, or a
+# NetworkPolicy of yours that admits it.
+allowedHosts: []
+
+# The clusters netatlas reads besides those added on the page. The default is the cluster netatlas runs in, read with
+# its own ServiceAccount. access mode takes no list but this default, or an empty one.
+# A list you give replaces this one, so list local again if netatlas should keep reading its own cluster.
 # Each entry:
 #   name:   a DNS label, shown in the app and in URLs.
 #   server, caData: the API server and its CA (base64 PEM), for token and eks clusters.
@@ -33,23 +105,43 @@ podAnnotations: {}
 #                   `password` (basic).
 #     caData: the CA of an https:// url (base64 PEM), when it is not a public one.
 #     clusterLabel: name and value, when one Prometheus holds several clusters' metrics.
-clusters: []
+clusters:
+  - name: local
+    login:
+      type: inCluster
 
-mode: ui   # ui: netatlas itself, as in 0.3.x. reader: only the read access, for a cluster netatlas reads.
+apply:
+  # netatlas refuses to apply with its own account in these namespaces, and in any namespace named like its own, in
+  # every cluster. This is netatlas's check: the account's rights in Kubernetes are not limited by namespace.
+  refusedNamespaces: [kube-system, kube-public, kube-node-lease, netatlas-access]
 
-# Reader mode only: whether it renders the Secret netatlas-reader-token, a token of the ServiceAccount netatlas-reader
-# that does not expire, which a netatlas in another cluster reads this cluster with. ui mode does not read this value.
+image:
+  repository: ghcr.io/kitecorp/netatlas
+  # Empty means the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  # On EKS, eks.amazonaws.com/role-arn names the role whose identity signs netatlas's tokens.
+  annotations: {}
+
+podAnnotations: {}
+
+# Access mode only: whether it renders the Secret netatlas-token, a token of the ServiceAccount netatlas that does not
+# expire, which a netatlas in another cluster reads this cluster with. writer and viewer do not read this value.
 # A cluster netatlas reads through IAM on EKS sets it to false, because nothing there uses the token (docs/eks.md).
 token:
   create: true
 
 kubescape-operator:
   # With Kubescape on, this chart keeps Kubescape's own default: its accounts kubescape and operator in ksNamespace may
-  # get, list and watch every Secret of the cluster it runs in, the token Secrets beside netatlas and the reader token
-  # in netatlas-access among them, and anyone who can run a pod as one of them can read those too. Kubescape reads image
-  # pull secrets that way, to scan private images. kubescape-operator.global.enableClusterWideSecretAccess: false takes
-  # that access away; Kubescape then scans private images only from the SBOMs its node agent makes on each node
-  # (capabilities.nodeSbomGeneration, on by Kubescape's default), and with that off too, only public images.
+  # get, list and watch every Secret of the cluster it runs in, and anyone who can run a pod as one of them can read
+  # those too. Among them: netatlas's password and the tokens of the clusters added on the page (<release>-login or
+  # <release>-login-values, and <release>-clusters), the token Secrets beside netatlas, and the token netatlas-token in
+  # netatlas-access. Kubescape reads image pull secrets that way, to scan private images.
+  # kubescape-operator.global.enableClusterWideSecretAccess: false takes that access away; Kubescape then scans private
+  # images only from the SBOMs its node agent makes on each node (capabilities.nodeSbomGeneration, on by Kubescape's
+  # default), and with that off too, only public images.
   enabled: false
   ksNamespace: kubescape
   capabilities:
@@ -71,11 +163,10 @@ kubescape-operator:
     config:
       maxLearningPeriod: 24h
 
-# Anyone who reaches the ingress sees every cluster's policies, the traffic measured between their workloads
-# and the outside hosts they call, the connections Kubescape saw between them and the NetworkPolicy it suggests
-# for each, and the vulnerabilities and failed controls Kubescape found in each workload. netatlas has no login
-# of its own, so protect the ingress. Apply and Create policy send a Kubernetes token: serve the ingress over TLS
-# (netatlas offers both only over HTTPS). host is required when enabled is true.
+# ingress: serves netatlas on host, behind its sign-in page. Signing in needs https, and Apply with a person's own token
+# sends that token, so serve the ingress over TLS: with tls.secretName, or with TLS that ends in front of the ingress.
+# With the ingress on, the chart makes no NetworkPolicy on netatlas's pod (networkPolicy above), since the ingress
+# controller must reach it. host is required when enabled is true.
 ingress:
   enabled: false
   className: ""

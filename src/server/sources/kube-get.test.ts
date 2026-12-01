@@ -55,7 +55,7 @@ const requestSeen = async (path: string): Promise<Seen | undefined> => {
 const fortio = readFileSync(new URL('../../model/fixtures/kubescape/vulnerabilitymanifests.fortio-few-findings.get.json', import.meta.url), 'utf8'); // 38,010 bytes
 
 it.each<[string, Answer, { timeoutMs?: number; maxBytes?: number }, KubeAnswer]>([
-  ['a JSON answer', { status: 200, body: '{"kind":"APIResourceList"}' }, {}, { type: 'ok', body: { kind: 'APIResourceList' } }],
+  ['a JSON answer', { status: 200, body: '{"kind":"APIResourceList"}' }, {}, { type: 'ok', status: 200, body: { kind: 'APIResourceList' } }],
   ['a refusal', { status: 403, body: '{}' }, {}, { type: 'status', status: 403 }],
   ['a group the server does not serve', { status: 404, body: '{}' }, {}, { type: 'status', status: 404 }],
   ['an aggregated API that is down', { status: 503, body: '{}' }, {}, { type: 'status', status: 503 }],

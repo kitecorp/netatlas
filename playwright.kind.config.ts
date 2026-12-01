@@ -1,6 +1,22 @@
-import { defineConfig, devices } from '@playwright/test';
+import { join } from 'node:path';
+import { defineConfig, devices, type Project } from '@playwright/test';
 
 const PORT = 3000;
+
+// Playwright loads this file as CommonJS, so __dirname is the project root.
+/** The session e2e/sign-in.setup.ts saves, which every journey starts with. */
+export const SESSION_FILE = join(__dirname, 'e2e/.generated/session.json');
+
+/**
+ * Signs in once through the page, with the password scripts/e2e/install.sh made for this battery and gave the chart, and
+ * saves the session for the journeys, so no journey but 26 types a password. The screenshots and the demo reuse it.
+ */
+export const signInProject: Project = {
+  name: 'sign-in',
+  testDir: 'e2e',
+  testMatch: /sign-in\.setup\.ts$/,
+  metadata: { passwordFile: join(__dirname, 'e2e/.generated/login-password'), sessionFile: SESSION_FILE },
+};
 
 // A failed test gets an error-context.md with an aria snapshot of the page, which the HTML report CI
 // uploads keeps, and that snapshot shows a password field's value: the Apply journey's token. This
@@ -22,14 +38,20 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
-  use: { ...devices['Desktop Chrome'], baseURL: `http://127.0.0.1:${PORT}`, trace: 'retain-on-failure' },
+  // localhost, the name the install notes open the port-forward on: the session cookie leaves out Secure only on
+  // localhost, 127.0.0.1 and [::1] (src/server/sign-in.ts), so the browser keeps it over http. The cookie belongs to
+  // the name it was set on, so every journey opens this one.
+  use: { ...devices['Desktop Chrome'], baseURL: `http://localhost:${PORT}`, trace: 'retain-on-failure' },
   projects: [
+    signInProject,
     // Journeys 01 to 89; 99 stops atlas-b, so it runs in the project after this one.
-    { name: 'kind', testMatch: /\/[0-8]\d-[^/]*\.spec\.ts$/ },
-    { name: 'kind-last', testMatch: /\/99-[^/]*\.spec\.ts$/, dependencies: ['kind'] },
+    { name: 'kind', testMatch: /\/[0-8]\d-[^/]*\.spec\.ts$/, dependencies: ['sign-in'], use: { storageState: SESSION_FILE } },
+    { name: 'kind-last', testMatch: /\/99-[^/]*\.spec\.ts$/, dependencies: ['sign-in', 'kind'], use: { storageState: SESSION_FILE } },
   ],
   webServer: {
-    command: `kubectl --context kind-atlas-a -n netatlas port-forward svc/netatlas ${PORT}:80`,
+    // A port-forward ends when its pod goes, and journey 25 restarts netatlas: the script starts it again a second
+    // after each exit, so the journeys after the restart reach the new pod.
+    command: `bash scripts/e2e/port-forward.sh ${PORT}`,
     // /api/health answers 200 once register() has read the registry.
     url: `http://127.0.0.1:${PORT}/api/health`,
     reuseExistingServer: false,

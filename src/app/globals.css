@@ -89,6 +89,9 @@ a:hover { color: var(--link-hover); }
    as a view. It comes before the current page's rule, which then wins at the same weight. */
 .nav-link:hover { background: var(--raised); color: var(--text); }
 .nav-link[aria-current='page'] { background: var(--selected); color: var(--text); font-weight: 600; }
+/* Sign out, the column's last item, is a button with a view's look: it sends a DELETE, so it is not a link. Its
+   background gives way to the hover rule above, which weighs more. */
+.nav-sign-out { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
 .eyebrow { font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 /* The column's labels, a group's and Data sources, are smaller and quieter than a view, so each reads as the heading
    of the lines under it and not as one more view. */
@@ -138,7 +141,9 @@ a:hover { color: var(--link-hover); }
 .card-open .card-label, .card-open .card-note, .card-note.open-text { color: var(--open); }
 .section { display: flex; flex-direction: column; gap: 8px; }
 .section-title { margin: 0; font-size: 13px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
-.table-box { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+/* The box is the containing block of what is positioned inside it, such as a visually hidden column name: placed
+   against the page instead, past the right edge of a table wider than the window, it would widen the whole page. */
+.table-box { position: relative; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
 .table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 14px; }
 .table th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 600; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 /* A column name with a line under it, such as `critical · high`, keeps the one-line names level with its last
@@ -180,6 +185,10 @@ a:hover { color: var(--link-hover); }
 /* The policy map. */
 .banner { margin: 0; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); color: var(--muted); }
 .banner-open { border: 1px dashed var(--open); background: var(--open-bg); color: var(--open); }
+/* The overview's first ask, while netatlas reads only its own cluster: the sentence and Add cluster on one line where
+   they fit, the button under it on a phone. */
+.add-first { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 16px; border: 1px solid var(--link); border-radius: 12px; background: var(--button); }
+.add-first p { flex: 1 1 280px; margin: 0; }
 .plain-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .map-toolbar, .outbound-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
 .map-counts { display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); }
@@ -466,6 +475,37 @@ section.yaml-pane > pre.yaml { padding: 12px 16px; }
 .dialog-info { padding: 10px 12px; border: 1px solid var(--link); border-radius: 8px; background: var(--button); }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
+/* The sign-in page: a dialog's card in the middle of the window, as wide as a username and a password need. It comes
+   after .dialog, whose width it narrows. */
+.sign-in { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+.sign-in-card { max-width: 400px; }
+/* The logo starts at the card's edge, as the heading under it does; the column head's padding lines it up with the
+   views' icons instead. */
+.sign-in-card .nav-name { padding: 0; }
+.sign-in-form { display: flex; flex-direction: column; gap: 16px; }
+.sign-in-form .button { justify-content: center; }
+
+/* Adding a cluster: the form, as wide as a kubeconfig's lines read well, then each line of the setup as it comes and
+   its result. A field's hint sits under it in the field's column. */
+.add-lead { margin: 0; max-width: 720px; }
+.add-form { display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
+.add-form .button { align-self: flex-start; }
+/* The form element only groups the fields it sends; they lay out with the token box and Set up after it. */
+.add-form > form { display: contents; }
+.field textarea { min-height: 200px; padding: 10px 12px; border: 1px solid var(--outside-line); border-radius: 8px; background: var(--bg-deep); color: var(--text); font-family: var(--mono); font-size: 13px; line-height: 20px; resize: vertical; }
+.field-hint { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.setup-answer { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
+.setup-steps { font-family: var(--mono); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.setup-answer .note { margin: 0; overflow-wrap: anywhere; }
+/* The overview's Remove and Set it up again, side by side in the last cell of an added cluster's row. */
+.row-actions { flex-wrap: nowrap; justify-content: flex-end; }
+/* A question asked in a native modal dialog, with the dialog's look: the browser keeps the focus in it and Escape closes
+   it. The page's own rule would show it while closed, and its width is kept off the window's edges at phone width. */
+dialog.dialog { width: calc(100% - 32px); color: var(--text); }
+dialog.dialog:not([open]) { display: none; }
+dialog.dialog::backdrop { background: rgba(5, 8, 14, 0.75); }
+dialog.dialog p { margin: 0; }
+
 /* Findings: the tabs, the filters, the table of workloads grouped by namespace, and Kubescape's states. */
 .findings-scan { white-space: nowrap; }
 .tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
@@ -502,6 +542,8 @@ section.yaml-pane > pre.yaml { padding: 12px 16px; }
 .grant-hint { display: flex; flex-direction: column; gap: 8px; }
 .grant-hint p { margin: 0; }
 .command { margin: 0; padding: 12px 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-deep); font-family: var(--mono); font-size: 13px; line-height: 20px; color: var(--text); }
+/* The browser gives code its own monospace font, which would replace the block's. */
+.command code { font: inherit; }
 .doc-link { display: inline-flex; align-self: flex-start; align-items: center; gap: 6px; min-height: 44px; }
 .no-results .doc-link { min-height: 0; }
 /* The records netatlas could not read, under the banner that counts them. */

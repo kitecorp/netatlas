@@ -9,7 +9,7 @@ import { RECOMMENDER_DENY, SHOP, WITH_ISTIOD, withPolicies } from './fixtures/sh
 import { findingsCells, type FindingsCells } from './findings';
 import type { FindingsSnapshot } from './findings-status';
 import { findingsData, type FindingsData } from './kubescape';
-import { matchesSearch, needsAttention, overviewRows, overviewTotals, policyCountText, totalNote, type Attention, type OverviewTotals } from './overview';
+import { emptyTableText, matchesSearch, needsAttention, overviewRows, overviewTotals, policyCountText, totalNote, type Attention, type OverviewTotals } from './overview';
 import type { ClusterResources, ClusterSnapshot } from './types';
 
 const CONNECTING: ClusterSnapshot = { name: 'new-1', status: { state: 'connecting' }, synced: false };
@@ -310,5 +310,17 @@ describe('matchesSearch', () => {
     ['nothing any cluster has', 'zzz', []],
   ])('keeps the clusters matching %s', (_name, query, expected) => {
     expect([PROD, DEV, EDGE, CONNECTING].filter((c) => matchesSearch(c, query)).map((c) => c.name)).toStrictEqual(expected);
+  });
+});
+
+describe('emptyTableText', () => {
+  // What the cluster table says when it lists no cluster. A search of only spaces is no search, as matchesSearch reads
+  // it, so the table says netatlas reads none; only a search made can match no cluster.
+  it.each<[string, string, string]>([
+    ['no search', '', 'netatlas reads no cluster yet.'],
+    ['a search of only spaces', '  ', 'netatlas reads no cluster yet.'],
+    ['a search made', 'zzz', 'No cluster matches the search.'],
+  ])('with %s, says what the empty table means', (_name, query, expected) => {
+    expect(emptyTableText(query)).toBe(expected);
   });
 });

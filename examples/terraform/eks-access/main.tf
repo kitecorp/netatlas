@@ -2,7 +2,7 @@
 #
 # The access entry maps netatlas's role to the Kubernetes group netatlas.dev:netatlas, with no access policy, because
 # EKS's access policies do not fit: AmazonEKSViewPolicy cannot read Istio's AuthorizationPolicies, and
-# AmazonEKSAdminViewPolicy can read Secrets. netatlas's chart in reader mode, installed in the same cluster, binds that
+# AmazonEKSAdminViewPolicy can read Secrets. netatlas's chart in access mode, installed in the same cluster, binds that
 # group to its ClusterRole netatlas-reader. Until the chart is there, the role may read nothing.
 #
 # The AWS provider takes its region and credentials from the environment, as the AWS CLI does. The identity that
@@ -16,7 +16,7 @@
 provider "aws" {}
 
 locals {
-  # The group reader mode binds (charts/netatlas/templates/reader-access.yaml). Another name would leave the role mapped
+  # The group access mode binds (charts/netatlas/templates/access.yaml). Another name would leave the role mapped
   # to a group nothing is bound to, so netatlas would read nothing.
   group = "netatlas.dev:netatlas"
 }

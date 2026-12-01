@@ -1,20 +1,14 @@
-import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { allowPodsIn, CART_ALLOW, changesLine } from './editor';
+import { allowPodsIn, CART_ALLOW, cartAllowIngress, changesLine, restoreCartAllow } from './editor';
+import { ATLAS_A } from './global-setup';
 import { createToken, kubectl } from './kube';
 import { fillSecret, isEmpty, until } from './secret';
 
 // Changes cart-allow in atlas-a, and puts the shop's version back when it ends, pass or fail.
-const ingressApps = () => kubectl('kind-atlas-a', '--namespace', 'shop', 'get', 'networkpolicy', 'cart-allow', '-o', 'jsonpath={.spec.ingress[*].from[*].podSelector.matchLabels.app}');
+const ingressApps = () => cartAllowIngress(ATLAS_A);
 
-// Playwright loads this file as CommonJS, so __dirname is this folder.
-const SHOP_POLICIES = join(__dirname, '../manifests/network-policies.yaml');
-
-// As scripts/e2e/up.sh restores it: the changed policy goes, and the shop's policies are applied again with the
-// same field manager. atlas-a has no sidecars, so a policy applied again cannot keep one from istiod.
 test.afterAll(() => {
-  kubectl('kind-atlas-a', '--namespace', 'shop', 'delete', 'networkpolicy', 'cart-allow', '--ignore-not-found');
-  kubectl('kind-atlas-a', 'apply', '--server-side', '--force-conflicts', '--field-manager', 'netatlas-e2e', '-f', SHOP_POLICIES);
+  restoreCartAllow(ATLAS_A);
   expect(ingressApps()).toBe('frontend');
 });
 
@@ -28,8 +22,8 @@ const FORBIDDEN =
 // Playwright adds to a failure is off for this run (playwright.kind.config.ts).
 test.use({ trace: 'off' });
 
-const PAGE = `http://127.0.0.1:3000${CART_ALLOW}`;
-const APPLY = 'http://127.0.0.1:3000/api/clusters/atlas-a/namespaces/shop/networkpolicies/cart-allow';
+const PAGE = `http://localhost:3000${CART_ALLOW}`;
+const APPLY = 'http://localhost:3000/api/clusters/atlas-a/namespaces/shop/networkpolicies/cart-allow';
 
 // A token must reach nothing but the one request body. The checks below compare booleans and counts,
 // never the text that would hold a token, so a failing check cannot print one either. They are soft, so
@@ -46,7 +40,7 @@ test("Apply writes with the person's own token, so Kubernetes decides", async ({
   await page.getByRole('button', { name: 'Review and save' }).click();
   await page.getByRole('button', { name: 'Apply to cluster' }).click();
   const token = page.getByLabel('Your Kubernetes token');
-  const applyWithToken = page.getByRole('button', { name: 'Apply with my token' });
+  const applyWithToken = page.getByRole('button', { name: 'Apply with my own token' });
 
   const reader = createToken('kind-atlas-a', 'shop', 'policy-reader');
   await fillSecret(token, reader);

@@ -1,0 +1,36 @@
+{{- if ne .Values.mode "access" }}
+# The one rule netatlas holds on Secrets: patch on its own two, by name. It fills both after Helm makes them with no
+# data, the password once and one key per cluster added on the page (templates/secrets.yaml says why Helm writes none).
+# patch, and not create, because RBAC limits patch by name and cannot limit create; a patch answers with the object, so
+# the rule also reads these two. netatlas reads them through its mounts, so no get is granted. <release>-login is named
+# only while netatlas makes the password: <release>-login-values, which holds login.password, and the person's Secret
+# are never netatlas's to write.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "netatlas.name" . }}
+  labels:
+    {{- include "netatlas.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [patch]
+    resourceNames:
+      - {{ include "netatlas.clustersSecret" . }}
+      {{- if include "netatlas.makesPassword" . }}
+      - {{ include "netatlas.loginSecret" . }}
+      {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "netatlas.name" . }}
+  labels:
+    {{- include "netatlas.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "netatlas.name" . }}
+subjects:
+  {{- include "netatlas.subjects" . | fromJsonArray | toYaml | nindent 2 }}
+{{- end }}

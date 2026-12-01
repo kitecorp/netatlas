@@ -302,7 +302,7 @@ body.home {
 .nb { white-space: nowrap; }
 .cmd__prompt { color: var(--term-dim); -webkit-user-select: none; user-select: none; }
 
-/* Install: three numbered steps, each a heading and its command. */
+/* Install: numbered steps, each a heading and its command. */
 .steps { display: grid; gap: 32px; padding: 0; list-style: none; counter-reset: step; }
 .step { display: grid; gap: 12px; counter-increment: step; }
 .step h3 { display: flex; align-items: center; gap: 14px; font-size: 1.25rem; line-height: 1.3; }

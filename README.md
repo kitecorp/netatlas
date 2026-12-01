@@ -13,7 +13,9 @@ netatlas is an open-source, self-hosted security UI for the Kubernetes clusters 
 
 It is for platform and security engineers who run Kubernetes, one cluster or several, and want to see which workloads may call which, and which workloads no policy restricts. The Policy map works with NetworkPolicies alone. Traffic needs Istio and a Prometheus that scrapes it, Findings need Kubescape, and the calls Kubescape saw and its suggested policies need Kubescape's node agent.
 
-It reads a cluster with a role that only gets, lists and watches, and never reads Secrets. The one thing it writes is a NetworkPolicy: you edit one as a draft in your browser, or review the one Kubescape suggests, then copy the YAML for git, or apply or create it with your own token.
+netatlas has a sign-in page with one username and password per install. Everyone who signs in sees every cluster and may apply NetworkPolicies as the mode allows. Serve it over TLS, or open it through kubectl port-forward.
+
+netatlas never reads the Secrets of the clusters it shows. The only objects of yours it changes are NetworkPolicies: by default it applies them with its own account for whoever is signed in, or you apply them with your own token. With mode viewer its account changes no NetworkPolicy. You edit a NetworkPolicy as a draft in your browser, or review the one Kubescape suggests, then copy the YAML for git, or apply or create it.
 
 [![The demo video, which plays on the netatlas site: the Overview, the Policy map and the editor, Traffic, Outbound and Findings on the two example clusters, here at the Policy map of atlas-b with the panel of recommender, an open workload with high vulnerabilities](docs/demo/netatlas-demo.webp)](https://netatlas.dev/docs/demo/netatlas-demo.mp4)
 
@@ -21,23 +23,20 @@ It reads a cluster with a role that only gets, lists and watches, and never read
 
 ## Quick start
 
-Install it in a cluster and let it read that cluster with its own ServiceAccount. Write `values.yaml`:
-
-```yaml
-clusters:
-  - name: my-cluster
-    login:
-      type: inCluster
-```
-
-Then install the chart and open netatlas on http://localhost:3000:
+Install it in a cluster. netatlas reads that cluster with its own ServiceAccount from the start, and a NetworkPolicy keeps other pods off it, so a port-forward is the way in:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --namespace netatlas --create-namespace -f values.yaml
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --namespace netatlas --create-namespace
 kubectl -n netatlas port-forward svc/netatlas 3000:80
 ```
 
-To show traffic and what leaves the cluster, name the cluster's Prometheus too: [Connect netatlas to Prometheus](docs/traffic.md#connect-netatlas-to-prometheus). Every other cluster netatlas reads takes the same chart in reader mode, which installs only the read access there: [Reader mode](docs/reader-mode.md).
+Open http://localhost:3000 and sign in as `admin`. netatlas made the password when it first started. This command reads it:
+
+```sh
+kubectl -n netatlas get secret netatlas-login -o jsonpath='{.data.password}' | base64 -d
+```
+
+Then add each other cluster on the page: paste a kubeconfig for it once, and netatlas makes its own account there, reads that account's token once, keeps only it and forgets the paste ([Add a cluster on the page](docs/clusters.md#add-a-cluster-on-the-page)). To show traffic and what leaves the cluster netatlas runs in, name its Prometheus in your values: [Connect netatlas to Prometheus](docs/traffic.md#connect-netatlas-to-prometheus). A cluster added on the page takes no Prometheus, so it shows no traffic. A cluster you keep in your values can name one, and takes the chart in access mode, which installs only the read access there: [Access mode](docs/access-mode.md).
 
 If netatlas helps you, a star on GitHub helps other engineers find it.
 
@@ -53,7 +52,7 @@ Connections: the calls Kubescape saw, beside what the policies allow.
 
 ![The suggested NetworkPolicy for traffic / client in atlas-b: what Kubescape built it from, the warning that Kubescape started watching after the containers were already running, and the policy in the editor, ready to review and create](docs/screenshots/suggestion.png)
 
-Suggested NetworkPolicy: Kubescape's policy for one workload, what it would change, and creating it with your own token.
+Suggested NetworkPolicy: Kubescape's policy for one workload, what it would change, and creating it with netatlas's account or your own token.
 
 ![The Traffic view of the example cluster atlas-b: its workloads in namespace boxes, laid out top to bottom, each call with its requests or bytes a second, a dashed line where no policy covers a call and a dotted one where a policy allows a call nobody made, and the list of what stands out beside the map](docs/screenshots/traffic.png)
 
@@ -71,7 +70,7 @@ Outbound, on the Traffic page: each destination outside the cluster, who may cal
 
 Findings: each workload's vulnerabilities and failed controls from Kubescape, the most severe first in each namespace.
 
-0.4.0 shows the calls Kubescape's node agent saw: as a third kind of line on the Policy map, in the workload panel and in Outbound. It shows the NetworkPolicy Kubescape suggests for each workload, which you review and create with your own token. Outbound is now the part of the Traffic page under the map. The chart gains a reader mode, which installs only the read access in each cluster netatlas reads, and can install Kubescape in either mode.
+0.5.0 adds a sign-in page: one username and password per install, with a password netatlas makes the first time it starts unless you set one. You add a cluster on the page by pasting a kubeconfig once: netatlas makes its own account there and keeps only that account's token. In mode writer, the default, whoever is signed in applies NetworkPolicies with netatlas's own account, never in `kube-system` or the other namespaces of `apply.refusedNamespaces`, or with their own token; install with `--set mode=viewer` for a netatlas whose account changes no NetworkPolicy. The chart's modes are now `writer`, `viewer` and `access`, an upgrade replaces its one pod instead of rolling it, and a NetworkPolicy keeps other pods off netatlas while the ingress is off. A 0.4.0 release cannot be upgraded to 0.5.0: keep its values with `helm get values`, uninstall it, then install with them ([Upgrading](docs/install.md#upgrading)).
 
 0.3.0 adds the Findings view, and what Kubescape found shows in the Overview and on both maps. It also changes what open means: a workload is open when no NetworkPolicy selects it for ingress and no ALLOW AuthorizationPolicy selects it, where the Overview of earlier versions counted the workloads that no policy selects. Kubescape is a separate project, which netatlas's chart can install in each cluster ([Kubescape](docs/kubescape.md)); a cluster that keeps a Kubescape of its own installs it with Kubescape's own chart ([Findings](docs/findings.md#install-kubescape)).
 
@@ -79,30 +78,30 @@ Findings: each workload's vulnerabilities and failed controls from Kubescape, th
 
 - **Overview**: a row per cluster with its Kubernetes version, workloads, policies, open workloads (a workload is open when no NetworkPolicy and no ALLOW AuthorizationPolicy restricts who may call it and no DENY AuthorizationPolicy refuses every request to it, so Istio lets in every request its DENY and CUSTOM policies do not refuse: [Open workloads](docs/open-workloads.md)), the enforcer it found, its Istio mode, the critical and high vulnerabilities and failed controls Kubescape found in its workloads, and a list of what needs attention. The list names the open workloads that have a critical or high vulnerability. It also warns when an egress NetworkPolicy keeps a workload from istiod, so new pods do not become ready, or from the cluster's DNS, so names do not resolve ([Egress the mesh needs](docs/mesh-egress.md)).
 - **Policy map**: one cluster's workloads by namespace, the Internet as one node, and a line for each call a NetworkPolicy or an Istio AuthorizationPolicy allows. An open workload is marked open, and its mark names the DENY and CUSTOM policies that still refuse some callers, for example `any caller recommender-deny does not refuse`; the workload panel says why it is open and shows its findings. A DENY policy with an empty rule refuses every request, so a workload it selects is not open. An open workload with a critical or high vulnerability in its own containers is also marked `open and vulnerable`. The map and the workload panel draw each layer's own lines, so an Istio line can be drawn for a pair a NetworkPolicy refuses, and the Traffic view's Allowed, not used lists a pair only when neither layer refuses it. The Internet node opens a short list of what leaves the cluster. The map is laid out top to bottom, with a caller above what it calls, and is scaled to fit the width of its box when first drawn, so a tall map makes the page longer. It has Zoom In, Zoom Out and Fit View buttons, and you drag it to move it ([the map](docs/policy-map.md#moving-around-the-map)). A third kind of line, the calls Kubescape saw, is off until you turn it on ([Connections](docs/connections.md)).
-- **Policies**: every policy, grouped by cluster, and the editor for one NetworkPolicy, with a line difference before anything is saved. Istio policies are shown, not edited. Under each cluster, `Suggested by Kubescape` lists the NetworkPolicy Kubescape suggests for each workload it learned, with what it would change, to create with your own token ([Suggested policies](docs/suggested-policies.md)).
+- **Policies**: every policy, grouped by cluster, and the editor for one NetworkPolicy, with a line difference before anything is saved. Istio policies are shown, not edited. Under each cluster, `Suggested by Kubescape` lists the NetworkPolicy Kubescape suggests for each workload it learned, with what it would change, to create with netatlas's account or your own token ([Suggested policies](docs/suggested-policies.md)).
 - **Traffic**: one cluster's calls, read from Istio's metrics in Prometheus: requests, errors and bytes per second over the last 5 minutes. Each call is marked against the policies: allowed, covered by no policy, refused by Istio, refused by the network, or answered though the policies deny it, and a call that leaves the cluster goes to the Internet node. A dotted line is a call a policy allows that was not seen, and a grey dotted one, labelled `not measured`, is a call behind a waypoint that could not be measured. A list shows what stands out. Where netatlas may not read a kind of policy, it says so and leaves the calls that need it unmarked ([Traffic](docs/traffic.md)). Outbound is the part of the page under the map.
 - **Outbound**: a row for each destination outside the cluster, with the workloads that may call it, by NetworkPolicy (IP addresses) and by Istio (host names) side by side, and the workloads that do call it, from the same metrics. A fifth column, Kubescape saw, names the workloads Kubescape's node agent saw call it. A search box finds a destination or a workload ([Outbound](docs/outbound.md)).
 - **Findings**: what Kubescape found in each workload of one cluster, read from the results Kubescape stores in the cluster: the vulnerabilities in the images of its own containers and the controls its configuration fails, counted by severity. A workload's page lists each image's vulnerabilities with the version that fixes them, and each failed control with the paths to change. The containers Istio adds are listed apart, and Kubescape's results about things that are not workloads are under Other resources. A side that Kubescape has no result for says so, and never shows a zero ([Findings](docs/findings.md)).
 
-netatlas watches namespaces, pods, ReplicaSets, Jobs, DaemonSets, NetworkPolicies, AuthorizationPolicies, ServiceEntries and Sidecars, and the ConfigMap istio, which is Istio's mesh config: no other ConfigMap is read. Where Kubescape is installed, it lists and reads Kubescape's results, the connections it saw and the NetworkPolicies it suggests, six kinds of the API group `spdx.softwarecomposition.kubescape.io`, and never watches them ([what netatlas reads from Kubescape](docs/findings.md#what-netatlas-reads-from-kubescape)). It never reads Secrets, and it stores no token: Apply and Create policy use the token you paste for that one request. Traffic comes from the Prometheus you name for a cluster. netatlas needs no account and sends nothing to us.
+netatlas watches namespaces, pods, ReplicaSets, Jobs, DaemonSets, NetworkPolicies, AuthorizationPolicies, ServiceEntries and Sidecars, and the ConfigMap istio, which is Istio's mesh config: no other ConfigMap is read. Where Kubescape is installed, it lists and reads Kubescape's results, the connections it saw and the NetworkPolicies it suggests, six kinds of the API group `spdx.softwarecomposition.kubescape.io`, and never watches them ([what netatlas reads from Kubescape](docs/findings.md#what-netatlas-reads-from-kubescape)). It keeps no token of yours: Apply and Create policy use netatlas's own account, which is the default in mode writer, or the token you paste, which is used for that one request and not kept. Traffic comes from the Prometheus you name for a cluster. netatlas runs in your own cluster, needs no account with us and sends nothing to us.
 
 ## How it works
 
-netatlas runs once, in one cluster, and reaches every cluster you list through its Kubernetes API and the Prometheus you name for it. For a cluster read with the pod's AWS role (`login.type: eks`), it also asks AWS for that role's credentials. This picture shows what it reads there and the one thing it writes.
+netatlas runs once, in one cluster, and reaches every cluster you add on the page or list in your values through its Kubernetes API and the Prometheus you name for it. For a cluster read with the pod's AWS role (`login.type: eks`), it also asks AWS for that role's credentials. This picture shows what it reads there and the change it makes.
 
-![netatlas, installed with the chart in ui mode, reads each cluster's Kubernetes API, through the read access the chart installs in reader mode in each other cluster, its Prometheus, and Kubescape's results and the connections its node agent saw, and writes only the NetworkPolicy you apply or create with your own token](docs/screenshots/how-it-works.svg)
+![netatlas, installed with the chart in writer mode behind a sign-in page, reads each cluster's Kubernetes API with the account it makes there from a kubeconfig you paste, or through the read access the chart installs in access mode, the Prometheus of a cluster listed in its values, and Kubescape's results and the connections its node agent saw, and changes only the NetworkPolicy you apply or create, with its own account or your own token](docs/screenshots/how-it-works.svg)
 
 ## Documentation
 
-- [Install](docs/install.md): the chart, its values, port-forward, health and the ingress.
-- [Reader mode](docs/reader-mode.md): the chart in a cluster netatlas reads, with only the read access.
-- [Clusters](docs/clusters.md): the `clusters` value, and reading a cluster with a token.
+- [Install](docs/install.md): the chart, its values, signing in, port-forward, health, the ingress and upgrading.
+- [Access mode](docs/access-mode.md): the chart in a cluster netatlas reads, with only the read access.
+- [Clusters](docs/clusters.md): adding a cluster on the page, removing it, the `clusters` value, and reading a cluster with a token.
 - [EKS](docs/eks.md): reading EKS clusters with the pod's AWS role.
 - [Policy map](docs/policy-map.md): which workload may call which, by NetworkPolicy and by Istio, and how to move around the map.
 - [Open workloads](docs/open-workloads.md): what open means, where netatlas shows it, and how to close one.
 - [Istio AuthorizationPolicies](docs/istio-authorization-policies.md): how Istio decides, what netatlas draws for each policy, and the calls Istio refused.
 - [Egress the mesh needs](docs/mesh-egress.md): egress policies that cut a workload off from istiod or DNS, and the rule that fixes each.
-- [Editing and Apply](docs/editing.md): the editor, Copy YAML and Apply with your token.
+- [Editing and Apply](docs/editing.md): the editor, Copy YAML, and Apply with netatlas's account or your own token.
 - [Traffic](docs/traffic.md): Prometheus access, what the figures and marks mean, and what Istio's metrics cannot tell.
 - [Outbound](docs/outbound.md): the part of the Traffic page for what leaves a cluster: each destination, the workloads that may call it and the ones that do.
 - [Findings](docs/findings.md): Kubescape's results per workload, installing Kubescape for netatlas, and what each state means.
@@ -128,7 +127,7 @@ npm run e2e:standalone
 
 `npm run e2e:standalone` runs the built server, so it comes after `npm run build`. Both browser runs need the Chromium that `npx playwright install chromium` downloads. `npm run test:package` renders the chart with helm and tests the release's version check, `scripts/release-versions.sh`, which reads the files with yq, so it needs both. It also tests `scripts/release-github.sh`, which creates the GitHub Release with curl and jq.
 
-The kind battery starts two kind clusters with an example shop. The one with Istio also runs Istio's sample Prometheus and a load generator, which calls servers in that cluster and servers outside both clusters, in one docker container. The battery installs netatlas in the other cluster with its chart, waits until Prometheus has recorded the load generator's calls, and runs the browser journeys against both clusters. `kubescape.sh` installs netatlas's chart in the cluster with Istio as a person would in a cluster netatlas reads: in reader mode, with Kubescape's storage alone, so nothing scans. It writes fixed results into storage, which the findings journeys read, and `install.sh` copies the reader token that release makes to the other cluster, so it runs after `kubescape.sh`. `npm run test:kind-chart` then tests the chart's checks that need a cluster against that release. `down.sh` deletes the clusters and the container. It needs docker, kind, helm, kubectl, yq and Playwright's Chromium:
+The kind battery starts two kind clusters with an example shop. The one with Istio also runs Istio's sample Prometheus and a load generator, which calls servers in that cluster and servers outside both clusters, in one docker container. The battery installs netatlas in the other cluster with its chart, waits until Prometheus has recorded the load generator's calls, and runs the browser journeys against both clusters. `kubescape.sh` installs netatlas's chart in the cluster with Istio as a person would in a cluster netatlas reads: in access mode, with Kubescape's storage alone, so nothing scans. It writes fixed results into storage, which the findings journeys read, and `install.sh` copies the reader token that release makes to the other cluster, so it runs after `kubescape.sh`. `npm run test:kind-chart` then tests the chart's checks that need a cluster against that release. The journeys sign in with a test password that `install.sh` makes once into a git-ignored file under `e2e/.generated/`. `npm run test:kind-login` runs after the journeys: it installs a second release in atlas-a, where netatlas runs, with no password given, as a person does, and tests the sign-in, the NetworkPolicy and an upgrade against it. `down.sh` deletes the clusters and the container. It needs docker, kind, helm, kubectl, yq and Playwright's Chromium:
 
 ```sh
 bash scripts/e2e/up.sh
@@ -137,6 +136,7 @@ bash scripts/e2e/install.sh
 npm run test:kind-chart
 bash scripts/e2e/wait-traffic.sh
 npm run e2e:kind
+npm run test:kind-login
 bash scripts/e2e/down.sh
 ```
 

@@ -192,23 +192,35 @@ export function reviewOf(d: Draft, cluster?: NetworkPolicyObject): { yaml: strin
   return { yaml, lines, diff, changes: held ? changesText(changed) : NEW_POLICY, changed };
 }
 
+/** Whose account the write uses: netatlas's own, or the person's token. */
+export type WriteAs = 'netatlas' | 'token';
+
+/** The account a write names. The token goes only with the person's own, so a token left in the panel stays in this tab. */
+type Credential = { as: 'netatlas' } | { as: 'token'; token: string };
+const credentialOf = (s: Session, as: WriteAs): Credential => (as === 'netatlas' ? { as } : { as, token: s.token });
+
 /** The body of the Apply request. The resourceVersion is the one the draft began from, so Kubernetes refuses to overwrite a newer version. */
-export function applyBody(s: Session): { token: string; resourceVersion: string; spec: NetworkPolicySpec } {
-  return { token: s.token, resourceVersion: baseOf(s.draft).metadata.resourceVersion ?? '', spec: specOf(s.draft) };
+export function applyBody(s: Session, as: WriteAs): Credential & { resourceVersion: string; spec: NetworkPolicySpec } {
+  return { ...credentialOf(s, as), resourceVersion: baseOf(s.draft).metadata.resourceVersion ?? '', spec: specOf(s.draft) };
 }
 
-/** The body of the create request (CreateRequest, src/server/apply.ts): the name typed and the draft's spec. */
-export function createBody(s: Session): { token: string; name: string; spec: NetworkPolicySpec } {
-  return { token: s.token, name: s.name, spec: specOf(s.draft) };
+/** The body of the create request (CreateRequest, src/server/apply.ts): the account, the name typed and the draft's spec. */
+export function createBody(s: Session, as: WriteAs): Credential & { name: string; spec: NetworkPolicySpec } {
+  return { ...credentialOf(s, as), name: s.name, spec: specOf(s.draft) };
 }
 
-/** What the create review says before the token is asked for: what is created and where, what it changes, and what is sent. */
-export function createLines(s: Session, cluster: string): readonly string[] {
+/**
+ * What the create review says before an account is picked: what is created and where, what it changes, what is sent,
+ * and `tokenGoesTo`, the sentence naming where a token of the person's own goes (tokenDestination,
+ * src/model/token-destination.ts), which the page makes from the cluster's login, since the editor does not know it.
+ */
+export function createLines(s: Session, cluster: string, tokenGoesTo: string): readonly string[] {
   const ns = namespaceOf(s);
   return [
     `Create NetworkPolicy ${s.name} in ${ns}`,
     `This creates a new policy. It changes no policy that exists. If a policy named ${s.name} is created in ${ns} before you apply, Kubernetes refuses this one and nothing changes.`,
-    `netatlas sends it to the cluster ${cluster} with your token, in one request, and keeps neither.`,
+    `netatlas sends it to the cluster ${cluster} in one request and keeps no copy of it. A token of your own is used for that request only and is not kept.`,
+    tokenGoesTo,
   ];
 }
 

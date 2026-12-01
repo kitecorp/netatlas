@@ -1,6 +1,15 @@
 # What netatlas does not do yet
 
-netatlas 0.4.0 shows the network policies of your clusters, edits NetworkPolicies, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
+netatlas 0.5.0 has a sign-in page and adds clusters from the page. It shows the network policies of your clusters, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
+
+## Signing in and adding clusters
+
+- Accounts for each person, and a log that names a person. Everyone signs in with the one username and password of the install, so the log names a session by a short hash and no person.
+- Signing in through an identity proxy in front of netatlas. The chart answers to a proxy's host name when you put it in `allowedHosts`, and a proxy in a pod of its own also needs the chart's NetworkPolicy off, or one of yours that admits it ([Who can reach netatlas](install.md#who-can-reach-netatlas)), but netatlas reads no identity from the proxy, so the one username and password stays the way in.
+- Setting up an EKS cluster by itself through an IAM role, with no paste ([kitecorp/netatlas#48](https://github.com/kitecorp/netatlas/issues/48)). On EKS you paste a kubeconfig and a token from `aws eks get-token`, or install the chart in access mode there and give the role an access entry ([EKS](eks.md)).
+- A kubeconfig that runs a program, on its own. netatlas cannot run a program, so it takes the program's token in the token box ([What to paste](clusters.md#what-to-paste)).
+- Installing Kubescape in a cluster added on the page. Install it there with Kubescape's own chart ([Install Kubescape](findings.md#install-kubescape)).
+- Removing what netatlas made in the other clusters when you run `helm uninstall`. The install notes and [Remove a cluster](clusters.md#remove-a-cluster) give the commands that remove it.
 
 ## Connections and suggested policies
 
@@ -19,7 +28,7 @@ netatlas 0.4.0 shows the network policies of your clusters, edits NetworkPolicie
 - Compliance framework scores. Kubescape stores none in the cluster: they appear only in its scanner's log, so netatlas has none to show.
 - Relevancy: which vulnerabilities are in code a container loaded. Kubescape produces it with its node agent, and what it changes in the counts netatlas shows was not checked.
 - Runtime alerts. Kubescape's runtime detection is off by default, and it stores no alert in the cluster.
-- Starting a scan from netatlas. Starting a scan is a write to Kubescape, and netatlas's role only gets, lists and watches.
+- Starting a scan from netatlas. Starting a scan is a write to Kubescape, and netatlas's account holds no right to write there.
 
 ## Reading more sources
 

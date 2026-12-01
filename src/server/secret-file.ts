@@ -3,20 +3,39 @@ import { UNCARRIABLE_TOKEN_CODE } from '@/model/status';
 
 const REREAD_AFTER_MS = 60_000;
 
+/** A file's text with its white space taken off at both ends: a token saved with a trailing newline would break the Authorization header. */
+const trimmed = (file: string): string => file.trim();
+
+/** U+FEFF, which a file saved as "UTF-8 with BOM" starts with; Node's utf8 reading keeps it in the text. */
+const BYTE_ORDER_MARK = '\uFEFF';
+
 /**
- * Reads a file the chart mounts from a Secret, trimmed, because a token or password saved with a
- * trailing newline would break the Authorization header. Each reader keeps what it read per path and
- * reads the file again once 60 s have passed by its own clock, so a rotated Secret takes effect
- * without a restart. The cache belongs to the reader, never to the module, so each client keeps its own.
+ * A password file's text without one byte order mark at its start and without one final line end (`\n` or `\r\n`),
+ * and nothing else taken off. A Windows editor or PowerShell (5.1's -Encoding UTF8) writes the mark, and kubectl create
+ * secret --from-file and helm --set-file keep the line end a file ends with; nobody types either, so neither is part of
+ * the password. A space the person gave at either end is, and the chart's validate.yaml counts login.password the same
+ * way.
  */
-export function secretFileReader(now: () => Date = () => new Date()): (path: string) => string {
+export function passwordText(file: string): string {
+  const text = file.startsWith(BYTE_ORDER_MARK) ? file.slice(BYTE_ORDER_MARK.length) : file;
+  if (text.endsWith('\r\n')) return text.slice(0, -2);
+  return text.endsWith('\n') ? text.slice(0, -1) : text;
+}
+
+/**
+ * Reads a file the chart mounts from a Secret, as `textOf` takes it from the file's text: trimmed unless a caller
+ * gives another rule. Each reader keeps what it read per path and reads the file again once 60 s have passed by its
+ * own clock, so a rotated Secret takes effect without a restart. The cache belongs to the reader, never to the module,
+ * so each client keeps its own.
+ */
+export function secretFileReader(now: () => Date = () => new Date(), textOf: (file: string) => string = trimmed): (path: string) => string {
   const cache = new Map<string, { text: string; readAt: number }>();
   return (path) => {
     const at = now().getTime();
     let cached = cache.get(path);
     if (!cached || at - cached.readAt > REREAD_AFTER_MS) {
       // A run-time path: the comment stops Turbopack tracing it, which would copy the project into the build.
-      cached = { text: readFileSync(/* turbopackIgnore: true */ path, 'utf8').trim(), readAt: at };
+      cached = { text: textOf(readFileSync(/* turbopackIgnore: true */ path, 'utf8')), readAt: at };
       cache.set(path, cached);
     }
     return cached.text;

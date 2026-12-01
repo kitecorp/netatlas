@@ -1,0 +1,27 @@
+import { AddClusterForm } from '@/components/clusters/AddClusterForm';
+import { Frame } from '@/components/frame/Frame';
+import { firstValue } from '@/model/flow';
+import { requireSession } from '@/server/signed-in';
+
+// The frame shows the store, which changes after the build, so the page renders on every request.
+export const dynamic = 'force-dynamic';
+
+/**
+ * Adding a cluster from a pasted kubeconfig, and "Set it up again", which opens this page with the name filled in. It
+ * belongs to the overview, whose first screen links here, so the views column marks the overview.
+ */
+export default async function AddCluster({ searchParams }: { searchParams: Promise<{ name?: string | string[] }> }) {
+  const signedIn = await requireSession();
+  const { name } = await searchParams;
+  const renderedAt = new Date().toISOString();
+  return (
+    <Frame signedIn={signedIn} view="overview" title="Add cluster" renderedAt={renderedAt}>
+      <div className="frame-body">
+        <main className="page">
+          <p className="add-lead">Paste a kubeconfig for the cluster. netatlas uses it once to make its own account there, keeps only that account&apos;s token, and forgets the paste.</p>
+          <AddClusterForm name={firstValue(name) ?? ''} />
+        </main>
+      </div>
+    </Frame>
+  );
+}

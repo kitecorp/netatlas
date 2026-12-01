@@ -10,8 +10,11 @@ import { clusterGraph } from '@/model/graph';
 import { observedModel, workloadProfiles } from '@/model/observed';
 import { coverage } from '@/model/policies';
 import { sourceSentence, suggestionKey, suggestionName, suggestionOf, type GeneratedRead } from '@/model/suggestion';
+import { tokenDestination } from '@/model/token-destination';
 import { measuredPairs } from '@/model/traffic';
 import { detailsOf } from '@/server/findings-details';
+import { serverSettings } from '@/server/settings';
+import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { grantHint, RELEASE_VERSIONS, snapshotOf, tokenHint } from '@/server/views';
 
@@ -46,8 +49,9 @@ function Head({ cluster, namespace, name }: { cluster: string; namespace: string
  * Kubescape gave one. Each change of the records Kubescape saw renders it again.
  */
 export default async function SuggestionPage({ params }: { params: Promise<Route> }) {
+  const signedIn = await requireSession();
   const { cluster, namespace, kind, name } = await params;
-  const store = getStore();
+  const store = getStore(signedIn);
   const entry = store?.clusters.get(cluster);
   const c = store ? snapshotOf(store, cluster) : undefined;
   if (!entry || !c) notFound();
@@ -55,7 +59,7 @@ export default async function SuggestionPage({ params }: { params: Promise<Route
   const r = c.resources;
   if (!r) {
     return (
-      <PolicyFrame c={c} connections renderedAt={renderedAt}>
+      <PolicyFrame signedIn={signedIn} c={c} connections renderedAt={renderedAt}>
         <p className="empty">{notReadYet(cluster)}</p>
       </PolicyFrame>
     );
@@ -69,7 +73,7 @@ export default async function SuggestionPage({ params }: { params: Promise<Route
   const records = shownRecords(c, note);
   if (note.kind === 'none' || !records) {
     return (
-      <PolicyFrame c={c} connections renderedAt={renderedAt}>
+      <PolicyFrame signedIn={signedIn} c={c} connections renderedAt={renderedAt}>
         {head}
         {note.kind === 'none' ? (
           <>
@@ -88,13 +92,13 @@ export default async function SuggestionPage({ params }: { params: Promise<Route
   const profiles = workloadProfiles(r, g, records, node.id);
   const workload = { namespace, kind: node.kind, name: node.name };
   // A GET of a Kubescape that does not answer would wait out its time limit, so none is made while the records shown are the last ones read.
-  const reader = detailsOf(cluster);
+  const reader = detailsOf(signedIn, cluster);
   const read: GeneratedRead =
     reader && c.connections?.state === 'read' ? await reader.generatedPolicy(namespace, suggestionName(node.kind, node.name), suggestionKey(profiles)) : { kind: 'failed' };
   const suggestion = suggestionOf(read, observed, workload, profiles.current);
   if (suggestion.offer.kind === 'not-offered') {
     return (
-      <PolicyFrame c={c} connections renderedAt={renderedAt}>
+      <PolicyFrame signedIn={signedIn} c={c} connections renderedAt={renderedAt}>
         {head}
         <p className="banner banner-warn">
           <Timed text={suggestion.offer.reason} until={observed.state.kind === 'still-learning' ? observed.state.until : null} />
@@ -106,7 +110,7 @@ export default async function SuggestionPage({ params }: { params: Promise<Route
   }
   const source = sourceSentence(observed);
   return (
-    <PolicyFrame c={c} connections renderedAt={renderedAt}>
+    <PolicyFrame signedIn={signedIn} c={c} connections renderedAt={renderedAt}>
       {head}
       {source ? <p className="muted workload-open">{source}</p> : null}
       {suggestion.offer.banners.map((b) => (
@@ -119,7 +123,10 @@ export default async function SuggestionPage({ params }: { params: Promise<Route
         policy={suggestion.policy}
         coverage={coverage(suggestion.policy, r)}
         tokenHint={tokenHint(entry.config)}
+        // The store's entry, which the create's write reads its cluster from (applyDepsFor), so the line names the server the token is sent to.
+        tokenGoesTo={tokenDestination(entry.config)}
         reachable={c.status.state === 'reachable'}
+        installMode={serverSettings().mode}
         create={{
           workload: { id: node.id, namespace, name: node.name },
           resources: r,

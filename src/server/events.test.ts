@@ -9,6 +9,8 @@ import { createStore, type Store } from './store';
 
 const config = (name: string): ClusterConfig => ({ name, login: { type: 'inCluster' }, istio: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' } });
 const twoClusters = (): Store => createStore({ clusters: [config('atlas-a'), config('atlas-b')] });
+/** A stream's session that stays signed in for as long as the row runs. */
+const SIGNED_IN = () => true;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -80,7 +82,7 @@ it.each<[string, string, string]>([
   store.updateFindings('atlas-b', FINDINGS);
   connectionsPoll(store, CONNECTIONS);
   const abort = new AbortController();
-  const res = eventsResponse(store, `http://netatlas.test/api/events${query}`, abort.signal);
+  const res = eventsResponse(store, `http://netatlas.test/api/events${query}`, abort.signal, SIGNED_IN);
   store.updateTraffic('atlas-a', TRAFFIC_LATER);
   store.updateFindings('atlas-b', FINDINGS_LATER);
   connectionsPoll(store, CONNECTIONS_LATER);
@@ -103,7 +105,7 @@ it.each<[string, (store: Store) => string, string]>([
   const store = twoClusters();
   store.update('atlas-b', { synced: true });
   const abort = new AbortController();
-  const res = eventsResponse(store, `http://netatlas.test/api/events${query(store)}`, abort.signal);
+  const res = eventsResponse(store, `http://netatlas.test/api/events${query(store)}`, abort.signal, SIGNED_IN);
   // Announced right after the subscribing: sent once, neither lost nor doubled by the version check.
   store.update('atlas-a', { synced: true });
   abort.abort();
@@ -113,7 +115,7 @@ it.each<[string, (store: Store) => string, string]>([
 it("a cluster's stream given another version names its cluster in the change it sends at once", async () => {
   const store = twoClusters();
   const abort = new AbortController();
-  const res = eventsResponse(store, 'http://netatlas.test/api/events?cluster=atlas-b&since=a-page-rendered-before-a-change', abort.signal);
+  const res = eventsResponse(store, 'http://netatlas.test/api/events?cluster=atlas-b&since=a-page-rendered-before-a-change', abort.signal, SIGNED_IN);
   abort.abort();
   expect(await res.text()).toBe(`${RETRY}${CHANGE_B}`);
 });
@@ -142,7 +144,7 @@ it.each<[string, string, (store: Store) => void, string]>([
   const since = store.version();
   change(store);
   const abort = new AbortController();
-  const res = eventsResponse(store, `http://netatlas.test/api/events${query}${query ? '&' : '?'}since=${since}`, abort.signal);
+  const res = eventsResponse(store, `http://netatlas.test/api/events${query}${query ? '&' : '?'}since=${since}`, abort.signal, SIGNED_IN);
   abort.abort();
   expect(await res.text()).toBe(expected);
 });
@@ -152,7 +154,7 @@ it("a version from another store sends one change at once, though the stream's c
   const since = twoClusters().version();
   const store = twoClusters();
   const abort = new AbortController();
-  const res = eventsResponse(store, `http://netatlas.test/api/events?cluster=atlas-a&since=${since}`, abort.signal);
+  const res = eventsResponse(store, `http://netatlas.test/api/events?cluster=atlas-a&since=${since}`, abort.signal, SIGNED_IN);
   abort.abort();
   expect(await res.text()).toBe(`${RETRY}${CHANGE_A}`);
 });
@@ -167,6 +169,31 @@ it('sends a ping every 25 s, so proxies keep the connection open', async () => {
   expect(await new Response(stream).text()).toBe('retry: 3000\n\n: ping\n\n: ping\n\n');
 });
 
+// The route checks the session once, when the stream opens; the stream then asks again as it runs, so a session that
+// ends, signed out, changed password or 12 hours, stops sending changes within 30 s.
+it.each<[string, boolean, number, boolean]>([
+  ['a stream whose session ends is closed 30,000 ms on', false, 30_000, true],
+  ['a stream whose session goes on is still open 90,000 ms on', true, 90_000, false],
+])('%s', async (_name, signedInAfterOpening, ms, closed) => {
+  // setImmediate stays real, to let the read of a closed stream settle.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+  let signedIn = true;
+  const abort = new AbortController();
+  const res = eventsResponse(twoClusters(), 'http://netatlas.test/api/events', abort.signal, () => signedIn);
+  let ended = false;
+  const read = res.text().then(() => {
+    ended = true;
+  });
+  signedIn = signedInAfterOpening;
+  await vi.advanceTimersByTimeAsync(ms);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const endedThen = ended;
+  // Ends an open stream too, so no row waits on it.
+  abort.abort();
+  await read;
+  expect(endedThen).toBe(closed);
+});
+
 it.each<[string, Store | undefined, string, (string | number | null)[]]>([
   ['one known cluster streams', twoClusters(), 'http://netatlas.test/api/events?cluster=atlas-a', [200, 'text/event-stream', 'no-cache, no-transform', 'no']],
   ['no cluster streams them all', twoClusters(), 'http://netatlas.test/api/events', [200, 'text/event-stream', 'no-cache, no-transform', 'no']],
@@ -174,7 +201,7 @@ it.each<[string, Store | undefined, string, (string | number | null)[]]>([
   ['before register() has made the store', undefined, 'http://netatlas.test/api/events', [503, 'text/plain;charset=UTF-8', null, null]],
 ])('GET /api/events %#: %s', (_name, store, url, expected) => {
   const abort = new AbortController();
-  const res = eventsResponse(store, url, abort.signal);
+  const res = eventsResponse(store, url, abort.signal, SIGNED_IN);
   abort.abort();
   expect([res.status, res.headers.get('Content-Type'), res.headers.get('Cache-Control'), res.headers.get('X-Accel-Buffering')]).toStrictEqual(expected);
 });

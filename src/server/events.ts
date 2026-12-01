@@ -18,17 +18,23 @@ const PING_MS = 25_000;
  * since then that this stream would have been sent, the stream sends one `change` at once, naming its
  * cluster, or none for every cluster's stream. Another cluster's change, or a poll of a source the page
  * does not show, sends nothing, so a page that missed nothing it shows renders once.
+ *
+ * `opts.stillSignedIn` is asked at each ping: the route checked the session once, when the stream opened, and a
+ * session that ends after that (signed out, a changed password, 12 hours) closes the stream at the next ping.
  */
 export function eventStream(
   store: Store,
   cluster: string | null,
   signal: AbortSignal,
-  opts?: Partial<FollowedKinds> & { since?: string },
+  opts?: Partial<FollowedKinds> & { since?: string; stillSignedIn?: () => boolean },
 ): ReadableStream<Uint8Array> {
   const kinds: FollowedKinds = { traffic: opts?.traffic ?? false, findings: opts?.findings ?? false, connections: opts?.connections ?? false };
   const since = opts?.since;
+  const stillSignedIn = opts?.stillSignedIn ?? (() => true);
   const encoder = new TextEncoder();
   let stop = () => {};
+  // Set once the stream is closed or cancelled, so a later abort or ping closes nothing twice.
+  let ended = false;
   return new ReadableStream<Uint8Array>({
     start(controller) {
       const send = (text: string) => controller.enqueue(encoder.encode(text));
@@ -41,19 +47,23 @@ export function eventStream(
         if (cluster === null || name === cluster) change(name);
       });
       if (since !== undefined && store.changedSince(since, cluster, kinds)) change(cluster);
-      const ping = setInterval(() => send(': ping\n\n'), PING_MS);
+      const end = () => {
+        if (ended) return;
+        ended = true;
+        stop();
+        signal.removeEventListener('abort', end);
+        controller.close();
+      };
+      const ping = setInterval(() => (stillSignedIn() ? send(': ping\n\n') : end()), PING_MS);
       stop = () => {
         off();
         clearInterval(ping);
-      };
-      const end = () => {
-        stop();
-        controller.close();
       };
       if (signal.aborted) end();
       else signal.addEventListener('abort', end, { once: true });
     },
     cancel() {
+      ended = true;
       stop();
     },
   });
@@ -64,9 +74,9 @@ export function eventStream(
  * store, 404 for a cluster the registry does not list. `traffic=1` adds the traffic changes, for the pages
  * that show traffic, `findings=1` the findings changes and `connections=1` the connections changes, for the
  * pages that show each. `since`, the store's version the page was rendered from, makes the stream send one
- * change at once when a change it follows came since.
+ * change at once when a change it follows came since. The stream closes once `stillSignedIn` answers false.
  */
-export function eventsResponse(store: Store | undefined, url: string, signal: AbortSignal): Response {
+export function eventsResponse(store: Store | undefined, url: string, signal: AbortSignal, stillSignedIn: () => boolean): Response {
   if (!store) return new Response('netatlas is starting', { status: 503 });
   const params = new URL(url).searchParams;
   const cluster = params.get('cluster');
@@ -77,6 +87,7 @@ export function eventsResponse(store: Store | undefined, url: string, signal: Ab
     findings: params.get('findings') === '1',
     connections: params.get('connections') === '1',
     ...(since === null ? {} : { since }),
+    stillSignedIn,
   };
   return new Response(eventStream(store, cluster, signal, opts), {
     headers: {

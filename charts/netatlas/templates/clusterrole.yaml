@@ -1,7 +1,16 @@
-{{- if and (eq .Values.mode "ui") (include "netatlas.inCluster" .) }}
-# Read access to the cluster netatlas runs in, for an inCluster login, and only then: the kinds the
-# direct source watches, and Kubescape's results, which netatlas lists and reads but never watches; no
-# Secrets. The rules live in one file, which reader mode and deploy/reader-access.yaml also grant, for
-# the clusters read from outside. This binding names no group: only reader mode binds netatlas.dev:netatlas.
-{{ include "netatlas.readAccess" (dict "root" . "name" (printf "%s-reader" (include "netatlas.name" .)) "serviceAccount" (include "netatlas.name" .)) }}
+{{- if and (ne .Values.mode "access") (include "netatlas.inCluster" .) }}
+{{- $name := include "netatlas.name" . }}
+{{- $subjects := include "netatlas.subjects" . | fromJsonArray }}
+# Read access to the cluster netatlas runs in, for an inCluster login, and only then: the kinds the direct source
+# watches, and Kubescape's results, which netatlas lists and reads but never watches; no Secrets. The rules live in one
+# file, which access mode and the setup of a cluster added on the page also grant. This binding names no group: only
+# access mode binds netatlas.dev:netatlas.
+{{ include "netatlas.readAccess" (dict "root" . "name" (printf "%s-reader" $name) "rulesFile" "files/reader-rules.yaml" "subjects" $subjects) }}
+{{- if eq .Values.mode "writer" }}
+---
+# writer only: create and update on NetworkPolicies in every namespace of this cluster, for Apply with netatlas's
+# account. RBAC only adds rights and cannot leave a namespace out, so netatlas itself refuses to apply with this role in
+# apply.refusedNamespaces and in its own namespace.
+{{ include "netatlas.readAccess" (dict "root" . "name" (printf "%s-writer" $name) "rulesFile" "files/writer-rules.yaml" "subjects" $subjects) }}
+{{- end }}
 {{- end }}

@@ -2,6 +2,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { KubeConfig } from '@kubernetes/client-node';
 import { expect, vi } from 'vitest';
 import type { ConnectionsPoll } from '@/model/connections-status';
+import { field, isRecord, text } from '@/model/is-record';
+import { KUBESCAPE_API } from '@/model/kubescape';
 import type { ClusterConfig } from '@/server/registry';
 import { kubeGetter, type KubeGet } from '@/server/sources/kube-get';
 import { kubescapeSource } from '@/server/sources/kubescape';
@@ -14,14 +16,14 @@ const CONTEXT = `kind-${CLUSTER}`;
 export const AGENT_CLUSTER: ClusterConfig = { name: CLUSTER, login: { type: 'inCluster' }, istio: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' } };
 /** Longer than any test: a source polls once, at its start. */
 const ONCE = 600_000;
-/** The ServiceAccount the chart makes in reader mode: the login netatlas reads a cluster with. */
+/** The ServiceAccount the chart makes in access mode: the login netatlas reads a cluster with. */
 const READER_NAMESPACE = 'netatlas-access';
-const READER = 'netatlas-reader';
+const READER = 'netatlas';
 
 /**
  * The cluster's server and CA as kind gives them, with the reader's token as the only login: kind's admin user is
  * replaced, so every read the tests make is one the reader's role allows. The token comes from kubectl create token,
- * never from the reader's Secret, which netatlas never reads; it is kept in the KubeConfig's user and nowhere else,
+ * never from the token Secret netatlas-token; it is kept in the KubeConfig's user and nowhere else,
  * and kubectl's output is returned, never printed.
  */
 export function readerConfig(): KubeConfig {
@@ -43,6 +45,42 @@ export function readerConfig(): KubeConfig {
 export function readerGet(): KubeGet {
   return kubeGetter(readerConfig());
 }
+
+/** The body of one GET; any other answer stops the test with what it was. kubeGetter builds no reason from the login. */
+export async function read(get: KubeGet, path: string): Promise<unknown> {
+  const answer = await get.get(path);
+  switch (answer.type) {
+    case 'ok':
+      return answer.body;
+    case 'status':
+      throw new Error(`GET ${path}: the API server answered ${answer.status}`);
+    case 'too-large':
+      throw new Error(`GET ${path}: the answer was larger than kubeGetter's cap`);
+    case 'failed':
+      throw new Error(`GET ${path}: ${answer.reason}`);
+  }
+}
+
+/**
+ * The profiles a plain list of one namespace gives, asked as netatlas asks, a page of up to 500. A namespace here holds
+ * a few, so a second page means the list is not what the test thinks it read.
+ */
+export async function listed(get: KubeGet, namespace: string): Promise<unknown[]> {
+  const path = `${KUBESCAPE_API}/namespaces/${namespace}/containerprofiles?limit=500`;
+  const list = await read(get, path);
+  if (text(field(field(list, 'metadata'), 'continue'))) throw new Error(`GET ${path}: the list has a second page`);
+  const items = field(list, 'items');
+  if (!Array.isArray(items)) throw new Error(`GET ${path}: the answer is not a list`);
+  return items;
+}
+
+const SERIES = 'kubescape.io/report-series-id';
+export const labelOf = (profile: unknown, label: string) => field(field(field(profile, 'metadata'), 'labels'), label);
+/** A short-lived copy of a profile, which the list holds while the profile learns and netatlas skips before any GET. */
+export const isSeriesCopy = (profile: unknown) => {
+  const annotations = field(field(profile, 'metadata'), 'annotations');
+  return isRecord(annotations) && SERIES in annotations;
+};
 
 /**
  * Whether the API server lets the reader do `verb` on `resource` in `namespace`. Asked with kind's admin login

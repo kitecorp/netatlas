@@ -1,6 +1,6 @@
 # Kubescape with netatlas's chart
 
-netatlas's chart can install Kubescape in the same release. Kubescape then scans each workload's images and configuration, and the [Findings](findings.md) view reads its results. Its node agent records the connections each container makes, which netatlas shows ([Connections](connections.md)), and Kubescape builds a NetworkPolicy for each workload from them ([Suggested policies](suggested-policies.md)). Kubescape is off by default, and the value `kubescape-operator.enabled` turns it on, in either mode of the chart: with netatlas in ui mode, or with the read access in reader mode.
+netatlas's chart can install Kubescape in the same release. Kubescape then scans each workload's images and configuration, and the [Findings](findings.md) view reads its results. Its node agent records the connections each container makes, which netatlas shows ([Connections](connections.md)), and Kubescape builds a NetworkPolicy for each workload from them ([Suggested policies](suggested-policies.md)). Kubescape is off by default, and the value `kubescape-operator.enabled` turns it on, in every mode of the chart: with netatlas in writer or viewer mode, or with the read access in access mode.
 
 A cluster that keeps a Kubescape installed with Kubescape's own chart keeps it: [A Kubescape you installed yourself](#a-kubescape-you-installed-yourself).
 
@@ -19,7 +19,7 @@ Kubescape's objects are the release's: an upgrade changes them and an uninstall 
 
 ## Kubescape and Secrets
 
-Kubescape's accounts `kubescape` and `operator`, in the namespace `kubescape`, may get, list and watch every Secret of the cluster Kubescape runs in, and so may anyone who can run a pod as one of them. Kubescape reads image pull Secrets that way, to scan private images. In the cluster netatlas runs in, that includes the token netatlas holds for each cluster it reads; in a cluster netatlas reads, it includes the reader token in `netatlas-access` ([Keeping the reader token safe](clusters.md#keeping-the-reader-token-safe)).
+Kubescape's accounts `kubescape` and `operator`, in the namespace `kubescape`, may get, list and watch every Secret of the cluster Kubescape runs in, and so may anyone who can run a pod as one of them. Kubescape reads image pull Secrets that way, to scan private images. In the cluster netatlas runs in, that includes netatlas's password and the token netatlas holds for each cluster it reads; in a cluster netatlas reads, it includes the token in `netatlas-access` ([Keeping the reader token safe](clusters.md#keeping-the-reader-token-safe)).
 
 netatlas's chart keeps Kubescape's default. To take that access away, set `kubescape-operator.global.enableClusterWideSecretAccess=false`. Kubescape's own install notes say what you lose: with `capabilities.nodeSbomGeneration` at its default, `enable`, the node agent still lists the packages of private images, but where it is `disable`, which a cluster needs where the node agent cannot run ([The values](findings.md#the-values)), Kubescape scans images from public registries only. What else the value changes in Kubescape's results was not measured. A Kubescape installed with its own chart has the same default, and takes the value as `global.enableClusterWideSecretAccess=false`.
 
@@ -69,35 +69,29 @@ Measured once, in a trial on one node with small example containers: the node ag
 In the cluster netatlas runs in, add `--set kubescape-operator.enabled=true` to the command of [Install](install.md). One install then gives netatlas and Kubescape:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --namespace netatlas --create-namespace -f values.yaml --set kubescape-operator.enabled=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true
 ```
 
 Kubescape's accounts can then read every Secret of that cluster, the tokens netatlas holds among them, unless you also set `kubescape-operator.global.enableClusterWideSecretAccess=false` ([Kubescape and Secrets](#kubescape-and-secrets)).
 
-In a cluster netatlas reads, add it to the command of [Reader mode](reader-mode.md):
+In a cluster netatlas reads, add it to the command of [Access mode](access-mode.md):
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=reader --set kubescape-operator.enabled=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set kubescape-operator.enabled=true
 ```
 
 Helm installs a chart's CRDs only on its first install, so to turn Kubescape on in a release that exists, apply Kubescape's CRDs first, then upgrade the release in its namespace:
 
 ```sh
-kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.4.0/deploy/kubescape-crds.yaml
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.enabled=true
+kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/deploy/kubescape-crds.yaml
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.enabled=true
 ```
 
 ### When the chart refuses
 
-An upgrade of a release from before 0.4.0 that keeps its old values fails with:
-
-`This release's values lack netatlas 0.4.0's defaults (mode, kubescape-operator.enabled). That happens when a chart is upgraded with --reuse-values. Run the upgrade again with --reset-then-reuse-values in its place.`
-
-Without the check, such an upgrade would render none of netatlas's objects, and would install Kubescape unasked. Run the same upgrade with `--reset-then-reuse-values`, as the commands above do.
-
 With Kubescape on, the chart checks that Kubescape's CRDs are in the cluster, and fails when one is missing. In a cluster that holds none of them, the message is:
 
-`Kubescape's CRDs are missing (clustersecurityexceptions.kubescape.io, operatorcommands.kubescape.io, rules.kubescape.io, runtimerulealertbindings.kubescape.io, securityexceptions.kubescape.io, servicesscanresults.kubescape.io). Helm installs a chart's CRDs only on its first install: apply them first with kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.4.0/deploy/kubescape-crds.yaml`
+`Kubescape's CRDs are missing (clustersecurityexceptions.kubescape.io, operatorcommands.kubescape.io, rules.kubescape.io, runtimerulealertbindings.kubescape.io, securityexceptions.kubescape.io, servicesscanresults.kubescape.io). Helm installs a chart's CRDs only on its first install: apply them first with kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/deploy/kubescape-crds.yaml`
 
 You meet it when an upgrade turns Kubescape on before the CRDs are applied: apply them, then upgrade again. You also meet it when you preview a first install with `helm install --dry-run=server`, because a dry run installs no CRD: apply the CRDs first, or preview with `--dry-run=client`, which reads nothing from the cluster and skips the check.
 
@@ -121,7 +115,7 @@ Deleting the namespace removes Kubescape's results and records with it. Kubescap
 Turn Kubescape off with an upgrade:
 
 ```sh
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.4.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.enabled=false
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.enabled=false
 ```
 
 That, or `helm uninstall` of the release, deletes Kubescape's objects and the namespace `kubescape`, with everything Kubescape kept there: its results and its records. Kubescape's six CRDs stay, because Helm never deletes a CRD it installed as one, and so does any resource made of them, such as a security exception. The eleven CRDs rendered as ordinary objects go with the release.

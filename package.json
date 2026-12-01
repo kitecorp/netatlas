@@ -1,6 +1,6 @@
 {
   "name": "netatlas",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "See the network policies of several Kubernetes clusters from one place.",
   "license": "Apache-2.0",
@@ -8,11 +8,12 @@
     "node": ">=26.13.1"
   },
   "scripts": {
-    "typecheck": "next typegen && tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit --incremental false",
     "lint": "oxlint --deny-warnings",
     "test": "vitest run --project unit",
     "test:package": "vitest run --project package",
     "test:kind-chart": "vitest run --project kind-chart",
+    "test:kind-login": "vitest run --project kind-login",
     "test:node-agent": "vitest run --project node-agent",
     "build": "next build",
     "start:standalone": "node scripts/start-standalone.mjs",

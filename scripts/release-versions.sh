@@ -109,7 +109,7 @@ elif [[ ! $icon =~ $at_tag || ${BASH_REMATCH[1]} != "v$version" ]]; then
 fi
 
 # The docs' commands name the release too: the chart a person installs or upgrades to, and the files a person applies
-# from the repository, such as the reader access. A command left behind installs another version's chart or applies
+# from the repository, such as Kubescape's CRDs. A command left behind installs another version's chart or applies
 # another version's rules. Each hit is file:line:text, from the README, the chart's README and the docs pages.
 docs_files=()
 # The glob is the repository's, so the check reads the same files from any folder it is run in.
@@ -179,7 +179,7 @@ docs_name_the_release "$app_version_named" "the chart's appVersion "
 
 # A person applies the Terraform example as the docs fetch it: a clone of the repository at a tag, or that tag fetched
 # and checked out in the clone that holds the example's state. At an older tag the example makes its own ClusterRole,
-# which the chart's reader mode cannot install over, and a branch moves after the release. A command is read whole,
+# which the chart's access mode cannot install over, and a branch moves after the release. A command is read whole,
 # whichever order its options are in and over as many lines as it is continued on, and named by the line it starts on.
 # Each kind must be named on some page, so a page that loses its command fails even while another page keeps the other
 # kind.

@@ -1,4 +1,4 @@
-# netatlas's chart in reader mode with Kubescape's storage alone, for atlas-b in the kind battery
+# netatlas's chart in access mode with Kubescape's storage alone, for atlas-b in the kind battery
 # (scripts/e2e/kubescape.sh). Storage serves the API netatlas reads, and every capability that scans is off, so
 # nothing runs a scan: CI downloads no vulnerability database (210 MB per run), and the journeys read the fixed results
 # that kubescape.sh writes into it from src/model/fixtures/kubescape/. Values given with --values win over the chart's

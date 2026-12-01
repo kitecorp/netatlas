@@ -1,15 +1,28 @@
 import type { ApplyDeps } from './apply';
-import { kubeConfigWithToken } from './logins/kubeconfig';
+import { kubeConfigFor, kubeConfigWithToken } from './logins/kubeconfig';
 import { createPolicy, replacePolicy } from './policy-writes';
-import { registeredCluster } from './start';
+import { serverSettings } from './settings';
+import type { SignedIn } from './signed-in';
 import { getStore } from './store';
 
-/** What the two write routes, PUT that replaces and POST that creates, give apply.ts. */
-export const applyDeps: ApplyDeps = {
-  cluster: (name) => getStore()?.clusters.get(name),
-  config: (name) => registeredCluster(name),
-  replace: (c, token, body) => replacePolicy(kubeConfigWithToken(c, token), body),
-  create: (c, token, body) => createPolicy(kubeConfigWithToken(c, token), body),
-  // The one line each write logs names the policy and the status; the body, with its token, never reaches a log.
-  log: (line) => console.log(line),
-};
+/** What the two write routes, PUT that replaces and POST that creates, give apply.ts: the store read with the route's session. */
+export function applyDepsFor(signedIn: SignedIn): ApplyDeps {
+  const entryOf = (name: string) => getStore(signedIn)?.clusters.get(name);
+  return {
+    settings: serverSettings(),
+    // Both writes read the cluster from the store's entry, as the editor's pages read the line that names where a
+    // person's token goes (tokenDestination), so that line names the server the token is sent to.
+    cluster: entryOf,
+    config: (name) => entryOf(name)?.config,
+    // A KubeConfig made for this one write, with the person's token as its only credential, and then dropped.
+    replace: (c, token, body) => replacePolicy(kubeConfigWithToken(c, token), body),
+    create: (c, token, body) => createPolicy(kubeConfigWithToken(c, token), body),
+    // netatlas's own login for the cluster, the one it reads it with. A cluster added on the page is reached through the
+    // guarded config kubeConfigFor builds for it, so these writes pass the same address check as its reads.
+    replaceAsNetatlas: (c, body) => replacePolicy(kubeConfigFor(c), body),
+    createAsNetatlas: (c, body) => createPolicy(kubeConfigFor(c), body),
+    // The one line each write logs names the policy, the status, the account and the session's tag; the body, with any
+    // token, never reaches a log.
+    log: (line) => console.log(line),
+  };
+}

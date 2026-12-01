@@ -95,15 +95,15 @@ jobs:
       - name: Chart.lock is the one committed
         run: git diff --exit-code -- charts/netatlas/Chart.lock
       # helm lint exits 0 when a template calls fail, so each lint has a helm template with the same values beside it,
-      # which exits 1 when one of the chart's checks refuses the values. Reader mode installs only in netatlas-access.
+      # which exits 1 when one of the chart's checks refuses the values. Access mode installs only in netatlas-access.
       - name: Lint and render the chart for two clusters
         run: |
           helm lint charts/netatlas --values charts/netatlas/ci/two-clusters-values.yaml
           helm template netatlas charts/netatlas --values charts/netatlas/ci/two-clusters-values.yaml > /dev/null
-      - name: Lint and render the chart in reader mode
+      - name: Lint and render the chart in access mode
         run: |
-          helm lint charts/netatlas --values charts/netatlas/ci/reader-values.yaml --namespace netatlas-access
-          helm template netatlas charts/netatlas --values charts/netatlas/ci/reader-values.yaml --namespace netatlas-access > /dev/null
+          helm lint charts/netatlas --values charts/netatlas/ci/access-values.yaml --namespace netatlas-access
+          helm template netatlas charts/netatlas --values charts/netatlas/ci/access-values.yaml --namespace netatlas-access > /dev/null
       # helm lint does not read the artifacthub.io annotations; Artifact Hub's own linter does. Its image is
       # pinned by digest, which cannot move, and is built for linux/amd64 only, so on these arm64 runners it runs under
       # QEMU. The image that installs QEMU for amd64 is pinned by digest too, rather than the action's default, latest,
@@ -222,13 +222,22 @@ jobs:
       - run: npm ci
       - run: npx playwright install chromium
       - run: bash scripts/e2e/up.sh
-      # kubescape.sh before install.sh: atlas-b's release in reader mode makes the token install.sh copies to atlas-a.
+      # kubescape.sh before install.sh: atlas-b's release in access mode makes the token install.sh copies to atlas-a.
       - run: bash scripts/e2e/kubescape.sh
       - run: bash scripts/e2e/install.sh
       # The chart's CRD check against atlas-b's release, which needs a cluster, so it runs here and not in package.
       - run: npm run test:kind-chart
       - run: bash scripts/e2e/wait-traffic.sh
       - run: npm run e2e:kind
+        id: journeys
+      # A second release, installed in atlas-a with no password given and then upgraded, as a person would
+      # (test/kind-login). It reads atlas-a alone, so journey 99 stopping atlas-b's node does not touch it. It runs
+      # whenever the journeys ran, green or red: its release and namespace are its own, so a red journey does not hide a
+      # red install. It does not run after an earlier step failed, when atlas-a or the image install.sh loaded into it may
+      # be missing, nor once the run is cancelled. It writes nothing under e2e-logs/ or playwright-report/, which the
+      # upload below keeps, so the password the install makes cannot reach the artifact.
+      - run: npm run test:kind-login
+        if: ${{ !cancelled() && (steps.journeys.outcome == 'success' || steps.journeys.outcome == 'failure') }}
       - name: Gather what failed
         if: failure() || cancelled()
         run: |
@@ -290,7 +299,7 @@ jobs:
           path: playwright-report/
           if-no-files-found: ignore
 
-  # Kubescape's real node agent, in a kind cluster of its own with the chart installed in reader mode, and what netatlas
+  # Kubescape's real node agent, in a kind cluster of its own with the chart installed in access mode, and what netatlas
   # relies on in what it records. Docker Desktop's kernel cannot run the agent, so this runs only here.
   node-agent:
     runs-on: netatlas-arm64

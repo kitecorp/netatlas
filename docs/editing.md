@@ -1,6 +1,6 @@
 # Editing and Apply
 
-The editor changes one NetworkPolicy as a draft in your browser, then shows the change as a line difference before anything is saved. The draft ends in Copy YAML, for the policy's file in git, or in Apply, which writes it to the cluster with your own token. The editor also opens the NetworkPolicy Kubescape suggests for a workload, as a new policy that Create policy creates with your own token ([Suggested policies](suggested-policies.md)).
+The editor changes one NetworkPolicy as a draft in your browser, then shows the change as a line difference before anything is saved. The draft ends in Copy YAML, for the policy's file in git, or in Apply, which writes it to the cluster with netatlas's own account or with your own token. The editor also opens the NetworkPolicy Kubescape suggests for a workload, as a new policy that Create policy creates the same two ways ([Suggested policies](suggested-policies.md)).
 
 ## Open the editor
 
@@ -14,7 +14,7 @@ The name of an Istio AuthorizationPolicy opens its YAML, which you cannot edit (
 
 ## The draft
 
-Every edit changes the draft in your browser tab; nothing reaches netatlas or the cluster until you press Copy YAML or Apply with my token. The editor shows the policy as two sides around the pods it covers: who may call in on the left, what they may call on the right.
+Every edit changes the draft in your browser tab; nothing reaches netatlas or the cluster until you press Copy YAML, Apply with netatlas's account or Apply with my own token. The editor shows the policy as two sides around the pods it covers: who may call in on the left, what they may call on the right.
 
 - **Locks.** Each side has a lock. Restricted means only the side's rules may pass; open means anything may. Opening a side keeps its rules on screen, and they apply again once you restrict it.
 - **Add rule.** Each side has three boxes: outside the cluster, the policy's own namespace, and across the cluster. A box's Add rule offers what fits there: any address or an address range, every pod or pods with labels, pods in chosen namespaces, and on the out side Kubernetes DNS. A form asks for the labels, the address range and the ports, and says how to write a field that does not parse.
@@ -26,7 +26,31 @@ Every edit changes the draft in your browser tab; nothing reaches netatlas or th
 
 ## Apply
 
-Apply asks for a token for the policy's cluster and writes the draft with it, so Kubernetes decides whether you may change the policy. The token is sent in that one request and is not stored, logged or shown again. Apply is offered only on a page the browser counts as secure: HTTPS, or `localhost` and `127.0.0.1` through port-forward. Elsewhere the editor says `Apply needs netatlas to be opened over HTTPS or through kubectl port-forward, so the token is not sent in plain text. Copy YAML still works.`
+Apply writes the draft to the cluster, and asks how when you press `Apply to cluster`:
+
+- **Apply with netatlas's account** needs no token. The write uses the rights this install gave netatlas: in mode writer, the default, create and update on NetworkPolicies in every namespace, in the cluster netatlas runs in and in each cluster added on the page, and no delete. Whoever is signed in may press it.
+- **Apply with my own token** asks for a token for the policy's cluster and writes the draft with it, so Kubernetes decides whether you may change the policy. The token is sent in that one request and is not stored, logged or shown again.
+
+In mode viewer the panel offers only the token. Create policy, for the NetworkPolicy Kubescape suggests, works the same way and asks `Create with netatlas's account` or `Create with my own token`.
+
+Where the panel asks for a token, a line under the field says where it goes: `Your token goes to <server>.` for a cluster in your values, with the address of its API server, and `Your token goes to <server>. <cluster> was added on the page.` for a cluster added on the page. For the cluster netatlas runs in it says `Your token goes to the API server of the cluster netatlas runs in.` Read it before you paste a token: anyone who signs in can remove a cluster added on the page and add another server under its name. Create policy's review shows the same line after what the create does.
+
+Both are offered only on a page the browser counts as secure: HTTPS, or `localhost` and `127.0.0.1` through port-forward. Elsewhere the editor says `Apply needs netatlas to be opened over HTTPS or through kubectl port-forward, so the token is not sent in plain text. Copy YAML still works.`
+
+### Where netatlas's account does not write
+
+netatlas refuses to write with its own account, and says to apply with your own token, in these cases:
+
+- **A refused namespace.** The namespaces of `apply.refusedNamespaces`, `kube-system`, `kube-public`, `kube-node-lease` and `netatlas-access` by default, and any namespace named like the one netatlas is installed in, in every cluster: `netatlas does not apply with its own account in <namespace> (apply.refusedNamespaces). Apply with your own token.` The check is netatlas's own. In Kubernetes the account may write NetworkPolicies in every namespace.
+- **Mode viewer.** `This netatlas is installed in mode viewer: Apply takes your own token.`
+- **A cluster where netatlas's account may not change NetworkPolicies**, for example one listed in your values with a token that holds the reader role only: `netatlas's account may not change NetworkPolicies in <cluster>: it was given read access only. Apply with your own token.`
+- **A cluster that does not accept netatlas's own login:** `<cluster> did not accept netatlas's own login. Apply with your own token.`
+
+A write with your own token is never refused for these reasons, since Kubernetes decides what the token may do.
+
+The log records each Apply with the account and the session: `apply {"cluster":...,"namespace":...,"name":...,"status":...,"action":...,"as":...,"session":...}`. The session is the first 8 characters of the sign-in's hash. netatlas cannot tell the people who signed in apart, because they share one username and password, so the log names no person.
+
+### Get a token
 
 To get a token:
 
@@ -59,6 +83,7 @@ A token may create a policy when its Role allows `create` on `networkpolicies` i
 Apply writes nothing, keeps your draft and says why when:
 
 - The policy changed in the cluster after you opened it: `The policy changed in the cluster after you opened it, so nothing was written. Copy your YAML, then reload to start from the cluster's version.` netatlas never overwrites a newer version.
+- netatlas's account may not write there: one of the sentences of [Where netatlas's account does not write](#where-netatlass-account-does-not-write).
 - Kubernetes does not accept the token: `Kubernetes did not accept this token. Check that it is for <cluster> and has not expired.`
 - Kubernetes refuses the change, for example because the token may not update the policy: `Kubernetes refused the change:` followed by Kubernetes' own message.
 - netatlas cannot reach the cluster: `netatlas cannot reach this cluster now, so it cannot apply. Copy YAML still works.` Apply is not offered until the cluster answers again.

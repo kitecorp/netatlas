@@ -40,7 +40,7 @@ description = 'Turn on Kubescape inside the netatlas chart, see what its node ag
 
 ['docs/suggested-policies.html']
 title = 'Suggested NetworkPolicies from Kubescape · netatlas'
-description = "Review the NetworkPolicy Kubescape built from what it saw, see what it would change, and create it in the cluster with your own token."
+description = "Review the NetworkPolicy Kubescape built from what it saw, see what it would change, and create it with netatlas's account or your own token."
 
 ['docs/connections.html']
 title = 'Connections Kubescape saw, beside your policies · netatlas'
@@ -48,23 +48,23 @@ description = "See the calls Kubescape's node agent recorded for each workload, 
 
 ['docs/clusters.html']
 title = 'Connect several Kubernetes clusters to one UI · netatlas'
-description = 'List each cluster netatlas reads and how it logs in: its own ServiceAccount, the reader token, or an EKS IAM role. One cluster down stops nothing else.'
+description = 'Add a cluster on the page by pasting a kubeconfig once, or list it in values with how netatlas logs in: its ServiceAccount, a token or an EKS IAM role.'
 
-['docs/reader-mode.html']
-title = 'Reader mode: the read access in each cluster · netatlas'
-description = "Install only the access netatlas reads with in each cluster it reads, with the same Helm chart in reader mode, and copy its token or map an EKS role."
+['docs/access-mode.html']
+title = 'Access mode: the read access in each cluster · netatlas'
+description = "Install only the access netatlas reads with in each cluster it reads, with the same Helm chart in access mode, and copy its token or map an EKS role."
 
 ['docs/eks.html']
 title = 'Read EKS clusters with an IAM role, no kubeconfig · netatlas'
-description = "Give netatlas's pod an IAM role, map it to a read-only group with an EKS access entry, and read EKS clusters across accounts. Terraform example included."
+description = "Give netatlas's pod an IAM role, map it to netatlas's group with an EKS access entry, and read EKS clusters across accounts. Terraform example included."
 
 ['docs/install.html']
 title = 'Install netatlas with Helm on any Kubernetes cluster'
-description = 'The Helm chart in ui mode or reader mode: what it creates, its values, the role it grants, and how to reach netatlas with port-forward or an ingress.'
+description = 'The Helm chart: what it creates, its values, how you sign in, the role it grants, and how to reach netatlas with port-forward or an ingress.'
 
 ['docs/editing.html']
 title = 'NetworkPolicy editor with a diff before Apply · netatlas'
-description = 'Change one NetworkPolicy as a draft, see the line difference, then copy the YAML for git or apply it with your own token. netatlas never stores the token.'
+description = "Change one NetworkPolicy as a draft, see the line difference, then copy the YAML for git or apply it with netatlas's account or your own token."
 
 ['docs/todo.html']
 title = 'What netatlas does not do yet'

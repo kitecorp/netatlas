@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 /**
  * Runs kubectl against one kind cluster's context (`kind-atlas-a`) and returns what it prints.
@@ -23,6 +23,11 @@ export function createObject(context: string, object: object): string {
 }
 
 /** A short-lived token for a ServiceAccount, as a person would paste it into Apply. It is never printed. */
-export function createToken(context: string, namespace: string, account: string): string {
-  return kubectl(context, '--namespace', namespace, 'create', 'token', account, '--duration', '15m').trim();
+export function createToken(context: string, namespace: string, account: string, duration = '15m'): string {
+  return kubectl(context, '--namespace', namespace, 'create', 'token', account, '--duration', duration).trim();
+}
+
+/** What `kubectl auth can-i <args>` prints, `yes` or `no`: it exits 1 for no, which is an answer, not a failure. */
+export function canI(context: string, ...args: string[]): string {
+  return spawnSync('kubectl', ['--context', context, 'auth', 'can-i', ...args], { encoding: 'utf8' }).stdout.trim();
 }

@@ -3,7 +3,7 @@ flowchart TB
     you(["You, in a browser"])
 
     subgraph home["Cluster A"]
-        netatlas["netatlas<br/>one pod, the chart<br/>in ui mode"]
+        netatlas["netatlas<br/>one pod, the chart<br/>in writer mode,<br/>behind a sign-in page"]
         apiA["Kubernetes API"]
         ksA["Kubescape operator<br/>scans images and settings,<br/>records connections, optional"]
         promA["Prometheus<br/>Istio's metrics, optional"]
@@ -13,16 +13,16 @@ flowchart TB
         apiB["Kubernetes API"]
         ksB["Kubescape operator<br/>scans images and settings,<br/>records connections, optional"]
         promB["Prometheus<br/>Istio's metrics, optional"]
-        readerB["the chart in reader mode<br/>the read access only"]
+        readerB["the read access netatlas reads with:<br/>made by netatlas from a kubeconfig<br/>you paste once, or installed by<br/>the chart in access mode"]
     end
 
-    you -->|"opens the views,<br/>gets live updates"| netatlas
+    you -->|"signs in, opens the views,<br/>gets live updates"| netatlas
     netatlas -->|"reads policies,<br/>workloads, findings<br/>and connections"| apiA
     netatlas -->|"reads Istio's<br/>call rates"| promA
     ksA -->|"publishes its findings as<br/>Kubernetes resources"| apiA
-    netatlas -->|"the same reads in every<br/>other cluster you list,<br/>with the reader token<br/>or an EKS login"| apiB
-    netatlas ==>|"the only write,<br/>to any cluster:<br/>a NetworkPolicy<br/>you apply or create<br/>with your own token"| apiB
-    netatlas -->|"reads Istio's<br/>call rates"| promB
+    netatlas -->|"the same reads in every<br/>other cluster you add or list,<br/>with its own account there,<br/>the reader token or an EKS login"| apiB
+    netatlas ==>|"the only change to your objects,<br/>in any cluster:<br/>a NetworkPolicy you apply or create,<br/>with netatlas's account<br/>or your own token"| apiB
+    netatlas -->|"reads Istio's call rates,<br/>for a cluster listed in values"| promB
     apiB ~~~ ksB
     ksB -->|"publishes its findings as<br/>Kubernetes resources"| apiB
     readerB -->|"grants the role<br/>netatlas reads with"| apiB

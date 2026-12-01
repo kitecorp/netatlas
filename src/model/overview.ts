@@ -214,3 +214,12 @@ export function matchesSearch(c: ClusterSnapshot, query: string): boolean {
   const names = [c.name, ...(r?.pods.map((p) => p.workload.name) ?? []), ...policies.map((p) => p.metadata.name)];
   return names.some((n) => n.toLowerCase().includes(q));
 }
+
+/**
+ * What the cluster table says when it lists no cluster. A query of only spaces keeps every cluster (matchesSearch), so
+ * an empty table with no search made means netatlas reads none, as an install that lists no cluster does on its first
+ * screen; only a search made can match no cluster.
+ */
+export function emptyTableText(query: string): string {
+  return query.trim() ? 'No cluster matches the search.' : 'netatlas reads no cluster yet.';
+}

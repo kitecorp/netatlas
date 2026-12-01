@@ -1,0 +1,86 @@
+import { globSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+
+// Every page and route but the sign-in and the probe asks for a session first, before it reads anything, so a person
+// without one cannot tell which cluster names exist: each address names the cluster no-such-cluster and none answers
+// 404. The checks run in the server the container image runs, where a page's redirect is a real 307. This file's
+// requests carry no cookie, also when the other specs run signed in.
+test.use({ storageState: { cookies: [], origins: [] } });
+
+// Playwright loads this file as CommonJS, so __dirname is this folder.
+const APP = join(__dirname, '../../src/app');
+
+/** Each page under src/app with the address this file asks for. A page added later fails the first test until it is listed. */
+const PAGES: readonly (readonly [file: string, path: string])[] = [
+  ['clusters/add/page.tsx', '/clusters/add'],
+  ['findings/[cluster]/[namespace]/[kind]/[name]/page.tsx', '/findings/no-such-cluster/default/deployment/api'],
+  ['findings/[cluster]/page.tsx', '/findings/no-such-cluster'],
+  ['findings/page.tsx', '/findings'],
+  ['map/[cluster]/page.tsx', '/map/no-such-cluster'],
+  ['map/page.tsx', '/map'],
+  ['page.tsx', '/'],
+  ['policies/[cluster]/[namespace]/authorizationpolicies/[name]/page.tsx', '/policies/no-such-cluster/default/authorizationpolicies/allow-api'],
+  ['policies/[cluster]/[namespace]/networkpolicies/[name]/page.tsx', '/policies/no-such-cluster/default/networkpolicies/allow-api'],
+  ['policies/[cluster]/[namespace]/suggested/[kind]/[name]/page.tsx', '/policies/no-such-cluster/default/suggested/deployment/api'],
+  ['policies/[cluster]/page.tsx', '/policies/no-such-cluster'],
+  ['policies/page.tsx', '/policies'],
+  ['traffic/[cluster]/page.tsx', '/traffic/no-such-cluster'],
+  ['traffic/page.tsx', '/traffic'],
+];
+
+/**
+ * The routes of src/server/every-route.test.ts, which holds their list and their 401, with the method each answers, and
+ * the sign-in's own route with its two methods, POST and DELETE, which answer without a session: its comment relies on
+ * Next.js answering a preflight with no CORS headers (src/app/api/session/route.ts).
+ */
+const ROUTES: readonly (readonly [path: string, method: string])[] = [
+  ['/api/clusters/no-such-cluster/namespaces/default/networkpolicies/allow-api', 'PUT'],
+  ['/api/clusters/no-such-cluster/namespaces/default/networkpolicies', 'POST'],
+  ['/api/clusters/no-such-cluster', 'DELETE'],
+  ['/api/clusters', 'GET'],
+  ['/api/events?cluster=no-such-cluster', 'GET'],
+  ['/outbound/no-such-cluster', 'GET'],
+  ['/outbound', 'GET'],
+  ['/api/session', 'POST'],
+  ['/api/session', 'DELETE'],
+];
+
+// Next.js serves a page from a page file written in ts, tsx, js or jsx, so a page added in any of them fails here.
+test('the pages under src/app are the ones this file asks for, but the sign-in page', () => {
+  const found = globSync('**/page.{ts,tsx,js,jsx}', { cwd: APP })
+    .filter((file) => file !== 'sign-in/page.tsx')
+    .sort();
+  expect(found).toStrictEqual(PAGES.map(([file]) => file));
+});
+
+for (const [file, path] of PAGES) {
+  test(`${path} sends a request without a session to /sign-in (${file})`, async ({ request }) => {
+    const answer = await request.get(path, { maxRedirects: 0 });
+    // The Location's path alone: whether Next.js writes it relative or whole is not what this checks.
+    const location = answer.headers().location;
+    expect([answer.status(), location === undefined ? null : new URL(location, 'http://netatlas.test').pathname]).toStrictEqual([307, '/sign-in']);
+  });
+}
+
+// A preflight from another site's page, as a browser sends it before a cross-site PUT or a JSON POST: no route
+// answers it with an Access-Control-Allow-Origin, so the browser never sends the request itself.
+test('a preflight from another site gets no Access-Control-Allow-Origin from any route', async ({ request }) => {
+  const read = async ([path, method]: readonly [string, string]) => {
+    const answer = await request.fetch(path, {
+      method: 'OPTIONS',
+      maxRedirects: 0,
+      headers: { Origin: 'https://other.example', 'Access-Control-Request-Method': method },
+    });
+    return [path, answer.status(), answer.headers()['access-control-allow-origin'] ?? null];
+  };
+  const answers = [];
+  for (const route of ROUTES) answers.push(await read(route));
+  expect(answers).toStrictEqual(ROUTES.map(([path]) => [path, 204, null]));
+});
+
+// images.unoptimized (next.config.ts) keeps the image optimizer off, so it fetches nothing for anyone.
+test('the image optimizer answers 404', async ({ request }) => {
+  const answer = await request.get('/_next/image?url=%2Ffavicon.ico&w=64&q=75', { maxRedirects: 0 });
+  expect(answer.status()).toBe(404);
+});

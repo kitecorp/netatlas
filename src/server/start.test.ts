@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ONE_SAMPLE } from '@/model/fixtures/prometheus';
 import type { ClusterConfig } from './registry';
+import { serverSettingsFile } from './session.fixture';
 import { fakePrometheus, secretFile, testCertificates } from './sources/fake-prometheus.fixture';
 import { registeredCluster, start, startCluster } from './start';
 import { createStore } from './store';
@@ -107,6 +108,8 @@ it('answers the config of a cluster the registry holds and nothing for any other
   const tokenFile = secretFile('token', 'cluster-token-fixture\n');
   writeFileSync(join(dir, 'clusters.yaml'), `clusters:\n  - name: atlas-b\n    server: https://127.0.0.1:2\n    caData: LS0t\n    login:\n      type: token\n      tokenFile: ${tokenFile}\n`);
   vi.stubEnv('NETATLAS_CLUSTERS_FILE', join(dir, 'clusters.yaml'));
+  // start() reads the settings too, and a file it cannot read stops it, as a bad registry does.
+  serverSettingsFile();
   cleanups.push(() => void vi.unstubAllEnvs());
 
   const before = registeredCluster('atlas-b');

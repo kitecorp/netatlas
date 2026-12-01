@@ -29,7 +29,7 @@ const CLIENT_KEY =
 const CLIENT_KEY_TCP_WRITTEN =
   '22ba5a93-b2fd-458b-910a-3d9a5db9ddfc/3,d5d797bd-8313-4535-92be-a89cfaa912f8/6,4bf41448-5771-4959-9678-ae55e5f4b43b/2,7b64dfac-858b-455f-8de6-c16b06201fb6/2,3e1c1c24-3102-41eb-a729-7efec1da20e4/3';
 
-const ok = (body: unknown): KubeAnswer => ({ type: 'ok', body });
+const ok = (body: unknown): KubeAnswer => ({ type: 'ok', status: 200, body });
 const noAnswer = (path: string): KubeAnswer => ({ type: 'failed', reason: `the fake has no answer for ${path}` });
 
 /**

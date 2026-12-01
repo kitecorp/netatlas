@@ -1,13 +1,37 @@
-{{- if eq .Values.mode "ui" -}}
+{{- if ne .Values.mode "access" -}}
+{{- /*
+Helm stores the notes with the release and prints them again with helm get notes, so they never hold the password: a
+made one is read with the command they give, and one set in values is not repeated. helm uninstall leaves what netatlas
+made in each cluster added on the page, whose tokens stay valid, so the notes end with the commands that remove it. The
+cluster list command's braces are kubectl's go-template, so they are written as a Helm string.
+*/ -}}
 Open netatlas on http://localhost:3000 after:
   kubectl port-forward --namespace {{ .Release.Namespace }} service/{{ include "netatlas.name" . }} 3000:80
-{{- if .Values.ingress.enabled }}
 
-Anyone who can reach {{ .Values.ingress.host }} sees every cluster's policies, the traffic measured between their workloads and the outside hosts they call, the connections Kubescape saw between them and the NetworkPolicy it suggests for each, and the vulnerabilities and failed controls Kubescape found in each workload, with a list of the open workloads that have a critical or high vulnerability. netatlas has no login of its own, so protect this ingress. Apply and Create policy send a Kubernetes token: serve it over TLS only.
-{{- if not .Values.ingress.tls.secretName }}
-This ingress names no TLS secret. netatlas offers Apply and Create policy only over HTTPS, so unless TLS ends in front of the ingress, both stay off there and Copy YAML still works.
+{{ if .Values.login.existingSecret -}}
+Sign in as {{ .Values.login.username }} with the password in the Secret {{ .Values.login.existingSecret }}.
+{{- else if .Values.login.password -}}
+Sign in as {{ .Values.login.username }} with the password you set (login.password is kept in Helm's release record).
+{{- else -}}
+Sign in as {{ .Values.login.username }}. The password: kubectl -n {{ .Release.Namespace }} get secret {{ include "netatlas.loginSecret" . }} -o jsonpath='{.data.password}' | base64 -d
 {{- end }}
+Add other clusters on the page: paste a kubeconfig for each once.
+{{- if eq .Values.mode "writer" }}
+Whoever is signed in may apply NetworkPolicies with netatlas's account.
 {{- end }}
+{{- if include "netatlas.networkPolicy" . }}
+A NetworkPolicy keeps other pods off netatlas, except a pod that runs in its node's own network (a cluster with no NetworkPolicy enforcer ignores it).
+{{- end }}
+{{- if .Values.ingress.enabled }}
+Serve it over TLS: signing in needs https.
+{{- end }}
+
+Before helm uninstall, list the clusters added on the page: kubectl -n {{ .Release.Namespace }} get secret {{ include "netatlas.clustersSecret" . }} -o go-template='{{ `{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}` }}'
+helm uninstall removes nothing in the other clusters. Per cluster added on the page, someone with admin there runs:
+kubectl --context <cluster> -n netatlas-access delete serviceaccount,secret -l app.kubernetes.io/managed-by=netatlas-setup
+kubectl --context <cluster> delete clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup
+# Last, and only when no Helm release is left there (helm --kube-context <cluster> -n netatlas-access list prints none):
+kubectl --context <cluster> delete namespace -l app.kubernetes.io/managed-by=netatlas-setup
 {{- else -}}
 {{- /*
 The copy command of docs/clusters.md, step 2, which pipes the token from one cluster to the other and never prints it.
@@ -16,13 +40,13 @@ Helm stores them with the release and prints them again with helm get notes. Wit
 to copy, because such a cluster is read through IAM on EKS. With the default, a line before the copy step says that an
 EKS cluster is installed without the token, so that a token nothing uses is not copied into a second cluster.
 */ -}}
-netatlas's read access is installed in {{ .Release.Namespace }}: the ServiceAccount netatlas-reader, {{ if .Values.token.create }}its token Secret netatlas-reader-token, {{ end }}and the ClusterRole and ClusterRoleBinding netatlas-reader, which binds the role to that ServiceAccount and to the group netatlas.dev:netatlas. This release runs no netatlas.
+netatlas's read access is installed in {{ .Release.Namespace }}: the ServiceAccount netatlas, {{ if .Values.token.create }}its token Secret netatlas-token, {{ end }}and the ClusterRole and ClusterRoleBinding netatlas-reader, which binds the role to that ServiceAccount and to the group netatlas.dev:netatlas. This release runs no netatlas.
 {{- if .Values.token.create }}
 
 A cluster netatlas reads through IAM on EKS is installed with --set token.create=false and copies nothing. Any other cluster copies the token beside netatlas:
 
 kubectl --context <netatlas-cluster> create namespace netatlas --dry-run=client -o yaml | kubectl --context <netatlas-cluster> apply -f -
-kubectl --context <cluster-to-read> -n {{ .Release.Namespace }} get secret netatlas-reader-token -o go-template='apiVersion: v1
+kubectl --context <cluster-to-read> -n {{ .Release.Namespace }} get secret netatlas-token -o go-template='apiVersion: v1
 kind: Secret
 type: Opaque
 metadata:

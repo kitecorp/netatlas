@@ -7,28 +7,21 @@ when it is on, render before this chart's, as Helm renders a subchart's first.
 */ -}}
 
 {{- /*
-Values that lack this chart's defaults come from an upgrade that kept the release's old values, which hold neither
-key. An absent mode would render no object at all, and a dependency whose condition names an absent value stays on,
-so the release would install Kubescape unasked.
+toString, because %q of a number or a boolean does not print it as it was written. A mode set to null (--set mode=null
+deletes the key) has no value, of kind "invalid", which toString prints as <nil>, so it prints as the empty string does.
 */ -}}
-{{- $kubescape := index .Values "kubescape-operator" -}}
-{{- if not (and (hasKey .Values "mode") (kindIs "map" $kubescape) (hasKey $kubescape "enabled")) -}}
-{{- fail "This release's values lack netatlas 0.4.0's defaults (mode, kubescape-operator.enabled). That happens when a chart is upgraded with --reuse-values. Run the upgrade again with --reset-then-reuse-values in its place." -}}
-{{- end -}}
-
-{{- /* toString, because %q of a number or a boolean does not print it as it was written. */ -}}
 {{- $mode := .Values.mode -}}
-{{- if not (and (kindIs "string" $mode) (has $mode (list "ui" "reader"))) -}}
-{{- fail (printf "mode must be ui or reader, not %q" (toString $mode)) -}}
+{{- if not (and (kindIs "string" $mode) (has $mode (list "writer" "viewer" "access"))) -}}
+{{- fail (printf "mode must be writer, viewer or access, not %q" (ternary "" (toString $mode) (kindIs "invalid" $mode))) -}}
 {{- end -}}
 
 {{- /* netatlas's docs and its grant hint name this ServiceAccount in this namespace, and later releases bind it there. */ -}}
-{{- if and (eq $mode "reader") (ne .Release.Namespace "netatlas-access") -}}
-{{- fail "reader mode installs the ServiceAccount netatlas-reader in the namespace netatlas-access, which a later release binds by that name: install it there" -}}
+{{- if and (eq $mode "access") (ne .Release.Namespace "netatlas-access") -}}
+{{- fail "access mode installs the ServiceAccount netatlas in the namespace netatlas-access: install it there" -}}
 {{- end -}}
 
-{{- /* The string "false" is true to a template's if, so it would render the token it means to leave out. ui mode does not read the value. */ -}}
-{{- if and (eq $mode "reader") (not (kindIs "bool" .Values.token.create)) -}}
+{{- /* The string "false" is true to a template's if, so it would render the token it means to leave out. writer and viewer do not read the value. */ -}}
+{{- if and (eq $mode "access") (not (kindIs "bool" .Values.token.create)) -}}
 {{- fail "token.create must be true or false" -}}
 {{- end -}}
 
@@ -37,16 +30,78 @@ so the release would install Kubescape unasked.
 {{- fail "ingress.enabled must be true or false" -}}
 {{- end -}}
 
-{{- if and (eq $mode "reader") (or .Values.clusters .Values.ingress.enabled) -}}
-{{- fail "reader mode installs no netatlas, so it takes no clusters and no ingress: remove them, or set mode: ui" -}}
+{{- /*
+access mode reads none of these values, so one that differs from the chart's default was meant for a netatlas. The
+clusters default is values.yaml's, written again here because a template cannot read the chart's own defaults; a test
+renders access mode with that default, so the two cannot drift apart unseen. An empty list is what the message asks for.
+*/ -}}
+{{- $defaultClusters := list (dict "name" "local" "login" (dict "type" "inCluster")) -}}
+{{- $ownClusters := and .Values.clusters (ne (toJson .Values.clusters) (toJson $defaultClusters)) -}}
+{{- $ownLogin := or .Values.login.password .Values.login.existingSecret -}}
+{{- if and (eq $mode "access") (or $ownClusters .Values.ingress.enabled $ownLogin) -}}
+{{- fail "access mode installs no netatlas, so it takes no clusters, no ingress and no login: remove them, or set mode: writer" -}}
 {{- end -}}
 
-{{- /* netatlas refuses an empty registry at start, so fail the render instead of installing a pod that stops. */ -}}
-{{- if and (eq $mode "ui") (not .Values.clusters) -}}
-{{- fail "clusters is empty: list at least one cluster for netatlas to read, or set mode: reader to install only the read access in a cluster netatlas reads" -}}
+{{- if not .Values.login.username -}}
+{{- fail "login.username must not be empty" -}}
+{{- end -}}
+
+{{- if and .Values.login.password .Values.login.existingSecret -}}
+{{- fail "login.password and login.existingSecret: set one of them, not both" -}}
+{{- end -}}
+
+{{- /*
+netatlas signs in with no password shorter than 15 characters, so a shorter one would install a sign-in nobody passes.
+The pattern counts characters, not bytes: a byte count would pass a short password of multi-byte characters. netatlas
+reads its password as the file's text without one byte order mark (U+FEFF) at its start, which a Windows editor or
+PowerShell writes, and without one final line end (\n or \r\n), which helm --set-file keeps, and nothing else taken
+off, so the count leaves out that mark and that line end too. The mark is written as an escape, never as itself.
+*/ -}}
+{{- $password := trimPrefix "\ufeff" (toString .Values.login.password) -}}
+{{- $password = ternary (trimSuffix "\r\n" $password) (trimSuffix "\n" $password) (hasSuffix "\r\n" $password) -}}
+{{- if and .Values.login.password (not (regexMatch "(?s)^.{15}" $password)) -}}
+{{- fail "login.password must have at least 15 characters" -}}
+{{- end -}}
+
+{{- /*
+settings.json carries both lists to netatlas, which reads each entry as a name, so anything but a list of strings is
+refused here, with a message that names the setting, rather than when netatlas starts.
+*/ -}}
+{{- if not (include "netatlas.isListOfStrings" .Values.apply.refusedNamespaces) -}}
+{{- fail "apply.refusedNamespaces must be a list of namespace names" -}}
+{{- end -}}
+
+{{- /*
+netatlas compares a namespace with each entry exactly, and a namespace's name is a lower-case DNS label, so an entry
+that is none would refuse nothing. Go's $ without the m flag matches only at the end of the text.
+*/ -}}
+{{- range .Values.apply.refusedNamespaces -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" .) -}}
+{{- fail (printf "apply.refusedNamespaces must be namespace names: %s" .) -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* The string "false" is true to a template's if, so it would render the NetworkPolicy it means to leave out. */ -}}
+{{- if not (kindIs "bool" .Values.networkPolicy.enabled) -}}
+{{- fail "networkPolicy.enabled must be true or false" -}}
+{{- end -}}
+
+{{- if not (include "netatlas.isListOfStrings" .Values.allowedHosts) -}}
+{{- fail "allowedHosts must be a list of host names" -}}
+{{- end -}}
+
+{{- /*
+netatlas compares the Host header's name, without its port, with each entry, so an entry holding a port, a scheme or
+a path would never be one of them.
+*/ -}}
+{{- range .Values.allowedHosts -}}
+{{- if or (contains ":" .) (contains "/" .) -}}
+{{- fail (printf "allowedHosts must be host names, without a scheme or a port: %s" .) -}}
+{{- end -}}
 {{- end -}}
 
 {{- /* Helm keeps a dependency on when its condition's value is not a boolean, and only logs a warning. */ -}}
+{{- $kubescape := index .Values "kubescape-operator" -}}
 {{- if not (kindIs "bool" $kubescape.enabled) -}}
 {{- fail "kubescape-operator.enabled must be true or false" -}}
 {{- end -}}

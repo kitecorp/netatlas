@@ -1,4 +1,4 @@
-{{- if eq .Values.mode "ui" }}
+{{- if ne .Values.mode "access" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,6 +9,10 @@ spec:
   # One replica: each pod keeps its own watch of every cluster, so more would only multiply the load
   # on the API servers.
   replicas: 1
+  # A made password is made by the first start that finds none, so two pods must never start side by side: the old pod
+  # stops before the new one starts.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "netatlas.selectorLabels" . | nindent 6 }}
@@ -17,19 +21,16 @@ spec:
       labels:
         {{- include "netatlas.selectorLabels" . | nindent 8 }}
       annotations:
-        # A changed cluster list rolls the pod, because netatlas reads it once at start.
-        checksum/clusters: {{ include "netatlas.registry" . | sha256sum }}
+        # A changed ConfigMap rolls the pod, so the pod runs with the cluster list, settings and rules files it holds:
+        # netatlas reads the cluster list once at start. The password's Secret is left out, so no hash of a password
+        # sits on the pod; netatlas reads a changed password from its mount.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
+      # The ServiceAccount's token stays mounted whatever the clusters: netatlas patches its two Secrets with it.
       serviceAccountName: {{ include "netatlas.name" . }}
-      {{- if not (include "netatlas.inCluster" .) }}
-      # Only an inCluster login reads with the ServiceAccount's token. IRSA and EKS Pod Identity still
-      # work: their webhook adds its own projected token volume (aws/amazon-eks-pod-identity-webhook,
-      # pkg/handler/handler.go, the ServiceAccountTokenProjection it mounts in both modes).
-      automountServiceAccountToken: false
-      {{- end }}
       securityContext:
         runAsNonRoot: true
         # The image's node user; a numeric id lets the kubelet check runAsNonRoot.
@@ -50,6 +51,8 @@ spec:
           env:
             - name: NETATLAS_CLUSTERS_FILE
               value: /etc/netatlas/clusters.yaml
+            - name: NETATLAS_SETTINGS_FILE
+              value: /etc/netatlas/settings.json
             - name: PORT
               value: "3000"
             - name: HOSTNAME
@@ -77,6 +80,14 @@ spec:
             - name: clusters
               mountPath: /etc/netatlas
               readOnly: true
+            # Both Secrets whole, never with a subPath, which never sees a change: netatlas reads a changed password,
+            # and each cluster added on the page, from these folders.
+            - name: login
+              mountPath: {{ include "netatlas.loginDir" . }}
+              readOnly: true
+            - name: added
+              mountPath: {{ include "netatlas.addedDir" . }}
+              readOnly: true
             {{- range include "netatlas.secretMounts" . | fromJsonArray }}
             - name: {{ .volume }}
               mountPath: {{ .dir }}
@@ -91,6 +102,12 @@ spec:
         - name: clusters
           configMap:
             name: {{ include "netatlas.name" . }}
+        - name: login
+          secret:
+            secretName: {{ include "netatlas.loginSecret" . }}
+        - name: added
+          secret:
+            secretName: {{ include "netatlas.clustersSecret" . }}
         {{- range include "netatlas.secretMounts" . | fromJsonArray }}
         - name: {{ .volume }}
           secret:

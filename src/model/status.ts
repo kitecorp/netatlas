@@ -1,3 +1,5 @@
+import { field, text } from './is-record';
+
 /** Whether a source answers: `V` is what a reachable one also reports (a cluster its Kubernetes version). */
 export type SourceStatus<V extends object = object> =
   | { readonly state: 'connecting' }
@@ -16,6 +18,8 @@ export const PROBE_TIMEOUT_MS = 5_000;
 export const PROBE_TIMEOUT_CODE = 'ProbeTimeout';
 /** The code of the error netatlas throws, before it connects, for a token file whose token no header can carry. */
 export const UNCARRIABLE_TOKEN_CODE = 'ERR_UNCARRIABLE_TOKEN';
+/** The code of the error a connection fails with, before it connects, to an address netatlas never connects to. */
+export const REFUSED_ADDRESS_CODE = 'ERR_NETATLAS_REFUSED_ADDRESS';
 
 const FIRST_RETRY_MS = 5_000;
 const LONGEST_RETRY_MS = 300_000;
@@ -37,8 +41,8 @@ export function nextRetryDelay(attempt: number): number {
   return Math.min(FIRST_RETRY_MS * 2 ** (attempt - 1), LONGEST_RETRY_MS);
 }
 
-/** A failed probe's sentence, built from what was asked: the API server, or Prometheus. */
-type Reason = (who: string) => string;
+/** A failed probe's sentence, built from what was asked (the API server, or Prometheus) and the error that carried the code. */
+type Reason = (who: string, err: unknown) => string;
 const API_SERVER = 'the API server';
 const refused: Reason = (who) => `${who} refused the connection`;
 const stopped: Reason = (who) => `${who} stopped answering`;
@@ -47,6 +51,9 @@ const notAccepted: Reason = (who) => `${who}'s certificate was not accepted`;
 // "its" is the cluster. After "Traffic unavailable since 10:00:" it would read as the traffic, so any
 // other `who` is named.
 const unresolved: Reason = (who) => (who === API_SERVER ? 'its address could not be resolved' : `the address of ${who} could not be resolved`);
+// The error names the host the server's address gave, the one part of a pasted server this sentence repeats; never the
+// address whole, which may hold a path.
+const neverConnected: Reason = (who, err) => `${text(field(err, 'hostname')) ?? who} is a loopback or metadata address, which netatlas never connects to`;
 
 const REASONS: ReadonlyMap<unknown, Reason> = new Map<unknown, Reason>([
   ['ECONNREFUSED', refused],
@@ -65,6 +72,7 @@ const REASONS: ReadonlyMap<unknown, Reason> = new Map<unknown, Reason>([
   [403, () => "netatlas's login may not read this cluster"],
   // A fixed sentence: netatlas sends no such token, and the sentence holds no part of it.
   [UNCARRIABLE_TOKEN_CODE, () => "netatlas's token file holds a character an Authorization header cannot carry"],
+  [REFUSED_ADDRESS_CODE, neverConnected],
 ]);
 
 /** An error's `code`, as Node's socket errors and client-node's ApiException carry it. */
@@ -77,9 +85,9 @@ export const codeOf = (v: unknown): unknown => (typeof v === 'object' && v !== n
  */
 export function unreachableReason(err: unknown, who = API_SERVER): string {
   const cause = typeof err === 'object' && err !== null ? (err as { cause?: unknown }).cause : undefined;
-  for (const code of [codeOf(err), codeOf(cause)]) {
-    const reason = REASONS.get(code);
-    if (reason !== undefined) return reason(who);
+  for (const e of [err, cause]) {
+    const reason = REASONS.get(codeOf(e));
+    if (reason !== undefined) return reason(who, e);
   }
   return `${who} could not be reached`;
 }

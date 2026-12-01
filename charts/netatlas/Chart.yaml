@@ -2,8 +2,8 @@ apiVersion: v2
 name: netatlas
 description: "Open-source security UI for all your Kubernetes clusters: NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings."
 type: application
-version: 0.4.0
-appVersion: "0.4.0"
+version: 0.5.0
+appVersion: "0.5.0"
 # Off by default (values.yaml). Helm drops a dependency whose condition is false before it renders anything, with its
 # CRDs and its own subcharts, and passes the values section named after the chart to it, so Kubescape's value names
 # stay as its docs give them.
@@ -15,7 +15,7 @@ dependencies:
 home: https://github.com/kitecorp/netatlas
 # Artifact Hub downloads the icon when it indexes a version and never reads that version again, so the address names the
 # release's tag, as the screenshots do; scripts/release-versions.sh holds it there.
-icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.4.0/docs/logo/netatlas-icon.svg
+icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/logo/netatlas-icon.svg
 sources:
   - https://github.com/kitecorp/netatlas
 keywords:
@@ -57,7 +57,7 @@ annotations:
   # of Kubescape's chart that moves an image fails it until this list follows.
   artifacthub.io/images: |
     - name: netatlas
-      image: ghcr.io/kitecorp/netatlas:0.4.0
+      image: ghcr.io/kitecorp/netatlas:0.5.0
       platforms:
         - linux/amd64
         - linux/arm64
@@ -75,33 +75,21 @@ annotations:
       image: quay.io/kubescape/storage:v0.0.382
   artifacthub.io/screenshots: |
     - title: "Traffic: the calls Istio measured in the last 5 minutes, each marked against the policies"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.4.0/docs/screenshots/traffic.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/traffic.png
     - title: "Overview: every cluster in one table, and what needs attention in each"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.4.0/docs/screenshots/overview.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/overview.png
     - title: "Policy map: which workload may call which, by NetworkPolicy and by Istio"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.4.0/docs/screenshots/map.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/map.png
     - title: "Connections: the calls Kubescape saw, beside what the policies allow"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.4.0/docs/screenshots/connections.png
-    - title: "Suggested NetworkPolicy: Kubescape's policy for one workload, what it would change, and creating it with your own token"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.4.0/docs/screenshots/suggestion.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/connections.png
+    - title: "Suggested NetworkPolicy: Kubescape's policy for one workload, what it would change, and creating it with netatlas's account or your own token"
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/suggestion.png
     - title: "Outbound, on the Traffic page: each destination outside the cluster, who may call it and who does"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.4.0/docs/screenshots/outbound.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/outbound.png
     - title: "Findings: each workload's vulnerabilities and failed controls from Kubescape, the most severe first in each namespace"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.4.0/docs/screenshots/findings.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/findings.png
   artifacthub.io/changes: |
-    - "Reader mode: in each cluster netatlas reads, the chart installs only the read access"
-    - "Reader mode binds its role to the group netatlas.dev:netatlas, which an EKS access entry maps netatlas's IAM role to, and token.create=false leaves its token out; the Terraform example keeps only the access entry"
-    - "Kubescape's chart as an optional dependency of the chart, off by default"
-    - "The connections Kubescape saw, on the Policy map, in the workload panel and in Outbound"
-    - "Kubescape's suggested NetworkPolicy per workload, created with your own token"
-    - "A workload that a DENY policy refusing every request selects is no longer counted open"
-    - "The read access gains Kubescape's profiles and generated policies"
-    - "Traffic and Outbound are one page: the Traffic map, then what leaves the cluster, and the old Outbound addresses lead there"
-    - "The views menu has an icon for each view and quieter group labels, and every link and button shows a focus ring"
-    - "The views menu stays in view while a long page scrolls"
-    - "netatlas has a logo: in the views menu, on the browser tab and as the chart's icon"
-    - "The Policy map keeps its port labels and its lines clear of the namespace frames"
-    - "The chart's page on Artifact Hub names who makes netatlas"
-    - "An upgrade from 0.3.1 runs with --reset-then-reuse-values, and a cluster set up with the Terraform example of 0.3.1 follows the EKS page first"
+    - "A sign-in page; clusters added from the page; netatlas may apply NetworkPolicies with its own account (mode writer)"
+    - "A 0.4.0 release cannot be upgraded to 0.5.0: keep its values (helm get values), uninstall it, then install with them"
   artifacthub.io/recommendations: |
     - url: https://artifacthub.io/packages/helm/kubescape/kubescape-operator

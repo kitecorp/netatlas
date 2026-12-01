@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createToken, kubectl } from './kube';
+import { NETATLAS_MAY_CREATE } from './global-setup';
+import { applyObject, canI, createToken, kubectl } from './kube';
 import { fillSecret, isEmpty, until } from './secret';
 
 // The NetworkPolicy Kubescape suggests for traffic / client in atlas-b. Storage builds it each time it is read from the
@@ -12,8 +13,8 @@ import { fillSecret, isEmpty, until } from './secret';
 
 const ATLAS_B = 'kind-atlas-b';
 const SUGGESTION = '/policies/atlas-b/traffic/suggested/deployment/client';
-const PAGE = `http://127.0.0.1:3000${SUGGESTION}`;
-const CREATE = 'http://127.0.0.1:3000/api/clusters/atlas-b/namespaces/traffic/networkpolicies';
+const PAGE = `http://localhost:3000${SUGGESTION}`;
+const CREATE = 'http://localhost:3000/api/clusters/atlas-b/namespaces/traffic/networkpolicies';
 
 const STARTED_LATE =
   'Kubescape started watching after these containers were already running. A connection opened before then and kept open is not in this policy, and this policy would refuse it when it reconnects. For a record from the start, restart the workload (kubectl -n traffic rollout restart deployment/client) and review this again once Kubescape has learned it.';
@@ -44,11 +45,29 @@ const CREATES_NEW = 'This creates a new policy.';
 /** The name of deployment-client in atlas-b's traffic as kubectl prints it; empty while there is none. */
 const createdName = () => kubectl(ATLAS_B, '--namespace', 'traffic', 'get', 'networkpolicy', 'deployment-client', '--ignore-not-found', '-o', 'jsonpath={.metadata.name}');
 
-// policy-creator may only create, so the cluster's admin context deletes what the journey made, pass or fail, and the
-// traffic journeys after this one find traffic / client as up.sh leaves it.
+/** The account netatlas reads atlas-b with: the ServiceAccount of the access release scripts/e2e/kubescape.sh installs. */
+const NETATLAS_IN_ATLAS_B = 'system:serviceaccount:netatlas-access:netatlas';
+
+/**
+ * That access release gives netatlas's account read access only, and in a cluster listed in values netatlas has only the
+ * rights a person gave it there (design section 5). So that the account may create in traffic, the journey gives it the
+ * battery's policy-creator Role there, as a person would, for the journey's length.
+ */
+const MAY_CREATE = {
+  apiVersion: 'rbac.authorization.k8s.io/v1',
+  kind: 'RoleBinding',
+  metadata: { name: NETATLAS_MAY_CREATE, namespace: 'traffic' },
+  roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'policy-creator' },
+  subjects: [{ kind: 'ServiceAccount', name: 'netatlas', namespace: 'netatlas-access' }],
+};
+
+// Neither policy-creator nor netatlas's account may delete, so the cluster's admin context deletes what the journey
+// made, pass or fail, and the traffic journeys after this one find traffic / client, and netatlas's rights in atlas-b,
+// as up.sh and kubescape.sh leave them.
 test.afterAll(() => {
   kubectl(ATLAS_B, '--namespace', 'traffic', 'delete', 'networkpolicy', 'deployment-client', '--ignore-not-found');
-  expect(createdName()).toBe('');
+  kubectl(ATLAS_B, '--namespace', 'traffic', 'delete', 'rolebinding', NETATLAS_MAY_CREATE, '--ignore-not-found');
+  expect([createdName(), canI(ATLAS_B, 'create', 'networkpolicies', '--namespace', 'traffic', '--as', NETATLAS_IN_ATLAS_B)]).toStrictEqual(['', 'no']);
 });
 
 // CI uploads the HTML report of a failed run, so nothing in it may hold a token. A trace records each action's values,
@@ -80,7 +99,10 @@ const policyRow = (page: Page) => page.getByRole('region', { name: 'atlas-b' }).
 // A token must reach nothing but the one request body. The checks at the end compare booleans and counts, never the
 // text that would hold a token, so a failing check cannot print one either. They are soft, so one run reports every
 // place a token reached.
-test("Create policy creates deployment-client with the person's own token, so Kubernetes decides", async ({ page }) => {
+test("Create policy creates deployment-client with netatlas's account, after a token that may not create made nothing", async ({ page }) => {
+  applyObject(ATLAS_B, MAY_CREATE);
+  // RBAC reads a new binding from its watch, so the check is asked until it answers yes.
+  await expect.poll(() => canI(ATLAS_B, 'create', 'networkpolicies', '--namespace', 'traffic', '--as', NETATLAS_IN_ATLAS_B)).toBe('yes');
   const logged: string[] = [];
   const posts: string[] = [];
   page.on('console', (m) => logged.push(m.text()));
@@ -106,7 +128,7 @@ test("Create policy creates deployment-client with the person's own token, so Ku
   await expect(token).toHaveAccessibleDescription(
     /^The write uses your own permissions, so Kubernetes decides whether you may create this policy\. The token is used for this one write and is not stored\./,
   );
-  const createWithToken = page.getByRole('button', { name: 'Create with my token' });
+  const createWithToken = page.getByRole('button', { name: 'Create with my own token' });
 
   const viewer = createToken(ATLAS_B, 'traffic', 'policy-viewer');
   await fillSecret(token, viewer);
@@ -115,9 +137,8 @@ test("Create policy creates deployment-client with the person's own token, so Ku
   await until(() => isEmpty(token));
   expect(createdName()).toBe('');
 
-  const creator = createToken(ATLAS_B, 'traffic', 'policy-creator');
-  await fillSecret(token, creator);
-  await createWithToken.click();
+  // netatlas's account needs no token: its button sends the field empty.
+  await page.getByRole('button', { name: "Create with netatlas's account" }).click();
   // The message is one link, the whole sentence, to the new policy's editor page.
   const created = page.getByRole('link', { name: 'Created deployment-client in traffic.', exact: true });
   await until(() => created.isVisible());
@@ -127,7 +148,7 @@ test("Create policy creates deployment-client with the person's own token, so Ku
   await expect(created).toHaveAttribute('href', '/policies/atlas-b/traffic/networkpolicies/deployment-client');
   expect(createdName()).toBe('deployment-client');
 
-  const holds = (text: string) => text.includes(viewer) || text.includes(creator);
+  const holds = (text: string) => text.includes(viewer);
   expect.soft(posts.map((url) => url === CREATE)).toStrictEqual([true, true]);
   expect.soft(page.url() === PAGE).toBe(true);
   expect.soft(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toStrictEqual([0, 0]);

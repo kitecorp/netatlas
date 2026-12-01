@@ -16,5 +16,5 @@ export const KUBESCAPE_PAGE = 'https://netatlas.dev/docs/kubescape.html';
 export const NODE_AGENT_NEEDS = 'https://netatlas.dev/docs/kubescape.html#what-the-node-agent-needs-from-each-node';
 /** The connections Kubescape saw: the Policy map's line, its looks, and the panel's section. */
 export const CONNECTIONS_PAGE = 'https://netatlas.dev/docs/connections.html';
-/** Moving a cluster that the Terraform example of 0.3.1 or earlier set up to the chart's reader mode. */
+/** Moving a cluster that the Terraform example of 0.3.1 or earlier set up to the chart's access mode. */
 export const EKS_EARLIER_EXAMPLE = 'https://netatlas.dev/docs/eks.html#a-cluster-set-up-with-an-earlier-example';

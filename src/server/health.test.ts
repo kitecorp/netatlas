@@ -1,21 +1,24 @@
 import { expect, test } from 'vitest';
-import { healthBody } from './health';
+import { clustersBody, healthBody } from './health';
 import { createStore } from './store';
 
-test('healthBody answers starting until the store exists', () => {
-  expect(healthBody(undefined)).toStrictEqual({ status: 'starting' });
+const ISTIO = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
+
+// The probe answers without a session, so it is given only whether the store exists, never the store.
+test('healthBody answers starting until the store exists, then ok with no cluster name', () => {
+  expect([healthBody(false), healthBody(true)]).toStrictEqual([{ status: 'starting' }, { status: 'ok' }]);
 });
 
-test('healthBody lists every cluster with its state', () => {
+test('clustersBody lists every cluster with its state', () => {
   const store = createStore({
     clusters: [
-      { name: 'atlas-a', login: { type: 'inCluster' }, istio: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' } },
+      { name: 'atlas-a', login: { type: 'inCluster' }, istio: ISTIO },
       {
         name: 'atlas-b',
         server: 'https://172.18.0.3:6443',
         ca: { file: '/var/run/netatlas/clusters/atlas-b/ca.crt' },
         login: { type: 'token', tokenFile: '/var/run/netatlas/clusters/atlas-b/token' },
-        istio: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' },
+        istio: ISTIO,
       },
     ],
   });
@@ -23,8 +26,7 @@ test('healthBody lists every cluster with its state', () => {
     status: { state: 'unreachable', since: new Date('2026-11-27T10:00:00Z'), reason: 'the API server refused the connection' },
   });
 
-  expect(healthBody(store)).toStrictEqual({
-    status: 'ok',
+  expect(clustersBody(store)).toStrictEqual({
     clusters: [
       { name: 'atlas-a', state: 'connecting' },
       { name: 'atlas-b', state: 'unreachable' },

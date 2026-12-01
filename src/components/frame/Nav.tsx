@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { FrameData } from '@/server/views';
 import { LinkPicker, type PickerChoice } from './LinkPicker';
+import { SignOut } from './SignOut';
 import { StateDot } from './StateDot';
 
 export type View = 'overview' | 'map' | 'policies' | 'traffic' | 'findings';
@@ -62,7 +63,8 @@ const ICONS: Record<View, ReactNode> = {
  * pages. It is drawn here rather than shown as that file, which picks its blue by the reader's system: a light system's
  * blue is 2.69:1 on the column, under the 3:1 a graphic needs. Every shape is currentColor, so it takes the colour the
  * column head gives it. The mask's white keeps the pages and its black cuts the route out of them; they say what the
- * mask lets through and never show. The page has one column head, so the mask's id is not repeated on it.
+ * mask lets through and never show. A page shows the logo once, in the column head or on the sign-in page, so the
+ * mask's id is not repeated on it.
  */
 function Mark() {
   return (
@@ -81,6 +83,16 @@ function Mark() {
   );
 }
 
+/** netatlas's logo, the mark and the name, which a screen reader reads as one picture named by the name alone. */
+export function Logo() {
+  return (
+    <div className="nav-name" role="img" aria-label="netatlas">
+      <Mark />
+      netatlas
+    </div>
+  );
+}
+
 /** A data source's line: a filled dot while any of its sources answers, an empty ring otherwise. */
 function Source({ live, children }: { live: boolean; children: ReactNode }) {
   return (
@@ -91,7 +103,7 @@ function Source({ live, children }: { live: boolean; children: ReactNode }) {
   );
 }
 
-/** The views column: the cluster dropdown under the name, the views, and where the data comes from. */
+/** The views column: the cluster dropdown under the name, the views, where the data comes from, and Sign out. */
 export function Nav({ view, cluster, clusters, reachable, trafficSources, findingsSources, choices }: NavProps) {
   const link = (to: View, label: string) => (
     <a className="nav-link" href={href(to, cluster)} aria-current={to === view ? 'page' : undefined}>
@@ -104,11 +116,7 @@ export function Nav({ view, cluster, clusters, reachable, trafficSources, findin
   return (
     <nav aria-label="Views" className="nav">
       <div className="nav-brand">
-        {/* The logo, the mark and the name, is one picture to a screen reader, named by the name alone. */}
-        <div className="nav-name" role="img" aria-label="netatlas">
-          <Mark />
-          netatlas
-        </div>
+        <Logo />
         {/* Its text is only a cluster's name, so its label says that it picks the cluster. */}
         <LinkPicker summary={cluster ? <b className="mono">{cluster}</b> : <b>All clusters</b>} menu="Clusters" choices={choices} label={`Cluster: ${cluster ?? 'All clusters'}`} />
       </div>
@@ -129,6 +137,7 @@ export function Nav({ view, cluster, clusters, reachable, trafficSources, findin
         {trafficSources ? <Source live={trafficSources.live}>{trafficSources.label}</Source> : null}
         <Source live={findingsSources.live}>{findingsSources.label}</Source>
       </div>
+      <SignOut />
     </nav>
   );
 }

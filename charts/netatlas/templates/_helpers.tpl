@@ -1,6 +1,6 @@
 {{/*
-ui mode names every object after the release: `helm install netatlas` makes `netatlas` and `netatlas-reader`.
-reader mode's objects keep fixed names instead (reader-access.yaml).
+writer and viewer name every object after the release: `helm install netatlas` makes `netatlas`, `netatlas-reader`,
+`netatlas-login` and so on. access mode's objects keep fixed names instead (access.yaml).
 */}}
 {{- define "netatlas.name" -}}
 {{- .Release.Name | trunc 63 | trimSuffix "-" -}}
@@ -18,7 +18,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 
-{{/* "true" when some cluster is read with netatlas's own ServiceAccount, which the reader role and the mounted token serve. */}}
+{{/* "true" when some cluster is read with netatlas's own ServiceAccount, which the reader role (and in writer the writer role) serves. */}}
 {{- define "netatlas.inCluster" -}}
 {{- range .Values.clusters -}}
 {{- if eq ((.login | default dict).type | default "") "inCluster" -}}true{{- end -}}
@@ -26,12 +26,13 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 
 {{/*
-The ClusterRole of files/reader-rules.yaml, which grants only get, list and watch, and the ClusterRoleBinding that gives
-it to one ServiceAccount of the release's namespace and, given `group`, to that group too, from `root` (the template's
-context), `name` (of the role and the binding), `serviceAccount` and the optional `group`. Both modes render it, so the
-rules are written once: ui mode for netatlas's own ServiceAccount and no group; reader mode for netatlas-reader, the
-ServiceAccount a token login reads with, and for netatlas.dev:netatlas, the group an EKS access entry maps netatlas's IAM
-role to (docs/eks.md).
+A ClusterRole whose rules are one file of files/, and the ClusterRoleBinding that gives it to `subjects`, from `root`
+(the template's context), `name` (of the role and the binding), `rulesFile` and `subjects` (a list of RBAC subjects).
+The rules live in files so that netatlas's setup grants the same ones in each cluster added on the page, and every role
+of every mode is rendered here, so no mode writes its rules or binding twice: writer and viewer give
+files/reader-rules.yaml, and in writer files/writer-rules.yaml, to netatlas's own ServiceAccount and no group; access mode
+gives the reader rules to netatlas, the ServiceAccount a token login reads with, and to netatlas.dev:netatlas, the group
+an EKS access entry maps netatlas's IAM role to (docs/eks.md).
 */}}
 {{- define "netatlas.readAccess" -}}
 apiVersion: rbac.authorization.k8s.io/v1
@@ -41,7 +42,7 @@ metadata:
   labels:
     {{- include "netatlas.labels" .root | nindent 4 }}
 rules:
-  {{- .root.Files.Get "files/reader-rules.yaml" | nindent 2 }}
+  {{- .root.Files.Get .rulesFile | nindent 2 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -54,14 +55,111 @@ roleRef:
   kind: ClusterRole
   name: {{ .name }}
 subjects:
-  - kind: ServiceAccount
-    name: {{ .serviceAccount }}
-    namespace: {{ .root.Release.Namespace }}
-{{- with .group }}
-  - kind: Group
-    apiGroup: rbac.authorization.k8s.io
-    name: {{ . }}
-{{- end }}
+  {{- toYaml .subjects | nindent 2 }}
+{{- end -}}
+
+{{/* netatlas's own ServiceAccount, as JSON: the one subject of every role writer and viewer bind. */}}
+{{- define "netatlas.subjects" -}}
+{{- toJson (list (dict "kind" "ServiceAccount" "name" (include "netatlas.name" .) "namespace" .Release.Namespace)) -}}
+{{- end -}}
+
+{{/*
+"true" when netatlas makes the password itself: neither login.password nor login.existingSecret is set. Only then does
+the chart render <release>-login, the Secret netatlas fills, and only then does netatlas's Role name it.
+*/}}
+{{- define "netatlas.makesPassword" -}}
+{{- if not (or .Values.login.password .Values.login.existingSecret) -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+The Secret that holds the password: the person's existingSecret; <release>-login-values, which holds login.password; or
+<release>-login, which netatlas fills with the password it makes. A password from values never goes into
+<release>-login: Helm applies server side, which refuses Helm a field netatlas's patch wrote, so an install that began
+with a made password could not be upgraded to one in values.
+*/}}
+{{- define "netatlas.loginSecret" -}}
+{{- if .Values.login.existingSecret -}}
+{{- .Values.login.existingSecret -}}
+{{- else if .Values.login.password -}}
+{{- printf "%s-login-values" (include "netatlas.name" .) -}}
+{{- else -}}
+{{- printf "%s-login" (include "netatlas.name" .) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The Secret netatlas keeps each cluster added on the page in, one key per cluster. */}}
+{{- define "netatlas.clustersSecret" -}}
+{{- printf "%s-clusters" (include "netatlas.name" .) -}}
+{{- end -}}
+
+{{/* Where the password's Secret is mounted; netatlas reads the file password there. */}}
+{{- define "netatlas.loginDir" -}}
+/var/run/netatlas/login
+{{- end -}}
+
+{{/* Where <release>-clusters is mounted, one file per cluster added on the page. */}}
+{{- define "netatlas.addedDir" -}}
+/var/run/netatlas/added
+{{- end -}}
+
+{{/*
+"true" when the chart renders the NetworkPolicy on netatlas's pod: it is on, and the ingress is off, since the ingress
+controller must reach the pod. The notes say which way it went.
+*/}}
+{{- define "netatlas.networkPolicy" -}}
+{{- if and .Values.networkPolicy.enabled (not .Values.ingress.enabled) -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+netatlas answers only to the host names the chart knows. They are, besides localhost and an IP address, these, as
+JSON: the Service's name <release>, the Service's two names inside the cluster, <release>.<namespace>.svc and
+<release>.<namespace>.svc.cluster.local (<release>.<namespace> alone is not one of them), ingress.host while the
+ingress is on, then allowedHosts. Every name but allowedHosts comes from values the chart already has, so the default
+install keeps no list by hand.
+*/}}
+{{- define "netatlas.hosts" -}}
+{{- $service := include "netatlas.name" . -}}
+{{- $namespaced := printf "%s.%s" $service .Release.Namespace -}}
+{{- $hosts := list $service (printf "%s.svc" $namespaced) (printf "%s.svc.cluster.local" $namespaced) -}}
+{{- if .Values.ingress.enabled -}}
+{{- $hosts = append $hosts .Values.ingress.host -}}
+{{- end -}}
+{{- toJson (concat $hosts .Values.allowedHosts) -}}
+{{- end -}}
+
+{{/*
+settings.json, what the server reads at start beside the registry. netatlas refuses to apply with its own account in
+its own namespace too, so the release's namespace is added to apply.refusedNamespaces, once.
+*/}}
+{{- define "netatlas.settings" -}}
+{{- $refused := .Values.apply.refusedNamespaces -}}
+{{- if not (has .Release.Namespace $refused) -}}
+{{- $refused = append $refused .Release.Namespace -}}
+{{- end -}}
+{{- toJson (dict
+  "mode" .Values.mode
+  "release" .Release.Name
+  "namespace" .Release.Namespace
+  "username" (toString .Values.login.username)
+  "makesPassword" (eq (include "netatlas.makesPassword" .) "true")
+  "passwordSecret" (include "netatlas.loginSecret" .)
+  "passwordFile" (printf "%s/password" (include "netatlas.loginDir" .))
+  "clustersSecret" (include "netatlas.clustersSecret" .)
+  "addedDir" (include "netatlas.addedDir" .)
+  "refusedNamespaces" $refused
+  "hosts" (include "netatlas.hosts" . | fromJsonArray)
+) -}}
+{{- end -}}
+
+{{/* "true" when the value is a list of strings, the form validate.yaml asks of a list of names. */}}
+{{- define "netatlas.isListOfStrings" -}}
+{{- if kindIs "slice" . -}}
+{{- $strings := true -}}
+{{- range . -}}
+{{- if not (kindIs "string" .) }}{{ $strings = false }}{{ end -}}
+{{- end -}}
+{{- if $strings }}true{{ end -}}
+{{- end -}}
 {{- end -}}
 
 {{/* Where a token cluster's Secret is mounted; the registry points its token and CA files here. */}}

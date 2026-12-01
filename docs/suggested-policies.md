@@ -1,6 +1,6 @@
 # Suggested policies: the NetworkPolicy Kubescape suggests
 
-Kubescape builds a NetworkPolicy for each workload from the connections its node agent saw while it learned the workload ([Connections](connections.md)). netatlas shows that policy with what it would change, opens it in the editor as the draft of a new policy, and creates it in the cluster with your own token, so Kubernetes decides whether you may. It is the only policy netatlas creates, and netatlas deletes none. Suggestions need Kubescape with its node agent in the cluster: [Kubescape](kubescape.md) says how to turn it on with netatlas's chart.
+Kubescape builds a NetworkPolicy for each workload from the connections its node agent saw while it learned the workload ([Connections](connections.md)). netatlas shows that policy with what it would change, opens it in the editor as the draft of a new policy, and creates it in the cluster with netatlas's own account or with your own token, so that Kubernetes decides whether you may when you use your own. It is the only policy netatlas creates, and netatlas deletes none. Suggestions need Kubescape with its node agent in the cluster: [Kubescape](kubescape.md) says how to turn it on with netatlas's chart.
 
 ## Where you find one
 
@@ -70,12 +70,14 @@ When netatlas cannot read the cluster's records at all, the page says why in the
 The editor works in create mode:
 
 - **Name.** The field holds the name Kubescape gives the policy, `<kind>-<name>` with the kind in lower case, for example `deployment-client`. A name Kubernetes would refuse gets `Use lower case letters, digits, '-' and '.', starting and ending with a letter or digit, at most 253 characters.` A name netatlas already sees a NetworkPolicy of in that namespace gets `A NetworkPolicy named <name> exists in <namespace>: choose another name, or open it.`
-- **Review and create.** The YAML pane says `New policy, not created`. The review is headed `Create NetworkPolicy <name> in <namespace>`, and shows the mesh's warnings first, then what the create does, then the policy as lines it adds:
+- **Review and create.** The YAML pane says `New policy, not created`. The review is headed `Create NetworkPolicy <name> in <namespace>`, and shows the mesh's warnings first, then what the create does and where a token of your own goes, then the policy as lines it adds:
 
   `This creates a new policy. It changes no policy that exists. If a policy named <name> is created in <namespace> before you apply, Kubernetes refuses this one and nothing changes.`
 
-  `netatlas sends it to the cluster <cluster> with your token, in one request, and keeps neither.`
-- **Create policy** asks for your token, and **Create with my token** sends the policy. The editor then says `Created <name> in <namespace>.`, as a link to the new policy's editor.
+  `netatlas sends it to the cluster <cluster> in one request and keeps no copy of it. A token of your own is used for that request only and is not kept.`
+
+  `Your token goes to <server>.` ([Apply](editing.md#apply) gives the line's other forms.)
+- **Create policy** opens the panel that sends the policy. In mode `writer`, **Create with netatlas's account** sends it with netatlas's own account, and **Create with my own token** with the token you paste; in mode `viewer` only the token is offered. The editor then says `Created <name> in <namespace>.`, as a link to the new policy's editor.
 - **Copy YAML** copies the draft instead and says `Copied. Paste it into a file in git.`
 
 Create policy is offered as Apply is: only on a page the browser counts as secure, HTTPS or `localhost` and `127.0.0.1` through port-forward, only while netatlas can reach the cluster, and only for a name Kubernetes takes ([Apply](editing.md#apply)).
@@ -84,6 +86,7 @@ Create policy is offered as Apply is: only on a page the browser counts as secur
 
 The create writes nothing, keeps your draft and says why when:
 
+- netatlas's account may not create there: one of the sentences of [Where netatlas's account does not write](editing.md#where-netatlass-account-does-not-write).
 - The token may not create the policy: `Your token may not create NetworkPolicies in <namespace>. It needs the verb create on networkpolicies there.`
 - The name is taken: `A NetworkPolicy named <name> already exists in <namespace>. Nothing was changed. Choose another name, or open that policy.` netatlas never turns a create into a replace.
 - The namespace is gone: `There is no namespace named <namespace> in <cluster>. Nothing was created.`
@@ -109,7 +112,7 @@ rules:
     verbs: [create]
 ```
 
-[Apply](editing.md#apply) says how to get a token for it.
+[Get a token](editing.md#get-a-token) says how to get one for it.
 
 ## What to know before you create one
 

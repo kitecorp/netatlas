@@ -62,7 +62,7 @@ it("starts on the cluster's version, editing, with nothing open", () => {
 it("shows the cluster's new version after Apply, with no changes left", () => {
   const applied: NetworkPolicyObject = { ...CART_ALLOW, metadata: { ...CART_ALLOW.metadata, resourceVersion: '48250' }, spec: WITH_RECOMMENDER as NetworkPolicyObject['spec'] };
   const s = reduce(reviewing(), { type: 'applied', policy: applied });
-  expect([s.phase, s.message, s.token, s.tokenOpen, reviewOf(s.draft).changed, applyBody(s).resourceVersion]).toStrictEqual([
+  expect([s.phase, s.message, s.token, s.tokenOpen, reviewOf(s.draft).changed, applyBody(s, 'netatlas').resourceVersion]).toStrictEqual([
     'editing',
     { tone: 'ok', text: 'Applied. The cluster now has this version.' },
     '',
@@ -76,7 +76,7 @@ it("shows the cluster's new version after Apply, with no changes left", () => {
 it('keeps the applied version when a late render brings the version it replaced', () => {
   const applied: NetworkPolicyObject = { ...CART_ALLOW, metadata: { ...CART_ALLOW.metadata, resourceVersion: '48250' }, spec: WITH_RECOMMENDER as NetworkPolicyObject['spec'] };
   const s = run(reviewing(), { type: 'applied', policy: applied }, { type: 'cluster', policy: CART_ALLOW });
-  expect([applyBody(s).resourceVersion, specOf(s.draft), s.latest]).toStrictEqual(['48250', WITH_RECOMMENDER, null]);
+  expect([applyBody(s, 'netatlas').resourceVersion, specOf(s.draft), s.latest]).toStrictEqual(['48250', WITH_RECOMMENDER, null]);
 });
 
 it.each<[string, string]>([
@@ -87,8 +87,19 @@ it.each<[string, string]>([
   expect([s.phase, s.message, s.token, specOf(s.draft)]).toStrictEqual(['reviewing', { tone: 'warn', text: message }, '', WITH_RECOMMENDER]);
 });
 
-it("sends the token, the draft's resourceVersion and its spec", () => {
-  expect(applyBody(reviewing())).toStrictEqual({ token: 'secret-token', resourceVersion: '48213', spec: WITH_RECOMMENDER });
+// The write names whose account it uses. With netatlas's, no token goes with it, also when the panel holds one; with the
+// person's own, the token goes in this one body. Create mode sends the name in place of the resourceVersion.
+it.each<[string, () => unknown, unknown]>([
+  ["Apply with netatlas's account", () => applyBody(reviewing(), 'netatlas'), { as: 'netatlas', resourceVersion: '48213', spec: WITH_RECOMMENDER }],
+  ['Apply with my own token', () => applyBody(reviewing(), 'token'), { as: 'token', token: 'secret-token', resourceVersion: '48213', spec: WITH_RECOMMENDER }],
+  [
+    "create with netatlas's account",
+    () => createBody(reduce(startCreate(DEPLOYMENT_CLIENT), { type: 'token', token: 't' }), 'netatlas'),
+    { as: 'netatlas', name: 'deployment-client', spec: clientSuggested.spec.spec },
+  ],
+  ['create with my own token', () => createBody(reduce(startCreate(DEPLOYMENT_CLIENT), { type: 'token', token: 't' }), 'token'), { as: 'token', token: 't', name: 'deployment-client', spec: clientSuggested.spec.spec }],
+])("the write's body for %s", (_name, body, expected) => {
+  expect(body()).toStrictEqual(expected);
 });
 
 describe('clearing', () => {
@@ -216,13 +227,13 @@ describe('a newer version of the policy in the cluster', () => {
 
   it('restarts an untouched draft from it', () => {
     const s = reduce(startSession(CART_ALLOW), { type: 'cluster', policy: NEWER });
-    expect([s.latest, applyBody(s).resourceVersion, reviewOf(s.draft).changes]).toStrictEqual([null, '48300', 'No changes. This is what the cluster has now.']);
+    expect([s.latest, applyBody(s, 'netatlas').resourceVersion, reviewOf(s.draft).changes]).toStrictEqual([null, '48300', 'No changes. This is what the cluster has now.']);
   });
 
   it('keeps a changed draft, says the cluster moved on, and shows the difference from the newer version', () => {
     const s = run(startSession(CART_ALLOW), { type: 'add', side: 'in', input: RECOMMENDER }, { type: 'cluster', policy: NEWER });
     const r = reviewOf(s.draft, s.latest ?? undefined);
-    expect([staleNote(s), applyBody(s).resourceVersion, specOf(s.draft), r.diff.filter((l) => l.kind !== 'same').map((l) => `${l.kind === 'added' ? '+' : '-'} ${l.text}`)]).toStrictEqual([
+    expect([staleNote(s), applyBody(s, 'netatlas').resourceVersion, specOf(s.draft), r.diff.filter((l) => l.kind !== 'same').map((l) => `${l.kind === 'added' ? '+' : '-'} ${l.text}`)]).toStrictEqual([
       CHANGED,
       '48213',
       WITH_RECOMMENDER,
@@ -234,7 +245,7 @@ describe('a newer version of the policy in the cluster', () => {
   it("starts again from the cluster's version, and so does Discard", () => {
     const changed = run(startSession(CART_ALLOW), { type: 'add', side: 'in', input: RECOMMENDER }, { type: 'cluster', policy: NEWER });
     const restart = reduce(changed, { type: 'restart' }), discard = reduce(changed, { type: 'discard' });
-    expect([restart, discard].map((s) => [staleNote(s), applyBody(s).resourceVersion, reviewOf(s.draft).changed])).toStrictEqual([
+    expect([restart, discard].map((s) => [staleNote(s), applyBody(s, 'netatlas').resourceVersion, reviewOf(s.draft).changed])).toStrictEqual([
       [null, '48300', 0],
       [null, '48300', 0],
     ]);
@@ -279,21 +290,25 @@ describe("create mode, on Kubescape's suggestion for traffic / client", () => {
     ]);
   });
 
-  it("sends the token, the policy's name and Kubescape's spec as it is", () => {
-    expect(createBody(reduce(startCreate(DEPLOYMENT_CLIENT), { type: 'token', token: 't' }))).toStrictEqual({ token: 't', name: 'deployment-client', spec: clientSuggested.spec.spec });
-  });
-
   // What the review says before the token is asked for, and what the route creates, is the name in the Name field.
   it('creates, reviews and copies the policy under the name typed in the Name field', () => {
     const s = run(startCreate(DEPLOYMENT_CLIENT), { type: 'name', name: 'client-egress' }, { type: 'token', token: 't' });
-    expect([createBody(s).name, createLines(s, 'atlas-b')[0], reviewOf(s.draft).lines[3]]).toStrictEqual(['client-egress', 'Create NetworkPolicy client-egress in traffic', '  name: client-egress']);
+    expect([createBody(s, 'token').name, createLines(s, 'atlas-b', 'Your token goes to https://172.18.0.3:6443.')[0], reviewOf(s.draft).lines[3]]).toStrictEqual([
+      'client-egress',
+      'Create NetworkPolicy client-egress in traffic',
+      '  name: client-egress',
+    ]);
   });
 
-  it('says what Create policy does, in which namespace and on which cluster, before the token is asked for', () => {
-    expect(createLines(startCreate(DEPLOYMENT_CLIENT), 'atlas-b')).toStrictEqual([
+  // The review is shown before the person picks whose account creates it, so its lines hold for either choice. The
+  // last names where a token of the person's own goes: the page gives it the sentence tokenDestination makes from the
+  // cluster's login (src/model/token-destination.ts), which the server knows and the editor does not.
+  it('says what Create policy does, in which namespace and on which cluster, what is sent for either account, and where a token goes, before one is picked', () => {
+    expect(createLines(startCreate(DEPLOYMENT_CLIENT), 'atlas-b', 'Your token goes to https://172.18.0.3:6443.')).toStrictEqual([
       'Create NetworkPolicy deployment-client in traffic',
       'This creates a new policy. It changes no policy that exists. If a policy named deployment-client is created in traffic before you apply, Kubernetes refuses this one and nothing changes.',
-      'netatlas sends it to the cluster atlas-b with your token, in one request, and keeps neither.',
+      'netatlas sends it to the cluster atlas-b in one request and keeps no copy of it. A token of your own is used for that request only and is not kept.',
+      'Your token goes to https://172.18.0.3:6443.',
     ]);
   });
 
@@ -378,7 +393,7 @@ describe("create mode, on Kubescape's suggestion for traffic / client", () => {
   // the cluster holds is what was sent, so the page names it, links to it and compares the draft with it.
   it('records the name and the policy that were sent, whatever the draft became while the create was on its way', () => {
     const atClick = run(startCreate(DEPLOYMENT_CLIENT), ...toTheToken);
-    const sent = createBody(atClick);
+    const sent = createBody(atClick, 'token');
     const after = run(atClick, { type: 'name', name: 'client-egress' }, { type: 'remove', side: 'out', id: 'out:0:0' }, { type: 'created', name: sent.name, spec: sent.spec });
 
     expect({ name: after.name, message: after.message, href: createdHref(after, 'atlas-b'), held: heldOf(after.draft) }).toStrictEqual({

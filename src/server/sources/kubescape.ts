@@ -4,9 +4,10 @@ import { field } from '@/model/is-record';
 import { KUBESCAPE_API, recordPath, type RecordRead } from '@/model/kubescape';
 import { connectionsData, isShortLivedCopy, PROFILE_TOO_LARGE, profileVersion, readProfile, unreadableProfile, type ProfileRecord } from '@/model/profiles';
 import { atMost } from '../at-most';
+import { apiServerAnswered, KUBE_MAX_BYTES } from '../kube-request';
 import { messageOf } from '../message-of';
 import type { ClusterConfig } from '../registry';
-import { KUBE_GET_MAX_BYTES, type KubeAnswer, type KubeGet } from './kube-get';
+import type { KubeAnswer, KubeGet } from './kube-get';
 import { repeatAfter } from './repeat';
 import type { Source } from './source';
 
@@ -39,7 +40,7 @@ type ConnectionsOutcome = WithoutAt<ConnectionsPoll>;
 type Miss = Exclude<FindingsOutcome, { kind: 'read' }>;
 
 const NOT_A_LIST: Miss = { kind: 'failed', reason: "the API server's answer was not a list" };
-const TOO_LARGE: Miss = { kind: 'failed', reason: `a page of Kubescape's results was larger than ${KUBE_GET_MAX_BYTES / 1024 / 1024} MiB` };
+const TOO_LARGE: Miss = { kind: 'failed', reason: `a page of Kubescape's results was larger than ${KUBE_MAX_BYTES / 1024 / 1024} MiB` };
 const REPEATED_PAGE: Miss = { kind: 'failed', reason: "Kubescape's API repeated a page" };
 const TOO_MANY_PAGES: Miss = { kind: 'failed', reason: `Kubescape's API answered more than ${MAX_PAGES} pages` };
 
@@ -47,7 +48,7 @@ const TOO_MANY_PAGES: Miss = { kind: 'failed', reason: `Kubescape's API answered
 export function statusReason(status: number): string {
   // Kubescape's storage is one pod behind an aggregated API; while it restarts, the API server answers
   // 503 for the group (25 s of them in the trial's upgrade).
-  return status === 503 ? "Kubescape's storage did not answer" : `the API server answered ${status}`;
+  return status === 503 ? "Kubescape's storage did not answer" : apiServerAnswered(status);
 }
 
 /** What an answer other than `ok` says about Kubescape, for discovery and for a list alike. */

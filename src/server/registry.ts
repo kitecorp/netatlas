@@ -7,7 +7,10 @@ import { isRecord } from '@/model/is-record';
 export type Login =
   | { type: 'inCluster' }
   | { type: 'token'; tokenFile: string }
-  | { type: 'eks'; clusterName: string; region: string };
+  | { type: 'eks'; clusterName: string; region: string }
+  // A cluster added on the page, read with the token its record keeps (added.ts). The values never name this type:
+  // parseRegistry refuses it, so a token is never written in the registry.
+  | { type: 'added'; token: string };
 
 export type PrometheusAuth = { type: 'none' } | { type: 'bearer'; tokenFile: string } | { type: 'basic'; usernameFile: string; passwordFile: string };
 
@@ -45,7 +48,8 @@ export class RegistryError extends Error {
 }
 
 const DEFAULT_FILE = '/etc/netatlas/clusters.yaml';
-const ISTIO_DEFAULTS = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
+/** Istio's own defaults, which a cluster takes when its entry, or a cluster added on the page, names none. */
+export const ISTIO_DEFAULTS: Readonly<ClusterConfig['istio']> = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
 const REGION = /^[a-z]{2}(-[a-z]+)+-\d$/;
 const LOGIN_TYPES = ['inCluster', 'token', 'eks'];
 const PROMETHEUS_AUTH_TYPES = ['none', 'bearer', 'basic'];
@@ -84,12 +88,10 @@ function fail(message: string): never {
 
 /**
  * Each check runs over every cluster before the next one starts, so a file with several faults
- * always reports the first fault in this order, whichever cluster carries it.
+ * always reports the first fault in this order, whichever cluster carries it. None counts the clusters:
+ * an install may list none, and then reads only the clusters added on the page.
  */
 const CHECKS: ((clusters: RawCluster[]) => void)[] = [
-  (all) => {
-    if (all.length === 0) fail('no clusters are listed');
-  },
   (all) => {
     const seen = new Set<string>();
     for (const c of all) {
@@ -282,7 +284,11 @@ function rawPrometheus(p: Record<string, unknown>): RawPrometheus {
 /** Reads the registry file's text. Relative caFile, tokenFile, usernameFile and passwordFile paths resolve against `baseDir`. */
 export function parseRegistry(source: string, baseDir: string): Registry {
   const listed: unknown = record(parse(source)).clusters;
-  const raw: RawCluster[] = (Array.isArray(listed) ? listed : []).map((entry) => {
+  // An empty list is an install that lists no cluster: the chart writes `clusters: []` for none. A file without the
+  // list, or with something else in its place, was damaged or written by hand, and read as no cluster it would start
+  // netatlas without the clusters it was meant to list.
+  if (!Array.isArray(listed)) fail('clusters must be a list');
+  const raw: RawCluster[] = listed.map((entry) => {
     const c = record(entry);
     return {
       name: text(c.name),

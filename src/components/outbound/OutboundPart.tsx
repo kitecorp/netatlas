@@ -13,6 +13,7 @@ import { noDestinationText, outboundRows, searchOutboundRows } from '@/model/out
 import { OUTBOUND_PART } from '@/model/traffic-page';
 import { trafficNote } from '@/model/traffic-status';
 import type { ClusterSnapshot } from '@/model/types';
+import type { SignedIn } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { grantHint, RELEASE_VERSIONS, snapshots, type GrantHint } from '@/server/views';
 import { OutboundTable } from './OutboundTable';
@@ -93,8 +94,8 @@ function ClusterPart({ c, hints, query, notes, renderedAt }: { c: ClusterSnapsho
  * heading of its name with its own notes. Its search is the URL's `q`, so it sits in this part, the only one it filters.
  * The page renders again on each traffic poll and each change of the connections Kubescape saw.
  */
-export function OutboundPart({ cluster, query, renderedAt }: { cluster?: string; query: string; renderedAt: string }) {
-  const store = getStore();
+export function OutboundPart({ signedIn, cluster, query, renderedAt }: { signedIn: SignedIn; cluster?: string; query: string; renderedAt: string }) {
+  const store = getStore(signedIn);
   const clusters = store ? snapshots(store) : [];
   const shown = cluster === undefined ? [...clusters].sort((a, b) => compareText(a.name, b.name)) : clusters.filter((c) => c.name === cluster);
   const hintsOf = (name: string) => {

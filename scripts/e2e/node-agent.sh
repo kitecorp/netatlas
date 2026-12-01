@@ -106,7 +106,7 @@ helm dependency update charts/netatlas
 bash scripts/kubescape-chart-digest.sh
 git diff --exit-code -- charts/netatlas/Chart.lock
 helm install netatlas charts/netatlas --kube-context kind-netatlas-agent --namespace netatlas-access --create-namespace \
-  --set mode=reader --set kubescape-operator.enabled=true --values e2e/node-agent/values.yaml --wait --timeout 10m
+  --set mode=access --set kubescape-operator.enabled=true --values e2e/node-agent/values.yaml --wait --timeout 10m
 kubectl --context kind-netatlas-agent wait --for=condition=Available apiservice/v1beta1.spdx.softwarecomposition.kubescape.io --timeout=180s
 kubectl --context kind-netatlas-agent -n kubescape rollout status daemonset/node-agent --timeout=300s
 
