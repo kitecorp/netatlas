@@ -13,8 +13,8 @@ title = 'netatlas documentation: every page in one list'
 description = 'Every netatlas docs page with one line about it: install, clusters, the Policy map, editing and Apply, traffic, findings and Kubescape.'
 
 ['privacy.html']
-title = 'Privacy: who runs netatlas.dev and what its host logs'
-description = 'Who runs netatlas.dev, which request data its host receives when you open a page, the legal basis, your rights and where to complain.'
+title = 'Privacy: who runs netatlas.dev and what Cloudflare counts'
+description = 'Who runs netatlas.dev, what Cloudflare and GitHub receive when you open a page, what is counted, the legal basis, your rights and where to complain.'
 
 ['docs/policy-map.html']
 title = 'Kubernetes network policy viewer and map · netatlas'
