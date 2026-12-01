@@ -58,25 +58,36 @@ const project = [
   { name: 'Licence: Apache-2.0', to: 'https://github.com/kitecorp/netatlas/blob/master/LICENSE' },
   { name: 'Privacy', to: '/privacy.html' },
 ];
-// The privacy note's paragraphs, word for word, as a reader sees them, and its links in the order the text gives them.
+// The note's date is the day the site is first served through the proxy the note names, and that day may still move,
+// so it is written once.
+const NOTE_UPDATED = '2 December 2026';
+// The privacy note as a reader meets it: the title and description its page gives search engines and link previews,
+// its paragraphs, word for word, as a reader sees them, and its links in the order the text gives them. The links are
+// every address the note leads to, so an address added to or dropped from the text fails here.
 const privacy = {
+  title: 'Privacy: who runs netatlas.dev and what Cloudflare counts',
+  description: 'Who runs netatlas.dev, what Cloudflare and GitHub receive when you open a page, what is counted, the legal basis, your rights and where to complain.',
   paragraphs: [
-    'netatlas.dev is run by EchoStream SRL, Cluj-Napoca, Romania, the company behind Transferify. EchoStream SRL is the controller of the processing described here, except for the logs GitHub keeps for its own purposes, described below. Contact: support@transferify.eu.',
-    'This site sets no cookies and runs no analytics or tracking script.',
-    "When you open a page, your browser sends the usual request data, including your IP address, the page address, your browser's user agent and, if you followed a link, the address of the page or site you came from. GitHub, Inc. hosts our pages and, through the content delivery network it uses, receives this data to deliver them. No law or contract requires you to provide this data, but no page can be delivered to your browser without your IP address and the page address.",
-    'Our legal basis is our legitimate interest in publishing the netatlas documentation and keeping it available (Article 6(1)(f) GDPR).',
-    "We keep none of this data ourselves. GitHub's documentation says that the IP address of every visitor to a GitHub Pages site is logged and stored for security purposes. The GitHub Privacy Statement describes how GitHub handles personal data: GitHub keeps it as needed to fulfil contractual obligations, comply with legal requirements, resolve disputes and enforce agreements, and names no fixed period. GitHub is in the United States and is certified under the EU-U.S. Data Privacy Framework, for which the European Commission adopted an adequacy decision on 10 July 2023 (Decision (EU) 2023/1795).",
-    "You may ask us for access to your data, its correction or erasure, or the restriction of its processing. We do not receive GitHub's logs and keep no record of individual visits, so we hold no data about your visits that we could give you, correct, erase or restrict. To ask GitHub about the logs it keeps, use the contact details in its Privacy Statement. We make no automated decisions about you.",
+    'netatlas.dev is run by EchoStream SRL, Cluj-Napoca, Romania, the company behind Transferify. EchoStream SRL is the controller of the processing described here, except for what Cloudflare and GitHub do with this data for their own purposes, described below. Contact: support@transferify.eu.',
+    'Our pages set no cookies and run no analytics or tracking script in your browser. Cloudflare protects the site against attacks: if it finds a request suspicious, it may block it or show a Cloudflare check page instead, which runs a Cloudflare script in your browser and stores Cloudflare cookies, among them one that records that you passed the check.',
+    "When you open a page, your browser sends the usual request data, including your IP address, the page address, your browser's user agent and, if you followed a link, the address of the page or site you came from. Cloudflare, Inc. receives this data first and delivers our pages to you on our behalf. It passes requests for our pages, with your IP address, on to GitHub, Inc., which hosts them. No law or contract requires you to provide this data, but no page can be delivered to your browser without your IP address and the page address.",
+    'Cloudflare also shows us totals, such as the number of requests and unique visitors and the countries they come from, and a sample of individual requests with their IP addresses, which its documentation says it keeps for 31 days. We use this only to know how much the documentation is read and to keep the site available and secure, and we keep no copy of it ourselves.',
+    'Our legal basis is our legitimate interest in publishing the netatlas documentation, keeping it available and secure, and knowing how much it is read (Article 6(1)(f) GDPR). You can ask us how we weighed this interest against your rights.',
+    'Cloudflare and GitHub also use this data for their own purposes, such as security, as controllers under their privacy policies (Cloudflare, GitHub), which give their contact details and the criteria for how long they keep it, but no fixed period.',
+    'Cloudflare, Inc. and GitHub, Inc. are in the United States and are certified under the EU-U.S. Data Privacy Framework, for which the European Commission adopted an adequacy decision on 10 July 2023 (Decision (EU) 2023/1795). Cloudflare says that it and its group companies may also access the data from other countries, under standard contractual clauses.',
+    "You may ask us for access to your data, its correction or erasure, or the restriction of its processing. The only records of your visits that we can see are in Cloudflare's 31-day sample; to look for yours, we need your IP address and the time of your visit. For what Cloudflare and GitHub keep for their own purposes, use the contact details in their privacy policies.",
     'Your right to object: you may object at any time, on grounds relating to your situation, to the processing we are responsible for, described above, by writing to support@transferify.eu.',
     'You may also complain to a data protection authority, in particular in the EU country where you live, where you work or where you believe the law was broken. In Romania this is ANSPDCP (dataprotection.ro).',
-    'Last updated: 1 December 2026',
+    `Last updated: ${NOTE_UPDATED}`,
   ],
   links: [
     { name: 'support@transferify.eu', to: 'mailto:support@transferify.eu' },
-    { name: "GitHub's documentation", to: 'https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages' },
-    { name: 'GitHub Privacy Statement', to: 'https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement' },
+    { name: 'Cloudflare cookies', to: 'https://developers.cloudflare.com/fundamentals/reference/policies-compliances/cloudflare-cookies/' },
+    { name: 'Cloudflare', to: 'https://www.cloudflare.com/privacypolicy/' },
+    { name: 'GitHub', to: 'https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement' },
     { name: 'Decision (EU) 2023/1795', to: 'https://eur-lex.europa.eu/eli/dec_impl/2023/1795/oj' },
-    { name: 'Privacy Statement', to: 'https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement' },
+    { name: 'its group companies', to: 'https://www.cloudflare.com/gdpr/subprocessors/cloudflare-services/' },
+    { name: 'standard contractual clauses', to: 'https://eur-lex.europa.eu/eli/dec_impl/2021/914/oj' },
     { name: 'support@transferify.eu', to: 'mailto:support@transferify.eu' },
     { name: 'dataprotection.ro', to: 'https://www.dataprotection.ro/' },
   ],
@@ -215,10 +226,11 @@ test("the docs index lists every docs page once, in the README's order, each fol
   }).toEqual({ h1: ['Documentation'], listed: docs, linked: docs.map((doc) => doc.path) });
 });
 
-// The privacy note says its text word for word, the address to write to as a link that opens mail to it. What it says of
-// the site, that it sets no cookie and asks no other host for anything, is read from the browser that opened it: its
-// cookies, and the host of every request it made once the page and its fonts had loaded.
-test('the privacy note says its text word for word, and its page sets no cookie and asks no other host for anything', async ({ page, baseURL }) => {
+// The privacy note says its text word for word, the address to write to as a link that opens mail to it, under the
+// title and description a search result shows for it. What it says of the site, that it sets no cookie and asks no
+// other host for anything, is read from the browser that opened it: its cookies, and the host of every request it made
+// once the page and its fonts had loaded.
+test('the privacy note gives its title, description and text word for word, and its page sets no cookie and asks no other host for anything', async ({ page, baseURL }) => {
   const requested: string[] = [];
   page.on('request', (request) => requested.push(request.url()));
   await page.goto('/privacy.html');
@@ -229,6 +241,8 @@ test('the privacy note says its text word for word, and its page sets no cookie 
   for (const link of await main.getByRole('link').all()) links.push({ name: await link.innerText(), to: await whereTo(link) });
   expect({
     h1: await page.getByRole('heading', { level: 1 }).allInnerTexts(),
+    title: await page.title(),
+    description: await page.locator('meta[name="description"]').getAttribute('content'),
     paragraphs: await main.getByRole('paragraph').allInnerTexts(),
     links,
     cookies: await page.context().cookies(),
