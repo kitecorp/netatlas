@@ -63,8 +63,12 @@ const project = [
 const NOTE_UPDATED = '2 December 2026';
 // The privacy note as a reader meets it: the title and description its page gives search engines and link previews,
 // its paragraphs, word for word, as a reader sees them, and its links in the order the text gives them. The links are
-// every address the note leads to, so an address added to or dropped from the text fails here.
+// every address the note leads to, so an address added to or dropped from the text fails here. elements is every
+// element of the note, its title and what follows it, in the order the page holds them, so a heading, a list, a table
+// or a picture added to it fails here too, though none of them is a paragraph: the note is its title, its paragraphs,
+// their links and one bold label.
 const privacy = {
+  elements: ['h1', 'p', 'a', 'p', 'a', 'p', 'p', 'p', 'p', 'a', 'a', 'p', 'a', 'a', 'a', 'p', 'p', 'strong', 'a', 'p', 'a', 'p'],
   title: 'Privacy: who runs netatlas.dev and what Cloudflare counts',
   description: 'Who runs netatlas.dev, what Cloudflare and GitHub receive when you open a page, what is counted, the legal basis, your rights and where to complain.',
   paragraphs: [
@@ -226,11 +230,12 @@ test("the docs index lists every docs page once, in the README's order, each fol
   }).toEqual({ h1: ['Documentation'], listed: docs, linked: docs.map((doc) => doc.path) });
 });
 
-// The privacy note says its text word for word, the address to write to as a link that opens mail to it, under the
-// title and description a search result shows for it. What it says of the site, that it sets no cookie and asks no
-// other host for anything, is read from the browser that opened it: its cookies, and the host of every request it made
-// once the page and its fonts had loaded.
-test('the privacy note gives its title, description and text word for word, and its page sets no cookie and asks no other host for anything', async ({ page, baseURL }) => {
+// The privacy note says its whole text word for word, the address to write to as a link that opens mail to it, under
+// the title and description a search result shows for it. The note says our pages set no cookies, and it names the
+// proxy and the host as the ones a page's request reaches, so the page must ask no other host for anything. Both are
+// read from the browser that opened it: its cookies, and the host of every request it made once the page and its fonts
+// had loaded.
+test('the privacy note gives its title, description and whole text word for word, and its page sets no cookie and fetches nothing from another host', async ({ page, baseURL }) => {
   const requested: string[] = [];
   page.on('request', (request) => requested.push(request.url()));
   await page.goto('/privacy.html');
@@ -241,6 +246,8 @@ test('the privacy note gives its title, description and text word for word, and 
   for (const link of await main.getByRole('link').all()) links.push({ name: await link.innerText(), to: await whereTo(link) });
   expect({
     h1: await page.getByRole('heading', { level: 1 }).allInnerTexts(),
+    // The note's title and every element after it, held by one parent: the page's layout around them is not the note.
+    elements: await main.getByRole('heading', { level: 1 }).evaluate((h1) => [...(h1.parentElement?.querySelectorAll('*') ?? [])].map((element) => element.localName)),
     title: await page.title(),
     description: await page.locator('meta[name="description"]').getAttribute('content'),
     paragraphs: await main.getByRole('paragraph').allInnerTexts(),

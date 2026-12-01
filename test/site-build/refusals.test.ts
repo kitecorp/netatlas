@@ -161,7 +161,8 @@ it.each<[string, Change[], [number, string[]]]>([
 
 // A docs page's own HTML is built as GitHub shows it, and the build stops only a script, a frame, an object, an embed,
 // a base element or a Markdown picture of another host, so a picture of another host written in HTML is built. The
-// site asks no other host for anything, which the privacy note says, so check-site.sh refuses the page that loads it.
+// privacy note names the proxy and the host as the ones a page's request reaches, so check-site.sh refuses the page
+// that loads it.
 it.each<[string, Change[], string[]]>([
   [
     'a docs page whose own HTML shows a picture of another host',
