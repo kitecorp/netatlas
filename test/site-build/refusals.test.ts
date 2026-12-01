@@ -5,9 +5,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
-// What scripts/build-site.sh refuses to build, each with the sentence that names the fault: the site is built from a
-// changed copy of the repository by the copy's own build-site.sh, which runs Hugo in docker, so this file needs docker
-// and runs in its own Vitest project, in CI's site job (npm run test:site-build).
+// What scripts/build-site.sh refuses to build, and what scripts/check-site.sh refuses in a site it built, each with the
+// sentence that names the fault: the site is built from a changed copy of the repository by the copy's own
+// build-site.sh, which runs Hugo in docker, so this file needs docker and runs in its own Vitest project, in CI's site
+// job (npm run test:site-build).
 
 const repository = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -28,32 +29,60 @@ function git(args: string[]): string {
 }
 
 /**
- * Builds the site from a copy of the repository as it is on disk, its tracked files and the new ones git does not
- * ignore, with these changes made: the build's status and its refusals, the lines build-site.sh prints for what it
- * refuses before Hugo runs and the lines Hugo prints for each error. Docker's lines and Hugo's progress are not read.
+ * Copies the repository as it is on disk, its tracked files and the new ones git does not ignore, into the folder
+ * repository under work, with these changes made, and builds the site from the copy into the folder site under work:
+ * build-site.sh's run.
+ */
+function buildCopy(work: string, changes: Change[]) {
+  const copy = join(work, 'repository');
+  const files = git(['-C', repository, 'ls-files', '-z', '--cached', '--others', '--exclude-standard']).split('\0');
+  for (const file of files) {
+    // A file deleted but not yet committed is listed too, and is not part of what is built.
+    if (file === '' || !existsSync(join(repository, file))) continue;
+    mkdirSync(dirname(join(copy, file)), { recursive: true });
+    copyFileSync(join(repository, file), join(copy, file), constants.COPYFILE_FICLONE);
+  }
+  for (const { file, from, to } of changes) {
+    const parts = readFileSync(join(copy, file), 'utf8').split(from);
+    if (parts.length !== 2) throw new Error(`${file} holds ${JSON.stringify(from)} ${parts.length - 1} times, and a change needs it once`);
+    writeFileSync(join(copy, file), parts.join(to));
+  }
+  // build-site.sh names the commit it builds, to which links to the repository's files lead; one empty commit names it.
+  git(['init', '--quiet', copy]);
+  git(['-C', copy, '-c', 'user.name=netatlas', '-c', 'user.email=', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '--message', 'copy']);
+  return spawnSync('bash', [join(copy, 'scripts', 'build-site.sh'), join(work, 'site')], { cwd: copy, encoding: 'utf8' });
+}
+
+/**
+ * Builds the site from a copy of the repository with these changes made: the build's status and its refusals, the
+ * lines build-site.sh prints for what it refuses before Hugo runs and the lines Hugo prints for each error. Docker's
+ * lines and Hugo's progress are not read.
  */
 function build(changes: Change[]): [number | null, string[]] {
   const work = mkdtempSync(join(tmpdir(), 'netatlas-site-build-'));
   try {
-    const copy = join(work, 'repository');
-    const files = git(['-C', repository, 'ls-files', '-z', '--cached', '--others', '--exclude-standard']).split('\0');
-    for (const file of files) {
-      // A file deleted but not yet committed is listed too, and is not part of what is built.
-      if (file === '' || !existsSync(join(repository, file))) continue;
-      mkdirSync(dirname(join(copy, file)), { recursive: true });
-      copyFileSync(join(repository, file), join(copy, file), constants.COPYFILE_FICLONE);
-    }
-    for (const { file, from, to } of changes) {
-      const parts = readFileSync(join(copy, file), 'utf8').split(from);
-      if (parts.length !== 2) throw new Error(`${file} holds ${JSON.stringify(from)} ${parts.length - 1} times, and a change needs it once`);
-      writeFileSync(join(copy, file), parts.join(to));
-    }
-    // build-site.sh names the commit it builds, to which links to the repository's files lead; one empty commit names it.
-    git(['init', '--quiet', copy]);
-    git(['-C', copy, '-c', 'user.name=netatlas', '-c', 'user.email=', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '--message', 'copy']);
-    const run = spawnSync('bash', [join(copy, 'scripts', 'build-site.sh'), join(work, 'site')], { cwd: copy, encoding: 'utf8' });
+    const run = buildCopy(work, changes);
     const refusals = run.stderr.split('\n').filter((line) => line.startsWith('build-site.sh: ') || (line.startsWith('ERROR ') && !summary.test(line)));
     return [run.status, refusals];
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Builds the site from a copy of the repository with these changes made, and runs the copy's check-site.sh on it: the
+ * lines of the check that start with the prefix. The check reads which files git lists, so the copy's files are added
+ * to its index first, as a checkout has them. A build that fails throws, so the check never reads a site not built.
+ */
+function checkSays(prefix: string, changes: Change[]): string[] {
+  const work = mkdtempSync(join(tmpdir(), 'netatlas-site-build-'));
+  try {
+    const built = buildCopy(work, changes);
+    if (built.status !== 0) throw new Error(`build-site.sh stopped with ${built.status}: ${built.stderr}`);
+    const copy = join(work, 'repository');
+    git(['-C', copy, 'add', '--all']);
+    const run = spawnSync('bash', [join(copy, 'scripts', 'check-site.sh'), join(work, 'site')], { cwd: copy, encoding: 'utf8' });
+    return run.stdout.split('\n').filter((line) => line.startsWith(prefix));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -128,4 +157,17 @@ it.each<[string, Change[], [number, string[]]]>([
   ],
 ])("build-site.sh's refusals for %s", (_name, changes, expected) => {
   expect(build(changes)).toStrictEqual(expected);
+});
+
+// A docs page's own HTML is built as GitHub shows it, and the build stops only a script, a frame, an object, an embed,
+// a base element or a Markdown picture of another host, so a picture of another host written in HTML is built. The
+// site asks no other host for anything, which the privacy note says, so check-site.sh refuses the page that loads it.
+it.each<[string, Change[], string[]]>([
+  [
+    'a docs page whose own HTML shows a picture of another host',
+    [{ file: 'docs/eks.md', from: '# EKS\n\n', to: '# EKS\n\n<img src="https://images.example.net/badge.svg" alt="A badge">\n\n' }],
+    ['outside address: docs/eks.html: https://images.example.net/badge.svg is fetched from outside the site, and the site asks no other host for anything'],
+  ],
+])("check-site.sh's refusals for %s", (_name, changes, expected) => {
+  expect(checkSays('outside address: ', changes)).toStrictEqual(expected);
 });
