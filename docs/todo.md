@@ -1,6 +1,6 @@
 # What netatlas does not do yet
 
-netatlas 0.5.0 has a sign-in page and adds clusters from the page. It shows the network policies of your clusters, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
+netatlas 0.5.1 has a sign-in page and adds clusters from the page. It shows the network policies of your clusters, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
 
 ## Signing in and adding clusters
 

@@ -6,11 +6,11 @@ netatlas runs in your own cluster, needs no account with us and sends nothing to
 
 ## Chart and image
 
-- Chart: `oci://ghcr.io/kitecorp/charts/netatlas`, version `0.5.0`. It carries Kubescape's chart as a dependency, off by default ([Kubescape](kubescape.md)).
-- Image: `ghcr.io/kitecorp/netatlas:0.5.0`, for linux/amd64 and linux/arm64.
+- Chart: `oci://ghcr.io/kitecorp/charts/netatlas`, version `0.5.1`. It carries Kubescape's chart as a dependency, off by default ([Kubescape](kubescape.md)).
+- Image: `ghcr.io/kitecorp/netatlas:0.5.1`, for linux/amd64 and linux/arm64.
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --namespace netatlas --create-namespace
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --namespace netatlas --create-namespace
 ```
 
 That command needs no values file. netatlas reads the cluster it runs in from the start, and you add each other cluster on the page ([Add a cluster on the page](clusters.md#add-a-cluster-on-the-page)). A cluster you keep in your values instead is described in [Clusters](clusters.md), and a cluster that takes the chart in access mode in [Access mode](access-mode.md).
@@ -34,7 +34,7 @@ kubectl -n netatlas get secret netatlas-login -o jsonpath='{.data.password}' | b
 
   ```sh
   kubectl -n netatlas create secret generic netatlas-password --from-literal=password='<a password of 15 or more characters>'
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --namespace netatlas --reset-then-reuse-values --set login.existingSecret=netatlas-password
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --namespace netatlas --reset-then-reuse-values --set login.existingSecret=netatlas-password
   ```
 
 - **Rotating the password.** Change `login.password`, or the Secret `login.existingSecret` names. For a password netatlas made, remove it from its Secret and restart netatlas, which then makes a new one that the command above reads:
@@ -82,7 +82,7 @@ For each cluster you add on the page, netatlas makes objects in that cluster ([C
 | Value | Default | What it does |
 |---|---|---|
 | `image.repository` | `ghcr.io/kitecorp/netatlas` | The image. |
-| `image.tag` | empty | The image tag; empty means the chart's appVersion, `0.5.0`. |
+| `image.tag` | empty | The image tag; empty means the chart's appVersion, `0.5.1`. |
 | `image.pullPolicy` | `IfNotPresent` | When the node pulls the image. |
 | `serviceAccount.annotations` | none | Annotations on the ServiceAccount, such as `eks.amazonaws.com/role-arn` ([EKS](eks.md)). |
 | `podAnnotations` | none | Annotations on the pod. |
@@ -136,7 +136,7 @@ Signing in, Apply and Create policy send a password or a Kubernetes token from t
 
 ## Upgrading
 
-A 0.4.0 release cannot be upgraded to 0.5.0: uninstall it, then install 0.5.0. Keep its values first. An install without them reads only the cluster it runs in, so every token cluster, EKS cluster and Prometheus you listed would be gone. `helm uninstall` removes only what the chart made, so the Secrets you copied beside netatlas for the clusters it reads with a token stay.
+A 0.4.0 release cannot be upgraded to 0.5.0 or later: uninstall it, then install the new release. Keep its values first. An install without them reads only the cluster it runs in, so every token cluster, EKS cluster and Prometheus you listed would be gone. `helm uninstall` removes only what the chart made, so the Secrets you copied beside netatlas for the clusters it reads with a token stay.
 
 ```sh
 helm get values netatlas --namespace netatlas --output yaml > values.yaml
@@ -145,10 +145,10 @@ helm uninstall netatlas --namespace netatlas
 
 With Kubescape on, the uninstall also removes Kubescape and its records: it scans and learns again after the install, and the containers already running get records that start late ([Kubescape](kubescape.md)). Install once `kubectl get namespace kubescape` answers that it is not found.
 
-0.5.0 reads every value of that file as 0.4.0 did except `mode`, whose names changed: 0.4.0's `ui` is now `writer` or `viewer`, and its `reader` is now `access`. A file that sets the mode `ui` stops the install with `mode must be writer, viewer or access, not "ui"`. A file that sets no mode installs the new default, `writer`, where netatlas's own account may apply NetworkPolicies ([Apply](editing.md#apply)). To keep what 0.4.0 did, a netatlas whose own account changes no NetworkPolicy, put `mode: viewer` in the file (in place of the line that sets the mode `ui`, where it has one). Then install:
+From 0.5.0 on, netatlas reads every value of that file as 0.4.0 did except `mode`, whose names changed: 0.4.0's `ui` is now `writer` or `viewer`, and its `reader` is now `access`. A file that sets the mode `ui` stops the install with `mode must be writer, viewer or access, not "ui"`. A file that sets no mode installs the new default, `writer`, where netatlas's own account may apply NetworkPolicies ([Apply](editing.md#apply)). To keep what 0.4.0 did, a netatlas whose own account changes no NetworkPolicy, put `mode: viewer` in the file (in place of the line that sets the mode `ui`, where it has one). Then install:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --namespace netatlas --create-namespace -f values.yaml
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --namespace netatlas --create-namespace -f values.yaml
 ```
 
 If you reached 0.4.0 otherwise than through port-forward, read [Who can reach netatlas](#who-can-reach-netatlas) and [The ingress](#the-ingress) first: signing in needs https, and the chart's NetworkPolicy and host names are new. Remove an `image.tag` that names 0.4.0.
@@ -160,9 +160,9 @@ An access release in another cluster, 0.4.0's mode `reader`, keeps its values th
 ```sh
 helm get values netatlas --kube-context <cluster-to-read> --namespace netatlas-access --output yaml > access-values.yaml
 helm uninstall netatlas --kube-context <cluster-to-read> --namespace netatlas-access
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace -f access-values.yaml --set mode=access
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace -f access-values.yaml --set mode=access
 ```
 
 Its ServiceAccount and token Secret are now named `netatlas` and `netatlas-token`, and the new token is not the old one, so copy it beside netatlas again with the command the install notes print ([Give netatlas the token](access-mode.md#give-netatlas-the-token)). A release installed with `token.create=false`, as on EKS, makes no token, so there is none to copy. With Kubescape on in that release, the uninstall removes Kubescape there too, as above.
 
-Between two 0.5.0 releases, `helm upgrade` keeps the password netatlas made and the clusters you added on the page, because the chart leaves what netatlas fills in those two Secrets as it is. An upgrade that starts a new pod ends every session.
+From 0.5.0 on, `helm upgrade` keeps the password netatlas made and the clusters you added on the page, because the chart leaves what netatlas fills in those two Secrets as it is. An upgrade that starts a new pod ends every session.

@@ -71,9 +71,10 @@ jobs:
         run: git diff --exit-code -- charts/netatlas/Chart.lock
 
       # The buildx of GitHub's Ubuntu 24.04 image, as in CI's package job: the runners' docker carries buildx 0.12. The
-      # image is built for both platforms without QEMU: its last stage runs nothing. The release downloads buildx from
-      # its release each time and never from GitHub's cache: a tag run restores master's entries, which code in any
-      # master run can write, and this job then pushes with a token that may write packages.
+      # image is built for both platforms without QEMU: its stages run programs only on the build machine's platform.
+      # The release downloads buildx from its release each time and never from GitHub's cache: a tag run restores
+      # master's entries, which code in any master run can write, and this job then pushes with a token that may write
+      # packages.
       # The builder is a BuildKit container, which runs privileged and builds the image this job pushes, so its image is
       # named by version and digest, BuildKit v0.35.1, as every other tool image here is: without this input buildx
       # starts the stable tag it names by default, which can be moved to other code. Dependabot reads only the action's

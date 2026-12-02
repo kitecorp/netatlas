@@ -3,7 +3,8 @@
 # the Alpine packages, from Alpine's list of installed packages, and the server's npm packages, from their package.json
 # files. It fails when either image holds a HIGH or CRITICAL vulnerability that has a fixed version in one of them;
 # findings with no fix yet are left out, since no change here can remove them. It also fails when Trivy reads no Alpine
-# packages, because a scan that cannot see them passes whatever they hold.
+# packages, because a scan that cannot see them passes whatever they hold, and when they include Alpine's package
+# manager.
 # node itself is in neither list, and Trivy's documentation reads versions only from Go and Rust programs, so
 # node-security-release.sh beside this script checks node's version against Node.js's own list of releases.
 # The scanner is Trivy, the one Artifact Hub runs for the security report on the chart's listing, so this check and
@@ -61,12 +62,24 @@ for platform in linux/amd64 linux/arm64; do
     status=1
     read_os=no
   fi
+  # The server never runs Alpine's package manager, and it and the libraries only it needs held every finding of
+  # Artifact Hub's report on the image of 0.5.0: the Dockerfile takes it out, and apk takes those libraries with it. A
+  # node image or a change that brings it back fails here, whether or not its libraries have a finding yet. Alpine
+  # builds more than one package from apk-tools' source, and its library is the one that needs those libraries, so each
+  # package is read by its source's name as well as its own. A report jq cannot read has failed the check above already.
+  manager=$(jq -r '[.Results[]? | select(.Class == "os-pkgs") | .Packages[]? |
+    select(.Name == "apk-tools" or .SrcName == "apk-tools") | .Name] | unique | join(", ")' "$report") || manager=''
+  if [[ -n $manager ]]; then
+    echo "::error::the $platform image holds Alpine's package manager (packages built from apk-tools: $manager), which the server never runs; the Dockerfile's files stage removes it" >&2
+    status=1
+  fi
   if ((scan == 2)); then
     jq -r '.Results[]? | .Target as $target | .Vulnerabilities[]? |
       "\(.Severity) \(.VulnerabilityID) in \(.PkgName) \(.InstalledVersion), fixed in \(.FixedVersion) (\(.PkgPath // $target))"' "$report"
     echo "::error::the $platform image holds a HIGH or CRITICAL vulnerability that has a fixed version; the lines above name each" >&2
     status=1
-  elif [[ $read_os == yes ]]; then
+  # After the package manager's error the platform's image has failed, so no line says it passed.
+  elif [[ $read_os == yes && -z $manager ]]; then
     echo "The $platform image's Alpine and npm packages hold no HIGH or CRITICAL vulnerability that has a fixed version"
   fi
 done

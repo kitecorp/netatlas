@@ -54,7 +54,7 @@ it.each<[LoginType, ClusterConfig, GrantHint[]]>([
       {
         login: 'token',
         text: "If you installed netatlas's chart in access mode in atlas-b, upgrade it:",
-        command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values',
+        command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values',
       },
     ],
   ],
@@ -66,7 +66,7 @@ it.each<[LoginType, ClusterConfig, GrantHint[]]>([
         login: 'eks',
         text: "If netatlas reads atlas-b through an EKS access entry, install or upgrade netatlas's chart in access mode there: it binds its ClusterRole to the group netatlas.dev:netatlas, which the access entry maps netatlas's IAM role to. If the Terraform example of 0.3.1 or earlier set this cluster up, follow the EKS page of the docs first.",
         command:
-          'helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set token.create=false --reset-then-reuse-values',
+          'helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set token.create=false --reset-then-reuse-values',
         link: { text: 'How to upgrade a cluster an earlier example set up', href: 'https://netatlas.dev/docs/eks.html#a-cluster-set-up-with-an-earlier-example' },
       },
     ],
@@ -78,7 +78,7 @@ it.each<[LoginType, ClusterConfig, GrantHint[]]>([
       {
         login: 'inCluster',
         text: 'If netatlas runs in atlas-b, upgrade its chart to give its role the new read rules:',
-        command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values',
+        command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values',
       },
     ],
   ],

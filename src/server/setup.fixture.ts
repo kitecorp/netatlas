@@ -64,7 +64,7 @@ export const RECORD: AddedRecord = {
   mode: 'writer',
   rules: RULES_HASH,
   // package.json's version, which the record names: moves with the release.
-  version: '0.5.0',
+  version: '0.5.1',
   at: '2026-11-30T12:00:00.000Z',
 };
 

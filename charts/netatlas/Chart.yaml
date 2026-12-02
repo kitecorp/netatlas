@@ -2,8 +2,8 @@ apiVersion: v2
 name: netatlas
 description: "Open-source security UI for all your Kubernetes clusters: NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings."
 type: application
-version: 0.5.0
-appVersion: "0.5.0"
+version: 0.5.1
+appVersion: "0.5.1"
 # Off by default (values.yaml). Helm drops a dependency whose condition is false before it renders anything, with its
 # CRDs and its own subcharts, and passes the values section named after the chart to it, so Kubescape's value names
 # stay as its docs give them.
@@ -15,7 +15,7 @@ dependencies:
 home: https://github.com/kitecorp/netatlas
 # Artifact Hub downloads the icon when it indexes a version and never reads that version again, so the address names the
 # release's tag, as the screenshots do; scripts/release-versions.sh holds it there.
-icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/logo/netatlas-icon.svg
+icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/logo/netatlas-icon.svg
 sources:
   - https://github.com/kitecorp/netatlas
 keywords:
@@ -55,41 +55,51 @@ annotations:
   # netatlas's image, then the images Kubescape's chart installs when kubescape-operator.enabled is true, each named
   # after the last part of its path. The chart test holds Kubescape's to the render with Kubescape on, so a new version
   # of Kubescape's chart that moves an image fails it until this list follows.
+  # Artifact Hub scans every image listed here for its security report, except one marked whitelisted. A default install
+  # runs netatlas's image alone, so only that one is scanned: Kubescape's images run only with
+  # kubescape-operator.enabled=true, and Kubescape's own listing reports on them.
   artifacthub.io/images: |
     - name: netatlas
-      image: ghcr.io/kitecorp/netatlas:0.5.0
+      image: ghcr.io/kitecorp/netatlas:0.5.1
       platforms:
         - linux/amd64
         - linux/arm64
     - name: kubescape
       image: quay.io/kubescape/kubescape:v4.0.20
+      whitelisted: true
     - name: kubescape-ops-tool
       image: quay.io/kubescape/kubescape-ops-tool:0.2.0-r1
+      whitelisted: true
     - name: kubevuln
       image: quay.io/kubescape/kubevuln:v0.3.578
+      whitelisted: true
     - name: node-agent
       image: quay.io/kubescape/node-agent:v0.3.310
+      whitelisted: true
     - name: operator
       image: quay.io/kubescape/operator:v0.2.209
+      whitelisted: true
     - name: storage
       image: quay.io/kubescape/storage:v0.0.382
+      whitelisted: true
   artifacthub.io/screenshots: |
     - title: "Traffic: the calls Istio measured in the last 5 minutes, each marked against the policies"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/traffic.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/traffic.png
     - title: "Overview: every cluster in one table, and what needs attention in each"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/overview.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/overview.png
     - title: "Policy map: which workload may call which, by NetworkPolicy and by Istio"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/map.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/map.png
     - title: "Connections: the calls Kubescape saw, beside what the policies allow"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/connections.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/connections.png
     - title: "Suggested NetworkPolicy: Kubescape's policy for one workload, what it would change, and creating it with netatlas's account or your own token"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/suggestion.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/suggestion.png
     - title: "Outbound, on the Traffic page: each destination outside the cluster, who may call it and who does"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/outbound.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/outbound.png
     - title: "Findings: each workload's vulnerabilities and failed controls from Kubescape, the most severe first in each namespace"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.0/docs/screenshots/findings.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/findings.png
   artifacthub.io/changes: |
-    - "A sign-in page; clusters added from the page; netatlas may apply NetworkPolicies with its own account (mode writer)"
-    - "A 0.4.0 release cannot be upgraded to 0.5.0: keep its values (helm get values), uninstall it, then install with them"
+    - "netatlas's image holds no package manager and none of the libraries only it needed"
+    - "Artifact Hub's security report covers netatlas's image; Kubescape's images, installed only with kubescape-operator.enabled=true, are listed and not scanned"
+    - "Both READMEs open with three steps and show one install command for each mode"
   artifacthub.io/recommendations: |
     - url: https://artifacthub.io/packages/helm/kubescape/kubescape-operator

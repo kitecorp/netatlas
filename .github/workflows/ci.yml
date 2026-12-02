@@ -147,7 +147,8 @@ jobs:
       - run: npm run test:package
       # The runners' docker carries buildx 0.12, and the cache GitHub serves since April 2025 answers buildx 0.21 and
       # later (docs.docker.com, "Cache management with GitHub Actions"). 0.39.1 is the buildx of GitHub's Ubuntu 24.04
-      # image, which this job ran on before. The image build needs no QEMU: its last stage runs nothing.
+      # image, which this job ran on before. The image build needs no QEMU: its stages run programs only on the build
+      # machine's platform.
       # The builder runs BuildKit v0.35.1, named by version and digest (release.yml says why). Dependabot does not read
       # this step's inputs, so the pin moves by hand.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

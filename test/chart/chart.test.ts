@@ -1,15 +1,13 @@
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { parse, parseAllDocuments } from 'yaml';
+import { parse } from 'yaml';
 import { parseRegistry } from '@/server/registry';
 import { grants, READ_ONLY, type Rule, WRITES } from '@/server/sources/reader-kinds.fixture';
 import { fetchKubescapeChartFirst } from '../kubescape-chart';
+import { helm, type Manifest, notes, objects, root } from './helm';
 
-const root = fileURLToPath(new URL('../../', import.meta.url));
 const CI_VALUES = ['-f', 'charts/netatlas/ci/two-clusters-values.yaml'];
 /** access mode, in the one namespace it installs in. */
 const ACCESS_MODE = ['--set', 'mode=access', '--namespace', 'netatlas-access'];
@@ -22,24 +20,7 @@ const INGRESS_ON = ['--set', 'ingress.enabled=true', '--set', 'ingress.host=neta
 const SA = { kind: 'ServiceAccount', name: 'netatlas', namespace: 'netatlas-access' };
 const GROUP = { kind: 'Group', apiGroup: 'rbac.authorization.k8s.io', name: 'netatlas.dev:netatlas' };
 
-interface Manifest {
-  kind: string;
-  metadata: { name: string; namespace?: string; annotations?: Record<string, string>; labels?: Record<string, string> };
-  type?: string;
-  data?: Record<string, string>;
-  rules?: Rule[];
-  roleRef?: { apiGroup: string; kind: string; name: string };
-  subjects?: { kind: string; apiGroup?: string; name: string; namespace?: string }[];
-  spec?: Record<string, never>;
-}
-
-/** Runs helm in the repository root; `args` follow `helm <command> t charts/netatlas`. */
-function helm(command: 'template' | 'install', args: string[]) {
-  const run = spawnSync('helm', [command, 't', 'charts/netatlas', ...args], { cwd: root, encoding: 'utf8' });
-  return { status: run.status, stdout: run.stdout, stderr: run.stderr };
-}
-
-const manifests = (yaml: string) => parseAllDocuments(yaml).map((d) => d.toJS() as Manifest).filter(Boolean);
+const manifests = (yaml: string) => objects(yaml).map(({ doc }) => doc);
 
 /** What helm template prints; a refusal throws with helm's message. */
 function template(args: string[]) {
@@ -52,12 +33,9 @@ function render(args: string[] = CI_VALUES): Manifest[] {
   return manifests(template(args));
 }
 
-/** The objects of Kubescape's chart, each with the file its `# Source:` line names, a comment manifests() drops. */
+/** The objects of Kubescape's chart, each with the file its `# Source:` line names. */
 function kubescape(args: string[]) {
-  return template(args)
-    .split(/^---$/m)
-    .map((text) => ({ source: text.match(/^# Source: (.*)$/m)?.[1] ?? '', doc: parse(text) as Manifest | null }))
-    .filter((part): part is { source: string; doc: Manifest } => part.doc !== null && part.source.startsWith('netatlas/charts/kubescape-operator/'));
+  return objects(template(args)).filter(({ source }) => source.startsWith('netatlas/charts/kubescape-operator/'));
 }
 
 const find = (docs: Manifest[], kind: string) => docs.find((d) => d.kind === kind);
@@ -68,12 +46,6 @@ const configJson = (docs: Manifest[], name: string, key: string) =>
 
 /** Each object as `kind name`, sorted. */
 const ids = (docs: Manifest[]) => docs.map((d) => `${d.kind} ${d.metadata.name}`).sort();
-
-/** The lines of the notes `helm install --dry-run=client` prints, without the blank ones. */
-function notes(args: string[]) {
-  const run = helm('install', [...args, '--dry-run=client']);
-  return [run.status, run.stdout.slice(run.stdout.indexOf('NOTES:') + 'NOTES:'.length).trim().split('\n').filter((l) => l !== '')];
-}
 
 /** The Deployment's strategy, its pod spec and its one container, as plain JSON. */
 function pod(docs: Manifest[]) {
@@ -111,12 +83,13 @@ fetchKubescapeChartFirst();
 
 describe('the netatlas chart', () => {
   // Artifact Hub reads this annotation as YAML inside a string and refuses an entry that parses as anything but a string,
-  // for example one whose words hold ': ', as the second does. helm lint does not read it, so only this test and CI's ah
-  // lint see it. The list is this release's alone: Artifact Hub shows it as what changed in this version.
+  // for example one whose words hold ': ' unquoted. helm lint does not read it, so only this test and CI's ah lint see it.
+  // The list is this release's alone: Artifact Hub shows it as what changed in this version.
   it('lists each change in the Artifact Hub annotation as a plain string', () => {
     expect(annotation('artifacthub.io/changes')).toStrictEqual([
-      'A sign-in page; clusters added from the page; netatlas may apply NetworkPolicies with its own account (mode writer)',
-      'A 0.4.0 release cannot be upgraded to 0.5.0: keep its values (helm get values), uninstall it, then install with them',
+      "netatlas's image holds no package manager and none of the libraries only it needed",
+      "Artifact Hub's security report covers netatlas's image; Kubescape's images, installed only with kubescape-operator.enabled=true, are listed and not scanned",
+      'Both READMEs open with three steps and show one install command for each mode',
     ]);
   });
 
@@ -151,6 +124,24 @@ describe('the netatlas chart', () => {
       ),
       wordsOf040: lines.filter((line) => /has no l[o]gin|anyone who (can )?r[e]ach/i.test(line)),
     }).toStrictEqual({ whoMayOpen: 1, whatItMayChange: 1, wordsOf040: [] });
+  });
+
+  // Artifact Hub keeps one security report per version of a package, at an address that names the version. The chart's
+  // README links Kubescape's for the version of Kubescape's chart that this chart installs, so a new version of the
+  // dependency fails this row until the link follows. Every link to Kubescape's package is read, so one written with no
+  // version or with another shows here too.
+  it("the chart's README links the security report of the Kubescape chart version the chart depends on", () => {
+    const links = readFileSync(`${root}charts/netatlas/README.md`, 'utf8').match(/https:\/\/artifacthub\.io\/packages\/helm\/kubescape\/kubescape-operator[^)\s]*/g) ?? [];
+    const linked = links.map((link) => /kubescape-operator\/([^/?#]+)/.exec(link)?.[1]);
+    const chart = parse(readFileSync(`${root}charts/netatlas/Chart.yaml`, 'utf8')) as { dependencies?: { name: string; version: string }[] };
+    const dependency = chart.dependencies?.find((d) => d.name === 'kubescape-operator')?.version;
+
+    expect({ links, linked, dependency, agree: linked.length > 0 && linked.every((version) => version === dependency) }).toStrictEqual({
+      links: ['https://artifacthub.io/packages/helm/kubescape/kubescape-operator/1.42.0?modal=security-report'],
+      linked: ['1.42.0'],
+      dependency: '1.42.0',
+      agree: true,
+    });
   });
 
   it('renders a registry netatlas parses into the clusters in the values', () => {
@@ -225,7 +216,7 @@ describe('the netatlas chart', () => {
     const { container } = pod(render());
 
     expect([container.image, container.env, container.ports, container.readinessProbe, container.livenessProbe, container.resources]).toStrictEqual([
-      'ghcr.io/kitecorp/netatlas:0.5.0',
+      'ghcr.io/kitecorp/netatlas:0.5.1',
       [
         { name: 'NETATLAS_CLUSTERS_FILE', value: '/etc/netatlas/clusters.yaml' },
         { name: 'NETATLAS_SETTINGS_FILE', value: '/etc/netatlas/settings.json' },
@@ -1272,5 +1263,31 @@ describe('the netatlas chart', () => {
     ],
   ])('the images annotation lists what the chart can install: %s', (_name, actual, expected) => {
     expect(actual()).toStrictEqual(expected);
+  });
+
+  // Artifact Hub scans every image the annotation lists and counts what it finds in the chart's security report, unless
+  // the entry carries whitelisted: true. A default install runs netatlas's image alone, and Kubescape's only with
+  // kubescape-operator.enabled=true, so each Kubescape entry is whitelisted, and netatlas's own entry, listed once, has no
+  // whitelisted key, so its image is still scanned.
+  it("Artifact Hub's security report scans netatlas's image only: each Kubescape entry is whitelisted, netatlas's is not", () => {
+    const entries = annotation('artifacthub.io/images') as Record<string, unknown>[];
+
+    expect([
+      entries
+        .filter((entry) => entry.name !== 'netatlas')
+        .map((entry) => [entry.name, entry.whitelisted])
+        .sort(([a = ''], [b = '']) => String(a).localeCompare(String(b))),
+      entries.filter((entry) => entry.name === 'netatlas').map((entry) => Object.hasOwn(entry, 'whitelisted')),
+    ]).toStrictEqual([
+      [
+        ['kubescape', true],
+        ['kubescape-ops-tool', true],
+        ['kubevuln', true],
+        ['node-agent', true],
+        ['operator', true],
+        ['storage', true],
+      ],
+      [false],
+    ]);
   });
 });

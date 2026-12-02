@@ -188,7 +188,7 @@ netatlas reads a `token` cluster with the ServiceAccount `netatlas`, which netat
 1. Install netatlas's chart in access mode in the cluster to read, and wait until Kubernetes has filled in the token. The chart binds the role to the ServiceAccount and to the group `netatlas.dev:netatlas` ([What to know before you install it](access-mode.md#what-to-know-before-you-install-it)):
 
    ```sh
-   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
+   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
    until [ -n "$(kubectl --context <cluster-to-read> -n netatlas-access get secret netatlas-token -o go-template='{{if .data}}{{if .data.token}}filled{{end}}{{end}}')" ]; do
      sleep 1
    done
@@ -222,7 +222,7 @@ A reader token reads its cluster from wherever that cluster's API server can be 
 
    ```sh
    kubectl --context <cluster-to-read> -n netatlas-access delete secret/netatlas-token serviceaccount/netatlas
-   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values --wait
+   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values --wait
    ```
 
    Then copy it again with step 2. The API server then refuses the old token within seconds: in netatlas's own measurement it still answered right after the upgrade, and was refused 20 seconds later. Deleting the Secret alone does not replace the token: Kubernetes puts the same token in the Secret it makes again. netatlas reads its copied token file again a minute after its last read, so it takes the new one without a restart once Kubernetes has updated the mounted file.
@@ -240,7 +240,7 @@ A reader token reads its cluster from wherever that cluster's API server can be 
 7. The chart is not signed, so whoever can push to `oci://ghcr.io/kitecorp/charts` decides the access that access mode installs. `--version` names a tag, which keeps a later release out but not the same version pushed again, and `helm template` and `helm install` each download the chart, so the copy you read and the copy you install can differ. Download it once, into an empty folder, read the roles and bindings it renders, and install that copy:
 
    ```sh
-   helm pull oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --untar
+   helm pull oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --untar
    helm template netatlas ./netatlas --namespace netatlas-access --set mode=access
    helm install netatlas ./netatlas --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
    ```
