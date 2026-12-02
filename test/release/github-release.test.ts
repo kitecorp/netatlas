@@ -128,8 +128,8 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 
 // The rows above read a chart of this file's own; this one reads the repository's charts/netatlas/Chart.yaml, the one
 // a release publishes, so a change written there in a form the script cannot read fails here, before the release job
-// publishes the image and the chart and only then runs the script. Its two lines are this release's: the next release
-// writes its own here as it writes them in Chart.yaml.
+// publishes the image and the chart and only then runs the script. Its lines are this release's: the next release writes
+// its own here as it writes them in Chart.yaml.
 it("sends the repository's own chart changes as the release's notes", async () => {
   expect(await release(TAG_FOUND, { status: 201, body: '{"html_url":"https://github.com/owner/repo/releases/tag/v1.2.3"}' }, undefined, root)).toStrictEqual({
     status: 0,
@@ -143,8 +143,9 @@ it("sends the repository's own chart changes as the release's notes", async () =
           tag_name: 'v1.2.3',
           generate_release_notes: true,
           body: [
-            '- A sign-in page; clusters added from the page; netatlas may apply NetworkPolicies with its own account (mode writer)',
-            '- A 0.4.0 release cannot be upgraded to 0.5.0: keep its values (helm get values), uninstall it, then install with them',
+            "- netatlas's image holds no package manager and none of the libraries only it needed",
+            "- Artifact Hub's security report covers netatlas's image; Kubescape's images, installed only with kubescape-operator.enabled=true, are listed and not scanned",
+            '- Both READMEs open with three steps and show one install command for each mode',
           ].join('\n'),
         },
       },

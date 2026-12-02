@@ -31,7 +31,7 @@ The chart stops the install with one of these:
 Install the chart in the cluster to read, in the namespace `netatlas-access`:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
 ```
 
 To install Kubescape in that cluster too, add `--set kubescape-operator.enabled=true`.
@@ -48,10 +48,10 @@ On EKS, netatlas can read a cluster as its pod's IAM role instead of with the to
 
 A 0.4.0 release, installed with the mode `reader`, cannot be upgraded: its mode name is refused. Keep its values, uninstall it, and install it again with them and `--set mode=access` ([Upgrading](install.md#upgrading) gives the commands), then copy its new token beside netatlas, unless the release has `token.create=false`, which makes none.
 
-Between two 0.5.0 releases, upgrade with `--reset-then-reuse-values`, which keeps the values you set and takes the new release's defaults:
+From 0.5.0 on, upgrade with `--reset-then-reuse-values`, which keeps the values you set and takes the new release's defaults:
 
 ```sh
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
 ```
 
 A later release can bind new rules to the same ServiceAccount, so read its release notes first.
