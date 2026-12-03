@@ -2,17 +2,24 @@ import { DocLink } from '@/components/findings/FindingsState';
 import { LocalTime } from '@/components/frame/LocalTime';
 import type { ConnectionsNote } from '@/model/connections-note';
 import type { LegendFindings } from '@/model/findings';
-import { OBSERVED_LEGEND, OBSERVED_LEGEND_LINK, VULNERABLE_LEGEND } from '@/model/flow';
+import { EXCEPT_WAYPOINT_LEGEND, OBSERVED_LEGEND, OBSERVED_LEGEND_LINK, VULNERABLE_LEGEND } from '@/model/flow';
 import { CONNECTIONS_PAGE } from '@/model/help-links';
 import { NoteText, ReadAt } from './KubescapeSection';
+
+/** The look of an open workload's box. */
+function OpenBox() {
+  return (
+    <svg aria-hidden="true" width="20" height="14" viewBox="0 0 20 14" className="legend-open">
+      <rect x="1" y="1" width="18" height="12" rx="3" />
+    </svg>
+  );
+}
 
 /** The box of an open workload, which the policy map and the traffic map both draw. */
 export function OpenLegend() {
   return (
     <span className="dot-line">
-      <svg aria-hidden="true" width="20" height="14" viewBox="0 0 20 14" className="legend-open">
-        <rect x="1" y="1" width="18" height="12" rx="3" />
-      </svg>
+      <OpenBox />
       open: no NetworkPolicy or ALLOW AuthorizationPolicy restricts who may call it
     </span>
   );
@@ -95,6 +102,11 @@ export function Legend({ findings, observed }: { findings: LegendFindings; obser
         an Istio AuthorizationPolicy allows it
       </span>
       <OpenLegend />
+      {/* Such a workload is open, so its box looks open; its mark says which callers its waypoint leaves out. */}
+      <span className="dot-line">
+        <OpenBox />
+        {EXCEPT_WAYPOINT_LEGEND}
+      </span>
       <VulnerableLegend findings={findings} />
       {observed ? <ObservedLegend note={observed} /> : null}
     </div>

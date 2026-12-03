@@ -42,17 +42,21 @@ vi.mock('./kube-request', async (importOriginal) => ({
 }));
 
 // The clusters this server reads, in place of the ones start() reads, which would start polling each: the values list
-// atlas-a and atlas-b, and atlas-b-added was added on the page, at atlas-b's address on the kind network. removeCluster
-// records the name it forgets and forgets it here.
-const registry = vi.hoisted(() => ({ listed: [] as ClusterConfig[], added: new Map<string, AddedRecord>(), forgotten: [] as string[] }));
+// atlas-a and atlas-b, and atlas-b-added was added on the page, at atlas-b's address on the kind network; a record kept
+// by netatlas 0.5.x is in the form recordOf gives it. removeCluster records the name it forgets and forgets its record
+// here, so a values entry with login type added is back to waiting.
+const registry = vi.hoisted(() => ({ listed: [] as ClusterConfig[], added: new Map<string, AddedRecord | { old: true; version: string }>(), forgotten: [] as string[] }));
+const ISTIO = vi.hoisted(() => ({ rootNamespace: 'istio-system', trustDomain: 'cluster.local' }));
 vi.mock('./start', async (importOriginal) => {
   const { addedConfig } = await import('./added');
   return {
     ...(await importOriginal<typeof import('./start')>()),
     registeredCluster: (name: string) => {
       const record = registry.added.get(name);
-      return registry.listed.find((c) => c.name === name) ?? (record === undefined ? undefined : addedConfig(name, record));
+      const added = record === undefined ? undefined : 'old' in record ? { name, login: { type: 'added' as const }, istio: ISTIO } : addedConfig(name, record);
+      return registry.listed.find((c) => c.name === name) ?? added;
     },
+    listedLogin: (name: string) => registry.listed.find((c) => c.name === name)?.login.type,
     addedRecord: (name: string) => registry.added.get(name),
     removeCluster: (name: string) => {
       registry.forgotten.push(name);
@@ -63,7 +67,6 @@ vi.mock('./start', async (importOriginal) => {
   };
 });
 
-const ISTIO = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
 const ATLAS_A: ClusterConfig = { name: 'atlas-a', login: { type: 'inCluster' }, istio: ISTIO };
 const ATLAS_B: ClusterConfig = { name: 'atlas-b', server: 'https://172.18.0.3:6443', ca: { data: RECORD.caData }, login: { type: 'token', tokenFile: '/var/run/atlas-b/token' }, istio: ISTIO };
 
@@ -199,6 +202,53 @@ it('a removal patches the record before it forgets the cluster', async () => {
   await removeResponse(removal('atlas-b-added', cookie), 'atlas-b-added', signedIn, removeDepsFor(signedIn));
 
   expect(boundary.events).toStrictEqual(['PATCH /api/v1/namespaces/default/secrets/t-clusters', 'forget atlas-b-added']);
+});
+
+/** What a removal answered, sent, forgot and logged, read once it has ended. */
+async function removed(cluster: string) {
+  const answer = await removeResponse(removal(cluster, cookie), cluster, signedIn, removeDepsFor(signedIn));
+  const body = await answer.text();
+  return { status: answer.status, body, requests: requests(), forgotten: [...registry.forgotten], logged: clusterLines(), leaks: leaks(body) };
+}
+
+/** The one patch a removal of `cluster` sends: its key in t-clusters set to null, as a merge patch. */
+const patchToNull = (cluster: string) => ({ ...PATCH_TO_NULL, body: JSON.stringify({ data: { [cluster]: null } }) });
+
+// A values entry with login type added, joined to its record, is removed on the page as any cluster added there, and
+// is then back to waiting: listed, with nothing added, so a second removal has nothing to remove.
+it('removing a joined values entry with login type added patches its record to null; removing it again, now waiting, answers 409', async () => {
+  registry.listed = [ATLAS_A, ATLAS_B, { name: 'lab', login: { type: 'added' }, istio: ISTIO }];
+  registry.added.set('lab', { ...RECORD, server: 'https://10.0.0.5:6443' });
+
+  const joined = await removed('lab');
+  const waiting = await removed('lab');
+
+  expect({ joined, waiting }).toStrictEqual({
+    joined: { status: 204, body: '', requests: [patchToNull('lab')], forgotten: ['lab'], logged: [`cluster {"event":"removed","cluster":"lab","server":"10.0.0.5","session":"${tag}"}`], leaks: [] },
+    waiting: {
+      status: 409,
+      body: '{"message":"lab was not added on the page, so there is nothing to remove."}',
+      requests: [patchToNull('lab')],
+      forgotten: ['lab'],
+      logged: [`cluster {"event":"removed","cluster":"lab","server":"10.0.0.5","session":"${tag}"}`],
+      leaks: [],
+    },
+  });
+});
+
+// A record netatlas 0.5.x kept is not read, and stays until it is set up again or removed. Removing it deletes its key;
+// its line names no server, which such a record is not read for.
+it('removing a cluster whose record netatlas 0.5.1 kept patches its key to null, and its line names no server', async () => {
+  registry.added.set('atlas-b-old', { old: true, version: '0.5.1' });
+
+  expect(await removed('atlas-b-old')).toStrictEqual({
+    status: 204,
+    body: '',
+    requests: [patchToNull('atlas-b-old')],
+    forgotten: ['atlas-b-old'],
+    logged: [`cluster {"event":"removed","cluster":"atlas-b-old","session":"${tag}"}`],
+    leaks: [],
+  });
 });
 
 // A setup of the same name, under way (Set it up again, pressed in another tab or by another person), would write the

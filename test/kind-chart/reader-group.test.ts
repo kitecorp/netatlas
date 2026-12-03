@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest';
 // installed there (scripts/e2e/kubescape.sh installs it). A binding that renders as the tests expect but that the server
 // reads otherwise, a subject's kind or apiGroup or a rule's resourceNames, shows only here. Each row asks kubectl auth
 // can-i as kind's admin, impersonating a user in a group, because the API server impersonates a group only together
-// with a user; that user is also in system:authenticated, which the "no" rows include. A row reads only yes or no: no
-// token is read.
+// with a user; that user is also in system:authenticated, which the "no" rows include. The Gateway API rows ask with a
+// SubjectAccessReview instead, for the reason given there. A row reads only yes or no: no token is read.
 
 const ATLAS_B = 'kind-atlas-b';
 
@@ -32,8 +32,40 @@ describe("atlas-b's API server, with access mode installed", () => {
     ['get', 'secrets', 'netatlas.dev:netatlas', NO],
     ['list', 'secrets', 'netatlas.dev:netatlas', NO],
     ['create', 'networkpolicies.networking.k8s.io', 'netatlas.dev:netatlas', NO],
+    ['watch', 'services', 'netatlas.dev:netatlas', YES],
   ])('answers %s %s for a member of the group %s', (verb, resource, group, expected) => {
     expect(canI([verb, resource, '--as', 'netatlas-test-user', '--as-group', group])).toStrictEqual(expected);
+  });
+
+  // A SubjectAccessReview's answer read as [exit status, stdout]: kubectl create prints its status.allowed, which the API
+  // server always writes, true or false.
+  const ALLOWED = [0, 'true'];
+  const REFUSED = [0, 'false'];
+
+  /**
+   * Whether atlas-b lets netatlas-test-user, a member of `group` and of system:authenticated, `verb` the `resource` of the
+   * API group `apiGroup`: a SubjectAccessReview kind's admin creates, read as [exit status, stdout].
+   */
+  function accessReview(verb: string, apiGroup: string, resource: string, group: string) {
+    const review = {
+      apiVersion: 'authorization.k8s.io/v1',
+      kind: 'SubjectAccessReview',
+      spec: { user: 'netatlas-test-user', groups: [group, 'system:authenticated'], resourceAttributes: { verb, group: apiGroup, resource } },
+    };
+    const run = spawnSync('kubectl', ['--context', ATLAS_B, 'create', '-f', '-', '-o', 'jsonpath={.status.allowed}'], { encoding: 'utf8', input: JSON.stringify(review) });
+    return [run.status, run.stdout.trim()];
+  }
+
+  // atlas-b serves no Gateway API, and kubectl auth can-i asks about a kind the server does not serve with an empty
+  // group and the whole typed name as the resource (resourceFor in kubectl's pkg/cmd/auth/cani.go), which no rule
+  // names: it would answer no whatever the role grants. A SubjectAccessReview names the group and the resource apart.
+  // HTTPRoutes, which the role does not grant, show that the review can answer false.
+  it.each<[string, string, string, string, (string | number)[]]>([
+    ['list', 'gateway.networking.k8s.io', 'gateways', 'netatlas.dev:netatlas', ALLOWED],
+    ['list', 'gateway.networking.k8s.io', 'gatewayclasses', 'netatlas.dev:netatlas', ALLOWED],
+    ['list', 'gateway.networking.k8s.io', 'httproutes', 'netatlas.dev:netatlas', REFUSED],
+  ])('reviews %s on %s %s for a member of the group %s', (verb, apiGroup, resource, group, expected) => {
+    expect(accessReview(verb, apiGroup, resource, group)).toStrictEqual(expected);
   });
 
   // The binding's other subject: a netatlas that reads atlas-b with the token still reads.

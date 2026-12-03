@@ -1,6 +1,6 @@
 // What the cluster's controllers say about its pods: which workload owns each pod, which
 // NetworkPolicy enforcer runs, and how Istio is installed. The direct source trims the objects it
-// watches to these shapes, so the rules below read only what the cache keeps.
+// watches to these shapes, so the rules below read nothing but what the cache keeps.
 import { isIstiod } from './istio-proxies';
 import type { Enforcer, IstioMode, Labels, PodInfo, WorkloadRef } from './types';
 

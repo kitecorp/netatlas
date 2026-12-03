@@ -2,9 +2,12 @@
 export const EXPECTED = [
   '/namespaces',
   '/pods',
+  '/services',
   'apps/daemonsets',
   'apps/replicasets',
   'batch/jobs',
+  'gateway.networking.k8s.io/gatewayclasses',
+  'gateway.networking.k8s.io/gateways',
   'networking.istio.io/serviceentries',
   'networking.istio.io/sidecars',
   'networking.k8s.io/networkpolicies',
@@ -18,7 +21,7 @@ export interface Rule {
   verbs: string[];
 }
 
-/** What a role's rules grant, one `[group/resource, verbs, resourceNames]` triple per kind, so a test compares them with READ_ONLY. */
+/** What a role's rules grant, one `[group/resource, verbs, resourceNames]` triple per kind, so a test compares them with READER_GRANTS. */
 export const grants = (rules: Rule[]): [string, string[], string[]][] =>
   rules.flatMap((r) => r.apiGroups.flatMap((g) => r.resources.map((res): [string, string[], string[]] => [`${g}/${res}`, r.verbs, r.resourceNames ?? []])));
 
@@ -43,7 +46,7 @@ export const NAMED: [string, string[], string[]][] = [['/configmaps', ['get', 'l
  * name, the watched kinds with watch, Kubescape's results without it, and no other kind (so no Secrets
  * and no other ConfigMap).
  */
-export const READ_ONLY: [string, string[], string[]][] = [
+export const READER_GRANTS: [string, string[], string[]][] = [
   ...NAMED,
   ...EXPECTED.map((k): [string, string[], string[]] => [k, ['get', 'list', 'watch'], []]),
   ...grants(KUBESCAPE_RESULTS),

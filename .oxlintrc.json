@@ -4,7 +4,7 @@
   "categories": {
     "correctness": "error"
   },
-  "ignorePatterns": [".next/**", "node_modules/**", "test-results/**", "playwright-report/**", "e2e/.generated/**"],
+  "ignorePatterns": [".next/**", "node_modules/**", "test-results/**", "playwright-report/**", "test-results-proxy/**", "playwright-report-proxy/**", "e2e/.generated/**"],
   "overrides": [
     {
       "files": ["src/model/**", "src/editor/**"],

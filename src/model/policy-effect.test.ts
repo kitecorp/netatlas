@@ -118,7 +118,7 @@ const rows = (list: readonly Row[]) => {
 const MEASURED_SOME_PORTS = 'open only on TCP 8080: Istio does not record the port of the calls it measured, so netatlas cannot tell whether they would pass';
 const DNS_OVER_TCP = "DNS answers too large for UDP use TCP 53. The editor's Kubernetes DNS rule allows both.";
 
-// Design section 7, item 4: the line names each policy that selects the workload, linking to its editor. The parts come
+// The line names each policy that selects the workload, linking to its editor. The parts come
 // in the order the page writes them, so the page writes no sentence and joins no names: the words, then each policy's
 // name with its editor page and the words between two names, or `none`. Every part has an href, null for plain words.
 describe('the NetworkPolicies that select the workload now', () => {

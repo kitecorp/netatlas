@@ -1,0 +1,120 @@
+# The workloads of the ambient cluster (scripts/e2e/ambient.sh), which applies this file with FORTIO_IMAGE replaced by
+# the image scripts/e2e/images.sh names. The namespace shop is in ambient mode and uses the waypoint shop/waypoint, as
+# WAYPOINT_SHOP in src/model/fixtures/shop.ts labels it. recommender, frontend and cart run fortio's server on 8080,
+# one pod each, each as a ServiceAccount of its own name, the identity its Istio principal names; the journey
+# (e2e/ambient/01-waypoint.spec.ts) calls with fortio curl from frontend's and cart's pods. Only recommender has a
+# Service, on 8080, named http, so Istio takes its calls for HTTP and the waypoint answers a refused request with a
+# status. No pod declares a port, as the example's recommender declares none.
+#
+# There is no NetworkPolicy and no AuthorizationPolicy here: the journey puts its own policies in place, and its pages
+# would list a NetworkPolicy's lines beside Istio's. With no NetworkPolicy, ambient's tunnel port 15008, which
+# netatlas's NetworkPolicy check does not take into account yet, decides no call in this cluster either.
+#
+# The Gateway is the waypoint as istioctl waypoint generate --for service prints it on Istio's waypoint page
+# (https://istio.io/v1.32/docs/ambient/usage/waypoint/): it takes calls to Services, which is the default.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+  labels:
+    istio.io/dataplane-mode: ambient
+    istio.io/use-waypoint: waypoint
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: recommender
+  namespace: shop
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recommender
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: recommender }
+  template:
+    metadata:
+      labels: { app: recommender }
+    spec:
+      serviceAccountName: recommender
+      containers:
+        - name: app
+          image: FORTIO_IMAGE
+          args: [server]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: recommender
+  namespace: shop
+spec:
+  selector: { app: recommender }
+  ports:
+    - { name: http, port: 8080, protocol: TCP }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: frontend
+  namespace: shop
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: frontend }
+  template:
+    metadata:
+      labels: { app: frontend }
+    spec:
+      serviceAccountName: frontend
+      containers:
+        - name: app
+          image: FORTIO_IMAGE
+          args: [server]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cart
+  namespace: shop
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cart
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: cart }
+  template:
+    metadata:
+      labels: { app: cart }
+    spec:
+      serviceAccountName: cart
+      containers:
+        - name: app
+          image: FORTIO_IMAGE
+          args: [server]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  labels:
+    istio.io/waypoint-for: service
+  name: waypoint
+  namespace: shop
+spec:
+  gatewayClassName: istio-waypoint
+  listeners:
+    - name: mesh
+      port: 15008
+      protocol: HBONE

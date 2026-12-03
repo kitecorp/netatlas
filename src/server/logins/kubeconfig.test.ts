@@ -123,7 +123,7 @@ test("puts the signed token on an eks cluster's requests", async () => {
   };
   const opts: { headers?: Record<string, string> } = {};
 
-  await kubeConfigFor(eksCluster, { credentials: async () => REFERENCE.credentials, now: () => REFERENCE.now }).applyToHTTPSOptions(opts);
+  await kubeConfigFor(eksCluster, { eks: { credentials: async () => REFERENCE.credentials, now: () => REFERENCE.now } }).applyToHTTPSOptions(opts);
 
   expect(opts.headers).toStrictEqual({ Authorization: `Bearer ${EXPECTED_TOKEN}` });
 });
@@ -225,15 +225,18 @@ const guardedWith = (token: string) => ({
 /** A cluster added on the page whose record keeps the server `https://api.example:6443`. */
 const addedAtApiExample = (): ClusterConfig => addedConfig('atlas-b-added', { ...RECORD, server: 'https://api.example:6443' });
 
-// A cluster added on the page is read for as long as its record is kept, with the token the record keeps, and its name
-// may resolve elsewhere long after the setup checked it. So the address check rides on every later connection too: the
-// same name passes while it resolves into the network and is refused once it resolves to the metadata service.
-test("an added cluster's config sends its record's token to its record's server, past the address check at every connection", async () => {
-  const kc = kubeConfigFor(addedAtApiExample());
+// A cluster added on the page is read with the token netatlas holds for it at each request, which a renewal replaces,
+// so the config's user names only the cluster, never a token. Its name may resolve elsewhere long after the setup
+// checked it, so the address check rides on every later connection too: the same name passes while it resolves into the
+// network and is refused once it resolves to the metadata service.
+test("an added cluster's config sends the token netatlas holds for it to its record's server, past the address check at every connection", async () => {
+  const held: Record<string, string> = { 'atlas-b-added': 'held-token-under-test' };
+  const kc = kubeConfigFor(addedAtApiExample(), { heldToken: (cluster) => held[cluster] });
 
-  expect({ cluster: kc.getCurrentCluster(), ...(await howItConnects(kc)) }).toStrictEqual({
+  expect({ cluster: kc.getCurrentCluster(), user: kc.getCurrentUser(), ...(await howItConnects(kc)) }).toStrictEqual({
     cluster: { name: 'atlas-b-added', server: 'https://api.example:6443', caData: SETUP_CA, skipTLSVerify: false },
-    ...guardedWith('token-under-test'),
+    user: { name: 'atlas-b-added', authProvider: { name: 'netatlas-added', config: { cluster: 'atlas-b-added' } } },
+    ...guardedWith('held-token-under-test'),
   });
 });
 

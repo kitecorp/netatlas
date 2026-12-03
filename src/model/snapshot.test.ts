@@ -41,6 +41,9 @@ it("names each pod by its workload and finds the enforcer, Istio and Kubescape's
       serviceEntries: [],
       sidecars: [],
       meshConfig: { state: 'found', outbound: 'unset' },
+      services: SHOP.services,
+      gateways: SHOP.gateways,
+      gatewayClasses: SHOP.gatewayClasses,
     }),
   ).toEqual({ ...SHOP, pods: [...SHOP.pods, { ...istiodPod, workload: { kind: 'Deployment', name: 'istiod' } }], nodeAgent: { desired: 3, ready: 2 } }));
 
@@ -60,6 +63,9 @@ it('leaves out pods that finished', () => {
     serviceEntries: 'not-installed',
     sidecars: 'not-installed',
     meshConfig: { state: 'not-installed' },
+    services: [],
+    gateways: 'not-installed',
+    gatewayClasses: 'not-installed',
   });
   expect(r.pods.filter((p) => p.labels.app === 'report').map((p) => p.name)).toStrictEqual(['report-running']);
 });

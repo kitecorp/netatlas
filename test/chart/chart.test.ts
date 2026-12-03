@@ -4,21 +4,38 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { parseRegistry } from '@/server/registry';
-import { grants, READ_ONLY, type Rule, WRITES } from '@/server/sources/reader-kinds.fixture';
+import { grants, READER_GRANTS, type Rule, WRITES } from '@/server/sources/reader-kinds.fixture';
 import { fetchKubescapeChartFirst } from '../kubescape-chart';
+import { CHANGES } from '../release/release-changes';
 import { helm, type Manifest, notes, objects, root } from './helm';
 
 const CI_VALUES = ['-f', 'charts/netatlas/ci/two-clusters-values.yaml'];
 /** access mode, in the one namespace it installs in. */
 const ACCESS_MODE = ['--set', 'mode=access', '--namespace', 'netatlas-access'];
+/** access mode with its writer role, for a netatlas in mode writer that applies NetworkPolicies here with its own account. */
+const ACCESS_WRITER = [...ACCESS_MODE, '--set', 'access.writer=true'];
 const KUBESCAPE_ON = [...CI_VALUES, '--set', 'kubescape-operator.enabled=true'];
 const INGRESS_ON = ['--set', 'ingress.enabled=true', '--set', 'ingress.host=netatlas.example.com'];
+/**
+ * Sign-in through oauth2-proxy with the two values it needs: the name of the Secret that holds the proxy's keys, which
+ * the chart only names, and the address people open netatlas on.
+ */
+const PROXY = ['--set', 'login.type=proxy', '--set', 'login.proxy.existingSecret=np', '--set', 'login.proxy.address=https://netatlas.example'];
+/** login.type proxy behind the chart's ingress, with no address of its own. */
+const PROXY_BEHIND_INGRESS = ['--set', 'login.type=proxy', '--set', 'login.proxy.existingSecret=np', '--set', 'ingress.enabled=true', '--set', 'ingress.host=n.example'];
+/** oauth2-proxy's image by tag and digest, the one form Dependabot's docker updater both reads and rewrites. */
+const PROXY_IMAGE_FORM = /^quay\.io\/oauth2-proxy\/oauth2-proxy:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/;
 /**
  * The two subjects access mode binds its role to: the ServiceAccount a token login reads with, and the group an EKS access
  * entry maps netatlas's IAM role to. Literals, not read from a chart file, so an edit there cannot move a subject unseen.
  */
 const SA = { kind: 'ServiceAccount', name: 'netatlas', namespace: 'netatlas-access' };
 const GROUP = { kind: 'Group', apiGroup: 'rbac.authorization.k8s.io', name: 'netatlas.dev:netatlas' };
+/**
+ * The one rule that lets netatlas's account make new tokens of itself, so the token netatlas keeps can expire: create on
+ * serviceaccounts/token for the name netatlas only. A literal for the same reason as SA and GROUP.
+ */
+const RENEW_RULES = [{ apiGroups: [''], resources: ['serviceaccounts/token'], verbs: ['create'], resourceNames: ['netatlas'] }];
 
 const manifests = (yaml: string) => objects(yaml).map(({ doc }) => doc);
 
@@ -57,10 +74,42 @@ function pod(docs: Manifest[]) {
   return { replicas: spec.replicas, strategy: spec.strategy, spec: spec.template.spec, container: spec.template.spec.containers[0] ?? {} };
 }
 
+interface Container {
+  name: string;
+  image?: string;
+  args?: string[];
+  env?: { name: string; value?: string; valueFrom?: unknown }[];
+  ports?: { name?: string; containerPort: number }[];
+  securityContext?: unknown;
+  resources?: unknown;
+  readinessProbe?: { httpGet?: unknown };
+  livenessProbe?: { httpGet?: unknown };
+  volumeMounts?: { name: string; mountPath: string; subPath?: string; readOnly?: boolean }[];
+}
+
+/** The pod's volumes, as plain JSON. */
+const podVolumes = (docs: Manifest[]) => pod(docs).spec.volumes as { name: string; secret?: { secretName?: string }; emptyDir?: object }[];
+
+/** The Deployment's containers in order, as plain JSON; none in a render without a Deployment. */
+function containers(docs: Manifest[]): Container[] {
+  const spec = find(docs, 'Deployment')?.spec as unknown as { template: { spec: { containers: Container[] } } } | undefined;
+  return spec?.template.spec.containers ?? [];
+}
+
+const container = (docs: Manifest[], name: string) => containers(docs).find((c) => c.name === name);
+
 const istio = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
 
 /** One of Chart.yaml's Artifact Hub annotations, parsed: Artifact Hub reads each as YAML written inside a string. */
 const annotation = (name: string) => parse((parse(readFileSync(`${root}charts/netatlas/Chart.yaml`, 'utf8')) as { annotations: Record<string, string> }).annotations[name] ?? '') as unknown;
+
+/** The version of Kubescape's chart that Chart.yaml's dependency names. */
+const kubescapeDependency = () =>
+  (parse(readFileSync(`${root}charts/netatlas/Chart.yaml`, 'utf8')) as { dependencies?: { name: string; version: string }[] }).dependencies?.find((d) => d.name === 'kubescape-operator')
+    ?.version;
+
+/** The result file the measurement of Kubescape's Secret access wrote, committed as the run wrote it. */
+const measured = () => JSON.parse(readFileSync(`${root}e2e/kubescape-secrets/measured.json`, 'utf8')) as { kubescape: string; run: string; outcome: string };
 
 /**
  * The lines that are not empty in a file's `## Made by` section, from its heading to the next line starting `## ` or the
@@ -79,6 +128,13 @@ function madeBy(file: string): string[] {
 const credit = /\[([^\]]+)\]\(([^)]+)\)/.exec(madeBy('README.md')[0] ?? '');
 const maker = { text: credit?.[1], url: credit?.[2] };
 
+/**
+ * The answer every public page of netatlas gives on who may open it, the home page's too: the sign-in page, then the
+ * sign-in through oauth2-proxy. Each README says it whole on one line, so a search for it finds every copy.
+ */
+const WHO_MAY_OPEN =
+  'netatlas has a sign-in page with one username and password per install. Everyone who signs in sees every cluster and may apply NetworkPolicies as the mode allows. Serve it over TLS, or open it through kubectl port-forward. Or sign in with your identity provider through oauth2-proxy, which the chart runs beside netatlas.';
+
 fetchKubescapeChartFirst();
 
 describe('the netatlas chart', () => {
@@ -86,11 +142,7 @@ describe('the netatlas chart', () => {
   // for example one whose words hold ': ' unquoted. helm lint does not read it, so only this test and CI's ah lint see it.
   // The list is this release's alone: Artifact Hub shows it as what changed in this version.
   it('lists each change in the Artifact Hub annotation as a plain string', () => {
-    expect(annotation('artifacthub.io/changes')).toStrictEqual([
-      "netatlas's image holds no package manager and none of the libraries only it needed",
-      "Artifact Hub's security report covers netatlas's image; Kubescape's images, installed only with kubescape-operator.enabled=true, are listed and not scanned",
-      'Both READMEs open with three steps and show one install command for each mode',
-    ]);
+    expect(annotation('artifacthub.io/changes')).toStrictEqual(CHANGES);
   });
 
   // The maker's name is written in three places only, the credit line of the two READMEs and the chart's one link that
@@ -110,20 +162,27 @@ describe('the netatlas chart', () => {
   // applies NetworkPolicies with its own account, so the page says both in the sentences every public page of netatlas
   // uses for them, each once, and no line keeps 0.4.0's words that netatlas had no login and showed everything to whoever
   // reached it. The pattern is written with a class in each phrase, so that a search of the repository for those words
-  // finds the pages that still say them and not this test.
+  // finds the pages that still say them and not this test. From 0.6.0 a person may sign in through oauth2-proxy instead,
+  // so the answer on who may open it ends with that way in, as the home page's does.
   it("the chart's README says who may open netatlas and what it may change, in the words of every public page", () => {
     const lines = readFileSync(`${root}charts/netatlas/README.md`, 'utf8').split('\n');
     const saying = (sentence: string) => lines.filter((line) => line.includes(sentence)).length;
 
     expect({
-      whoMayOpen: saying(
-        'netatlas has a sign-in page with one username and password per install. Everyone who signs in sees every cluster and may apply NetworkPolicies as the mode allows. Serve it over TLS, or open it through kubectl port-forward.',
-      ),
+      whoMayOpen: saying(WHO_MAY_OPEN),
       whatItMayChange: saying(
         'netatlas never reads the Secrets of the clusters it shows. The only objects of yours it changes are NetworkPolicies: by default it applies them with its own account for whoever is signed in, or you apply them with your own token. With mode viewer its account changes no NetworkPolicy.',
       ),
       wordsOf040: lines.filter((line) => /has no l[o]gin|anyone who (can )?r[e]ach/i.test(line)),
     }).toStrictEqual({ whoMayOpen: 1, whatItMayChange: 1, wordsOf040: [] });
+  });
+
+  // GitHub shows README.md as the repository's page, so it answers who may open netatlas as the chart's README and the
+  // home page do, once.
+  it('the README says who may open netatlas in the words of every public page', () => {
+    const lines = readFileSync(`${root}README.md`, 'utf8').split('\n');
+
+    expect(lines.filter((line) => line.includes(WHO_MAY_OPEN)).length).toBe(1);
   });
 
   // Artifact Hub keeps one security report per version of a package, at an address that names the version. The chart's
@@ -133,8 +192,7 @@ describe('the netatlas chart', () => {
   it("the chart's README links the security report of the Kubescape chart version the chart depends on", () => {
     const links = readFileSync(`${root}charts/netatlas/README.md`, 'utf8').match(/https:\/\/artifacthub\.io\/packages\/helm\/kubescape\/kubescape-operator[^)\s]*/g) ?? [];
     const linked = links.map((link) => /kubescape-operator\/([^/?#]+)/.exec(link)?.[1]);
-    const chart = parse(readFileSync(`${root}charts/netatlas/Chart.yaml`, 'utf8')) as { dependencies?: { name: string; version: string }[] };
-    const dependency = chart.dependencies?.find((d) => d.name === 'kubescape-operator')?.version;
+    const dependency = kubescapeDependency();
 
     expect({ links, linked, dependency, agree: linked.length > 0 && linked.every((version) => version === dependency) }).toStrictEqual({
       links: ['https://artifacthub.io/packages/helm/kubescape/kubescape-operator/1.42.0?modal=security-report'],
@@ -142,6 +200,40 @@ describe('the netatlas chart', () => {
       dependency: '1.42.0',
       agree: true,
     });
+  });
+
+  // The workflow kubescape-secrets.yml measured what Kubescape loses when its accounts may not read the cluster's
+  // Secrets, on one version of Kubescape's chart, and its rule turned the four runs into an outcome: same makes the
+  // default false, differs keeps it true. values.yaml writes the value out, so this row reads the chart's own default
+  // and not Kubescape's. A new version of the dependency fails the row until the workflow runs on it and measured.json
+  // and these literals follow; a default that does not follow the outcome fails agree.
+  it("the measurement of Kubescape's Secret access is of the Kubescape version the chart depends on, and the default follows its outcome", () => {
+    const result = measured();
+    const secretAccess = (parse(readFileSync(`${root}charts/netatlas/values.yaml`, 'utf8')) as { 'kubescape-operator'?: { global?: { enableClusterWideSecretAccess?: unknown } } })[
+      'kubescape-operator'
+    ]?.global?.enableClusterWideSecretAccess;
+
+    expect({
+      measured: result.kubescape,
+      dependency: kubescapeDependency(),
+      outcome: result.outcome,
+      secretAccess,
+      agree: result.kubescape === kubescapeDependency() && (result.outcome === 'same') === (secretAccess === false),
+    }).toStrictEqual({ measured: '1.42.0', dependency: '1.42.0', outcome: 'differs', secretAccess: true, agree: true });
+  });
+
+  // docs/kubescape.md is where a person reads what Kubescape's Secret access costs, so it links the run whose file the
+  // row above reads, and gives the flag that turns the access off in the section that says what turning it off takes
+  // away, once, so the flag is never read apart from its cost. Each list holds the section of every line that has it.
+  it("docs/kubescape.md links the measurement's run and gives the flag that turns the Secret access off, each once, in Kubescape and Secrets", () => {
+    const lines = readFileSync(`${root}docs/kubescape.md`, 'utf8').split('\n');
+    const sectionOf = (index: number) => lines.slice(0, index).findLast((line) => line.startsWith('## '))?.slice(3);
+    const sections = (text: string) => lines.flatMap((line, index) => (line.includes(text) ? [sectionOf(index)] : []));
+
+    expect({
+      run: sections(`](${measured().run})`),
+      flag: sections('--set kubescape-operator.global.enableClusterWideSecretAccess=false'),
+    }).toStrictEqual({ run: ['Kubescape and Secrets'], flag: ['Kubescape and Secrets'] });
   });
 
   it('renders a registry netatlas parses into the clusters in the values', () => {
@@ -199,10 +291,10 @@ describe('the netatlas chart', () => {
   it('grants its reader role read on exactly the kinds netatlas reads', () => {
     const role = render().find((d) => d.kind === 'ClusterRole' && d.metadata.name === 't-reader');
 
-    expect(grants(role?.rules ?? [])).toStrictEqual(READ_ONLY);
+    expect(grants(role?.rules ?? [])).toStrictEqual(READER_GRANTS);
   });
 
-  it('runs one pod as a non-root user, with a read-only root filesystem, no capabilities and the runtime default seccomp profile', () => {
+  it('runs one pod as a non-root user, with a root filesystem it cannot write to, no capabilities and the runtime default seccomp profile', () => {
     const { replicas, spec, container } = pod(render());
 
     expect([replicas, spec.securityContext, container.securityContext]).toStrictEqual([
@@ -216,7 +308,7 @@ describe('the netatlas chart', () => {
     const { container } = pod(render());
 
     expect([container.image, container.env, container.ports, container.readinessProbe, container.livenessProbe, container.resources]).toStrictEqual([
-      'ghcr.io/kitecorp/netatlas:0.5.1',
+      'ghcr.io/kitecorp/netatlas:0.6.0',
       [
         { name: 'NETATLAS_CLUSTERS_FILE', value: '/etc/netatlas/clusters.yaml' },
         { name: 'NETATLAS_SETTINGS_FILE', value: '/etc/netatlas/settings.json' },
@@ -325,10 +417,103 @@ describe('the netatlas chart', () => {
     expect([parseRegistry(registry, '/etc/netatlas').clusters[0]?.prometheus, spec.volumes, container.volumeMounts]).toStrictEqual([entry, volumes, mounts]);
   });
 
+  // A clusters entry with login.type added names a cluster added on the page and gives it a Prometheus: its server, CA
+  // and token come from the record adding it on the page wrote, so the registry entry holds none of them and the pod
+  // mounts no Secret for it. The registry is read as the chart writes it, not through netatlas's parser.
+  it('a clusters entry with login.type added renders its name, its login type and its Prometheus, and the pod mounts nothing for it', () => {
+    const docs = render(['--set-json', 'clusters=[{"name":"local","login":{"type":"inCluster"}},{"name":"lab","login":{"type":"added"},"prometheus":{"url":"http://prometheus.lab.example.com:9090"}}]']);
+    const registry = parse(find(docs, 'ConfigMap')?.data?.['clusters.yaml'] ?? '') as { clusters: { name: string }[] };
+
+    expect([registry.clusters.find((c) => c.name === 'lab'), podVolumes(docs)]).toStrictEqual([
+      { name: 'lab', login: { type: 'added' }, prometheus: { url: 'http://prometheus.lab.example.com:9090' } },
+      [
+        { name: 'clusters', configMap: { name: 't' } },
+        { name: 'login', secret: { secretName: 't-login' } },
+        { name: 'added', secret: { secretName: 't-clusters' } },
+        { name: 'next-cache', emptyDir: {} },
+        { name: 'tmp', emptyDir: {} },
+      ],
+    ]);
+  });
+
   const ACCESS_NAMESPACE = 'access mode installs the ServiceAccount netatlas in the namespace netatlas-access: install it there';
   const ACCESS_ONLY = 'access mode installs no netatlas, so it takes no clusters, no ingress and no login: remove them, or set mode: writer';
   /** The test values with mode given to --set, which reads a number or a boolean as one, not as a string. */
   const withMode = (value: string) => [...CI_VALUES, '--set', `mode=${value}`];
+  /** login.type proxy with its Secret and this address. */
+  const withAddress = (address: string) => ['--set', 'login.type=proxy', '--set', 'login.proxy.existingSecret=np', '--set', `login.proxy.address=${address}`];
+  /** PROXY with these entries in login.proxy.args. */
+  const withProxyArgs = (...args: string[]) => [...PROXY, '--set-json', `login.proxy.args=${JSON.stringify(args)}`];
+  /** PROXY with these entries in login.proxy.writers. */
+  const withWriters = (...writers: string[]) => [...PROXY, '--set-json', `login.proxy.writers=${JSON.stringify(writers)}`];
+  const ADDRESS = (address: string) => `login.proxy.address must be https://<host>, or http://localhost:<port> for kubectl port-forward, with no path: ${address}`;
+  const WRITER_NAME = (name: string) => `login.proxy.writers must hold names as the proxy sends them, 1 to 256 visible ASCII characters with no space or comma: ${name}`;
+  const PROXY_ONLY = 'login.proxy takes effect only with login.type: proxy: remove it, or set login.type: proxy';
+  const PROXY_NO_PASSWORD = 'login.type proxy takes no password: remove login.password and login.existingSecret, or set login.type: password';
+  const TOKEN_MINUTES = 'addedClusters.tokenMinutes must be a whole number from 10 to 1440';
+  const ADDED_TAKES_NONE = 'cluster "lab" has clusters[].login.type added, so it takes no server, caData, secretName or token: adding it on the page gives netatlas those';
+  /** netatlas's own cluster and lab, an entry with a Prometheus and these fields (JSON, without braces), its login among them. */
+  const withAdded = (fields: string) => [
+    '--set-json',
+    `clusters=[{"name":"local","login":{"type":"inCluster"}},{"name":"lab",${fields},"prometheus":{"url":"http://prometheus.lab.example.com:9090"}}]`,
+  ];
+  /** Each flag the chart gives oauth2-proxy, with an entry of login.proxy.args that would set it again. */
+  const CHART_SETS: [string, string][] = [
+    ['--http-address', '--http-address=0.0.0.0:8080'],
+    ['--https-address', '--https-address=0.0.0.0:8443'],
+    ['--upstream', '--upstream=http://127.0.0.1:3000/'],
+    ['--redirect-url', '--redirect-url=https://netatlas.example/oauth2/callback'],
+    ['--pass-user-headers', '--pass-user-headers'],
+    ['--pass-basic-auth', '--pass-basic-auth=true'],
+    ['--basic-auth-password', '--basic-auth-password=secret-under-test'],
+    ['--skip-auth-strip-headers', '--skip-auth-strip-headers=false'],
+    ['--skip-auth-route', '--skip-auth-route=GET=^/'],
+    ['--skip-auth-regex', '--skip-auth-regex=^/'],
+    ['--api-route', '--api-route=^/nothing/'],
+    ['--cookie-name', '--cookie-name=_oauth2_proxy'],
+    ['--cookie-secure', '--cookie-secure=false'],
+    ['--cookie-httponly', '--cookie-httponly=false'],
+    ['--cookie-samesite', '--cookie-samesite=none'],
+    ['--cookie-domain', '--cookie-domain=.example'],
+    ['--cookie-path', '--cookie-path=/'],
+    ['--exclude-logging-path', '--exclude-logging-path=/'],
+    ['--silence-ping-logging', '--silence-ping-logging=false'],
+    ['--config', '--config=/etc/oauth2-proxy/oauth2-proxy.cfg'],
+    ['--alpha-config', '--alpha-config=/etc/oauth2-proxy/alpha.yaml'],
+  ];
+  /**
+   * The flags that carry a secret, with an entry of login.proxy.args that sets each: the proxy's client and cookie
+   * secrets, the two passwords of its session store, its signing key, its JWT key and its provider token.
+   */
+  const IN_THE_SECRET: [string, string][] = [
+    ['--client-id', '--client-id=netatlas'],
+    ['--client-secret', '--client-secret=secret-under-test'],
+    ['--client-secret-file', '--client-secret-file=/etc/oauth2-proxy/client-secret'],
+    ['--cookie-secret', '--cookie-secret=secret-under-test'],
+    ['--cookie-secret-file', '--cookie-secret-file=/etc/oauth2-proxy/cookie-secret'],
+    ['--redis-password', '--redis-password=secret-under-test'],
+    ['--redis-sentinel-password', '--redis-sentinel-password=secret-under-test'],
+    ['--signature-key', '--signature-key=sha256:secret-under-test'],
+    ['--jwt-key', '--jwt-key=secret-under-test'],
+    ['--github-token', '--github-token=secret-under-test'],
+  ];
+  /**
+   * Entries of login.proxy.args with a URL that holds a user or a password, which oauth2-proxy's Redis client reads from
+   * the URL: by name, the flag, and the entry. Each comma-separated item of a list is checked, so a list whose second
+   * item alone has one is refused too.
+   */
+  const URLS_WITH_A_USER: [string, string, string][] = [
+    ['a password in its URL', '--redis-connection-url', '--redis-connection-url=redis://:secret-under-test@redis:6379'],
+    ['a user and a password in its URL', '--redis-connection-url', '--redis-connection-url=redis://netatlas:secret-under-test@redis:6379'],
+    ['a user alone in its URL', '--redis-connection-url', '--redis-connection-url=redis://netatlas@redis:6379'],
+    ['a password in the second of two Sentinel URLs', '--redis-sentinel-connection-urls', '--redis-sentinel-connection-urls=redis://s1:26379,redis://:secret-under-test@s2:26379'],
+    ['a user and a password in the second of two cluster URLs', '--redis-cluster-connection-urls', '--redis-cluster-connection-urls=redis://c1:6379,redis://netatlas:secret-under-test@c2:6379'],
+  ];
+  /** The flags that would hand netatlas the person's token from the provider. */
+  const TOKEN_FLAGS: [string, string][] = [
+    ['--pass-access-token', '--pass-access-token=true'],
+    ['--pass-authorization-header', '--pass-authorization-header=true'],
+  ];
 
   // A refusal prints no object, and its error does not repeat the test password a row gives it. Helm keeps Kubescape's
   // chart on when the path its condition names is absent, and runs a subchart's templates before the parent's, so the
@@ -360,8 +545,23 @@ describe('the netatlas chart', () => {
     ['access mode with login.password', [...ACCESS_MODE, '--set', 'login.password=secret-under-test'], ACCESS_ONLY],
     // The string "false" is true to the access check's or too, so the boolean check must come before it.
     ['ingress.enabled as a string in access mode', [...ACCESS_MODE, '--set-string', 'ingress.enabled=false'], 'ingress.enabled must be true or false'],
-    // The string "false" is true to the token Secret's if too, so it would render the token it means to leave out.
-    ['token.create as a string in access mode', [...ACCESS_MODE, '--set-string', 'token.create=false'], 'token.create must be true or false'],
+    // The string "false" is true to the writer role's if too, so it would render the role it means to leave out.
+    ['access.writer as a string in access mode', [...ACCESS_MODE, '--set-string', 'access.writer=false'], 'access.writer must be true or false'],
+    // A token lasts at least 10 minutes, the least Kubernetes makes, and at most a day. Helm hands the value over as an
+    // integer from --set, but as a string when it has a fraction or comes from --set-string, so only a whole number of
+    // either number kind passes.
+    ['addedClusters.tokenMinutes under 10', ['--set', 'addedClusters.tokenMinutes=5'], TOKEN_MINUTES],
+    ['addedClusters.tokenMinutes over 1440', ['--set', 'addedClusters.tokenMinutes=1441'], TOKEN_MINUTES],
+    ['addedClusters.tokenMinutes with a fraction', ['--set', 'addedClusters.tokenMinutes=10.5'], TOKEN_MINUTES],
+    ['addedClusters.tokenMinutes as a string', ['--set-string', 'addedClusters.tokenMinutes=60'], TOKEN_MINUTES],
+    // The check holds in every mode, so a wrong value is refused where it is written, not only once the mode changes.
+    ['addedClusters.tokenMinutes under 10 in access mode', [...ACCESS_MODE, '--set', 'addedClusters.tokenMinutes=5'], TOKEN_MINUTES],
+    // Adding the cluster on the page gives netatlas its server, CA and token, so an entry that also gave one would leave
+    // two answers, and a token in values would be kept in a ConfigMap and in Helm's release record.
+    ['a cluster with login.type added and a server', withAdded('"server":"https://10.0.0.5:6443","login":{"type":"added"}'), ADDED_TAKES_NONE],
+    ['a cluster with login.type added and caData', withAdded('"caData":"LS0t","login":{"type":"added"}'), ADDED_TAKES_NONE],
+    ['a cluster with login.type added and login.secretName', withAdded('"login":{"type":"added","secretName":"netatlas-lab"}'), ADDED_TAKES_NONE],
+    ['a cluster with login.type added and login.token', withAdded('"login":{"type":"added","token":"secret-under-test"}'), ADDED_TAKES_NONE],
     ['login.username empty', [...CI_VALUES, '--set', 'login.username='], 'login.username must not be empty'],
     [
       'login.password and login.existingSecret both',
@@ -406,10 +606,92 @@ describe('the netatlas chart', () => {
     ['kubescape-operator.enabled is a string', [...CI_VALUES, '--set-string', 'kubescape-operator.enabled=false'], 'kubescape-operator.enabled must be true or false'],
     // An ingress with no host would render notes and TLS for an empty address.
     ['an ingress with no host', [...CI_VALUES, '--set', 'ingress.enabled=true', '--set', 'ingress.tls.secretName=netatlas-tls'], 'ingress.enabled needs ingress.host, the address people open netatlas on'],
+    // The sign-in takes two forms; any other value would install a netatlas nobody signs in to.
+    ['login.type oidc', ['--set', 'login.type=oidc'], 'login.type must be password or proxy, not "oidc"'],
+    // access mode runs no netatlas, so it takes no sign-in of either form.
+    ['access mode with login.type proxy', [...ACCESS_MODE, ...PROXY], ACCESS_ONLY],
+    // The proxy names the person, so a password beside it would be a second way in that names nobody.
+    ['login.type proxy with login.password', [...PROXY, '--set', 'login.password=secret-under-test'], PROXY_NO_PASSWORD],
+    ['login.type proxy with login.existingSecret', [...PROXY, '--set', 'login.existingSecret=mine'], PROXY_NO_PASSWORD],
+    // The 15-character rule reads login.password only with login.type password; with proxy, any password is refused as one.
+    ['login.type proxy with a login.password of 14 characters', [...PROXY, '--set', 'login.password=fourteen-chars'], PROXY_NO_PASSWORD],
+    [
+      'login.type proxy without login.proxy.existingSecret',
+      ['--set', 'login.type=proxy', '--set', 'login.proxy.address=https://netatlas.example'],
+      'login.type proxy needs login.proxy.existingSecret: a Secret in this namespace with client-id, client-secret and cookie-secret',
+    ],
+    [
+      'login.type proxy with no address and the ingress off',
+      ['--set', 'login.type=proxy', '--set', 'login.proxy.existingSecret=np'],
+      'login.type proxy needs login.proxy.address, the https address people open netatlas on, or ingress.enabled with ingress.host',
+    ],
+    // The proxy's cookie is Secure, which a browser keeps over https and on http://localhost only.
+    ['a login.proxy.address over http to a host other than localhost', withAddress('http://netatlas.example'), ADDRESS('http://netatlas.example')],
+    // An address copied from the browser's address bar ends in a slash, so the callback would hold //, which the identity
+    // provider refuses after the person has typed their password, far from the cause.
+    ['a login.proxy.address with a trailing slash', withAddress('https://netatlas.example.com/'), ADDRESS('https://netatlas.example.com/')],
+    ['a localhost login.proxy.address with a trailing slash', withAddress('http://localhost:3001/'), ADDRESS('http://localhost:3001/')],
+    ['a login.proxy.args entry that is no flag', withProxyArgs('provider=oidc'), 'login.proxy.args must be a list of oauth2-proxy flags, each one entry starting with --'],
+    // oauth2-proxy names every person to netatlas, so its image is pinned by digest: a tag alone can be moved to another
+    // image upstream or in a mirror, with no change to the chart and nothing in a diff of the release.
+    [
+      'a login.proxy.image named by its tag alone',
+      [...PROXY, '--set', 'login.proxy.image=quay.io/oauth2-proxy/oauth2-proxy:v7.15.6'],
+      'login.proxy.image must name the image by its digest, as the default does: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6',
+    ],
+    // The chart's flags decide whom netatlas trusts, so login.proxy.args may not set one again. The flag is the entry's
+    // text before its first =: --skip-auth-route's value holds a second one, and --pass-user-headers has none.
+    ...CHART_SETS.map(([flag, entry]): [string, string[], string] => [`login.proxy.args setting ${flag}`, withProxyArgs(entry), `login.proxy.args may not set ${flag}: the chart sets it`]),
+    // A secret in values is kept in Helm's release record. The message names the flag and never repeats its value.
+    ...IN_THE_SECRET.map(([flag, entry]): [string, string[], string] => [
+      `login.proxy.args setting ${flag}`,
+      withProxyArgs(entry),
+      `login.proxy.args may not set ${flag}: keep it in the Secret login.proxy.existingSecret`,
+    ]),
+    // A user or a password in a URL is kept in Helm's release record as surely as one set by its own flag.
+    ...URLS_WITH_A_USER.map(([name, flag, entry]): [string, string[], string] => [
+      `login.proxy.args setting ${flag} with ${name}`,
+      withProxyArgs(entry),
+      `login.proxy.args may not hold a URL with a user or a password (${flag}): keep the password in the Secret login.proxy.existingSecret`,
+    ]),
+    // The URL given as an entry of its own is no flag, so the first check refuses it, with a message that does not
+    // repeat the URL.
+    [
+      'login.proxy.args setting --redis-connection-url with the URL as the next entry',
+      withProxyArgs('--redis-connection-url', 'redis://:secret-under-test@redis:6379'),
+      'login.proxy.args must be a list of oauth2-proxy flags, each one entry starting with --',
+    ],
+    // netatlas takes the person's name from the proxy and never a token.
+    ...TOKEN_FLAGS.map(([flag, entry]): [string, string[], string] => [
+      `login.proxy.args setting ${flag}`,
+      withProxyArgs(entry),
+      `login.proxy.args may not set ${flag}: netatlas takes no token from the proxy`,
+    ]),
+    // The chart reads login.proxy only with login.type proxy, so a value set beside the default password sign-in was
+    // meant for a sign-in that would not happen.
+    ['login.proxy.address with the default login.type password', ['--set', 'login.proxy.address=https://netatlas.example'], PROXY_ONLY],
+    ['login.proxy.existingSecret with the default login.type password', ['--set', 'login.proxy.existingSecret=np'], PROXY_ONLY],
+    ['login.proxy.args with the default login.type password', ['--set-json', 'login.proxy.args=["--provider=oidc"]'], PROXY_ONLY],
+    ['login.proxy.writers with the default login.type password', ['--set-json', 'login.proxy.writers=["e2e-writer"]'], PROXY_ONLY],
+    ['login.proxy.writers as a string', [...PROXY, '--set', 'login.proxy.writers=e2e-writer'], 'login.proxy.writers must be a list of user names'],
+    // netatlas takes a name from the proxy's header only by this rule, so a name it refuses could never match anyone.
+    ['a login.proxy.writers entry with a space', withWriters('e2e writer'), WRITER_NAME('e2e writer')],
+    ['a login.proxy.writers entry with a comma', withWriters('a,b'), WRITER_NAME('a,b')],
+    ['a login.proxy.writers entry of 257 characters', withWriters('a'.repeat(257)), WRITER_NAME('a'.repeat(257))],
   ])('refuses %s', (_name, args, message) => {
     const run = helm('template', args);
 
     expect([run.status, run.stderr.match(/\): (.*)$/m)?.[1], run.stdout, run.stderr.split('secret-under-test').length - 1]).toStrictEqual([1, message, '', 0]);
+  });
+
+  // 256 characters is the longest name the header's rule takes, so it renders, and netatlas reads it as written.
+  it('a login.proxy.writers entry of 256 characters renders into settings.json as written', () => {
+    const run = helm('template', [...PROXY, '--set-json', `login.proxy.writers=["${'a'.repeat(256)}"]`]);
+
+    expect([run.status, configJson(manifests(run.stdout), 't', 'settings.json').login]).toStrictEqual([
+      0,
+      { type: 'proxy', address: 'https://netatlas.example', writers: ['a'.repeat(256)] },
+    ]);
   });
 
   // A password given from a file (helm --set-file) keeps the file's line end, and a file saved as "UTF-8 with BOM" (as
@@ -461,10 +743,10 @@ describe('the netatlas chart', () => {
   // chart's own values netatlas reads its own cluster, so the reader role is there. In netatlas-access, where access mode
   // installs, writer mode still renders no access object: the token Secret follows mode, never the namespace. A password
   // from values lives in its own Secret, t-login-values, in place of t-login, the one netatlas fills. With
-  // login.existingSecret the password is the person's Secret, so the chart renders neither. The ingress controller
-  // must reach the pod, so with the ingress on there is no NetworkPolicy, in viewer as in writer. Clusters are added on
-  // the page, so the chart does not refuse an install that lists none, and with no inCluster login it renders no
-  // ClusterRole.
+  // login.existingSecret the password is the person's Secret, so the chart renders neither, and with login.type proxy
+  // there is no password at all. The ingress controller must reach the pod, so with the ingress on there is no
+  // NetworkPolicy, in viewer as in writer. Clusters are added on the page, so the chart does not refuse an install that
+  // lists none, and with no inCluster login it renders no ClusterRole.
   it.each<[string, string[], string[]]>([
     [
       "the chart's own values",
@@ -595,6 +877,24 @@ describe('the netatlas chart', () => {
       ],
     ],
     [
+      'login.type proxy',
+      PROXY,
+      [
+        'ClusterRole t-reader',
+        'ClusterRole t-writer',
+        'ClusterRoleBinding t-reader',
+        'ClusterRoleBinding t-writer',
+        'ConfigMap t',
+        'Deployment t',
+        'NetworkPolicy t',
+        'Role t',
+        'RoleBinding t',
+        'Secret t-clusters',
+        'Service t',
+        'ServiceAccount t',
+      ],
+    ],
+    [
       'the ingress on',
       [...CI_VALUES, ...INGRESS_ON],
       [
@@ -674,11 +974,13 @@ describe('the netatlas chart', () => {
   });
 
   // netatlas may patch only its own two Secrets, and so read them: t-login only while it makes the password, since a
-  // password set in values (t-login-values) or in the person's Secret is never netatlas's to write.
+  // password set in values (t-login-values) or in the person's Secret is never netatlas's to write, and login.type proxy
+  // takes no password.
   it.each<[string, string[], Rule[]]>([
     ['the password netatlas makes', [], [{ apiGroups: [''], resources: ['secrets'], verbs: ['patch'], resourceNames: ['t-clusters', 't-login'] }]],
     ['login.password', ['--set', 'login.password=secret-under-test'], [{ apiGroups: [''], resources: ['secrets'], verbs: ['patch'], resourceNames: ['t-clusters'] }]],
     ['login.existingSecret', ['--set', 'login.existingSecret=mine'], [{ apiGroups: [''], resources: ['secrets'], verbs: ['patch'], resourceNames: ['t-clusters'] }]],
+    ['login.type proxy', PROXY, [{ apiGroups: [''], resources: ['secrets'], verbs: ['patch'], resourceNames: ['t-clusters'] }]],
   ])("with %s, Role t's rules are exactly this one", (_name, args, rules) => {
     expect(render(args).find((d) => d.kind === 'Role' && d.metadata.name === 't')?.rules).toStrictEqual(rules);
   });
@@ -765,7 +1067,9 @@ describe('the netatlas chart', () => {
   // allowedHosts comes from values the chart already has: the Service's name, alone and as the two names it has inside
   // the cluster, <release>.<namespace>.svc and <release>.<namespace>.svc.cluster.local, and ingress.host while the
   // ingress is on. netatlas refuses to apply with its own account in its own namespace too, so the chart adds it to the
-  // list.
+  // list. The password's fields sit in one login object, because the sign-in can take another form; tokenMinutes is
+  // addedClusters.tokenMinutes, how long the token of each cluster added on the page lasts. With login.type proxy the
+  // login object names the address and login.proxy.writers, and the address's host joins the names netatlas answers to.
   it.each<[string, string[], unknown]>([
     [
       'writer, the default, with the ingress on',
@@ -774,10 +1078,8 @@ describe('the netatlas chart', () => {
         mode: 'writer',
         release: 't',
         namespace: 'default',
-        username: 'admin',
-        makesPassword: true,
-        passwordSecret: 't-login',
-        passwordFile: '/var/run/netatlas/login/password',
+        login: { type: 'password', username: 'admin', makesPassword: true, passwordSecret: 't-login', passwordFile: '/var/run/netatlas/login/password' },
+        tokenMinutes: 1440,
         clustersSecret: 't-clusters',
         addedDir: '/var/run/netatlas/added',
         refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
@@ -791,10 +1093,8 @@ describe('the netatlas chart', () => {
         mode: 'writer',
         release: 't',
         namespace: 'default',
-        username: 'admin',
-        makesPassword: false,
-        passwordSecret: 't-login-values',
-        passwordFile: '/var/run/netatlas/login/password',
+        login: { type: 'password', username: 'admin', makesPassword: false, passwordSecret: 't-login-values', passwordFile: '/var/run/netatlas/login/password' },
+        tokenMinutes: 1440,
         clustersSecret: 't-clusters',
         addedDir: '/var/run/netatlas/added',
         refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
@@ -808,18 +1108,70 @@ describe('the netatlas chart', () => {
         mode: 'viewer',
         release: 't',
         namespace: 'default',
-        username: 'admin',
-        makesPassword: false,
-        passwordSecret: 'mine',
-        passwordFile: '/var/run/netatlas/login/password',
+        login: { type: 'password', username: 'admin', makesPassword: false, passwordSecret: 'mine', passwordFile: '/var/run/netatlas/login/password' },
+        tokenMinutes: 1440,
         clustersSecret: 't-clusters',
         addedDir: '/var/run/netatlas/added',
         refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
         hosts: ['t', 't.default.svc', 't.default.svc.cluster.local', 'proxy.example'],
       },
     ],
+    [
+      'writer, with login.type proxy, the ingress off',
+      PROXY,
+      {
+        mode: 'writer',
+        release: 't',
+        namespace: 'default',
+        login: { type: 'proxy', address: 'https://netatlas.example', writers: [] },
+        tokenMinutes: 1440,
+        clustersSecret: 't-clusters',
+        addedDir: '/var/run/netatlas/added',
+        refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
+        hosts: ['t', 't.default.svc', 't.default.svc.cluster.local', 'netatlas.example'],
+      },
+    ],
+    [
+      'writer, with login.type proxy and login.proxy.writers, the ingress off',
+      [...PROXY, '--set', 'login.proxy.writers={e2e-ops,e2e-writer}'],
+      {
+        mode: 'writer',
+        release: 't',
+        namespace: 'default',
+        login: { type: 'proxy', address: 'https://netatlas.example', writers: ['e2e-ops', 'e2e-writer'] },
+        tokenMinutes: 1440,
+        clustersSecret: 't-clusters',
+        addedDir: '/var/run/netatlas/added',
+        refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
+        hosts: ['t', 't.default.svc', 't.default.svc.cluster.local', 'netatlas.example'],
+      },
+    ],
   ])('settings.json for %s', (_name, args, settings) => {
     expect(configJson(render(args), 't', 'settings.json')).toStrictEqual(settings);
+  });
+
+  // A values file hands addedClusters.tokenMinutes to the templates as a floating-point number and --set as an integer,
+  // so a check that took one number kind would refuse a whole number given the other way. The values that it refuses
+  // are rows of "refuses %s".
+  describe('addedClusters.tokenMinutes in each form Helm hands it over', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'netatlas-token-minutes-'));
+    afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+    it.each<[string, () => string[], number]>([
+      [
+        '60 from a values file',
+        () => {
+          const file = join(folder, 'token-minutes.yaml');
+          writeFileSync(file, 'addedClusters:\n  tokenMinutes: 60\n');
+          return ['-f', file];
+        },
+        60,
+      ],
+      ['60 from --set', () => ['--set', 'addedClusters.tokenMinutes=60'], 60],
+      ['10, the least, from --set', () => ['--set', 'addedClusters.tokenMinutes=10'], 10],
+    ])('%s renders into settings.json as that number', (_name, args, minutes) => {
+      expect(configJson(render(args()), 't', 'settings.json').tokenMinutes).toBe(minutes);
+    });
   });
 
   // netatlas reads settings.json once at start, so a change of it must roll the pod: the pod template carries a hash of
@@ -837,44 +1189,89 @@ describe('the netatlas chart', () => {
     expect([Object.keys(a), a['checksum/config'] === b['checksum/config'], a['checksum/config'] === again['checksum/config']]).toStrictEqual([['checksum/config'], false, true]);
   });
 
-  // A cluster added on the page is set up with both rules files, and its record keeps their hash, so the ConfigMap
-  // carries them as the chart grants them.
-  it('the ConfigMap carries the registry, both rules files and settings.json', () => {
+  // A cluster added on the page is set up with the three rules files, and its record keeps their hash, so the ConfigMap
+  // carries them as the chart grants them. The renew rules are written out whole: grants() reads only four keys.
+  it('the ConfigMap carries the registry, the three rules files and settings.json', () => {
     const data = render([]).find((d) => d.kind === 'ConfigMap' && d.metadata.name === 't')?.data ?? {};
 
-    expect([Object.keys(data).sort(), grants((parse(data['reader-rules.yaml'] ?? '[]') ?? []) as Rule[]), grants((parse(data['writer-rules.yaml'] ?? '[]') ?? []) as Rule[])]).toStrictEqual([
-      ['clusters.yaml', 'reader-rules.yaml', 'settings.json', 'writer-rules.yaml'],
-      READ_ONLY,
-      WRITES,
-    ]);
+    expect([
+      Object.keys(data).sort(),
+      grants((parse(data['reader-rules.yaml'] ?? '[]') ?? []) as Rule[]),
+      grants((parse(data['writer-rules.yaml'] ?? '[]') ?? []) as Rule[]),
+      parse(data['renew-rules.yaml'] ?? '[]') as unknown,
+    ]).toStrictEqual([['clusters.yaml', 'reader-rules.yaml', 'renew-rules.yaml', 'settings.json', 'writer-rules.yaml'], READER_GRANTS, WRITES, RENEW_RULES]);
   });
 
-  // access mode installs only the read access, under fixed names: the ServiceAccount a token login reads with, its token
-  // Secret, and the role, which grants exactly what netatlas reads. It takes the chart's default clusters list, and an
-  // empty one too: its refusal asks to remove the clusters, and an empty list is no clusters.
+  // access mode installs only the read access, under fixed names: the ServiceAccount a token login reads with, the role,
+  // which grants exactly what netatlas reads, and the Role netatlas-renew, whose one rule lets that ServiceAccount make
+  // new tokens of itself, so the token netatlas keeps can expire. It makes no token Secret: a person adds the cluster on
+  // the page with a short token of the account, which netatlas replaces with its own. Without access.writer nothing here
+  // writes NetworkPolicies. It takes the chart's default clusters list, and an empty one too: its refusal asks to remove
+  // the clusters, and an empty list is no clusters.
   it.each<[string, string[]]>([
     ["the chart's default clusters list", ACCESS_MODE],
     ['an empty clusters list', [...ACCESS_MODE, '--set-json', 'clusters=[]']],
-  ])('access mode with %s renders the ServiceAccount netatlas, its token Secret netatlas-token and the role netatlas-reader, and nothing else', (_name, args) => {
+    ['access.writer=false', [...ACCESS_MODE, '--set', 'access.writer=false']],
+  ])('access mode with %s renders the ServiceAccount netatlas, the role netatlas-reader and the Role netatlas-renew, and nothing else', (_name, args) => {
     const docs = render(args);
     const role = docs.find((d) => d.kind === 'ClusterRole' && d.metadata.name === 'netatlas-reader');
+    const renew = docs.find((d) => d.kind === 'Role' && d.metadata.name === 'netatlas-renew');
 
-    expect([ids(docs), grants(role?.rules ?? [])]).toStrictEqual([
-      ['ClusterRole netatlas-reader', 'ClusterRoleBinding netatlas-reader', 'Secret netatlas-token', 'ServiceAccount netatlas'],
-      READ_ONLY,
+    expect([ids(docs), grants(role?.rules ?? []), renew?.rules]).toStrictEqual([
+      ['ClusterRole netatlas-reader', 'ClusterRoleBinding netatlas-reader', 'Role netatlas-renew', 'RoleBinding netatlas-renew', 'ServiceAccount netatlas'],
+      READER_GRANTS,
+      RENEW_RULES,
     ]);
   });
 
-  // A cluster read through IAM on EKS never uses the token, which does not expire, so token.create=false leaves it out.
-  // The default keeps it: the row "access mode's token Secret is a token of netatlas" reads that Secret.
-  it('access mode with token.create=false renders no token Secret', () => {
-    expect(ids(render([...ACCESS_MODE, '--set', 'token.create=false']))).toStrictEqual(['ClusterRole netatlas-reader', 'ClusterRoleBinding netatlas-reader', 'ServiceAccount netatlas']);
+  // With access.writer, a netatlas in mode writer applies NetworkPolicies in this cluster with its own account, as it does
+  // in a cluster it set up itself, so the writer role joins the others with the writer rules and nothing more.
+  it('access mode with access.writer=true also renders the role netatlas-writer, whose rules are exactly create and update on NetworkPolicies', () => {
+    const docs = render(ACCESS_WRITER);
+
+    expect([ids(docs), docs.find((d) => d.kind === 'ClusterRole' && d.metadata.name === 'netatlas-writer')?.rules]).toStrictEqual([
+      [
+        'ClusterRole netatlas-reader',
+        'ClusterRole netatlas-writer',
+        'ClusterRoleBinding netatlas-reader',
+        'ClusterRoleBinding netatlas-writer',
+        'Role netatlas-renew',
+        'RoleBinding netatlas-renew',
+        'ServiceAccount netatlas',
+      ],
+      [{ apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], verbs: ['create', 'update'] }],
+    ]);
+  });
+
+  /** access mode with every value that would rename or move a writer or viewer object. */
+  const ACCESS_RENAMED = [...ACCESS_MODE, '--set', 'fullnameOverride=x', '--set', 'nameOverride=x', '--set', 'serviceAccount.name=x', '--set', 'serviceAccount.namespace=x', '--set', 'serviceAccount.annotations.a=b'];
+
+  // A token Secret in netatlas-access would hold a token of netatlas's account with no expiry, which anyone who reads
+  // Secrets there could copy. Each set of values these tests install access mode with is listed, the battery's with
+  // Kubescape among them; Kubescape's own Secrets come from its chart, not this one, so the row lists this chart's only.
+  it.each<[string, string[]]>([
+    ["the chart's default clusters list", ACCESS_MODE],
+    ['an empty clusters list', [...ACCESS_MODE, '--set-json', 'clusters=[]']],
+    ['access.writer=true', ACCESS_WRITER],
+    ['values that try to rename its objects', ACCESS_RENAMED],
+    ["the battery's Kubescape values", [...ACCESS_MODE, '-f', 'e2e/kubescape-values.yaml']],
+  ])('access mode with %s renders no Secret of its own', (_name, args) => {
+    expect(
+      objects(template(args))
+        .filter(({ source, doc }) => doc.kind === 'Secret' && source.startsWith('netatlas/templates/'))
+        .map(({ source, doc }) => `${source} ${doc.metadata.name}`),
+    ).toStrictEqual([]);
   });
 
   // Literals, not read from a chart file, so an edit there cannot move a subject unseen. writer mode binds netatlas's own
-  // ServiceAccount, in the release's namespace, and no group, to each of its three roles.
+  // ServiceAccount, in the release's namespace, and no group, to each of its three roles. access mode binds the renew
+  // Role to the ServiceAccount alone: a member of the group, which an authenticator of the cluster fills, could otherwise
+  // make tokens that work outside IAM. Its writer role has the reader role's two subjects, so a netatlas that reads the
+  // cluster through IAM on EKS applies with that identity too.
   it.each<[string, string[], string, string, string, unknown]>([
     ['access mode, ClusterRoleBinding netatlas-reader', ACCESS_MODE, 'ClusterRoleBinding', 'netatlas-reader', 'ClusterRole', [SA, GROUP]],
+    ['access mode, RoleBinding netatlas-renew', ACCESS_MODE, 'RoleBinding', 'netatlas-renew', 'Role', [SA]],
+    ['access mode with access.writer=true, ClusterRoleBinding netatlas-writer', ACCESS_WRITER, 'ClusterRoleBinding', 'netatlas-writer', 'ClusterRole', [SA, GROUP]],
     ['writer mode, ClusterRoleBinding t-reader', CI_VALUES, 'ClusterRoleBinding', 't-reader', 'ClusterRole', [{ kind: 'ServiceAccount', name: 't', namespace: 'default' }]],
     ['writer mode, ClusterRoleBinding t-writer', CI_VALUES, 'ClusterRoleBinding', 't-writer', 'ClusterRole', [{ kind: 'ServiceAccount', name: 't', namespace: 'default' }]],
     ['writer mode, RoleBinding t', CI_VALUES, 'RoleBinding', 't', 'Role', [{ kind: 'ServiceAccount', name: 't', namespace: 'default' }]],
@@ -884,38 +1281,34 @@ describe('the netatlas chart', () => {
     expect([binding?.roleRef, binding?.subjects]).toStrictEqual([{ apiGroup: 'rbac.authorization.k8s.io', kind: roleKind, name }, subjects]);
   });
 
-  // Kubernetes fills in a token of the ServiceAccount the annotation names, for a Secret of this type. Helm keeps each
-  // revision's manifest in a Secret of the release's namespace, and helm get manifest prints it back, so a token written
-  // in the template would be copied into every revision.
-  it("access mode's token Secret is a token of netatlas, and carries no token", () => {
-    const secret = find(render(ACCESS_MODE), 'Secret');
-
-    expect([Object.keys(secret ?? {}).sort(), secret?.type, secret?.metadata.annotations]).toStrictEqual([
-      ['apiVersion', 'kind', 'metadata', 'type'],
-      'kubernetes.io/service-account-token',
-      { 'kubernetes.io/service-account.name': 'netatlas' },
-    ]);
-  });
-
   // A later release binds these names, so no value may change them. The namespace is written in the objects: helm
   // template prints none the template leaves out, and an apply into another namespace would leave the binding naming a
-  // ServiceAccount in netatlas-access that whoever may create one there could make. No value changes the binding's
-  // subjects either: the group is always bound in access mode, under the same name.
+  // ServiceAccount in netatlas-access that whoever may create one there could make. No value changes the bindings'
+  // subjects either: the group is always bound to the reader role in access mode, under the same name, and never to the
+  // renew Role.
   it("values cannot rename or move access mode's objects", () => {
-    const docs = render([...ACCESS_MODE, '--set', 'fullnameOverride=x', '--set', 'nameOverride=x', '--set', 'serviceAccount.name=x', '--set', 'serviceAccount.namespace=x', '--set', 'serviceAccount.annotations.a=b']);
+    const docs = render(ACCESS_RENAMED);
 
     expect([
       docs.map((d) => `${d.kind} ${d.metadata.namespace ?? '-'} ${d.metadata.name}`).sort(),
       find(docs, 'ServiceAccount')?.metadata.annotations,
       find(docs, 'ClusterRoleBinding')?.subjects,
+      find(docs, 'RoleBinding')?.subjects,
     ]).toStrictEqual([
-      ['ClusterRole - netatlas-reader', 'ClusterRoleBinding - netatlas-reader', 'Secret netatlas-access netatlas-token', 'ServiceAccount netatlas-access netatlas'],
+      [
+        'ClusterRole - netatlas-reader',
+        'ClusterRoleBinding - netatlas-reader',
+        'Role netatlas-access netatlas-renew',
+        'RoleBinding netatlas-access netatlas-renew',
+        'ServiceAccount netatlas-access netatlas',
+      ],
       undefined,
       [SA, GROUP],
+      [SA],
     ]);
   });
 
-  // grants() reads only these keys, so a nonResourceURLs added to a rule would pass the READ_ONLY rows. The t-reader row
+  // grants() reads only these keys, so a nonResourceURLs added to a rule would pass the READER_GRANTS rows. The t-reader row
   // guards today's role.
   it.each<[string, string[]]>([
     ['t-reader', CI_VALUES],
@@ -939,6 +1332,7 @@ describe('the netatlas chart', () => {
   // guard today's objects.
   it.each<[string, string[]]>([
     ['netatlas-reader', ACCESS_MODE],
+    ['netatlas-writer', ACCESS_WRITER],
     ['t-reader', CI_VALUES],
     ['t-writer', CI_VALUES],
   ])('the role %s and its binding hold only these top-level keys', (name, args) => {
@@ -952,10 +1346,11 @@ describe('the netatlas chart', () => {
   });
 
   // Every role a binding gives one of netatlas's subjects, the group among them, matched by name only so that more roles
-  // are checked, not fewer, grants exactly what its row lists: READ_ONLY, in writer also create and update on
-  // NetworkPolicies (WRITES), and Role t's patch of netatlas's two Secrets, the one rule on Secrets. Kubescape is off in
-  // every mode.
-  it("no role bound to netatlas's subjects grants more than the read rules, writer's NetworkPolicy writes and Role t's patch", () => {
+  // are checked, not fewer, grants exactly what its row lists: READER_GRANTS, in writer also create and update on
+  // NetworkPolicies (WRITES), and Role t's patch of netatlas's two Secrets, the one rule on Secrets. In access mode the
+  // Role netatlas-renew adds create on serviceaccounts/token for netatlas alone, the one rule on ServiceAccounts, and only
+  // access.writer adds the NetworkPolicy writes. Kubescape is off in every mode.
+  it("no role bound to netatlas's subjects grants more than the read rules, the NetworkPolicy writes of the writer roles, Role t's patch and Role netatlas-renew's tokens of netatlas", () => {
     const bound = (docs: Manifest[]) =>
       docs
         .filter(
@@ -969,18 +1364,27 @@ describe('the netatlas chart', () => {
         })
         .sort(([a], [b]) => a.localeCompare(b));
     const PATCH_SECRETS = [['/secrets', ['patch'], ['t-clusters', 't-login']]];
+    const RENEW = [['/serviceaccounts/token', ['create'], ['netatlas']]];
 
-    expect([bound(render()), bound(render(withMode('viewer'))), bound(render(ACCESS_MODE))]).toStrictEqual([
+    expect([bound(render()), bound(render(withMode('viewer'))), bound(render(ACCESS_MODE)), bound(render(ACCESS_WRITER))]).toStrictEqual([
       [
-        ['ClusterRoleBinding t-reader', READ_ONLY, ['get', 'list', 'watch']],
+        ['ClusterRoleBinding t-reader', READER_GRANTS, ['get', 'list', 'watch']],
         ['ClusterRoleBinding t-writer', WRITES, ['create', 'update']],
         ['RoleBinding t', PATCH_SECRETS, ['patch']],
       ],
       [
-        ['ClusterRoleBinding t-reader', READ_ONLY, ['get', 'list', 'watch']],
+        ['ClusterRoleBinding t-reader', READER_GRANTS, ['get', 'list', 'watch']],
         ['RoleBinding t', PATCH_SECRETS, ['patch']],
       ],
-      [['ClusterRoleBinding netatlas-reader', READ_ONLY, ['get', 'list', 'watch']]],
+      [
+        ['ClusterRoleBinding netatlas-reader', READER_GRANTS, ['get', 'list', 'watch']],
+        ['RoleBinding netatlas-renew', RENEW, ['create']],
+      ],
+      [
+        ['ClusterRoleBinding netatlas-reader', READER_GRANTS, ['get', 'list', 'watch']],
+        ['ClusterRoleBinding netatlas-writer', WRITES, ['create', 'update']],
+        ['RoleBinding netatlas-renew', RENEW, ['create']],
+      ],
     ]);
   });
 
@@ -1032,11 +1436,13 @@ describe('the netatlas chart', () => {
   // The lines every writer and viewer install prints first: how to open the page.
   const PORT_FORWARD = ['Open netatlas on http://localhost:3000 after:', '  kubectl port-forward --namespace default service/t 3000:80'];
   // The lines every writer and viewer install prints last: helm uninstall leaves what netatlas made in each cluster added
-  // on the page, whose tokens stay valid, so the notes list those clusters and give the commands that remove it there.
+  // on the page, whose tokens stay valid until they expire, so the notes list those clusters and give the commands that
+  // remove it there. The first takes netatlas's account with its renew Role and binding, and the token Secret an earlier
+  // release's setup made.
   const UNINSTALL = [
     "Before helm uninstall, list the clusters added on the page: kubectl -n default get secret t-clusters -o go-template='{{range $k, $v := .data}}{{$k}}{{\"\\n\"}}{{end}}'",
     'helm uninstall removes nothing in the other clusters. Per cluster added on the page, someone with admin there runs:',
-    'kubectl --context <cluster> -n netatlas-access delete serviceaccount,secret -l app.kubernetes.io/managed-by=netatlas-setup',
+    'kubectl --context <cluster> -n netatlas-access delete serviceaccount,role,rolebinding,secret -l app.kubernetes.io/managed-by=netatlas-setup',
     'kubectl --context <cluster> delete clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup',
     '# Last, and only when no Helm release is left there (helm --kube-context <cluster> -n netatlas-access list prints none):',
     'kubectl --context <cluster> delete namespace -l app.kubernetes.io/managed-by=netatlas-setup',
@@ -1047,6 +1453,13 @@ describe('the netatlas chart', () => {
   // A NetworkPolicy admits traffic from the pod's own node whatever its rules say, so a pod that runs in the node's own
   // network reaches netatlas too.
   const ONLY_PORT_FORWARD = "A NetworkPolicy keeps other pods off netatlas, except a pod that runs in its node's own network (a cluster with no NetworkPolicy enforcer ignores it).";
+  // With login.type proxy, the lines that open the notes in place of the port-forward and the password: where to open
+  // netatlas, who signs people in, and what a port-forward to the pod still allows.
+  const PROXY_OPEN = [
+    'Open netatlas on https://netatlas.example.',
+    'People sign in there through oauth2-proxy, which runs beside netatlas in its pod, with the flags in login.proxy.args.',
+    "netatlas shows and logs the name oauth2-proxy sends. Whoever can run kubectl port-forward to netatlas's pod can act as anyone in it.",
+  ];
 
   // No line but these, so the notes print no password: Helm stores them with the release and prints them again with helm
   // get notes. A made password is read with the command they give; a password set in values is never repeated. Only
@@ -1066,58 +1479,273 @@ describe('the netatlas chart', () => {
       [...PORT_FORWARD, 'Sign in as ops with the password in the Secret mine.', ADD_CLUSTERS, MAY_APPLY, ONLY_PORT_FORWARD, ...UNINSTALL],
     ],
     ['writer with the ingress on', INGRESS_ON, [...PORT_FORWARD, READ_PASSWORD, ADD_CLUSTERS, MAY_APPLY, 'Serve it over TLS: signing in needs https.', ...UNINSTALL]],
+    [
+      'writer with login.type proxy and no login.proxy.writers',
+      PROXY,
+      [...PROXY_OPEN, ADD_CLUSTERS, "Whoever oauth2-proxy lets in may apply NetworkPolicies with netatlas's account.", ONLY_PORT_FORWARD, ...UNINSTALL],
+    ],
+    [
+      'viewer with login.type proxy and login.proxy.writers',
+      [...withMode('viewer'), ...PROXY, '--set', 'login.proxy.writers={e2e-ops,e2e-writer}'],
+      [...PROXY_OPEN, ADD_CLUSTERS, 'Only the people in login.proxy.writers may add, set up again and remove clusters on the page.', ONLY_PORT_FORWARD, ...UNINSTALL],
+    ],
+    [
+      'writer with login.type proxy and login.proxy.writers',
+      [...PROXY, '--set', 'login.proxy.writers={e2e-ops,e2e-writer}'],
+      [
+        ...PROXY_OPEN,
+        ADD_CLUSTERS,
+        "Only the people in login.proxy.writers may apply NetworkPolicies with netatlas's account, or add, set up again and remove clusters on the page.",
+        ONLY_PORT_FORWARD,
+        ...UNINSTALL,
+      ],
+    ],
   ])('the notes for %s are exactly these lines', (_name, args, lines) => {
     expect(notes(args)).toStrictEqual([0, lines]);
   });
 
-  // The command that copies the reader token beside netatlas, which access mode's notes and docs/clusters.md both give.
-  const COPY_TOKEN = [
-    'kubectl --context <netatlas-cluster> create namespace netatlas --dry-run=client -o yaml | kubectl --context <netatlas-cluster> apply -f -',
-    "kubectl --context <cluster-to-read> -n netatlas-access get secret netatlas-token -o go-template='apiVersion: v1",
-    'kind: Secret',
-    'type: Opaque',
-    'metadata:',
-    '  name: netatlas-<name>',
-    '  namespace: netatlas',
-    'data:',
-    '  token: {{index .data "token"}}',
-    '  ca.crt: {{index .data "ca.crt"}}',
-    "' | kubectl --context <netatlas-cluster> apply -f -",
+  describe('login.type proxy', () => {
+    // With login.type proxy the pod runs oauth2-proxy beside netatlas, and netatlas listens on 127.0.0.1 only, so the
+    // Service and an ingress reach it only through the proxy. The chart's own values run netatlas alone, on every address.
+    it.each<[string, string[], [string[], string | undefined]]>([
+      ["the chart's own values", [], [['netatlas'], '0.0.0.0']],
+      ['login.type proxy', PROXY, [['netatlas', 'oauth2-proxy'], '127.0.0.1']],
+    ])('with %s, the pod runs these containers, and netatlas listens on this address', (_name, args, expected) => {
+      const docs = render(args);
+
+      expect([containers(docs).map((c) => c.name), container(docs, 'netatlas')?.env?.find((e) => e.name === 'HOSTNAME')?.value]).toStrictEqual(expected);
+    });
+
+    // These flags decide whom netatlas trusts, so the chart owns them: the proxy forwards only to netatlas in the pod,
+    // strips any X-Forwarded-User a person sends before it sets its own, sends no Authorization header, lets the
+    // kubelet's probe reach /api/health with no sign-in, answers an API call without its cookie with 401, and keeps its
+    // cookie to this host over https.
+    it("the proxy runs with the chart's 14 flags, in order, its callback under login.proxy.address", () => {
+      expect(container(render(PROXY), 'oauth2-proxy')?.args).toStrictEqual([
+        '--http-address=0.0.0.0:4180',
+        '--upstream=http://127.0.0.1:3000/',
+        '--redirect-url=https://netatlas.example/oauth2/callback',
+        '--pass-user-headers=true',
+        '--pass-basic-auth=false',
+        '--skip-auth-strip-headers=true',
+        '--skip-auth-route=GET=^/api/health$',
+        '--api-route=^/api/',
+        '--cookie-name=__Host-netatlas-proxy',
+        '--cookie-secure=true',
+        '--cookie-httponly=true',
+        '--cookie-samesite=lax',
+        '--exclude-logging-path=/api/health',
+        '--silence-ping-logging=true',
+      ]);
+    });
+
+    // With no address the proxy's callback is under the ingress's host, over https.
+    it('with the ingress on and no login.proxy.address, the callback is under https://<ingress.host>', () => {
+      const docs = render(PROXY_BEHIND_INGRESS);
+
+      expect((container(docs, 'oauth2-proxy')?.args ?? []).filter((arg) => arg.startsWith('--redirect-url='))).toStrictEqual(['--redirect-url=https://n.example/oauth2/callback']);
+    });
+
+    // An empty login.proxy.address means https://<ingress.host> while the ingress is on, and netatlas refuses
+    // settings whose login.address is empty, so settings.json names that address too.
+    it('with the ingress on and no login.proxy.address, settings.json names https://<ingress.host> as the address', () => {
+      expect(configJson(render(PROXY_BEHIND_INGRESS), 't', 'settings.json').login).toStrictEqual({ type: 'proxy', address: 'https://n.example', writers: [] });
+    });
+
+    // The chart takes an https address with or without a port, and http only to localhost or 127.0.0.1 with a port,
+    // for kubectl port-forward. Each renders, with the callback under the address as given and the address's host,
+    // without its port, last among the names netatlas answers to.
+    it.each<[string, [number | null, string | undefined, string | undefined]]>([
+      ['http://localhost:3001', [0, '--redirect-url=http://localhost:3001/oauth2/callback', 'localhost']],
+      ['http://127.0.0.1:3001', [0, '--redirect-url=http://127.0.0.1:3001/oauth2/callback', '127.0.0.1']],
+      ['https://netatlas.example:8443', [0, '--redirect-url=https://netatlas.example:8443/oauth2/callback', 'netatlas.example']],
+    ])('login.proxy.address %s renders', (address, expected) => {
+      const run = helm('template', withAddress(address));
+      const docs = run.status === 0 ? manifests(run.stdout) : [];
+
+      expect([
+        run.status,
+        container(docs, 'oauth2-proxy')?.args?.find((arg) => arg.startsWith('--redirect-url=')),
+        (configJson(docs, 't', 'settings.json').hosts as string[] | undefined)?.at(-1),
+      ]).toStrictEqual(expected);
+    });
+
+    // login.username names the password sign-in's one user, so login.type proxy reads none, and an empty one renders.
+    // With the default login.type password the row 'refuses login.username empty' holds that the check still fires.
+    it('an empty login.username renders with login.type proxy', () => {
+      const run = helm('template', [...PROXY, '--set', 'login.username=']);
+
+      expect([run.status, run.status === 0 ? configJson(manifests(run.stdout), 't', 'settings.json').login : run.stderr.match(/\): (.*)$/m)?.[1]]).toStrictEqual([
+        0,
+        { type: 'proxy', address: 'https://netatlas.example', writers: [] },
+      ]);
+    });
+
+    // The same restrictions as netatlas's container, written out whole, because they are the pod's limits and nothing in
+    // them may go unseen; the pod's runAsUser 1000 applies, so the container names no user of its own. The resources
+    // are the chart's starting values for the proxy.
+    it("the proxy's container runs with netatlas's restrictions and the proxy's own resources", () => {
+      const proxy = container(render(PROXY), 'oauth2-proxy');
+
+      expect([proxy?.securityContext, proxy?.resources]).toStrictEqual([
+        { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ['ALL'] } },
+        { requests: { cpu: '10m', memory: '32Mi' }, limits: { memory: '128Mi' } },
+      ]);
+    });
+
+    // netatlas listens on 127.0.0.1 and names no port, so the kubelet reaches its health through the proxy's port, by
+    // number, since a named port resolves only within its own container: a dead proxy fails netatlas's probes too, and
+    // netatlas restarts after 6 x 20 s. Only the port moves; the timings stay. The proxy answers its own liveness on
+    // /ping and its readiness on /ready.
+    it('netatlas is probed through the proxy on 4180, and the proxy on /ping and /ready', () => {
+      const docs = render(PROXY);
+      const netatlas = container(docs, 'netatlas');
+      const proxy = container(docs, 'oauth2-proxy');
+
+      expect([netatlas?.readinessProbe, netatlas?.livenessProbe, proxy?.livenessProbe?.httpGet, proxy?.readinessProbe?.httpGet]).toStrictEqual([
+        { httpGet: { path: '/api/health', port: 4180 }, periodSeconds: 10 },
+        { httpGet: { path: '/api/health', port: 4180 }, periodSeconds: 20, failureThreshold: 6 },
+        { path: '/ping', port: 4180 },
+        { path: '/ready', port: 4180 },
+      ]);
+    });
+
+    // The person's Secret is mounted whole, with no subPath and no keys picked, for a file a flag names, such as a
+    // provider's CA or an htpasswd file. The proxy is the one container a person outside the pod reaches, so an empty
+    // volume sits where Kubernetes mounts the ServiceAccount's token: Kubernetes mounts no token into a container that
+    // mounts that path itself, so the proxy holds no token of netatlas's account. The pod leaves
+    // automountServiceAccountToken unset, so netatlas's own container still gets its token. Each mount is given whole,
+    // and then the volume it reads: the proxy has no other mount.
+    it("the proxy mounts the Secret login.proxy.existingSecret names, whole, at /etc/oauth2-proxy, and an empty volume where the token would be, and nothing else", () => {
+      const docs = render(PROXY);
+      const mounts = container(docs, 'oauth2-proxy')?.volumeMounts ?? [];
+
+      expect([(pod(docs).spec as { automountServiceAccountToken?: boolean }).automountServiceAccountToken, mounts, mounts.map((m) => podVolumes(docs).find((v) => v.name === m.name))]).toStrictEqual([
+        undefined,
+        [
+          { name: 'oauth2-proxy', mountPath: '/etc/oauth2-proxy', readOnly: true },
+          { name: 'no-token', mountPath: '/var/run/secrets/kubernetes.io/serviceaccount', readOnly: true },
+        ],
+        [
+          { name: 'oauth2-proxy', secret: { secretName: 'np' } },
+          { name: 'no-token', emptyDir: {} },
+        ],
+      ]);
+    });
+
+    // netatlas takes no password in proxy mode, and nothing outside the pod reaches it but through the proxy, so its
+    // container names no port and mounts no login Secret, and the pod has no login volume. The proxy's two volumes, its
+    // Secret and the empty one where the token would be, are the pod's other volumes, which the row above reads; neither
+    // is mounted into netatlas's container, whose mounts are those of password mode but the login Secret. HOSTNAME is the
+    // first row of this block.
+    it("netatlas's container names no port and mounts no password, and the pod has no login volume", () => {
+      const docs = render(PROXY);
+      const netatlas = container(docs, 'netatlas');
+
+      expect([netatlas?.ports, netatlas?.volumeMounts, podVolumes(docs).filter((v) => v.name !== 'oauth2-proxy' && v.name !== 'no-token')]).toStrictEqual([
+        undefined,
+        [
+          { name: 'clusters', mountPath: '/etc/netatlas', readOnly: true },
+          { name: 'added', mountPath: '/var/run/netatlas/added', readOnly: true },
+          { name: 'next-cache', mountPath: '/app/.next/cache' },
+          { name: 'tmp', mountPath: '/tmp' },
+        ],
+        [
+          { name: 'clusters', configMap: { name: 't' } },
+          { name: 'added', secret: { secretName: 't-clusters' } },
+          { name: 'next-cache', emptyDir: {} },
+          { name: 'tmp', emptyDir: {} },
+        ],
+      ]);
+    });
+
+    // login.proxy.args is the person's provider and who may sign in; it comes after the chart's own flags.
+    it("login.proxy.args come after the chart's flags", () => {
+      expect(container(render([...PROXY, '--set-json', 'login.proxy.args=["--provider=oidc"]']), 'oauth2-proxy')?.args?.slice(-2)).toStrictEqual([
+        '--silence-ping-logging=true',
+        '--provider=oidc',
+      ]);
+    });
+
+    // A URL with no user part holds no secret, so it renders as written.
+    it('a Redis connection URL with no user part renders in the proxy args', () => {
+      expect(container(render([...PROXY, '--set-json', 'login.proxy.args=["--redis-connection-url=redis://redis:6379"]']), 'oauth2-proxy')?.args?.slice(-1)).toStrictEqual([
+        '--redis-connection-url=redis://redis:6379',
+      ]);
+    });
+
+    // The proxy reads its client and cookie secrets from the Secret the person makes, by key, so none of them is a value
+    // that Helm keeps in its release record. The five other secrets login.proxy.args may not set are read the same way,
+    // each from the key of its flag's name where the Secret has it: optional, so a Secret without them still starts.
+    it('the proxy takes its three keys from the Secret login.proxy.existingSecret names, and five more where the Secret has them', () => {
+      expect(container(render(PROXY), 'oauth2-proxy')?.env).toStrictEqual([
+        { name: 'OAUTH2_PROXY_CLIENT_ID', valueFrom: { secretKeyRef: { name: 'np', key: 'client-id' } } },
+        { name: 'OAUTH2_PROXY_CLIENT_SECRET', valueFrom: { secretKeyRef: { name: 'np', key: 'client-secret' } } },
+        { name: 'OAUTH2_PROXY_COOKIE_SECRET', valueFrom: { secretKeyRef: { name: 'np', key: 'cookie-secret' } } },
+        { name: 'OAUTH2_PROXY_REDIS_PASSWORD', valueFrom: { secretKeyRef: { name: 'np', key: 'redis-password', optional: true } } },
+        { name: 'OAUTH2_PROXY_REDIS_SENTINEL_PASSWORD', valueFrom: { secretKeyRef: { name: 'np', key: 'redis-sentinel-password', optional: true } } },
+        { name: 'OAUTH2_PROXY_SIGNATURE_KEY', valueFrom: { secretKeyRef: { name: 'np', key: 'signature-key', optional: true } } },
+        { name: 'OAUTH2_PROXY_JWT_KEY', valueFrom: { secretKeyRef: { name: 'np', key: 'jwt-key', optional: true } } },
+        { name: 'OAUTH2_PROXY_GITHUB_TOKEN', valueFrom: { secretKeyRef: { name: 'np', key: 'github-token', optional: true } } },
+      ]);
+    });
+
+    // The Service targets the port named http, unchanged, and with login.type proxy only the proxy has a port of that name.
+    it("the Service targets the port named http, which only the proxy's container has, on 4180", () => {
+      const docs = render(PROXY);
+
+      expect([find(docs, 'Service')?.spec, containers(docs).flatMap((c) => (c.ports ?? []).filter((p) => p.name === 'http').map((p) => [c.name, p.containerPort]))]).toStrictEqual([
+        {
+          type: 'ClusterIP',
+          selector: { 'app.kubernetes.io/name': 'netatlas', 'app.kubernetes.io/instance': 't' },
+          ports: [{ name: 'http', port: 80, targetPort: 'http', protocol: 'TCP' }],
+        },
+        [['oauth2-proxy', 4180]],
+      ]);
+    });
+
+    // The proxy's keys stay in the person's Secret, which the chart only names, and the sign-in takes no password, so no
+    // Secret the chart renders holds data for signing in: each is listed with the data fields Helm wrote into it.
+    it('the chart renders no Secret for signing in, and writes no data into t-clusters', () => {
+      expect(
+        render(PROXY)
+          .filter((d) => d.kind === 'Secret')
+          .map((d) => [d.metadata.name, Object.keys(d).filter((key) => key === 'data' || key === 'stringData')]),
+      ).toStrictEqual([['t-clusters', []]]);
+    });
+  });
+
+  // The lines access mode's notes end with: how a person adds the cluster on netatlas's page with a short token of
+  // netatlas's account, and how to list it in the values for its traffic or for IAM on EKS.
+  const ACCESS_ADD = [
+    "Add this cluster on netatlas's page: paste its kubeconfig, and in the token box a token of netatlas's account, which netatlas replaces with its own and renews at least every hour:",
+    'kubectl --context <cluster-to-read> -n netatlas-access create token netatlas --duration 10m',
+    "To show its traffic, list it in netatlas's values with clusters[].login.type: added and its Prometheus. A cluster netatlas reads through IAM on EKS needs no token: list it with clusters[].login.type: eks.",
   ];
 
-  // No line but these, so the notes print no value, no looked-up field and none of writer mode's lines. Without the token
-  // there is nothing to copy: such a cluster is read through IAM on EKS.
+  // No line but these, so the notes print no value, no looked-up field and none of writer mode's lines. They name every
+  // object the release made, and with access.writer the writer role too.
   it.each<[string, string[], string[]]>([
     [
       'the default',
       ACCESS_MODE,
       [
-        "netatlas's read access is installed in netatlas-access: the ServiceAccount netatlas, its token Secret netatlas-token, and the ClusterRole and ClusterRoleBinding netatlas-reader, which binds the role to that ServiceAccount and to the group netatlas.dev:netatlas. This release runs no netatlas.",
-        'A cluster netatlas reads through IAM on EKS is installed with --set token.create=false and copies nothing. Any other cluster copies the token beside netatlas:',
-        ...COPY_TOKEN,
+        "netatlas's read access is installed in netatlas-access: the ServiceAccount netatlas, the Role and RoleBinding netatlas-renew, which let that ServiceAccount make new tokens of itself and nothing else, and the ClusterRole and ClusterRoleBinding netatlas-reader, which binds the role to that ServiceAccount and to the group netatlas.dev:netatlas. This release runs no netatlas.",
+        // A netatlas in mode writer refuses to set up a cluster where its account may not update NetworkPolicies.
+        'A netatlas in mode writer sets this cluster up only once this release lets it create and update NetworkPolicies: upgrade it with --set access.writer=true.',
+        ...ACCESS_ADD,
       ],
     ],
     [
-      'token.create=false',
-      [...ACCESS_MODE, '--set', 'token.create=false'],
+      'access.writer=true',
+      ACCESS_WRITER,
       [
-        "netatlas's read access is installed in netatlas-access: the ServiceAccount netatlas, and the ClusterRole and ClusterRoleBinding netatlas-reader, which binds the role to that ServiceAccount and to the group netatlas.dev:netatlas. This release runs no netatlas.",
-        'It holds no token: netatlas reads this cluster as its IAM role, which an EKS access entry maps to the group netatlas.dev:netatlas.',
+        "netatlas's read access is installed in netatlas-access: the ServiceAccount netatlas, the Role and RoleBinding netatlas-renew, which let that ServiceAccount make new tokens of itself and nothing else, and the ClusterRole and ClusterRoleBinding netatlas-reader, which binds the role to that ServiceAccount and to the group netatlas.dev:netatlas. The ClusterRole and ClusterRoleBinding netatlas-writer let them create and update NetworkPolicies too. This release runs no netatlas.",
+        ...ACCESS_ADD,
       ],
     ],
   ])("access mode's notes with %s are exactly these lines", (_name, args, lines) => {
     expect(notes(args)).toStrictEqual([0, lines]);
-  });
-
-  // The notes and the docs give one command, so an edit to either shows here. Step 2's block is read as a person copies it,
-  // out of the list item's indent.
-  it("the notes' copy command is the one docs/clusters.md gives", () => {
-    const text = readFileSync(`${root}docs/clusters.md`, 'utf8');
-    const step = text.indexOf('2. Copy the token and the CA into a Secret beside netatlas');
-    const start = text.indexOf('```sh\n', step) + '```sh\n'.length;
-    const block = text.slice(start, text.indexOf('\n   ```', start));
-
-    expect(block.split('\n').map((l) => l.replace(/^ {3}/, ''))).toStrictEqual(COPY_TOKEN);
   });
 
   // Kubescape's chart creates no Namespace for the objects it writes into ksNamespace, so this chart renders it.
@@ -1178,14 +1806,38 @@ describe('the netatlas chart', () => {
     expect(elsewhere.map(({ doc }) => `${doc.metadata.namespace} ${doc.kind} ${doc.metadata.name}`).sort()).toStrictEqual(['kube-system RoleBinding storage-auth-reader']);
   });
 
-  // Kubescape's own default lets its accounts get, list and watch every Secret of the cluster it runs in, the token
-  // Secrets of every cluster netatlas reads and the reader token among them, for its scans of private images. The chart
-  // keeps that default, and kubescape-operator.global.enableClusterWideSecretAccess: false takes every ClusterRole rule
-  // on Secrets from them. Each row lists the ClusterRoles bound to a ServiceAccount of the namespace kubescape that hold a
-  // rule on secrets; the first shows what the second takes away. A Role in kubescape itself reaches only that namespace,
-  // which holds no token of netatlas's, and is not listed.
+  // Every rule on Secrets that a release with Kubescape on renders, netatlas's own and Kubescape's, whatever binds it, so
+  // a rule that is added, widened or taken away shows here. netatlas's Role may patch its own two Secrets, by name, and
+  // Kubescape's Role operator reaches only the namespace kubescape. The chart keeps Kubescape's Secret access, as the
+  // measurement found (the row on the measurement above), so Kubescape's ClusterRoles kubescape and operator may get,
+  // watch and list every Secret of the cluster. Each rule is one line: kind, namespace or -, name, verbs, and the names
+  // it is limited to.
+  it('the rules on Secrets that the chart renders with Kubescape on and no other value', () => {
+    const rules = render(['--set', 'kubescape-operator.enabled=true'])
+      .filter((d) => d.kind === 'Role' || d.kind === 'ClusterRole')
+      .flatMap((d) =>
+        (d.rules ?? [])
+          .filter((rule) => rule.resources?.includes('secrets'))
+          .map((rule) => `${d.kind} ${d.metadata.namespace ?? '-'} ${d.metadata.name}: ${rule.verbs.join(',')}${rule.resourceNames ? ` on ${rule.resourceNames.join(',')}` : ''}`),
+      )
+      .sort();
+
+    expect(rules).toStrictEqual([
+      'ClusterRole - kubescape: get,watch,list',
+      'ClusterRole - operator: get,watch,list',
+      'Role - t: patch on t-clusters,t-login',
+      'Role kubescape operator: create,get,update,watch,list,patch,delete',
+    ]);
+  });
+
+  // Kubescape's own default lets its accounts get, list and watch every Secret of the cluster it runs in, netatlas's
+  // password and the token it holds for each cluster it reads among them, for its scans of private images. netatlas's
+  // chart writes that default out, as the measurement found, and kubescape-operator.global.enableClusterWideSecretAccess:
+  // false takes every ClusterRole rule on Secrets from them. Each row lists the ClusterRoles bound to a ServiceAccount of
+  // the namespace kubescape that hold a rule on secrets; the first shows what the second takes away. A Role in kubescape
+  // itself reaches only that namespace, which holds no token of netatlas's, and is not listed.
   it.each<[string, string[], string[]]>([
-    ["Kubescape's default", KUBESCAPE_ON, ['kubescape', 'operator']],
+    ["netatlas's default", KUBESCAPE_ON, ['kubescape', 'operator']],
     ['enableClusterWideSecretAccess false', [...KUBESCAPE_ON, '--set', 'kubescape-operator.global.enableClusterWideSecretAccess=false'], []],
   ])("the ClusterRoles that let Kubescape's accounts read Secrets with %s", (_name, args, roles) => {
     const docs = render(args);
@@ -1238,17 +1890,17 @@ describe('the netatlas chart', () => {
     ['storage', 'quay.io/kubescape/storage:v0.0.382'],
   ];
 
-  // The release check runs before Helm is set up, so it holds the annotation's other entries only to Kubescape's registry.
-  // These rows hold the annotation and the render with Kubescape on to one list, so each fails for its own reason: an
-  // entry missing or misnamed, or a Kubescape version that moves an image, until the list and the annotation follow. The
-  // render's images include the scan jobs' templates that the operator keeps in ConfigMaps. The render row guards today's
-  // render.
+  // The release check runs before Helm is set up, so it holds the annotation's Kubescape entries only to Kubescape's
+  // registry. These rows hold the annotation and the render with Kubescape on to one list, so each fails for its own
+  // reason: an entry missing or misnamed, or a Kubescape version that moves an image, until the list and the annotation
+  // follow. The render's images include the scan jobs' templates that the operator keeps in ConfigMaps. The render row
+  // guards today's render. oauth2-proxy's entry has a row of its own, below.
   it.each<[string, () => unknown, unknown]>([
     [
       "the annotation's Kubescape entries, as name and image",
       () =>
         (annotation('artifacthub.io/images') as { name: string; image: string }[])
-          .filter((entry) => entry.name !== 'netatlas')
+          .filter((entry) => entry.name !== 'netatlas' && entry.name !== 'oauth2-proxy')
           .map((entry) => [entry.name, entry.image])
           .sort(([a = ''], [b = '']) => a.localeCompare(b)),
       KUBESCAPE_IMAGES,
@@ -1265,11 +1917,35 @@ describe('the netatlas chart', () => {
     expect(actual()).toStrictEqual(expected);
   });
 
+  // Dependabot moves oauth2-proxy's tag and digest in values.yaml only, and the annotation's copy follows by hand in the
+  // same pull request, so this row fails until it does. The image is held to a tag and a digest too, so the row cannot
+  // pass with no image on either side.
+  it("the images annotation's oauth2-proxy entry names the image the proxy runs, by tag and digest", () => {
+    const image = container(render(PROXY), 'oauth2-proxy')?.image;
+    const entry = (annotation('artifacthub.io/images') as { name: string; image: string }[]).find((e) => e.name === 'oauth2-proxy');
+
+    expect({ annotation: entry?.image, pinned: PROXY_IMAGE_FORM.test(image ?? '') }).toStrictEqual({
+      annotation: image,
+      pinned: true,
+    });
+  });
+
+  // Dependabot's docker entry for /charts/netatlas finds each image: scalar in values.yaml and rewrites the whole line
+  // with the new tag and digest, and its pattern matches an unquoted value on one line, so the pin keeps that form: a
+  // quoted or folded value would leave the pin where it is, with no pull request. Read from the file's text, since
+  // parsing would read a quoted value the same.
+  it("values.yaml pins oauth2-proxy under login.proxy on one unquoted line, by tag and digest, the form Dependabot rewrites", () => {
+    const text = readFileSync(`${root}charts/netatlas/values.yaml`, 'utf8');
+    const image = String((parse(text) as { login?: { proxy?: { image?: unknown } } }).login?.proxy?.image);
+
+    expect([PROXY_IMAGE_FORM.test(image), text.split('\n').filter((line) => line.trim() === `image: ${image}`).length]).toStrictEqual([true, 1]);
+  });
+
   // Artifact Hub scans every image the annotation lists and counts what it finds in the chart's security report, unless
-  // the entry carries whitelisted: true. A default install runs netatlas's image alone, and Kubescape's only with
-  // kubescape-operator.enabled=true, so each Kubescape entry is whitelisted, and netatlas's own entry, listed once, has no
-  // whitelisted key, so its image is still scanned.
-  it("Artifact Hub's security report scans netatlas's image only: each Kubescape entry is whitelisted, netatlas's is not", () => {
+  // the entry carries whitelisted: true. A default install runs netatlas's image alone, Kubescape's only with
+  // kubescape-operator.enabled=true and oauth2-proxy's only with login.type proxy, so each of those entries is
+  // whitelisted, and netatlas's own entry, listed once, has no whitelisted key, so its image is still scanned.
+  it("Artifact Hub's security report scans netatlas's image only: each Kubescape entry and oauth2-proxy's are whitelisted, netatlas's is not", () => {
     const entries = annotation('artifacthub.io/images') as Record<string, unknown>[];
 
     expect([
@@ -1284,10 +1960,18 @@ describe('the netatlas chart', () => {
         ['kubescape-ops-tool', true],
         ['kubevuln', true],
         ['node-agent', true],
+        ['oauth2-proxy', true],
         ['operator', true],
         ['storage', true],
       ],
       [false],
     ]);
+  });
+
+  // Artifact Hub shows these charts beside netatlas's. Kubescape's is the one whose findings netatlas reads. oauth2-proxy's
+  // own chart is none: the chart runs oauth2-proxy's image in netatlas's pod, and that chart's proxy in front of netatlas
+  // would send no name netatlas reads.
+  it("Chart.yaml recommends Kubescape's chart alone", () => {
+    expect(annotation('artifacthub.io/recommendations')).toStrictEqual([{ url: 'https://artifacthub.io/packages/helm/kubescape/kubescape-operator' }]);
   });
 });

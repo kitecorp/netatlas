@@ -4,11 +4,9 @@ import { isRecord } from '@/model/is-record';
 import { codeOf } from '@/model/status';
 import { messageOf } from './message-of';
 
-/** settings.json, which the chart writes into netatlas's ConfigMap beside the registry. */
-export interface Settings {
-  mode: 'writer' | 'viewer';
-  release: string;
-  namespace: string;
+/** The sign-in with one username and one password. */
+export interface PasswordLogin {
+  type: 'password';
   /** The one username of the sign-in. */
   username: string;
   /** Whether netatlas makes the password on its first start, which it does when values give none. */
@@ -17,6 +15,25 @@ export interface Settings {
   passwordSecret: string;
   /** Where the pod mounts that Secret's password. */
   passwordFile: string;
+}
+
+/** The sign-in through oauth2-proxy, which runs beside netatlas in its pod and names the person. */
+export interface ProxyLogin {
+  type: 'proxy';
+  /** The address people open netatlas on, through the proxy. */
+  address: string;
+  /** The people who may change things with netatlas's own account; an empty list lets everyone the proxy lets in. */
+  writers: readonly string[];
+}
+
+/** settings.json, which the chart writes into netatlas's ConfigMap beside the registry. */
+export interface Settings {
+  mode: 'writer' | 'viewer';
+  release: string;
+  namespace: string;
+  login: PasswordLogin | ProxyLogin;
+  /** How long the token of each cluster added on the page is asked to last, in minutes (addedClusters.tokenMinutes). */
+  tokenMinutes: number;
   clustersSecret: string;
   addedDir: string;
   refusedNamespaces: readonly string[];
@@ -24,8 +41,11 @@ export interface Settings {
 }
 
 const DEFAULT_FILE = '/etc/netatlas/settings.json';
-const NAMES = ['release', 'namespace', 'username', 'passwordSecret', 'passwordFile', 'clustersSecret', 'addedDir'] as const;
+const NAMES = ['release', 'namespace', 'clustersSecret', 'addedDir'] as const;
+const PASSWORD_NAMES = ['username', 'passwordSecret', 'passwordFile'] as const;
 const LISTS = ['refusedNamespaces', 'hosts'] as const;
+/** A TokenRequest takes no fewer than 10 minutes, and a day is the longest lifetime EKS grants. */
+const TOKEN_MINUTES = { least: 10, most: 1440 } as const;
 
 /** Why the settings cannot be read; loadSettings adds the file. */
 class SettingsError extends Error {
@@ -46,20 +66,46 @@ function json(source: string): unknown {
   }
 }
 
-/** Reads settings.json's text. Relative passwordFile and addedDir paths resolve against `baseDir`, as the registry's do. */
+/** Each of `keys` in `raw` as a string that is not empty. `under` is the path of `raw` that a reason names first. */
+function namesIn<K extends string>(raw: Record<string, unknown>, keys: readonly K[], under = ''): Record<K, string> {
+  return Object.fromEntries(
+    keys.map((key) => {
+      const v = raw[key];
+      if (typeof v !== 'string' || v === '') fail(`${under}${key} is missing or empty`);
+      return [key, v];
+    }),
+  ) as Record<K, string>;
+}
+
+/** settings.json's login, read by its type: each type has its own fields, so a reason names the field under login. */
+function loginOf(raw: unknown, file: (p: string) => string): Settings['login'] {
+  const type = isRecord(raw) ? raw.type : undefined;
+  if (!isRecord(raw) || (type !== 'password' && type !== 'proxy')) return fail('login.type is not password or proxy');
+  if (type === 'proxy') {
+    const { address } = namesIn(raw, ['address'], 'login.');
+    const { writers } = raw;
+    if (!isNameList(writers)) fail('login.writers is not a list of names');
+    return { type, address, writers };
+  }
+  const { makesPassword } = raw;
+  if (typeof makesPassword !== 'boolean') fail('login.makesPassword is not true or false');
+  const names = namesIn(raw, PASSWORD_NAMES, 'login.');
+  return { type, ...names, makesPassword, passwordFile: file(names.passwordFile) };
+}
+
+/**
+ * Reads settings.json's text. Relative login.passwordFile and addedDir paths resolve against `baseDir`, as the
+ * registry's do.
+ */
 export function parseSettings(source: string, baseDir: string): Settings {
   const raw = json(source);
   if (!isRecord(raw)) fail('it is not a JSON object');
-  const { mode, makesPassword } = raw;
+  const { mode, tokenMinutes } = raw;
   if (mode !== 'writer' && mode !== 'viewer') fail('mode is not writer or viewer');
-  if (typeof makesPassword !== 'boolean') fail('makesPassword is not true or false');
-  const names = Object.fromEntries(
-    NAMES.map((key) => {
-      const v = raw[key];
-      if (typeof v !== 'string' || v === '') fail(`${key} is missing or empty`);
-      return [key, v];
-    }),
-  ) as Record<(typeof NAMES)[number], string>;
+  // The file is mounted at run time, so the build must not trace these paths (registry.ts says why).
+  const file = (p: string) => resolve(/* turbopackIgnore: true */ baseDir, p);
+  const login = loginOf(raw.login, file);
+  const names = namesIn(raw, NAMES);
   const lists = Object.fromEntries(
     LISTS.map((key) => {
       const v = raw[key];
@@ -67,9 +113,18 @@ export function parseSettings(source: string, baseDir: string): Settings {
       return [key, v];
     }),
   ) as Record<(typeof LISTS)[number], string[]>;
-  // The file is mounted at run time, so the build must not trace these paths (registry.ts says why).
-  const file = (p: string) => resolve(/* turbopackIgnore: true */ baseDir, p);
-  return { mode, makesPassword, ...names, passwordFile: file(names.passwordFile), addedDir: file(names.addedDir), ...lists };
+  if (typeof tokenMinutes !== 'number' || !Number.isInteger(tokenMinutes) || tokenMinutes < TOKEN_MINUTES.least || tokenMinutes > TOKEN_MINUTES.most)
+    fail(`tokenMinutes is not a whole number from ${TOKEN_MINUTES.least} to ${TOKEN_MINUTES.most}`);
+  return { mode, ...names, login, tokenMinutes, addedDir: file(names.addedDir), ...lists };
+}
+
+/**
+ * The password login of `s`. The password code reads its fields through this, so a password path that runs with a
+ * proxy login stops with a reason rather than reading fields that login does not have.
+ */
+export function passwordLoginOf(s: Settings): PasswordLogin {
+  if (s.login.type !== 'password') throw new Error('netatlas reads no password with login.type proxy');
+  return s.login;
 }
 
 /** NETATLAS_SETTINGS_FILE, else the chart's mount point: where the settings are, and beside them both rules files. */

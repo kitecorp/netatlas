@@ -175,7 +175,7 @@ export const staleNote = (s: Session): string | null => (s.latest ? CHANGED_IN_C
 /** The YAML text without the empty line after its last newline, as lines. */
 const linesOf = (yaml: string) => yaml.replace(/\n$/, '').split('\n');
 
-/** Under the YAML pane's title, for a policy the cluster does not have yet: no line of it is "changed" (board K). */
+/** Under the YAML pane's title, for a policy the cluster does not have yet: a create adds every line, none "changed". */
 const NEW_POLICY = 'New policy, not created';
 
 /**

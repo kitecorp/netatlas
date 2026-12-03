@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { globSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -5,8 +6,9 @@ import { beforeAll, expect, it, vi } from 'vitest';
 import { GET as clustersGET } from '@/app/api/clusters/route';
 import { POST } from '@/app/api/session/route';
 import { detailsOf, registerDetails, type DetailsReader } from './findings-details';
-import { bodyOf, cookieOf, signInRequest, withSession } from './session.fixture';
-import { requireSession, SignedIn } from './signed-in';
+import { bodyOf, cookieOf, signInRequest, tagOf, withSession } from './session.fixture';
+import type { ProxyLogin } from './settings';
+import { requireSession, SignedIn, writesFor } from './signed-in';
 import { getStore, initStore, type Store } from './store';
 
 // Before any module loads: requireSession reads the settings NETATLAS_SETTINGS_FILE names, as the server does.
@@ -46,6 +48,39 @@ it('the SignedIn requireSession gives for a live session cookie reads the store 
   if (signedIn instanceof Response) throw new Error(`requireSession answered ${signedIn.status} to a live session`);
   expect(getStore(signedIn)).toBe(store);
   expect(detailsOf(signedIn, 'atlas-a')).toBe(READER);
+});
+
+// Password mode has no list of writers: everyone signed in may change things with netatlas's own account, as before.
+it('the SignedIn requireSession gives for a live session cookie names the session by its tag and may write', async () => {
+  const signedIn = await requireSession(withSession('http://netatlas.test/api/clusters', cookie));
+  if (signedIn instanceof Response) throw new Error(`requireSession answered ${signedIn.status} to a live session`);
+  expect([signedIn.by, signedIn.writes]).toStrictEqual([{ session: tagOf(cookie) }, true]);
+});
+
+// In password mode the session cookie alone signs a person in. The headers the proxy sets in proxy mode are, here, what
+// any client chose to send, so neither signs anyone in, with or without a cookie that no session holds.
+it.each<[string, Record<string, string>]>([
+  ['X-Forwarded-User', { 'x-forwarded-user': 'e2e-visitor' }],
+  ['X-Auth-Request-User', { 'x-auth-request-user': 'e2e-visitor' }],
+  [
+    'both headers and a session cookie that no session holds',
+    { 'x-forwarded-user': 'e2e-visitor', 'x-auth-request-user': 'e2e-visitor', cookie: `netatlas-session=${randomBytes(32).toString('base64url')}` },
+  ],
+])('in password mode, a route asked with %s answers 401', async (_name, headers) => {
+  const answer = await requireSession(new Request('http://netatlas.test/api/clusters', { headers: { host: 'localhost:3000', ...headers } }));
+  expect(answer instanceof Response ? [answer.status, await bodyOf(answer)] : answer).toStrictEqual([401, { message: 'Sign in first.' }]);
+});
+
+// Who may change things with netatlas's own account, from the name the proxy gave: everyone when login.writers is empty,
+// else only a name the list holds exactly, so a name that differs only in case is not in it.
+const writersOf = (writers: readonly string[]): ProxyLogin => ({ type: 'proxy', address: 'https://n.test', writers });
+it.each<[string, ProxyLogin, string, boolean]>([
+  ['an empty list lets e2e-reader', writersOf([]), 'e2e-reader', true],
+  ['a list holding e2e-writer lets e2e-writer', writersOf(['e2e-writer']), 'e2e-writer', true],
+  ['a list holding e2e-writer does not let e2e-reader', writersOf(['e2e-writer']), 'e2e-reader', false],
+  ['a list holding e2e-writer does not let E2E-writer', writersOf(['e2e-writer']), 'E2E-writer', false],
+])('writesFor: %s', (_name, login, user, expected) => {
+  expect(writesFor(login, user)).toBe(expected);
 });
 
 // The probe names no cluster (src/app/api/health/route.test.ts); the names and states need a session.

@@ -8,9 +8,10 @@ export type Login =
   | { type: 'inCluster' }
   | { type: 'token'; tokenFile: string }
   | { type: 'eks'; clusterName: string; region: string }
-  // A cluster added on the page, read with the token its record keeps (added.ts). The values never name this type:
-  // parseRegistry refuses it, so a token is never written in the registry.
-  | { type: 'added'; token: string };
+  // A cluster added on the page, whose server, CA and token come from its record (added.ts): netatlas holds the token
+  // and renews it, so no config carries it. A values entry of this type names such a cluster and may give its Istio
+  // settings, Prometheus and cluster domain; it takes no server, CA or token, so the registry never holds a token.
+  | { type: 'added' };
 
 export type PrometheusAuth = { type: 'none' } | { type: 'bearer'; tokenFile: string } | { type: 'basic'; usernameFile: string; passwordFile: string };
 
@@ -51,7 +52,7 @@ const DEFAULT_FILE = '/etc/netatlas/clusters.yaml';
 /** Istio's own defaults, which a cluster takes when its entry, or a cluster added on the page, names none. */
 export const ISTIO_DEFAULTS: Readonly<ClusterConfig['istio']> = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
 const REGION = /^[a-z]{2}(-[a-z]+)+-\d$/;
-const LOGIN_TYPES = ['inCluster', 'token', 'eks'];
+const LOGIN_TYPES = ['inCluster', 'token', 'eks', 'added'];
 const PROMETHEUS_AUTH_TYPES = ['none', 'bearer', 'basic'];
 const LABEL_NAME = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
@@ -128,6 +129,11 @@ const CHECKS: ((clusters: RawCluster[]) => void)[] = [
         fail(`cluster "${c.name}" uses inCluster login, so it takes no server or CA`);
   },
   (all) => {
+    for (const c of all.filter(added))
+      if (present(c.server) || present(c.caFile) || present(c.caData) || present(c.login.token))
+        fail(`cluster "${c.name}" has clusters[].login.type added, so it takes no server, CA or token: they come from adding it on the page`);
+  },
+  (all) => {
     for (const c of all.filter((c) => c.login.type === 'eks')) {
       const region = text(c.login.region);
       if (!REGION.test(region)) fail(`cluster "${c.name}" region "${region}" is not an AWS region name`);
@@ -136,7 +142,7 @@ const CHECKS: ((clusters: RawCluster[]) => void)[] = [
   (all) => {
     for (const c of all) {
       const type = text(c.login.type);
-      if (!LOGIN_TYPES.includes(type)) fail(`cluster "${c.name}" login type "${type}" is not inCluster, token or eks`);
+      if (!LOGIN_TYPES.includes(type)) fail(`cluster "${c.name}" clusters[].login.type "${type}" is not inCluster, token, eks or added`);
     }
   },
   (all) => {
@@ -211,8 +217,13 @@ function inCluster(c: RawCluster) {
   return c.login.type === 'inCluster';
 }
 
+function added(c: RawCluster) {
+  return c.login.type === 'added';
+}
+
+/** The entries whose server and CA the values give: an added entry's come from its record, as inCluster's from the pod. */
 function remote(all: RawCluster[]) {
-  return all.filter((c) => !inCluster(c));
+  return all.filter((c) => !inCluster(c) && !added(c));
 }
 
 /** The clusters that name a Prometheus, each with it. */
@@ -241,9 +252,11 @@ function toConfig(c: RawCluster, baseDir: string): ClusterConfig {
   const login: Login =
     c.login.type === 'inCluster'
       ? { type: 'inCluster' }
-      : c.login.type === 'token'
-        ? { type: 'token', tokenFile: file(c.login.tokenFile) }
-        : { type: 'eks', clusterName: text(c.login.clusterName), region: text(c.login.region) };
+      : c.login.type === 'added'
+        ? { type: 'added' }
+        : c.login.type === 'token'
+          ? { type: 'token', tokenFile: file(c.login.tokenFile) }
+          : { type: 'eks', clusterName: text(c.login.clusterName), region: text(c.login.region) };
   const istio = {
     rootNamespace: present(c.istio.rootNamespace) ? text(c.istio.rootNamespace) : ISTIO_DEFAULTS.rootNamespace,
     trustDomain: present(c.istio.trustDomain) ? text(c.istio.trustDomain) : ISTIO_DEFAULTS.trustDomain,
@@ -267,7 +280,7 @@ function toConfig(c: RawCluster, baseDir: string): ClusterConfig {
     ...(prometheus && { prometheus }),
     ...(present(c.clusterDomain) && { clusterDomain: text(c.clusterDomain) }),
   };
-  if (login.type === 'inCluster') return { name: c.name, login, istio, ...optional };
+  if (login.type === 'inCluster' || login.type === 'added') return { name: c.name, login, istio, ...optional };
   return { name: c.name, server: text(c.server), ca: ca(c.caFile, c.caData), login, istio, ...optional };
 }
 

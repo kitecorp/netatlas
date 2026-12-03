@@ -125,11 +125,11 @@ clusters:
     ],
     [
       `clusters:
-  - name: d
+  - name: lab
     server: https://10.0.0.4:6443
     caData: LS0t
-    login: { type: cert }`,
-      'registry: cluster "d" login type "cert" is not inCluster, token or eks',
+    login: { type: page }`,
+      'registry: cluster "lab" clusters[].login.type "page" is not inCluster, token, eks or added',
     ],
     [
       `clusters:
@@ -151,6 +151,34 @@ clusters:
     [`clusters:${tokenCluster('atlas.b')}`, 'registry: cluster name "atlas.b" must be 1 to 63 lowercase letters, digits or dashes'],
   ])('refuses %#', (text, message) => {
     expect(() => parseRegistry(text, '/etc/netatlas')).toThrow(new RegistryError(message));
+  });
+
+  /** A values entry for lab with login type added, naming its Prometheus, with `fields` beside its name. */
+  const addedLab = (fields = '') =>
+    `clusters:\n  - name: lab\n${fields}    login:\n      type: added\n    prometheus:\n      url: http://prometheus.lab.example.com:9090\n`;
+
+  // A values entry with login type added names a cluster added on the page and gives what the page does not: its
+  // Prometheus and Istio settings. Its server, CA and token come from adding it on the page, so the registry holds none.
+  test('reads a values entry with login type added with no server, CA or token', () => {
+    expect(parseRegistry(addedLab(), '/etc/netatlas').clusters).toStrictEqual([
+      {
+        name: 'lab',
+        login: { type: 'added' },
+        istio: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' },
+        prometheus: { url: 'http://prometheus.lab.example.com:9090', auth: { type: 'none' } },
+      },
+    ]);
+  });
+
+  test.each([
+    ['a server', addedLab('    server: https://10.0.0.5:6443\n')],
+    ['a CA file', addedLab('    caFile: lab/ca.crt\n')],
+    ['CA data', addedLab('    caData: Q0E=\n')],
+    ['a token', addedLab().replace('      type: added\n', '      type: added\n      token: written-in-values\n')],
+  ])('refuses a values entry with login type added that gives %s', (_name, text) => {
+    expect(() => parseRegistry(text, '/etc/netatlas')).toThrow(
+      new RegistryError('registry: cluster "lab" has clusters[].login.type added, so it takes no server, CA or token: they come from adding it on the page'),
+    );
   });
 
   // Each fragment adds one fault to cluster "b", which passes every other check.

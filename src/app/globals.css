@@ -55,10 +55,11 @@ a:hover { color: var(--link-hover); }
    it follows each control's round corners and is 7.86:1 on --panel. */
 :focus-visible { outline: var(--ring-width) solid var(--link); outline-offset: var(--ring-gap); }
 /* A ring outside these controls would be cut, so each draws it inside itself, the same gap in from its edge: a table's
-   name link and Kubescape's control link fill their row's height down to the bottom of the box that scrolls the table,
-   the map's credit link sits in the map's corner, and the map's zoom buttons touch, so the next button would cover a
-   ring outside the one before it. The three links get room around their words for it in their own rules. */
-.table .name a:focus-visible, .control-link:focus-visible, .map-box .react-flow__attribution a:focus-visible,
+   name link, on a row with no actions under it, and Kubescape's control link fill their row's height down to the bottom
+   of the box that scrolls the table, the map's credit link sits in the map's corner, and the map's zoom buttons touch,
+   so the next button would cover a ring outside the one before it. The three links get room around their words for it
+   in their own rules. */
+.table .name > a:focus-visible, .control-link:focus-visible, .map-box .react-flow__attribution a:focus-visible,
 .map-box .react-flow__controls-button:focus-visible { outline-offset: calc(-1 * (var(--ring-width) + var(--ring-gap))); }
 
 .mono { font-family: var(--mono); font-size: 13px; }
@@ -92,6 +93,9 @@ a:hover { color: var(--link-hover); }
 /* Sign out, the column's last item, is a button with a view's look: it sends a DELETE, so it is not a link. Its
    background gives way to the hover rule above, which weighs more. */
 .nav-sign-out { width: 100%; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+/* Who the proxy signed in, above Sign out and at the views' edge. A name may be 256 characters with no space, so it
+   breaks anywhere rather than widen the column. */
+.nav-user { padding: 0 12px; color: var(--muted); overflow-wrap: anywhere; }
 .eyebrow { font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 /* The column's labels, a group's and Data sources, are smaller and quieter than a view, so each reads as the heading
    of the lines under it and not as one more view. */
@@ -141,9 +145,7 @@ a:hover { color: var(--link-hover); }
 .card-open .card-label, .card-open .card-note, .card-note.open-text { color: var(--open); }
 .section { display: flex; flex-direction: column; gap: 8px; }
 .section-title { margin: 0; font-size: 13px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
-/* The box is the containing block of what is positioned inside it, such as a visually hidden column name: placed
-   against the page instead, past the right edge of a table wider than the window, it would widen the whole page. */
-.table-box { position: relative; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.table-box { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
 .table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 14px; }
 .table th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 600; padding: 10px 12px; border-bottom: 1px solid var(--line); }
 /* A column name with a line under it, such as `critical · high`, keeps the one-line names level with its last
@@ -162,14 +164,17 @@ a:hover { color: var(--link-hover); }
 .table td.name, .table th.name { padding-top: 0; padding-bottom: 0; }
 /* A cluster's name stays on one line: broken at its hyphen, atlas-b reads as two words. A long name widens
    the table, which then scrolls sideways in its box. The link has room either side of the name for its focus ring,
-   drawn inside it; the negative margin keeps the name where the cell's padding puts it. */
-.table td.name a, .table th.name a { display: flex; align-items: center; min-height: 44px; padding-inline: 8px; margin-inline: -8px; font-family: var(--mono); font-size: 13px; white-space: nowrap; }
+   drawn inside it; the negative margin keeps the name where the cell's padding puts it. Only the cell's own link is
+   the name: the overview's actions under it are links and buttons with a button's look. */
+.table td.name > a, .table th.name > a { display: flex; align-items: center; min-height: 44px; padding-inline: 8px; margin-inline: -8px; font-family: var(--mono); font-size: 13px; white-space: nowrap; }
 /* An age stays on one line too: `10 s ago` broken after its number reads as two cells. */
 .table td.age { white-space: nowrap; }
 /* `0 · 9` broken at its dot reads as two figures. */
 .table td.figures { white-space: nowrap; }
 .table tr.row-down { background: var(--open-bg); }
-.table tr.row-down td, .table tr.row-down a { color: var(--open); }
+/* A cluster that does not answer reads in the open colour, its name too; the actions under the name keep the look they
+   have on every row, so Set it up again reads as the same button as the Remove under it. */
+.table tr.row-down td, .table tr.row-down .name > a { color: var(--open); }
 .side-title { margin: 0; font-family: var(--display); font-size: 20px; line-height: 28px; font-weight: 600; }
 .notice { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); }
 .notice h3, .notice h4 { margin: 0; font-size: 13px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
@@ -484,6 +489,10 @@ section.yaml-pane > pre.yaml { padding: 12px 16px; }
 .sign-in-card .nav-name { padding: 0; }
 .sign-in-form { display: flex; flex-direction: column; gap: 16px; }
 .sign-in-form .button { justify-content: center; }
+/* With login.type proxy the card holds a sentence and the link to the proxy in place of the form, spaced by the
+   card's gap as the form's fields are. */
+.sign-in-card > p { margin: 0; }
+.sign-in-card > .button { justify-content: center; }
 
 /* Adding a cluster: the form, as wide as a kubeconfig's lines read well, then each line of the setup as it comes and
    its result. A field's hint sits under it in the field's column. */
@@ -497,8 +506,15 @@ section.yaml-pane > pre.yaml { padding: 12px 16px; }
 .setup-answer { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
 .setup-steps { font-family: var(--mono); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 .setup-answer .note { margin: 0; overflow-wrap: anywhere; }
-/* The overview's Remove and Set it up again, side by side in the last cell of an added cluster's row. */
-.row-actions { flex-wrap: nowrap; justify-content: flex-end; }
+/* A row's actions on the overview, under the cluster's name and one under the other: beside the ten columns of data, a
+   column of their own, or a second action beside the first, makes the table wider than its box at a laptop's width. Each
+   keeps a button's 44px height, so a finger finds it, but is narrow: its words at the size of the table's column names
+   and less padding than a button elsewhere, so Remove under a name as short as atlas-b widens the column by under 3px.
+   Only the row's own controls: Remove's dialog sits in this box too, and its buttons keep their size. The cell has no
+   padding below, so the space under the last action keeps its focus ring inside the cell; the name link above holds
+   its own ring inside itself. */
+.row-actions { flex-direction: column; align-items: flex-start; padding-bottom: 8px; }
+.row-actions > .button { padding: 0 5px; font-size: 12px; }
 /* A question asked in a native modal dialog, with the dialog's look: the browser keeps the focus in it and Escape closes
    it. The page's own rule would show it while closed, and its width is kept off the window's edges at phone width. */
 dialog.dialog { width: calc(100% - 32px); color: var(--text); }

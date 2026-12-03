@@ -11,12 +11,12 @@ import { OUTSIDE } from '@/model/classes';
 import { connectionsNote, shownRecords } from '@/model/connections-note';
 import { lastFindings, legendFindings, openAndVulnerableIds, panelFindings } from '@/model/findings';
 import { firstValue, mapState, toFlow } from '@/model/flow';
-import { clusterGraph, defaultHidden, workloadDetail } from '@/model/graph';
-import { NOT_EVALUATED } from '@/model/istio';
+import { clusterGraph, defaultHidden, mapPolicyLines, workloadDetail } from '@/model/graph';
 import { observedModel } from '@/model/observed';
 import { internetShortList, outboundRows } from '@/model/outbound';
 import { trafficNote } from '@/model/traffic-status';
 import { layoutFlow } from '@/server/layout';
+import { serverSettings } from '@/server/settings';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { grantHint, RELEASE_VERSIONS, snapshotOf } from '@/server/views';
@@ -81,11 +81,8 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
   const detail = node ? workloadDetail(g, node.id, state.hidden, observed && { cluster, model: observed }) : undefined;
   const selected = internet ? OUTSIDE : node?.id;
   const config = store?.clusters.get(cluster)?.config;
-  const kubescape = { note, hints: config ? grantHint(config) : [], unshown: observed?.unshownUnreadable ?? null };
-  const notes = [
-    ...cannotReadLines(c.resources),
-    ...g.notEvaluated.filter((r) => !state.hidden.has(r.namespace)).map((r) => `${r.namespace} / ${r.name}: ${NOT_EVALUATED}`),
-  ];
+  const kubescape = { note, hints: config ? grantHint(config, serverSettings().mode) : [], unshown: observed?.unshownUnreadable ?? null };
+  const notes = [...cannotReadLines(c.resources), ...mapPolicyLines(c.resources, state.hidden)];
   return (
     <Frame signedIn={signedIn} {...frame} traffic={internet} findings connections>
       <div className="frame-body">

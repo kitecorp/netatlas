@@ -11,9 +11,11 @@ test('a stopped cluster shows as unreachable with the age of its data, without a
 
   execFileSync('docker', ['stop', 'atlas-b-control-plane'], { stdio: 'ignore' });
 
-  // The page is not reloaded: the change stream renders it again once a probe fails.
+  // The page is not reloaded: the change stream renders it again once a probe fails. atlas-b is added on the page, so its
+  // first cell holds its name and, under it, Remove, followed by the text of the dialog Remove opens, which the cell holds
+  // while it is closed.
   await expect(row).toHaveText(
-    /^atlas-bUnreachable since \d\d:\d\d: the API server stopped answering\. Showing data from (\d+ seconds|1 minute) ago: 19 workloads, 9 policies\.(\d+ s|1 min) ago$/,
+    /^atlas-bRemoveRemove atlas-b\?netatlas stops reading atlas-b and forgets it, for everyone signed in\. What it made in atlas-b stays: the page then shows the commands that remove it\.CancelRemoveUnreachable since \d\d:\d\d: the API server stopped answering\. Showing data from (\d+ seconds|1 minute) ago: 19 workloads, 9 policies\.(\d+ s|1 min) ago$/,
     { timeout: 60_000 },
   );
 });

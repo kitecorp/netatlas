@@ -9,6 +9,7 @@ import { lastData } from '@/model/findings-status';
 import { firstValue } from '@/model/flow';
 import { clusterGraph, openText } from '@/model/graph';
 import { detailsOf, workloadDetails } from '@/server/findings-details';
+import { serverSettings } from '@/server/settings';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { grantHint, snapshotOf } from '@/server/views';
@@ -69,7 +70,7 @@ export default async function WorkloadFindingsPage({ params, searchParams }: { p
           workload={workload}
           openText={openText(workload)}
           findings={entry.findings}
-          hints={grantHint(entry.config)}
+          hints={grantHint(entry.config, serverSettings().mode)}
           row={row}
           manifests={manifests}
           scan={scan}

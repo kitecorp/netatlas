@@ -8,7 +8,7 @@ The Findings view shows what Kubescape found in each workload of a cluster: the 
 
 Kubescape is a separate project, which netatlas's chart can install for you in each cluster you want findings for: turn it on there first ([Kubescape](kubescape.md)). This section installs it with Kubescape's own chart instead, for a cluster that keeps a Kubescape of its own. A cluster without Kubescape shows `Kubescape is not installed in this cluster` on its Findings page, with a link to this section.
 
-netatlas 0.5.1 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
+netatlas 0.6.0 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
 
 ### The values
 
@@ -168,7 +168,8 @@ The causes below are those of a side Kubescape holds no result for.
 
 No vulnerability results:
 
-- Kubescape has not scanned an image yet. It starts scanning only after its image scanner has downloaded its vulnerability database, and then scans the image of each running pod. A new pod's image takes seconds to minutes.
+- Kubescape has not scanned an image yet. It starts scanning only after its image scanner has downloaded its vulnerability database, and then scans the image of each running pod, except as the next cause says. A new pod's image takes seconds to minutes.
+- The workload was already running when Kubescape's node agent started, for example because it ran before Kubescape was installed. The node agent did not see its containers start, so it marks its record of them as partial, and with the chart's defaults Kubescape's image scanner does not scan from a partial record. The scanner's log, `kubectl -n kubescape logs deployment/kubevuln`, then says `container profile is partial (workload restart required)`, and the workload can stay without a vulnerability result. Restart the workload, for example with `kubectl -n <namespace> rollout restart deployment/<name>`: the node agent then sees its new containers start, and its record of them is not partial.
 - Kubescape's node agent does not run, and the install keeps `capabilities.nodeSbomGeneration` at `enable`. Kubescape then waits for the node agent and scans no image. Set it to `disable` ([The values](#the-values)).
 - The workloads are in a namespace Kubescape leaves out ([The Workloads tab](#the-workloads-tab)).
 - A result that Kubescape does not mark `ready` is not counted.
@@ -191,23 +192,25 @@ Apply them the way you set the access up. Each way needs its own command, and ea
 - A cluster read with a token (`login.type: token`): if you installed netatlas's chart in access mode in that cluster, upgrade that release:
 
   ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
   ```
+
+  The upgrade ends the token an earlier release made in the Secret `netatlas-token`. If netatlas reads the cluster with a copy of it, list the cluster with a token of your own making, or with `clusters[].login.type: added` and add it on the page ([A cluster read with a token](clusters.md#a-cluster-read-with-a-token)).
 
 - A cluster read with an EKS access entry (`login.type: eks`): install or upgrade netatlas's chart in access mode in that cluster. It binds its ClusterRole to the group `netatlas.dev:netatlas`, which the access entry maps netatlas's IAM role to ([EKS](eks.md#access-in-each-cluster)). A cluster that the Terraform example of 0.3.1 or earlier set up follows [A cluster set up with an earlier example](eks.md#a-cluster-set-up-with-an-earlier-example) first.
 
   ```sh
-  helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set token.create=false --reset-then-reuse-values
+  helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true --reset-then-reuse-values
   ```
 
-  This command installs access mode without the token, so the page shows it only for a cluster read through an EKS access entry: a cluster read with a token would lose the token netatlas reads it with.
+  The page leaves out `--set access.writer=true` for a netatlas in mode viewer, which applies nothing there. It shows this command, which installs the chart where it is missing, only for a cluster read through an EKS access entry, whose access comes from that chart: a cluster of another login may never have had it.
 
 - A cluster added on the page: a banner on its pages asks for it. Set the cluster up again with a pasted kubeconfig ([Set it up again](clusters.md#set-it-up-again)).
 
 - The cluster netatlas runs in (`login.type: inCluster`): upgrade its chart. Here `<cluster-to-read>` is that cluster.
 
   ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values
   ```
 
 The rules are the same for all of them. They are the last three rules of [reader-rules.yaml](../charts/netatlas/files/reader-rules.yaml), and [The role](traffic.md#the-role) lists everything the role grants.
@@ -226,6 +229,6 @@ netatlas reads six kinds of the API group `spdx.softwarecomposition.kubescape.io
 | `containerprofiles` | Every 5 minutes | The connections Kubescape's node agent saw, per container. A plain list with `limit=500`, and `continue` for each next page, names them, and only a profile whose `uid` or `resourceVersion` is new is read whole with `get` ([Connections](connections.md)). |
 | `generatednetworkpolicies`, one workload's suggestion | Only when its suggestion's page is opened | The NetworkPolicy Kubescape suggests for the workload ([Suggested policies](suggested-policies.md)). |
 
-The two lists of summaries are read with `resourceVersion=fullSpec` and `limit=500`, and with `continue` for each next page, because only that request gives the counts. The profiles are listed without `resourceVersion=fullSpec`, so the list carries each profile's metadata alone. The other three kinds are read only for the page that asks.
+The two lists of summaries are read with `resourceVersion=fullSpec` and `limit=500`, and with `continue` for each next page, because only that request gives the counts. The profiles are listed without `resourceVersion=fullSpec`, so the list carries each profile's metadata alone. Each of the other three kinds is read when a page asks for it, and not otherwise.
 
 Every read has a limit of 8 MiB and 10 seconds. An image's list can be large: when it is larger than the limit, netatlas shows the counts alone. It keeps the 16 lists read last, cut down to what the page shows. Before it uses a kept list, it asks Kubescape for the image's version, which is small, so a list that Kubescape has rewritten is read again. Each image's list is read once at a time, however many pages ask for it.

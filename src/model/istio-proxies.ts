@@ -7,14 +7,14 @@ export type ProxySigns = Pick<PodInfo, 'labels' | 'proxyRole'>;
  * Istio puts the gateway name on the pods of every Gateway API gateway it deploys, waypoints included,
  * and the class `istio-waypoint` on a waypoint's (waypoint.yaml:59-70).
  */
-const GATEWAY_NAME = 'gateway.networking.k8s.io/gateway-name';
+export const GATEWAY_NAME = 'gateway.networking.k8s.io/gateway-name';
 const GATEWAY_CLASS = 'gateway.networking.k8s.io/gateway-class-name';
 
 /**
  * Whether a pod is one of Istio's gateways or a waypoint: such a proxy forwards what its routes name,
  * and neither a Sidecar nor the mesh's outbound mode governs it. Its proxy's role is the sure sign,
  * because every gateway runs as `router` whatever its labels (the gateway Helm chart labels its pods
- * `istio: <release name>`); the labels are a second sign, read only when the role is not known.
+ * `istio: <release name>`); the labels are a second sign, used only when the role is not known.
  */
 export function isGatewayOrWaypoint(pod: ProxySigns): boolean {
   return pod.proxyRole === 'router' || isWaypoint(pod) || isIngressGateway(pod) || isEgressGateway(pod);

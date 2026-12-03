@@ -10,15 +10,16 @@ import { readJson } from './read-json';
 import type { ClusterConfig } from './registry';
 import { TOKEN_CHARACTERS } from './secret-file';
 import type { Settings } from './settings';
-import type { SignedIn } from './signed-in';
+import { refusedToWrite, type SignedIn } from './signed-in';
 import { trimPolicy } from './sources/trim';
 import type { ClusterEntry } from './store';
 
 // Apply, which replaces a policy, and the create are the writes netatlas makes, each for a session. A write names
-// whose account it uses: netatlas's own login for the cluster, which netatlas itself refuses in mode viewer and in the
-// namespaces of apply.refusedNamespaces, because in Kubernetes that account may write NetworkPolicies in every
-// namespace; or the person's own token, which lives only in this request: it is never logged, stored, or put in an
-// answer, and a Kubernetes message that repeats it has it replaced. Kubernetes decides what the token may do.
+// whose account it uses: netatlas's own login for the cluster, which netatlas itself refuses in mode viewer, to a person
+// not in login.proxy.writers and in the namespaces of apply.refusedNamespaces, because in Kubernetes that account may
+// write NetworkPolicies in every namespace; or the person's own token, which lives only in this request: it is never
+// logged, stored, or put in an answer, and a Kubernetes message that repeats it has it replaced. Kubernetes decides
+// what the token may do.
 
 /** Whose account a write uses: netatlas's own login for the cluster, or the person's token for this one request. */
 export type ApplyAs = { as: 'netatlas' } | { as: 'token'; token: string };
@@ -236,16 +237,20 @@ function createRefusal(err: unknown, t: CreateTarget, name: string, credential: 
 }
 
 /**
- * The checks before any write, in the order of design section 9. Both accounts write only in the address's namespace,
- * so a body whose policy names another is refused, before the refused namespaces are read. netatlas's own account then
- * writes only in mode writer, and never in a namespace of apply.refusedNamespaces, which holds netatlas's own namespace
- * too (the chart adds it), so the same name is refused in every cluster, its own added under a second name among them.
- * The person's token passes the last two: Kubernetes decides what it may do.
+ * The checks before any write, in this order, the first that fails giving the refusal. Both accounts write only in the
+ * address's namespace, so a body whose policy names another is refused, before the refused namespaces are read.
+ * netatlas's own account then writes only in mode writer, only for a person in login.proxy.writers (refusedToWrite; the
+ * mode's refusal comes first, since in mode viewer that account writes for nobody), and never in a namespace of
+ * apply.refusedNamespaces, which holds netatlas's own namespace too (the chart adds it), so the same name is refused in
+ * every cluster, its own added under a second name among them. The person's token passes the last three: Kubernetes
+ * decides what it may do.
  */
-function refusedBeforeWrite(namespace: string, req: { credential: ApplyAs; namespace: unknown }, settings: ApplyDeps['settings']): ApplyRefusal | undefined {
+function refusedBeforeWrite(namespace: string, req: { credential: ApplyAs; namespace: unknown }, settings: ApplyDeps['settings'], signedIn: SignedIn): ApplyRefusal | undefined {
   if (req.namespace !== null && req.namespace !== namespace) return { status: 400, message: OTHER_NAMESPACE };
   if (req.credential.as === 'token') return undefined;
   if (settings.mode !== 'writer') return { status: 403, message: VIEWER_ONLY };
+  const notAWriter = refusedToWrite(signedIn, 'apply');
+  if (notAWriter) return notAWriter;
   if (settings.refusedNamespaces.includes(namespace)) return { status: 403, message: refusedNamespace(namespace) };
   return undefined;
 }
@@ -291,10 +296,11 @@ async function create(t: CreateTarget, req: CreateRequest, deps: ApplyDeps): Pro
 /**
  * Apply's one log line. The names come from the URL, which Next.js decodes; logLine keeps a newline in one from starting
  * a line that looks like another Apply. `as` is the account the body named, null for a body refused before it was parsed
- * whole, whose values are logged nowhere; `session` is the session's tag, never its cookie.
+ * whole, whose values are logged nowhere; the last field names who wrote (SignedIn.by): `session`, the session's tag and
+ * never its cookie, or `user`, the name the proxy gave.
  */
 const applyLine = (t: { cluster: string; namespace: string | null; name: string | null }, status: number, action: 'create' | 'replace', as: ApplyAs['as'] | null, signedIn: SignedIn) =>
-  logLine('apply', { cluster: t.cluster, namespace: t.namespace, name: t.name, status, action, as, session: signedIn.tag });
+  logLine('apply', { cluster: t.cluster, namespace: t.namespace, name: t.name, status, action, as, ...signedIn.by });
 
 /**
  * A create's log line. The namespace is logged only when it passed its rule, and a caller passes the
@@ -306,14 +312,14 @@ const createLine = (t: CreateTarget, name: string | null, status: number, as: Ap
 
 /** Replaces one NetworkPolicy with the account the request names, and never one that changed since the draft began. */
 async function applyPolicy(t: ApplyTarget, req: ApplyRequest, deps: ApplyDeps, signedIn: SignedIn): Promise<ApplyResult> {
-  const result = refusedBeforeWrite(t.namespace, req, deps.settings) ?? (await decide(t, req, deps));
+  const result = refusedBeforeWrite(t.namespace, req, deps.settings, signedIn) ?? (await decide(t, req, deps));
   deps.log(applyLine(t, result.status, 'replace', req.credential.as, signedIn));
   return result;
 }
 
 /** Creates one NetworkPolicy in the registry's cluster with the account the request names. A name already taken is refused, never replaced. */
 async function createInCluster(t: CreateTarget, req: CreateRequest, deps: ApplyDeps, signedIn: SignedIn): Promise<CreateResult> {
-  const result = refusedBeforeWrite(t.namespace, req, deps.settings) ?? (await create(t, req, deps));
+  const result = refusedBeforeWrite(t.namespace, req, deps.settings, signedIn) ?? (await create(t, req, deps));
   deps.log(createLine(t, req.name, result.status, req.credential.as, signedIn));
   return result;
 }

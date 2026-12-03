@@ -20,7 +20,7 @@ flowchart TB
     netatlas -->|"reads policies,<br/>workloads, findings<br/>and connections"| apiA
     netatlas -->|"reads Istio's<br/>call rates"| promA
     ksA -->|"publishes its findings as<br/>Kubernetes resources"| apiA
-    netatlas -->|"the same reads in every<br/>other cluster you add or list,<br/>with its own account there,<br/>the reader token or an EKS login"| apiB
+    netatlas -->|"the same reads in every<br/>other cluster you add or list,<br/>with its own token there,<br/>which it renews, a token<br/>you list or an EKS login"| apiB
     netatlas ==>|"the only change to your objects,<br/>in any cluster:<br/>a NetworkPolicy you apply or create,<br/>with netatlas's account<br/>or your own token"| apiB
     netatlas -->|"reads Istio's call rates,<br/>for a cluster listed in values"| promB
     apiB ~~~ ksB

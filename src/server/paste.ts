@@ -60,7 +60,7 @@ function programOf(user: Record<string, unknown>, key: string): string {
 
 /**
  * A token an Authorization header can carry, or the refusal that names neither the token nor its length: the pasted
- * one, and the one Kubernetes fills into netatlas-token, which a hostile API server chooses.
+ * one, and the answer to a token request for netatlas's ServiceAccount, which a hostile API server chooses.
  */
 export function tokenUser(token: string): { token: string } | Refused {
   if (Buffer.byteLength(token, 'utf8') > LONGEST_TOKEN_BYTES) return { refused: TOKEN_TOO_LONG };

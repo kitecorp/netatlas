@@ -13,43 +13,57 @@ import {
   type V1Namespace,
   type V1Pod,
   type V1ReplicaSet,
+  type V1Service,
 } from '@kubernetes/client-node';
 import { buildResources } from '@/model/snapshot';
 import type {
   AuthorizationPolicyObject,
   ClusterResources,
+  GatewayClassInfo,
+  GatewayInfo,
   Labels,
   MeshSettings,
   NetworkPolicyObject,
+  NotServed,
   ServiceEntryObject,
+  ServiceInfo,
   SidecarObject,
   WatchedKind,
 } from '@/model/types';
 import type { DaemonSetInfo, OwnedObject, RawPod } from '@/model/workloads';
 import type { ClusterConfig } from '../registry';
 import type { Source, SourceSink } from './source';
-import { trimDaemonSet, trimMeshConfig, trimNamespace, trimOwned, trimPod, trimPolicy } from './trim';
+import { trimDaemonSet, trimGateway, trimGatewayClass, trimMeshConfig, trimNamespace, trimOwned, trimPod, trimPolicy, trimService } from './trim';
 
-/** Every kind the source reads. The chart's reader role grants read on exactly these (a test holds the two together). */
+/**
+ * Every kind the source reads, each at v1 alone, the version `no-v1` names. The chart's reader role grants read on
+ * exactly these (a test holds the two together).
+ */
 export const WATCHED = [
   { group: '', version: 'v1', resource: 'namespaces' },
   { group: '', version: 'v1', resource: 'pods' },
+  { group: '', version: 'v1', resource: 'services' },
   { group: 'apps', version: 'v1', resource: 'daemonsets' },
   { group: 'apps', version: 'v1', resource: 'replicasets' },
   { group: 'batch', version: 'v1', resource: 'jobs' },
+  { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'gatewayclasses' },
+  { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'gateways' },
   { group: 'networking.istio.io', version: 'v1', resource: 'serviceentries' },
   { group: 'networking.istio.io', version: 'v1', resource: 'sidecars' },
   { group: 'networking.k8s.io', version: 'v1', resource: 'networkpolicies' },
   { group: 'security.istio.io', version: 'v1', resource: 'authorizationpolicies' },
-] as const satisfies readonly { group: string; version: string; resource: WatchedKind }[];
+] as const satisfies readonly { group: string; version: 'v1'; resource: WatchedKind }[];
 
 type Watched = (typeof WATCHED)[number];
 
-/** Istio's groups, which a cluster serves only while Istio is installed; every other group is always there. */
-const ISTIO_GROUPS: ReadonlySet<string> = new Set(['security.istio.io', 'networking.istio.io']);
-/** The mesh config is the ConfigMap `istio` in Istio's root namespace, read only while Istio's networking group is served. */
+/**
+ * The groups a cluster serves only while something installs them: Istio's, and the Gateway API's, whose CRDs many
+ * clusters leave out. Every other group is always there.
+ */
+const OPTIONAL_GROUPS: ReadonlySet<string> = new Set(['security.istio.io', 'networking.istio.io', 'gateway.networking.k8s.io']);
+/** The mesh config is the ConfigMap `istio` in Istio's root namespace, read while Istio's networking group is served, and not otherwise. */
 const MESH_CONFIG_GROUP = 'networking.istio.io';
-/** The reader role may read only the ConfigMap `istio`, and RBAC lets a list or watch read a named object only with this selector. */
+/** The reader role may read no ConfigMap but `istio`, and RBAC lets a list or watch read a named object only with this selector. */
 const MESH_CONFIG_SELECTOR = 'metadata.name=istio';
 /** The pause after the first event of a burst before the snapshot, so a rollout's many events make one snapshot. */
 const SNAPSHOT_DELAY_MS = 250;
@@ -61,9 +75,12 @@ type ReadKind = WatchedKind | 'meshconfig';
 interface Held {
   namespaces: { name: string; labels: Labels };
   pods: RawPod;
+  services: ServiceInfo;
   daemonsets: DaemonSetInfo;
   replicasets: OwnedObject;
   jobs: OwnedObject;
+  gatewayclasses: GatewayClassInfo;
+  gateways: GatewayInfo;
   serviceentries: ServiceEntryObject;
   sidecars: SidecarObject;
   networkpolicies: NetworkPolicyObject;
@@ -74,9 +91,12 @@ interface Held {
 const TRIM: { [K in ReadKind]: (o: KubernetesObject) => Held[K] } = {
   namespaces: (o) => trimNamespace(o as V1Namespace),
   pods: (o) => trimPod(o as V1Pod),
+  services: (o) => trimService(o as V1Service),
   daemonsets: (o) => trimDaemonSet(o as V1DaemonSet),
   replicasets: (o) => trimOwned(o as V1ReplicaSet),
   jobs: (o) => trimOwned(o as V1Job),
+  gatewayclasses: (o) => trimGatewayClass(o),
+  gateways: (o) => trimGateway(o),
   serviceentries: (o) => trimPolicy(o as ServiceEntryObject, { apiVersion: 'networking.istio.io/v1', kind: 'ServiceEntry' }),
   sidecars: (o) => trimPolicy(o as SidecarObject, { apiVersion: 'networking.istio.io/v1', kind: 'Sidecar' }),
   networkpolicies: (o) => trimPolicy(o as NetworkPolicyObject, { apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy' }),
@@ -124,7 +144,12 @@ type Lister = () => Promise<KubernetesListObject<KubernetesObject>>;
 function lister(kc: KubeConfig, w: Watched): Lister {
   if (w.group === '') {
     const core = kc.makeApiClient(CoreV1Api);
-    return w.resource === 'pods' ? () => core.listPodForAllNamespaces() : () => core.listNamespace();
+    const lists = {
+      namespaces: () => core.listNamespace(),
+      pods: () => core.listPodForAllNamespaces(),
+      services: () => core.listServiceForAllNamespaces(),
+    };
+    return lists[w.resource];
   }
   const custom = kc.makeApiClient(CustomObjectsApi);
   return () => custom.listClusterCustomObject({ group: w.group, version: w.version, plural: w.resource });
@@ -143,6 +168,8 @@ class Session {
   private timer: NodeJS.Timeout | undefined;
   private readonly informers = new Map<ReadKind, ListWatch<Cached>>();
   private readonly forbidden = new Set<ReadKind>();
+  /** The kinds of an optional group the cluster does not serve at v1, which the source does not read, and why. */
+  private readonly notServed = new Map<WatchedKind, NotServed>();
 
   constructor(
     private readonly kc: KubeConfig,
@@ -153,9 +180,13 @@ class Session {
   async start(): Promise<void> {
     const { groups } = await this.kc.makeApiClient(ApisApi).getAPIVersions();
     if (this.stopped) return;
-    const served = (group: string, version: string) => groups.some((g) => g.name === group && g.versions.some((v) => v.version === version));
+    const versionsOf = (group: string) => groups.find((g) => g.name === group)?.versions.map((v) => v.version);
+    const served = (group: string, version: string) => versionsOf(group)?.includes(version) ?? false;
     for (const w of WATCHED) {
-      if (ISTIO_GROUPS.has(w.group) && !served(w.group, w.version)) continue;
+      if (OPTIONAL_GROUPS.has(w.group) && !served(w.group, w.version)) {
+        this.notServed.set(w.resource, versionsOf(w.group) ? 'no-v1' : 'not-installed');
+        continue;
+      }
       this.informers.set(w.resource, this.informer(w.resource, pathOf(w), lister(this.kc, w)));
     }
     if (served(MESH_CONFIG_GROUP, 'v1')) this.informers.set('meshconfig', this.meshConfigInformer());
@@ -244,6 +275,14 @@ class Session {
     return this.informers.has(kind) ? this.held(kind) : 'not-installed';
   }
 
+  /**
+   * A Gateway API kind keeps why it is not read: a group served without v1 is still a Gateway API, which a page must
+   * not call absent.
+   */
+  private gatewayApi<K extends 'gateways' | 'gatewayclasses'>(kind: K): Held[K][] | NotServed {
+    return this.notServed.get(kind) ?? this.held(kind);
+  }
+
   private meshConfig(): MeshSettings {
     if (!this.informers.has('meshconfig')) return { state: 'not-installed' };
     if (this.forbidden.has('meshconfig')) return { state: 'forbidden' };
@@ -265,6 +304,9 @@ class Session {
       serviceEntries: this.installed('serviceentries'),
       sidecars: this.installed('sidecars'),
       meshConfig: this.meshConfig(),
+      services: this.held('services'),
+      gateways: this.gatewayApi('gateways'),
+      gatewayClasses: this.gatewayApi('gatewayclasses'),
     });
   }
 }

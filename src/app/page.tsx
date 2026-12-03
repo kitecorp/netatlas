@@ -4,9 +4,10 @@ import { ClusterTable, type AddedClusters } from '@/components/overview/ClusterT
 import { NeedsAttention } from '@/components/overview/NeedsAttention';
 import { SummaryCards } from '@/components/overview/SummaryCards';
 import { firstValue } from '@/model/flow';
-import { matchesSearch, needsAttention, overviewRows, overviewTotals } from '@/model/overview';
+import { addedActions, matchesSearch, needsAttention, overviewRows, overviewTotals } from '@/model/overview';
 import { showsAddFirst } from '@/model/sign-in';
 import { requireSession } from '@/server/signed-in';
+import { addedRecord } from '@/server/start';
 import { getStore } from '@/server/store';
 import { snapshots } from '@/server/views';
 
@@ -17,8 +18,9 @@ export const dynamic = 'force-dynamic';
  * The overview: every cluster at once. The search narrows the table; the cards and the attention list count every
  * cluster. Its findings cells and the open and vulnerable show Kubescape's results, so a findings change renders it again.
  * While netatlas reads only its own cluster, the default install, or no cluster at all, the page first asks to add one,
- * above the overview (showsAddFirst); otherwise the Clusters section links to the form, so the page always has one way
- * to it and never two.
+ * above the overview (showsAddFirst); otherwise the Clusters section links to the form, so the page has one way to it
+ * and never two. A person not in login.proxy.writers, whom the server refuses to add, set up again or remove a cluster,
+ * gets none of these: no first screen, whose one control is the link, no link, and no actions on any row.
  */
 export default async function Overview({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
   const signedIn = await requireSession();
@@ -29,9 +31,17 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   const rows = overviewRows(clusters);
   const shown = new Set(clusters.filter((c) => matchesSearch(c, query)).map((c) => c.name));
   const entries = store ? [...store.clusters.values()] : [];
-  const addFirst = store ? showsAddFirst(entries.map((e) => ({ inCluster: e.config.login.type === 'inCluster' }))) : false;
-  // Removed and set up again on the page; a cluster the values list is changed in the values.
-  const added: AddedClusters = new Map(entries.filter((e) => e.config.login.type === 'added').map((e) => [e.config.name, { setUpAgain: e.setupNote !== undefined }]));
+  const { writes } = signedIn;
+  const addFirst = writes && store ? showsAddFirst(entries.map((e) => ({ inCluster: e.config.login.type === 'inCluster' }))) : false;
+  // Removed, set up again and added on the page; a cluster the values list with another login is changed in the values.
+  // addedActions decides what a person may do on each row, the writers' rule too, and a row it offers nothing on gets no
+  // actions, as the table expects.
+  const added: AddedClusters = new Map(
+    entries
+      .filter((e) => e.config.login.type === 'added')
+      .map((e) => [e.config.name, addedActions(addedRecord(e.config.name) !== undefined, { setupNote: e.setupNote, renewalNote: e.renewalNote }, writes)] as const)
+      .filter(([, a]) => a.setUpAgain || a.addOnPage || a.remove),
+  );
   const renderedAt = new Date().toISOString();
   return (
     <Frame signedIn={signedIn} view="overview" title="Overview" findings search={{ value: query, placeholder: 'cluster, workload or policy' }} renderedAt={renderedAt}>
@@ -46,7 +56,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
             </div>
           ) : null}
           <SummaryCards totals={overviewTotals(rows)} />
-          <ClusterTable rows={rows.filter((r) => shown.has(r.name))} renderedAt={renderedAt} added={added} addCluster={!addFirst} query={query} />
+          <ClusterTable rows={rows.filter((r) => shown.has(r.name))} renderedAt={renderedAt} added={added} addCluster={writes && !addFirst} query={query} />
         </main>
         <NeedsAttention items={needsAttention(rows)} />
       </div>

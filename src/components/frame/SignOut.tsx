@@ -2,18 +2,27 @@
 
 import { useRef } from 'react';
 
+/** The proxy's own sign-out: it clears its cookie and sends the browser to /, where the proxy shows its sign-in. */
+const PROXY_SIGN_OUT = '/oauth2/sign_out';
+
 /**
  * Signs out: DELETE /api/session ends the session and clears the cookie, then the sign-in page opens. A button, not a
  * link, because it changes state on the server. When the DELETE did not reach netatlas the sign-in page still opens:
  * it asks GET /api/clusters first and sends a session that is still live back to the overview, so the person sees it.
+ * `proxy` is set with login.type proxy, where netatlas holds no session and the proxy in its pod signs the person
+ * out: the button goes straight to its sign-out, with no address to return to and no token in the URL.
  */
-export function SignOut() {
+export function SignOut({ proxy }: { proxy: boolean }) {
   const sending = useRef(false);
   const signOut = async () => {
     if (sending.current) return;
     sending.current = true;
+    // replace: Back from the page that opens then skips the page the person signed out of.
+    if (proxy) {
+      window.location.replace(PROXY_SIGN_OUT);
+      return;
+    }
     await fetch('/api/session', { method: 'DELETE' }).catch(() => undefined);
-    // replace: Back from the sign-in page then skips the page the person signed out of.
     window.location.replace('/sign-in');
   };
   return (

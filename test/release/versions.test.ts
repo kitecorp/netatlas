@@ -19,6 +19,8 @@ interface Versions {
   screenshot: string;
   /** A last images entry with this image, when set: the last line of the list is the one easiest to lose. */
   lastImage?: string;
+  /** An entry named oauth2-proxy with this image, whitelisted as the chart's is, written after every other entry, when set. */
+  proxyImage?: string;
   /** A last screenshots entry with this address, when set. */
   lastScreenshot?: string;
   /** The address Chart.yaml's icon names; empty for a Chart.yaml that names no icon. */
@@ -87,6 +89,7 @@ function chart(v: Versions) {
     '      platforms:',
     '        - linux/amd64',
     ...(v.lastImage === undefined ? [] : ['    - name: second', `      image: ${JSON.stringify(v.lastImage)}`]),
+    ...(v.proxyImage === undefined ? [] : ['    - name: oauth2-proxy', `      image: ${v.proxyImage}`, '      whitelisted: true']),
     '  artifacthub.io/screenshots: |',
     '    - title: "Traffic: the calls Istio measured"',
     '      url: https://raw.githubusercontent.com/kitecorp/netatlas/v1.2.3/docs/screenshots/traffic.png',
@@ -214,7 +217,23 @@ it.each<[string, Partial<Versions>, string[], unknown[]]>([
     'a second image of another registry',
     { lastImage: 'docker.io/library/nginx:1.2.3' },
     [],
-    [1, '', [`::error::Chart.yaml artifacthub.io/images names docker.io/library/nginx:1.2.3 where ${PACKAGE}: an image other than netatlas must be one of Kubescape's, under quay.io/kubescape/`]],
+    [1, '', [`::error::Chart.yaml artifacthub.io/images names docker.io/library/nginx:1.2.3 where ${PACKAGE}: an image other than netatlas and oauth2-proxy must be one of Kubescape's, under quay.io/kubescape/`]],
+  ],
+  // With login.type proxy the chart runs oauth2-proxy beside netatlas, so the listing names its image too. values.yaml pins
+  // it by tag and digest, where Dependabot moves both, and the chart test holds this entry to that image; here it is held
+  // to the same form, so a copy that lost its digest fails before the release.
+  ["oauth2-proxy's image by tag and digest", { proxyImage: `quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:${'a'.repeat(64)}` }, [], [0, '1.2.3', []]],
+  [
+    "oauth2-proxy's image by tag alone",
+    { proxyImage: 'quay.io/oauth2-proxy/oauth2-proxy:v7.15.6' },
+    [],
+    [
+      1,
+      '',
+      [
+        `::error::Chart.yaml artifacthub.io/images names quay.io/oauth2-proxy/oauth2-proxy:v7.15.6 for oauth2-proxy where ${PACKAGE}: oauth2-proxy's entry must be quay.io/oauth2-proxy/oauth2-proxy with a tag and a sha256 digest`,
+      ],
+    ],
   ],
   // A listing of Kubescape's images alone would leave out the one image the release pushes.
   ['no entry is named netatlas', { imageName: 'storage', image: 'quay.io/kubescape/storage:v0.0.382' }, [], [1, '', [`::error::Chart.yaml artifacthub.io/images names no entry named netatlas where ${PACKAGE}: ${PUSHES}`]]],

@@ -25,11 +25,15 @@ export const signInProject: Project = {
 process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1';
 
 // The journeys against netatlas installed by its chart in two kind clusters (scripts/e2e/up.sh and
-// install.sh). They share the clusters and change them, so they run one at a time and in order; the
-// journey that stops atlas-b runs last.
+// install.sh). They share the clusters and change them, so they run one at a time. Within a project Playwright
+// runs them in groups by their options (a file that turns tracing off comes after the others), not in file order,
+// so a journey that must come after all the others goes in a later project: kind-late runs journeys 90 to 98
+// once every journey of kind passed (98 reads the renewal of atlas-b's token, about 5 minutes after global
+// setup added atlas-b), and kind-last runs 99, which stops atlas-b, after those.
 export default defineConfig({
   testDir: 'e2e/kind',
-  // Puts back what a run stopped inside a journey left behind, so that every run starts clean.
+  // Puts back what a run stopped inside a journey left behind, so that every run starts clean, then adds atlas-b on the
+  // page, which the journeys read it through.
   globalSetup: './e2e/kind/global-setup.ts',
   workers: 1,
   // The first read of a cluster can take a while after an install, and the unreachable journey waits for a probe.
@@ -44,9 +48,10 @@ export default defineConfig({
   use: { ...devices['Desktop Chrome'], baseURL: `http://localhost:${PORT}`, trace: 'retain-on-failure' },
   projects: [
     signInProject,
-    // Journeys 01 to 89; 99 stops atlas-b, so it runs in the project after this one.
+    // Journeys 01 to 89. A project starts only once its dependencies passed, so a red journey here skips 90 to 99.
     { name: 'kind', testMatch: /\/[0-8]\d-[^/]*\.spec\.ts$/, dependencies: ['sign-in'], use: { storageState: SESSION_FILE } },
-    { name: 'kind-last', testMatch: /\/99-[^/]*\.spec\.ts$/, dependencies: ['sign-in', 'kind'], use: { storageState: SESSION_FILE } },
+    { name: 'kind-late', testMatch: /\/9[0-8]-[^/]*\.spec\.ts$/, dependencies: ['sign-in', 'kind'], use: { storageState: SESSION_FILE } },
+    { name: 'kind-last', testMatch: /\/99-[^/]*\.spec\.ts$/, dependencies: ['sign-in', 'kind', 'kind-late'], use: { storageState: SESSION_FILE } },
   ],
   webServer: {
     // A port-forward ends when its pod goes, and journey 25 restarts netatlas: the script starts it again a second

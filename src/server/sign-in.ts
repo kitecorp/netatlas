@@ -3,11 +3,11 @@ import { isRecord } from '@/model/is-record';
 // The sign-in page reads the same names, to send a password over http only where this cookie leaves out Secure.
 import { isLoopbackName } from '@/model/sign-in';
 import { hostName, misdirectedRequest } from './hosts';
-import { logLine } from './log-line';
+import { countsEachMinute, logLine } from './log-line';
 import type { PasswordState } from './password';
 import { readJson } from './read-json';
 import { SESSION_COOKIE, SESSION_SECONDS, sessionCookieIn, type Sessions } from './sessions';
-import type { Settings } from './settings';
+import { passwordLoginOf, type Settings } from './settings';
 
 export interface SessionDeps {
   settings: Settings;
@@ -30,14 +30,13 @@ const SIGN_IN_MAX_BYTES = 4096;
 const HOLD_MS = 1000;
 /** More checks waiting than this are answered 429. */
 const MOST_WAITING = 20;
-/** How often the counts of failed sign-ins are logged, while any failed. */
-const COUNTS_EVERY_MS = 60_000;
 
 const NO_MATCH = 'That username and password do not match.';
 const NOT_JSON = 'netatlas takes the sign-in as application/json.';
 const MALFORMED = 'The request needs a username and a password.';
 const TOO_MANY = 'Too many sign-in attempts. Try again in a minute.';
 const RETRY_AFTER_SECONDS = '60';
+const SIGNS_IN_THROUGH_PROXY = 'This netatlas signs in through the identity proxy in front of it.';
 
 /**
  * One check at a time for the whole install, and after a wrong one the next waits `holdMs`, so guesses are checked at
@@ -74,33 +73,19 @@ export function createSignInLimiter(opts: { holdMs?: number; maxWaiting?: number
   };
 }
 
-/** What each SessionDeps has counted since its last counts line, and the timer that writes the next one. */
-interface Failures {
-  wrong: number;
-  refused: number;
-  timer: ReturnType<typeof setTimeout> | undefined;
-}
+type Failure = 'wrong' | 'refused';
 
 // By deps, so each server, and each test, counts its own.
-const failures = new WeakMap<SessionDeps, Failures>();
+const failures = new WeakMap<SessionDeps, (kind: Failure) => void>();
 
 /** Counts a 401 or a 429, and writes the counts once a minute while any sign-in fails; nothing typed is in the line. */
-function countFailure(deps: SessionDeps, kind: 'wrong' | 'refused'): void {
-  let f = failures.get(deps);
-  if (!f) {
-    f = { wrong: 0, refused: 0, timer: undefined };
-    failures.set(deps, f);
+function countFailure(deps: SessionDeps, kind: Failure): void {
+  let count = failures.get(deps);
+  if (!count) {
+    count = countsEachMinute<Failure>('sign-in', ['wrong', 'refused'], (line) => deps.log(line));
+    failures.set(deps, count);
   }
-  f[kind] += 1;
-  if (f.timer !== undefined) return;
-  const counted = f;
-  counted.timer = setTimeout(() => {
-    deps.log(logLine('sign-in', { wrong: counted.wrong, refused: counted.refused }));
-    counted.wrong = 0;
-    counted.refused = 0;
-    counted.timer = undefined;
-  }, COUNTS_EVERY_MS);
-  counted.timer.unref();
+  count(kind);
 }
 
 const sha256 = (text: string): Buffer => createHash('sha256').update(text).digest();
@@ -109,6 +94,12 @@ const sha256 = (text: string): Buffer => createHash('sha256').update(text).diges
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
 const refusal = (status: number, message: string, headers: Record<string, string> = {}) => Response.json({ message }, { status, headers: { ...NO_STORE, ...headers } });
+
+/**
+ * The 404 of both session routes with login.type proxy, where the proxy in netatlas's pod signs people in and out: no
+ * body is read and no password asked for (passwordLoginOf stops a path that would). Null with the password login.
+ */
+const proxySignsIn = (deps: SessionDeps): Response | null => (deps.settings.login.type === 'proxy' ? refusal(404, SIGNS_IN_THROUGH_PROXY) : null);
 
 /**
  * The session cookie with `value`. Secure, but on the three names a port-forward is opened on: Safari before 27 drops a
@@ -138,11 +129,14 @@ function typedIn(body: unknown): { username: string; password: string } | null {
  * Both session routes answer only to the host names the chart knows, with the 421 of misdirectedRequest before
  * anything else is read. src/proxy.ts makes the same check on every request, and the routes make it again because
  * Next.js documents its proxy for optimistic checks, not as a full session management or authorization solution
- * (node_modules/next/dist/docs/01-app/01-getting-started/16-proxy.md, "Limitations").
+ * (node_modules/next/dist/docs/01-app/01-getting-started/16-proxy.md, "Limitations"). With login.type proxy both
+ * answer 404 right after that check.
  */
 export async function signInResponse(request: Request, deps: SessionDeps): Promise<Response> {
   const wrongHost = misdirectedRequest(request, deps.settings.hosts);
   if (wrongHost) return wrongHost;
+  const proxy = proxySignsIn(deps);
+  if (proxy) return proxy;
   const read = await readJson(request, { maxBytes: SIGN_IN_MAX_BYTES, notJson: NOT_JSON, malformed: MALFORMED });
   if ('status' in read) return refusal(read.status, read.message);
   const typed = typedIn(read.body);
@@ -155,7 +149,7 @@ export async function signInResponse(request: Request, deps: SessionDeps): Promi
     return refusal(401, NO_MATCH);
   }
   const matched = await deps.limiter.run(() => {
-    const username = deps.equal(sha256(typed.username), sha256(deps.settings.username));
+    const username = deps.equal(sha256(typed.username), sha256(passwordLoginOf(deps.settings).username));
     const password = deps.equal(sha256(typed.password), state.digest);
     return { value: username && password, wrong: !(username && password) };
   });
@@ -178,6 +172,8 @@ export async function signInResponse(request: Request, deps: SessionDeps): Promi
 export async function signOutResponse(request: Request, deps: SessionDeps): Promise<Response> {
   const wrongHost = misdirectedRequest(request, deps.settings.hosts);
   if (wrongHost) return wrongHost;
+  const proxy = proxySignsIn(deps);
+  if (proxy) return proxy;
   const cookie = sessionCookieIn(request.headers.get('cookie'));
   const tag = cookie === undefined ? undefined : deps.sessions.close(cookie);
   if (tag !== undefined) deps.log(logLine('session', { event: 'signed-out', session: tag }));

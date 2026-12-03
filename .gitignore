@@ -4,6 +4,8 @@ node_modules/
 .next/
 test-results/
 playwright-report/
+test-results-proxy/
+playwright-report-proxy/
 e2e/.generated/
 *.tsbuildinfo
 # next build writes it, and it imports types that exist only after a build.

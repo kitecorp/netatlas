@@ -20,6 +20,7 @@ import {
 } from '@/model/findings';
 import { lastData } from '@/model/findings-status';
 import type { ClusterResources } from '@/model/types';
+import { serverSettings } from '@/server/settings';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { grantHint, snapshotOf } from '@/server/views';
@@ -97,7 +98,7 @@ export default async function ClusterFindingsPage({ params, searchParams }: { pa
         {c.resources ? (
           <>
             <ClusterNote c={c} renderedAt={renderedAt} />
-            <FindingsState findings={entry.findings} hints={grantHint(entry.config)} />
+            <FindingsState findings={entry.findings} hints={grantHint(entry.config, serverSettings().mode)} />
             {f ? <Findings cluster={cluster} r={c.resources} f={f} filter={filter} /> : null}
           </>
         ) : (

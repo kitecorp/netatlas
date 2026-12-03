@@ -12,7 +12,10 @@ const NETATLAS_ACCOUNT_ID = 'netatlas-account';
 
 export interface TokenPanelProps {
   readonly mode: Session['mode'];
-  /** True in mode writer, where netatlas's own account may write too; in mode viewer only the person's token writes. */
+  /**
+   * True in mode writer to a person who may change things with netatlas's own account (offersNetatlasAccount), where
+   * that account may write too; otherwise only the person's token writes.
+   */
   readonly offersNetatlas: boolean;
   readonly token: string;
   readonly hint: string;
@@ -35,8 +38,8 @@ export interface TokenPanelProps {
  * documents (`data-1p-ignore`, developer.1password.com/docs/web/compatible-website-design) and that
  * Bitwarden's extension reads (`data-bwignore`, bitwarden/clients collect-autofill-content.service.ts).
  * Whether a given browser or manager still offers to save it is not checked by any test.
- * In mode writer the panel also offers netatlas's own account, which needs no token; the server decides where that
- * account may write, and its refusal stands in the editor's status message, as every refusal does.
+ * Where `offersNetatlas` is set the panel also offers netatlas's own account, which needs no token; the server
+ * decides where that account may write, and its refusal stands in the editor's status message, as every refusal does.
  * The field's description is the hint, then the line naming where the token goes; the line on netatlas's account
  * describes its button. The ids are fixed: a page shows one panel at most.
  */

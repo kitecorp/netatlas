@@ -66,7 +66,7 @@ export function WorkloadPanel({ cluster, node, detail, findings, kubescape }: { 
             <a href={detail.suggestion.href}>{SUGGESTS_A_POLICY}</a>
           </p>
         ) : null}
-        {detail.notEvaluated ? <p className="panel-note">{detail.notEvaluated}</p> : null}
+        {detail.waypoint ? <p className="panel-note">{detail.waypoint}</p> : null}
       </div>
       <Findings cluster={cluster} node={node} findings={findings} />
       <section className="panel-section" aria-labelledby="panel-policies">

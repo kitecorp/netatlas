@@ -24,13 +24,16 @@ import {
   withPods,
   withSpec,
 } from './fixtures/observed';
-import { app, authorizationPolicy, networkPolicy, withPolicies } from './fixtures/shop';
+import { app, authorizationPolicy, gateway, networkPolicy, RECOMMENDER_AT_SERVICE, REQUIRE_WAYPOINT, service, WAYPOINT_SHOP, withGateways, withPolicies, withServices } from './fixtures/shop';
+import { evaluateAuthorizationPolicies } from './istio';
+import { netpolEvaluator } from './netpol';
 import { clusterGraph, defaultHidden, type DetailLine } from './graph';
 import {
   ALLOWED_NOT_SEEN_ONLY_COMPLETE,
   earlierText,
   emptyCallsText,
   initWithoutRecordSentence,
+  judgeObserved,
   NO_RECORD,
   NONE_SEEN,
   notRecordedSentence,
@@ -116,7 +119,7 @@ const MESH_CLIENT_CALLS = [
   ['172.18.0.3', 'TCP 8078'],
   ['Kubernetes DNS', 'UDP 53'],
 ];
-// No record of the meshed client holds its call by name on TCP 8080 (check B: why was not measured).
+// No record of the meshed client holds its call by name on TCP 8080 (why was not measured).
 const MESH_OUTSIDE = [{ address: '172.18.0.3', protocol: 'TCP', port: 8078, names: [], callers: [{ id: meshClient, learning: false }] }];
 
 const meshClientLines = (lines: readonly ObservedLine[]) => inOrder(lines.filter((l) => l.from === meshClient)).map((l) => [l.to, l.protocol, l.port]);
@@ -333,7 +336,7 @@ describe('an init container with no profile', () => {
       },
     },
     {
-      // Ruling 28: an init container of the workload's own with no current record counts as a partial one.
+      // An init container of the workload's own with no current record counts as a partial one.
       name: "a real init container with no record: starter's restarted pod, its app watched from its start, started late",
       actual: () => {
         const w = modelOf(initResources('9c6c4c578'), INIT_RECORDS).workloads.get(starter);
@@ -344,7 +347,7 @@ describe('an init container with no profile', () => {
   ]);
 });
 
-// Check B's ruling: in a meshed pod the sidecar holds the calls out, the callee's own container the calls in, and the
+// In a meshed pod the sidecar holds the calls out, the callee's own container the calls in, and the
 // sidecar's own traffic is listed apart.
 describe("Istio's containers", () => {
   /** mesh/client's sidecar record with two more calls out: to istiod for its configuration, and to its own admin port. */
@@ -664,6 +667,42 @@ describe('the marks', () => {
         ],
       },
     },
+  ]);
+});
+
+// Kubescape does not say which address a call used, so a call from a pod in ambient mode into a workload whose Service
+// uses a waypoint may have passed the waypoint or gone straight to the pods. Where the two ways in give the same verdict
+// that verdict holds; where they differ the call is not evaluated. postgres's calls out and recommender's calls in are
+// restricted by no NetworkPolicy, so only Istio's layer decides here.
+describe('a call Kubescape saw into a workload behind a waypoint', () => {
+  const judged = (r: ClusterResources, from = 'payments/Deployment/postgres') =>
+    judgeObserved(r, netpolEvaluator(r), evaluateAuthorizationPolicies(r), { from, to: recommender, protocol: 'TCP', port: 8080 });
+  /**
+   * recommender-at-service and require-waypoint, and legacy, a Service of shop with a cluster IP and no selector, on a
+   * second waypoint where nothing is attached.
+   */
+  const withLegacy = withGateways(
+    withServices(withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE, REQUIRE_WAYPOINT), service('shop', 'legacy', {}, { 'istio.io/use-waypoint': 'waypoint-b' })),
+    gateway('shop', 'waypoint-b'),
+  );
+  const recommenderPostgresAndWaypoint = authorizationPolicy('shop', 'recommender-postgres-and-waypoint', {
+    selector: app('recommender'),
+    rules: [{ from: [{ source: { principals: ['cluster.local/ns/payments/sa/postgres', 'cluster.local/ns/shop/sa/waypoint'] } }] }],
+  });
+  rows([
+    // Through the waypoint the policy at the Service refuses postgres; straight to the pods nothing covers the call.
+    { name: 'a policy at its Service only: not evaluated', actual: () => judged(withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE)), expected: 'not-evaluated' },
+    // Through the waypoint the policy at the Service refuses postgres, and straight to the pods require-waypoint does.
+    { name: 'a policy at its Service, and a selector policy that admits the waypoint alone: refused both ways', actual: () => judged(withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE, REQUIRE_WAYPOINT)), expected: 'refused' },
+    // The same with legacy: a call from postgres to legacy passes legacy's waypoint and may reach recommender's pods, a
+    // way netatlas cannot judge.
+    { name: 'the same, and a Service with no selector on a second waypoint: not evaluated', actual: () => judged(withLegacy), expected: 'not-evaluated' },
+    // coredns runs outside the mesh, so it never passes legacy's waypoint: whichever Service it calls, its call goes
+    // straight to the pods, where require-waypoint refuses it.
+    { name: 'the same, from coredns, outside the mesh: refused', actual: () => judged(withLegacy, 'kube-system/Deployment/coredns'), expected: 'refused' },
+    // Straight to the pods the selector policy admits postgres; through the waypoint, where nothing is attached, it admits
+    // the waypoint's identity. Both ways let the call in by the same policy, so it is allowed whichever way it took.
+    { name: 'a selector policy that admits postgres and the waypoint: allowed both ways', actual: () => judged(withPolicies(WAYPOINT_SHOP, recommenderPostgresAndWaypoint)), expected: 'allowed' },
   ]);
 });
 

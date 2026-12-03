@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { unreachableReason } from '@/model/status';
-import { answerReason, type KubeAnswer } from './kube-request';
-import type { Settings } from './settings';
+import { answerReason, secretPath, type KubeAnswer } from './kube-request';
+import { passwordLoginOf, type Settings } from './settings';
 
 /** The password a sign-in is compared with, as its SHA-256; or why nobody signs in. */
 export type PasswordState = { kind: 'ok'; digest: Buffer } | { kind: 'refused'; message: string };
@@ -36,13 +36,13 @@ const KEEP_AGAIN_AFTER_MS = 60_000;
 const digestOf = (password: string): Buffer => createHash('sha256').update(password).digest();
 
 /**
- * The sign-in's password: the file the pod mounts from `s.passwordSecret`. It fails closed: a file that is missing,
- * empty, or holds fewer than 15 characters signs nobody in, since an empty stored password would match an empty one
- * typed. With `s.makesPassword`, ensure() makes one when the mount holds none and patches it into the Secret; until the
- * kubelet shows it in the mount, current() answers with the one made, so a mount not updated yet never reads as no
- * password. Once the mount shows a password, the file alone counts. A patch the API server refused or never answered
- * leaves no password: current() answers why, and sends the same password again once a minute has passed since the last
- * patch, so a failure at start does not last until the pod restarts.
+ * The sign-in's password: the file the pod mounts from the password login's passwordSecret. It fails closed: a file
+ * that is missing, empty, or holds fewer than 15 characters signs nobody in, since an empty stored password would match
+ * an empty one typed. With the login's makesPassword, ensure() makes one when the mount holds none and patches it into
+ * the Secret; until the kubelet shows it in the mount, current() answers with the one made, so a mount not updated yet
+ * never reads as no password. Once the mount shows a password, the file alone counts. A patch the API server refused or
+ * never answered leaves no password: current() answers why, and sends the same password again once a minute has passed
+ * since the last patch, so a failure at start does not last until the pod restarts.
  */
 export function passwordOf(s: Settings, deps: PasswordDeps): Password {
   let made: string | undefined;
@@ -50,9 +50,14 @@ export function passwordOf(s: Settings, deps: PasswordDeps): Password {
   let notKept: { password: string; reason: string } | undefined;
   /** When the last patch was sent, by deps.now(). */
   let lastSent = 0;
+  // Read when a password is asked for, not here, so making this object with a proxy login reads nothing; asking it for
+  // a password then stops with passwordLoginOf's reason.
+  const login = () => passwordLoginOf(s);
   const mounted = (): string => {
+    // Outside the try, which would read that reason as no file.
+    const { passwordFile } = login();
     try {
-      return deps.read(s.passwordFile);
+      return deps.read(passwordFile);
     } catch {
       return '';
     }
@@ -64,10 +69,11 @@ export function passwordOf(s: Settings, deps: PasswordDeps): Password {
    * is then the password the mount shows.
    */
   const keep = async (password: string): Promise<void> => {
+    const secret = secretPath(s.namespace, login().passwordSecret);
     lastSent = deps.now().getTime();
     let answer: KubeAnswer;
     try {
-      answer = await deps.patch(`/api/v1/namespaces/${encodeURIComponent(s.namespace)}/secrets/${encodeURIComponent(s.passwordSecret)}`, {
+      answer = await deps.patch(secret, {
         data: { password: Buffer.from(password).toString('base64') },
       });
     } catch (err) {
@@ -93,11 +99,11 @@ export function passwordOf(s: Settings, deps: PasswordDeps): Password {
         return refused(`netatlas has no password yet: ${reason}. Set login.password or login.existingSecret.`);
       }
       if (password === undefined || [...password].length < SHORTEST)
-        return refused(`netatlas's password in ${s.passwordSecret} is missing or shorter than ${SHORTEST} characters. Set one of ${SHORTEST} or more.`);
+        return refused(`netatlas's password in ${login().passwordSecret} is missing or shorter than ${SHORTEST} characters. Set one of ${SHORTEST} or more.`);
       return { kind: 'ok', digest: digestOf(password) };
     },
     async ensure() {
-      if (!s.makesPassword || mounted() !== '') return;
+      if (!login().makesPassword || mounted() !== '') return;
       await keep(deps.random(MADE_BYTES).toString('base64url'));
     },
   };

@@ -1,5 +1,21 @@
-import { expect, it } from 'vitest';
-import { authorizationPolicy, deployment, MESH_DENY_ADMIN, networkPolicy, RECOMMENDER_DENY, SHOP, withPolicies } from './fixtures/shop';
+import { describe, expect, it } from 'vitest';
+import {
+  AMBIENT_SHOP,
+  authorizationPolicy,
+  deployment,
+  gateway as gatewayObject,
+  MESH_DENY_ADMIN,
+  networkPolicy,
+  RECOMMENDER_AT_SERVICE,
+  RECOMMENDER_DENY,
+  REQUIRE_WAYPOINT,
+  service,
+  SHOP,
+  WAYPOINT_SHOP,
+  withGateways,
+  withPolicies,
+  withServices,
+} from './fixtures/shop';
 import { AMBIENT, bytes, call, closed, EGRESS_GATEWAY, INGRESS, requests, SHOP_ROWS, SHOP_TRAFFIC, WAYPOINT, withFigures, type TrafficCase } from './fixtures/traffic';
 import { measuredPairs, trafficModel, type EdgeFigures, type ExtraNode, type StandsOutGroup, type TrafficEdge, type TrafficMark } from './traffic';
 import type { TrafficSnapshot } from './traffic-status';
@@ -83,7 +99,7 @@ it('what stands out in the shop\'s traffic', () => {
 });
 
 const TCP_ONLY = 'TCP only: no waypoint';
-const THROUGH_WAYPOINT = "through a waypoint: figures per destination need the waypoint's metrics, not read in 0.2.0";
+const THROUGH_WAYPOINT = "through a waypoint: figures per destination need the waypoint's metrics, not read yet";
 const OUTSIDE_MESH_NODE = { id: 'outside-mesh', label: 'Callers outside the mesh', sub: 'no proxy, so no workload name' };
 const tcp = (requestBytes: number, responseBytes: number, connections: number) => ({ requests: 0, errors: 0, requestBytes, responseBytes, connections });
 const meshOf = (r: ClusterResources, workload: string, mesh: Mesh): ClusterResources => ({ ...r, pods: r.pods.map((p) => (p.workload.name === workload ? { ...p, mesh } : p)) });
@@ -193,6 +209,42 @@ it.each<[string, TrafficCase, Drawn]>([
   expect({ edges: model?.edges.filter((e) => e.figures).map((e) => [e.from, e.to, e.mark, e.figures, e.notes]), extraNodes: model?.extraNodes }).toStrictEqual(expected);
 });
 
+// TCP only says no waypoint reads the requests, so it shows only where netatlas knows the callee takes none. Where its
+// waypoint cannot be told, the note is left out, and a refused kind says what the edge depends on instead.
+describe('the note TCP only on a call into a workload in ambient mode', () => {
+  const postgresToRecommender = bytes(call('source', 'payments/postgres', 'shop/recommender'), 1000);
+  /** WAYPOINT_SHOP with recommender's Service naming shop/edge-gw, a Gateway with an address of a class istiod's waypoint controller does not run. */
+  const NAMES_EDGE_GATEWAY: ClusterResources = {
+    ...withServices(
+      withGateways(WAYPOINT_SHOP, gatewayObject('shop', 'edge-gw', { className: 'edge', labels: {}, listeners: [{ port: 80, protocol: 'HTTP', from: 'Same' }] })),
+      service('shop', 'recommender', { app: 'recommender' }, { 'istio.io/use-waypoint': 'edge-gw' }),
+    ),
+    gatewayClasses: [{ name: 'istio-waypoint', controllerName: 'istio.io/mesh-controller', labels: {} }, { name: 'edge', controllerName: 'example.net/edge-controller', labels: {} }],
+  };
+  it.each<[string, ClusterResources, string[]]>([
+    // The cluster serves the Gateway API and has no waypoint: recommender takes none.
+    ['recommender takes no waypoint', AMBIENT_SHOP, [TCP_ONLY]],
+    ['Gateways refused', { ...WAYPOINT_SHOP, gateways: [], readErrors: [{ kind: 'gateways', reason: 'forbidden' }] }, ["depends: netatlas's role may not read Gateways"]],
+    ["recommender's Service names a Gateway of another class", NAMES_EDGE_GATEWAY, []],
+    // A waypoint takes some calls to recommender, so the note would say what is not true, though this call named
+    // recommender itself and so went straight to its pods.
+    ["recommender's Service uses the waypoint", WAYPOINT_SHOP, []],
+    // The waypoint takes workload traffic only, so it takes the calls to recommender's pods and none to its Service.
+    ["recommender's pods use the waypoint", withGateways(WAYPOINT_SHOP, gatewayObject('shop', 'waypoint', { labels: { 'istio.io/waypoint-for': 'workload' } })), []],
+    // The waypoint the namespace names has no address, so ztunnel sends the calls straight on, and no Gateway that has
+    // one is there for a label netatlas cannot read to name: recommender takes no waypoint. The refused Services still
+    // say what the edge rests on.
+    [
+      'Services refused, and the waypoint the namespace names has no address',
+      { ...withGateways(WAYPOINT_SHOP, gatewayObject('shop', 'waypoint', { addressed: false })), services: [], readErrors: [{ kind: 'services', reason: 'forbidden' }] },
+      [TCP_ONLY, "depends: netatlas's role may not read Services"],
+    ],
+  ])('postgres to recommender: %s', (_name, r, expected) => {
+    const model = trafficModel(r, withFigures({ requestBytes: [postgresToRecommender], responseBytes: [postgresToRecommender] }));
+    expect(model?.edges.find((e) => e.from === postgres && e.to === recommender)?.notes).toStrictEqual(expected);
+  });
+});
+
 const { recent: _recent, ...WITHOUT_RECENT } = SHOP_TRAFFIC;
 
 /** No figures, and a 24-hour query that answered with no pairs: every allowed pair is unused. */
@@ -222,7 +274,8 @@ it.each<[string, ClusterResources, TrafficSnapshot, TrafficEdge]>([
     { from: recommender, to: postgres, figures: null, mark: 'quiet', notes: [], label: 'TCP 5432', via: [np('payments', 'postgres-allow')] },
   ],
   // WAYPOINT's 24-hour pairs lack recommender to postgres, which would read unused without the waypoint. (frontend to
-  // cart is no idle edge there: ztunnel cannot read cart-callers' HTTP rule, so Istio refuses the pair.)
+  // cart is no idle edge: cart-callers names a method and a path, which ztunnel cannot read, so ztunnel refuses every
+  // call to cart, through the waypoint as straight to its pods.)
   [
     'behind a waypoint, an idle edge to an ambient workload is not measured and says why',
     WAYPOINT.resources,
@@ -272,7 +325,7 @@ it.each<[string, ClusterResources, TrafficSnapshot, TrafficEdge]>([
 /** SHOP_TRAFFIC's one 24-hour pair, by the ids of its two workloads. */
 const API_TO_POSTGRES = [{ from: 'payments/Deployment/api', to: 'payments/Deployment/postgres' }];
 
-// Ruling 16: what a draft policy is judged against claims which measured calls it would refuse, and an empty list
+// What a draft policy is judged against claims which measured calls it would refuse, and an empty list
 // reads as "none". So the pairs follow the age rule of the idle edges above (the same two times), and an answer too
 // old, or none yet, gives null: no measurement, as without Prometheus.
 it.each<[string, TrafficSnapshot, { from: string; to: string }[] | null]>([
@@ -769,6 +822,94 @@ it.each<[string, ClusterResources, TrafficSnapshot, Judged]>([
 ])('a policy kind netatlas may not read is not read as none %#: %s', (_name, resources, traffic, expected) => {
   const model = trafficModel(resources, traffic);
   expect({ edges: model?.edges.map((e) => [e.from, e.to, e.mark, e.notes]), standsOut: model?.standsOut }).toStrictEqual(expected);
+});
+
+// A kind netatlas may not read could place a waypoint between two workloads in ambient mode, so their edge says what
+// it depends on, naming the first refused kind of Gateways, GatewayClasses and Services; a Gateway API served without
+// v1 is said the same way. With no Gateway API there is no waypoint, and a caller outside ambient mode never passes one.
+// The call's requests are measured, so the edge carries no note on connections measured alone, only this one.
+describe('an edge between workloads in ambient mode, where a waypoint cannot be told', () => {
+  const postgresToRecommender = requests(call('source', 'payments/postgres', 'shop/recommender'), '200', '-', 1);
+  /** WAYPOINT_SHOP as the reader gives it when the role may not list these kinds: none of them, and each in readErrors. */
+  const refusing = (r: ClusterResources, ...kinds: ('services' | 'gateways' | 'gatewayclasses')[]): ClusterResources => ({
+    ...r,
+    ...(kinds.includes('services') ? { services: [] } : {}),
+    ...(kinds.includes('gateways') ? { gateways: [] } : {}),
+    ...(kinds.includes('gatewayclasses') ? { gatewayClasses: [] } : {}),
+    readErrors: kinds.map((kind) => ({ kind, reason: 'forbidden' as const })),
+  });
+  /** postgres outside ambient mode: its pod runs a sidecar. */
+  const postgresSidecar = (r: ClusterResources): ClusterResources => ({ ...r, pods: r.pods.map((p) => (p.workload.name === 'postgres' ? { ...p, mesh: 'sidecar' as const } : p)) });
+  const NO_GATEWAY_API: ClusterResources = { ...AMBIENT_SHOP, gateways: 'not-installed', gatewayClasses: 'not-installed' };
+
+  it.each<[string, ClusterResources, string[]]>([
+    ['Gateways refused', refusing(WAYPOINT_SHOP, 'gateways'), ["depends: netatlas's role may not read Gateways"]],
+    ['GatewayClasses refused', refusing(WAYPOINT_SHOP, 'gatewayclasses'), ["depends: netatlas's role may not read GatewayClasses"]],
+    ['Services refused', refusing(WAYPOINT_SHOP, 'services'), ["depends: netatlas's role may not read Services"]],
+    ['Services and GatewayClasses refused: GatewayClasses comes first', refusing(WAYPOINT_SHOP, 'services', 'gatewayclasses'), ["depends: netatlas's role may not read GatewayClasses"]],
+    ['the Gateway API served without v1', { ...WAYPOINT_SHOP, gateways: 'no-v1', gatewayClasses: 'no-v1' }, ['depends: the cluster serves the Gateway API without version v1, which netatlas reads']],
+    ['no Gateway API, Services refused', refusing(NO_GATEWAY_API, 'services'), []],
+    ['Gateways refused, the caller with a sidecar', postgresSidecar(refusing(WAYPOINT_SHOP, 'gateways')), []],
+  ])('postgres to recommender: %s', (_name, r, expected) => {
+    const model = trafficModel(r, withFigures({ requests: [postgresToRecommender] }));
+    expect(model?.edges.find((e) => e.from === postgres && e.to === recommender)?.notes).toStrictEqual(expected);
+  });
+
+  // A drawn edge carries the note whether or not calls were measured on it. recommender to postgres is idle: no calls,
+  // and postgres-allow admits it. Its first note is the one every idle edge into a workload in ambient mode carries in
+  // a cluster with a waypoint.
+  it('an idle edge carries it too', () => {
+    const model = trafficModel(refusing(WAYPOINT_SHOP, 'gateways'), withFigures({}));
+    expect(model?.edges.find((e) => e.from === recommender && e.to === postgres)).toStrictEqual({
+      from: recommender,
+      to: postgres,
+      figures: null,
+      mark: 'not-measured',
+      notes: ['depends: traffic through waypoints is not attributed yet', "depends: netatlas's role may not read Gateways"],
+      label: 'TCP 5432',
+      via: [np('payments', 'postgres-allow')],
+    });
+  });
+
+  // A waypoint's own pods take no waypoint, so nothing netatlas cannot read can place one before the waypoint. Istio
+  // labels a waypoint's pod istio.io/dataplane-mode: none (istio-discovery files/waypoint.yaml:63 at 1.32.0), so the
+  // CNI never marks it ambient.istio.io/redirection: enabled and the reader gives it mesh sidecar, as WAYPOINT_SHOP
+  // does: the edge is not one between two workloads in ambient mode either.
+  it('an edge into the waypoint itself carries none', () => {
+    const model = trafficModel(refusing(WAYPOINT.resources, 'gateways'), WAYPOINT.traffic);
+    expect(model?.edges.find((e) => e.from === frontend && e.to === 'shop/Deployment/waypoint')?.notes).toStrictEqual([THROUGH_WAYPOINT]);
+  });
+});
+
+// ztunnel names the waypoint as the destination of a call through it, so a measured call that names recommender itself
+// went straight to its pods, and is judged by what decides that way alone: the selector policies, never the policy at
+// the waypoint. postgres's calls out and recommender's calls in are restricted by no NetworkPolicy.
+describe('a measured call straight to the pods of a workload behind a waypoint', () => {
+  const postgresToRecommender = bytes(call('source', 'payments/postgres', 'shop/recommender'), 1000);
+  const recommenderForPostgres = authorizationPolicy('shop', 'recommender-for-postgres', {
+    targetRefs: [{ group: '', kind: 'Service', name: 'recommender' }],
+    rules: [{ from: [{ source: { principals: ['cluster.local/ns/payments/sa/postgres'] } }] }],
+  });
+  it.each<[string, ClusterResources, TrafficMark]>([
+    ['covered by no policy that way: the policy at the waypoint covers only calls through it', withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE), 'uncovered'],
+    // require-waypoint refuses postgres straight to the pods, whatever happens to its calls through the waypoint.
+    ['refused that way, though answered', withPolicies(WAYPOINT_SHOP, recommenderForPostgres, REQUIRE_WAYPOINT), 'answered-denied'],
+  ])('%s', (_name, r, expected) => {
+    const model = trafficModel(r, withFigures({ requestBytes: [postgresToRecommender], responseBytes: [postgresToRecommender] }));
+    expect(model?.edges.find((e) => e.from === postgres && e.to === recommender)?.mark).toBe(expected);
+  });
+
+  // recommender-deny is recommender's only selector policy and may refuse any caller's request, and the policy at the
+  // Service lets postgres in through the waypoint. The measured call went straight to the pods, where no ALLOW policy
+  // selects recommender, so that is why it gets in, whatever lets it in through the waypoint.
+  it('allowed that way because no ALLOW policy selects it, though a policy at the waypoint lets it in through the waypoint', () => {
+    const model = trafficModel(withPolicies(WAYPOINT_SHOP, recommenderForPostgres, RECOMMENDER_DENY), withFigures({ requestBytes: [postgresToRecommender], responseBytes: [postgresToRecommender] }));
+    const edge = model?.edges.find((e) => e.from === postgres && e.to === recommender);
+    expect({ mark: edge?.mark, noAllowPolicy: edge?.noAllowPolicy }).toStrictEqual({
+      mark: 'allowed',
+      noAllowPolicy: { refusers: [{ kind: 'AuthorizationPolicy', namespace: 'shop', name: 'recommender-deny' }], networkPolicy: false },
+    });
+  });
 });
 
 // INGRESS's gateway with no figures: nothing was forwarded, so nothing is drawn from the Internet to it.

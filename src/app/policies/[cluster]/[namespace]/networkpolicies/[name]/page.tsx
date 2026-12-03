@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { Editor } from '@/components/editor/Editor';
 import { PolicyFrame } from '@/components/policies/PolicyFrame';
+import { offersNetatlasAccount } from '@/model/netatlas-account';
 import { coverage, missingPolicyText } from '@/model/policies';
 import { tokenDestination } from '@/model/token-destination';
 import { serverSettings } from '@/server/settings';
@@ -31,7 +32,7 @@ export default async function NetworkPolicyPage({ params }: { params: Promise<{ 
           // The store's entry, which Apply's write reads its cluster from (applyDepsFor), so the line names the server the token is sent to.
           tokenGoesTo={tokenDestination(entry.config)}
           reachable={c.status.state === 'reachable'}
-          installMode={serverSettings().mode}
+          offersNetatlas={offersNetatlasAccount(serverSettings().mode, signedIn.writes)}
         />
       ) : (
         <p className="empty">{missingPolicyText(cluster, r, 'NetworkPolicy')}</p>

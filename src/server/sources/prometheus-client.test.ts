@@ -81,7 +81,7 @@ it.each<[string, PrometheusConfig, Answer]>([
     { url: 'http://127.0.0.1:2', auth: { type: 'bearer', tokenFile: secretFile('token', 'prom-token-fixture\nsecond-line\n') } },
     { ok: false, reason: 'the Prometheus credentials could not be read' },
   ],
-  // The CA is read only for https.
+  // The CA is only read for https.
   [
     'a CA file',
     { url: 'https://127.0.0.1:2', auth: { type: 'none' }, ca: { file: unmountedFile('ca.crt') } },

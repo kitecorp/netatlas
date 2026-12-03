@@ -64,7 +64,7 @@ const hostOf = (service: string) => service.replace(/:\d+$/, '');
 const BLACK_HOLE = 'BlackHoleCluster';
 const PASSTHROUGH = 'PassthroughCluster';
 
-/** The first case that holds, in the order of the mechanisms read from Istio's source (design 5.8). */
+/** The first case that holds, in the order of the mechanisms read from Istio's source. */
 export function destinationOf(s: PromSample, w: WorkloadIndex, clusterDomain: string): Destination {
   const service = labelOf(s, 'destination_service'), serviceName = labelOf(s, 'destination_service_name');
   const workload = labelOf(s, 'destination_workload'), namespace = labelOf(s, 'destination_workload_namespace');

@@ -28,31 +28,40 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{/*
 A ClusterRole whose rules are one file of files/, and the ClusterRoleBinding that gives it to `subjects`, from `root`
 (the template's context), `name` (of the role and the binding), `rulesFile` and `subjects` (a list of RBAC subjects).
-The rules live in files so that netatlas's setup grants the same ones in each cluster added on the page, and every role
-of every mode is rendered here, so no mode writes its rules or binding twice: writer and viewer give
-files/reader-rules.yaml, and in writer files/writer-rules.yaml, to netatlas's own ServiceAccount and no group; access mode
-gives the reader rules to netatlas, the ServiceAccount a token login reads with, and to netatlas.dev:netatlas, the group
-an EKS access entry maps netatlas's IAM role to (docs/eks.md).
+With `namespace`, a Role and RoleBinding in that namespace instead, so a rule that names one object there grants
+nothing in any other namespace. The rules live in files so that netatlas's setup grants the same ones in each cluster
+added on the page, and every role of every mode whose rules are a file is rendered here, so no mode writes its rules or
+binding twice: writer and viewer give files/reader-rules.yaml, and in writer files/writer-rules.yaml, to netatlas's own
+ServiceAccount and no group. access mode gives the reader rules, and with access.writer the writer rules, to netatlas,
+the ServiceAccount a token login reads with, and to netatlas.dev:netatlas, the group an EKS access entry maps
+netatlas's IAM role to (docs/eks.md); and files/renew-rules.yaml, in netatlas-access, to that ServiceAccount alone.
 */}}
 {{- define "netatlas.readAccess" -}}
+{{- $kind := ternary "Role" "ClusterRole" (not (empty .namespace)) -}}
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: {{ $kind }}
 metadata:
   name: {{ .name }}
+  {{- with .namespace }}
+  namespace: {{ . }}
+  {{- end }}
   labels:
     {{- include "netatlas.labels" .root | nindent 4 }}
 rules:
   {{- .root.Files.Get .rulesFile | nindent 2 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: {{ $kind }}Binding
 metadata:
   name: {{ .name }}
+  {{- with .namespace }}
+  namespace: {{ . }}
+  {{- end }}
   labels:
     {{- include "netatlas.labels" .root | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
+  kind: {{ $kind }}
   name: {{ .name }}
 subjects:
   {{- toYaml .subjects | nindent 2 }}
@@ -64,26 +73,37 @@ subjects:
 {{- end -}}
 
 {{/*
-"true" when netatlas makes the password itself: neither login.password nor login.existingSecret is set. Only then does
-the chart render <release>-login, the Secret netatlas fills, and only then does netatlas's Role name it.
+"true" with login.type proxy: oauth2-proxy runs beside netatlas in its pod and names the person, and netatlas takes no
+password. validate.yaml has refused any other value than password or proxy before a template asks.
+*/}}
+{{- define "netatlas.proxyLogin" -}}
+{{- if eq (toString .Values.login.type) "proxy" -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+"true" when netatlas makes the password itself: the sign-in takes a password, and neither login.password nor
+login.existingSecret is set. Only then does the chart render <release>-login, the Secret netatlas fills, and only then
+does netatlas's Role name it.
 */}}
 {{- define "netatlas.makesPassword" -}}
-{{- if not (or .Values.login.password .Values.login.existingSecret) -}}true{{- end -}}
+{{- if not (or (include "netatlas.proxyLogin" .) .Values.login.password .Values.login.existingSecret) -}}true{{- end -}}
 {{- end -}}
 
 {{/*
 The Secret that holds the password: the person's existingSecret; <release>-login-values, which holds login.password; or
 <release>-login, which netatlas fills with the password it makes. A password from values never goes into
 <release>-login: Helm applies server side, which refuses Helm a field netatlas's patch wrote, so an install that began
-with a made password could not be upgraded to one in values.
+with a made password could not be upgraded to one in values. With login.type proxy there is no password, so none.
 */}}
 {{- define "netatlas.loginSecret" -}}
+{{- if not (include "netatlas.proxyLogin" .) -}}
 {{- if .Values.login.existingSecret -}}
 {{- .Values.login.existingSecret -}}
 {{- else if .Values.login.password -}}
 {{- printf "%s-login-values" (include "netatlas.name" .) -}}
 {{- else -}}
 {{- printf "%s-login" (include "netatlas.name" .) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -114,8 +134,10 @@ controller must reach the pod. The notes say which way it went.
 netatlas answers only to the host names the chart knows. They are, besides localhost and an IP address, these, as
 JSON: the Service's name <release>, the Service's two names inside the cluster, <release>.<namespace>.svc and
 <release>.<namespace>.svc.cluster.local (<release>.<namespace> alone is not one of them), ingress.host while the
-ingress is on, then allowedHosts. Every name but allowedHosts comes from values the chart already has, so the default
-install keeps no list by hand.
+ingress is on, with login.type proxy the host of the address people open netatlas on, without its port, then
+allowedHosts. Every name but allowedHosts comes from values the chart already has, so the default install keeps no list
+by hand. The proxy keeps the browser's Host, so netatlas sees the address's host; an address made from ingress.host
+names that host, which is listed once.
 */}}
 {{- define "netatlas.hosts" -}}
 {{- $service := include "netatlas.name" . -}}
@@ -124,26 +146,117 @@ install keeps no list by hand.
 {{- if .Values.ingress.enabled -}}
 {{- $hosts = append $hosts .Values.ingress.host -}}
 {{- end -}}
+{{- if include "netatlas.proxyLogin" . -}}
+{{- $opened := (urlParse (include "netatlas.proxyAddress" .)).hostname -}}
+{{- if not (has $opened $hosts) -}}
+{{- $hosts = append $hosts $opened -}}
+{{- end -}}
+{{- end -}}
 {{- toJson (concat $hosts .Values.allowedHosts) -}}
 {{- end -}}
 
 {{/*
+The address people open netatlas on with login.type proxy: login.proxy.address, or https://<ingress.host> while the
+ingress is on. validate.yaml refuses a proxy login that has neither.
+*/}}
+{{- define "netatlas.proxyAddress" -}}
+{{- if .Values.login.proxy.address -}}
+{{- .Values.login.proxy.address -}}
+{{- else if .Values.ingress.enabled -}}
+{{- printf "https://%s" .Values.ingress.host -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The flags the chart gives oauth2-proxy, in order, as JSON. They decide whom netatlas trusts, so login.proxy.args may not
+set any of them again (validate.yaml reads this list): the proxy listens on the pod's port 4180 and forwards only to
+netatlas on the pod's loopback; it strips an X-Forwarded-User a person sends before it sets its own, and sends no
+Authorization header; the kubelet's probe reaches /api/health with no sign-in; an API call without its cookie gets 401
+rather than a sign-in page; and its cookie is bound to this host (the __Host- prefix), sent over https only, hidden from
+scripts, and kept on the provider's cross-site callback (Lax). /api/health every 10 s would flood the request log, so
+it is left out.
+*/}}
+{{- define "netatlas.proxyFlags" -}}
+{{- toJson (list
+  "--http-address=0.0.0.0:4180"
+  "--upstream=http://127.0.0.1:3000/"
+  (printf "--redirect-url=%s/oauth2/callback" (include "netatlas.proxyAddress" .))
+  "--pass-user-headers=true"
+  "--pass-basic-auth=false"
+  "--skip-auth-strip-headers=true"
+  "--skip-auth-route=GET=^/api/health$"
+  "--api-route=^/api/"
+  "--cookie-name=__Host-netatlas-proxy"
+  "--cookie-secure=true"
+  "--cookie-httponly=true"
+  "--cookie-samesite=lax"
+  "--exclude-logging-path=/api/health"
+  "--silence-ping-logging=true"
+) -}}
+{{- end -}}
+
+{{/*
+The flags of oauth2-proxy that carry a secret beyond its client and cookie secrets, as JSON, each by its name without
+the leading --. A value in login.proxy.args would be kept in Helm's release record and in every pod template, which
+netatlas's own account reads, so validate.yaml refuses these flags there. oauth2-proxy reads each one from the
+environment as well, so the proxy's container takes each from the key of the same name in login.proxy.existingSecret,
+where the Secret has it.
+*/}}
+{{- define "netatlas.proxySecretKeys" -}}
+{{- toJson (list "redis-password" "redis-sentinel-password" "signature-key" "jwt-key" "github-token") -}}
+{{- end -}}
+
+{{/*
+oauth2-proxy's arguments, as JSON: the chart's flags, then login.proxy.args, the person's provider and who may sign in.
+A flag given again replaces the chart's value, or adds to it for a flag that takes a list such as --upstream, so
+validate.yaml refuses every flag of the chart's in login.proxy.args.
+*/}}
+{{- define "netatlas.proxyArgs" -}}
+{{- toJson (concat (include "netatlas.proxyFlags" . | fromJsonArray) .Values.login.proxy.args) -}}
+{{- end -}}
+
+{{/*
+The restrictions of every container in netatlas's pod, netatlas's and oauth2-proxy's: one definition, so the two cannot
+drift apart. The pod's securityContext names the user. Neither may write to its root filesystem: netatlas writes only
+to its two emptyDir volumes, and oauth2-proxy keeps its session in its cookie and runs with no writable file.
+*/}}
+{{- define "netatlas.containerSecurityContext" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop: [ALL]
+{{- end -}}
+
+{{/*
 settings.json, what the server reads at start beside the registry. netatlas refuses to apply with its own account in
-its own namespace too, so the release's namespace is added to apply.refusedNamespaces, once.
+its own namespace too, so the release's namespace is added to apply.refusedNamespaces, once. The sign-in's fields sit
+in one login object whose type names its form, because each form has fields of its own: the password's Secret and
+file, or the address people open netatlas on and login.proxy.writers. tokenMinutes is how long the
+server asks the token of each cluster added on the page to last.
 */}}
 {{- define "netatlas.settings" -}}
 {{- $refused := .Values.apply.refusedNamespaces -}}
 {{- if not (has .Release.Namespace $refused) -}}
 {{- $refused = append $refused .Release.Namespace -}}
 {{- end -}}
-{{- toJson (dict
-  "mode" .Values.mode
-  "release" .Release.Name
-  "namespace" .Release.Namespace
+{{- $login := dict -}}
+{{- if include "netatlas.proxyLogin" . -}}
+{{- $login = dict "type" "proxy" "address" (include "netatlas.proxyAddress" .) "writers" .Values.login.proxy.writers -}}
+{{- else -}}
+{{- $login = dict
+  "type" "password"
   "username" (toString .Values.login.username)
   "makesPassword" (eq (include "netatlas.makesPassword" .) "true")
   "passwordSecret" (include "netatlas.loginSecret" .)
   "passwordFile" (printf "%s/password" (include "netatlas.loginDir" .))
+-}}
+{{- end -}}
+{{- toJson (dict
+  "mode" .Values.mode
+  "release" .Release.Name
+  "namespace" .Release.Namespace
+  "login" $login
+  "tokenMinutes" .Values.addedClusters.tokenMinutes
   "clustersSecret" (include "netatlas.clustersSecret" .)
   "addedDir" (include "netatlas.addedDir" .)
   "refusedNamespaces" $refused
@@ -186,6 +299,16 @@ stay out, so netatlas's own checks name what is missing.
 {{- $c := dict "name" .name -}}
 {{- if eq $type "inCluster" -}}
 {{- $_ := set $c "login" (dict "type" "inCluster") -}}
+{{- else if eq $type "added" -}}
+{{- /*
+The record adding the cluster on the page wrote gives its server, CA and token, so a value for one would be a second
+answer, and a token here would be kept in the ConfigMap and in Helm's release record. The message names the fields and
+never repeats a value, which may be a token.
+*/ -}}
+{{- if or .server .caData $login.secretName $login.token -}}
+{{- fail (printf "cluster %q has clusters[].login.type added, so it takes no server, caData, secretName or token: adding it on the page gives netatlas those" .name) -}}
+{{- end -}}
+{{- $_ := set $c "login" (dict "type" "added") -}}
 {{- else -}}
 {{- if .server }}{{ $_ := set $c "server" .server }}{{ end -}}
 {{- if .caData }}{{ $_ := set $c "caData" .caData }}{{ end -}}

@@ -44,6 +44,12 @@ REFUSED_ADDRESSES.addSubnet('fe80::', 10, 'ipv6');
 // Agent, which hands out a pod's AWS credentials, at ::23 (Amazon EKS user guide, "Set up the Amazon EKS Pod Identity
 // Agent"). The block is refused whole, as 169.254.0.0/16 is for their IPv4 addresses.
 REFUSED_ADDRESSES.addSubnet('fd00:ec2::', 64, 'ipv6');
+// Compute Engine's metadata server on an IPv6-only VM (Google Cloud documentation, "About VM metadata", "IPv6 address
+// (only for IPv6-only VMs)"). Only this address: the rest of fd00::/8 may be a cluster's own network.
+REFUSED_ADDRESSES.addAddress('fd20:ce::254', 'ipv6');
+// Oracle Cloud Infrastructure's instance metadata service on an IPv6-only VNIC (OCI documentation, "Getting Instance
+// Metadata"). Only this address, for the same reason.
+REFUSED_ADDRESSES.addAddress('fd00:c1::a9fe:a9fe', 'ipv6');
 
 /**
  * Whether netatlas refuses to connect to `address` (IPv4, IPv6, IPv4-mapped IPv6 or NAT64). Anything that is not an IP

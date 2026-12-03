@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { SignedInBy } from '@/server/signed-in';
 import type { FrameData } from '@/server/views';
 import { LinkPicker, type PickerChoice } from './LinkPicker';
 import { SignOut } from './SignOut';
@@ -16,6 +17,8 @@ export interface NavProps {
   readonly findingsSources: FrameData['findingsSources'];
   /** The cluster dropdown's choices, which open the same view for another cluster. */
   readonly choices: readonly PickerChoice[];
+  /** Who the page is for (SignedIn.by): a session's tag, which is shown nowhere, or the name the proxy gave. */
+  readonly by: SignedInBy;
 }
 
 const href = (view: View, cluster?: string) => (view === 'overview' ? '/' : cluster ? `/${view}/${encodeURIComponent(cluster)}` : `/${view}`);
@@ -103,8 +106,11 @@ function Source({ live, children }: { live: boolean; children: ReactNode }) {
   );
 }
 
-/** The views column: the cluster dropdown under the name, the views, where the data comes from, and Sign out. */
-export function Nav({ view, cluster, clusters, reachable, trafficSources, findingsSources, choices }: NavProps) {
+/**
+ * The views column: the cluster dropdown under the name, the views, where the data comes from, and Sign out. With
+ * login.type proxy, the name the proxy gave stands above Sign out, as login.proxy.writers must write it.
+ */
+export function Nav({ view, cluster, clusters, reachable, trafficSources, findingsSources, choices, by }: NavProps) {
   const link = (to: View, label: string) => (
     <a className="nav-link" href={href(to, cluster)} aria-current={to === view ? 'page' : undefined}>
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" className="icon-stroke">
@@ -137,7 +143,8 @@ export function Nav({ view, cluster, clusters, reachable, trafficSources, findin
         {trafficSources ? <Source live={trafficSources.live}>{trafficSources.label}</Source> : null}
         <Source live={findingsSources.live}>{findingsSources.label}</Source>
       </div>
-      <SignOut />
+      {'user' in by ? <div className="nav-user">{`Signed in as ${by.user}`}</div> : null}
+      <SignOut proxy={'user' in by} />
     </nav>
   );
 }

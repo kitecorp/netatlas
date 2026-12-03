@@ -8,42 +8,48 @@ import { RemoveCluster, RemovedClusters } from '../clusters/RemoveCluster';
 import { Age } from '../frame/Age';
 import { LocalTime } from '../frame/LocalTime';
 
-/** A cluster added on the page: whether its setup note asks for it to be set up again. */
+/** A cluster added on the page, or a values entry with login type added waiting to be added there: the actions addedActions offers on it. */
 export interface AddedCluster {
   readonly setUpAgain: boolean;
+  readonly addOnPage: boolean;
+  readonly remove: boolean;
 }
 
-/** The clusters added on the page, by name; the values list every other one, and those are removed there. */
+/** The clusters added on the page, and the values entries waiting to be, by name; the values list every other one, and those are changed there. */
 export type AddedClusters = ReadonlyMap<string, AddedCluster>;
 
 const mapHref = (name: string) => `/map/${encodeURIComponent(name)}`;
 
 /**
- * The last cell of a row while any cluster was added on the page: what can be done with this one from here. Each control
- * names its cluster to a screen reader, which reaches it with no row header to say whose it is; what it shows stays short,
- * beside the cluster's name. Each name starts with the words shown, so a person using speech input reaches the control by
- * saying them.
+ * What can be done with a cluster from here, under its name: beside the ten columns of data, a column of their own makes
+ * the table wider than its box at a laptop's width. Each control names its cluster to a screen reader, which reaches it
+ * with no row header to say whose it is; what it shows stays short, under the cluster's name. Each name starts with the
+ * words shown, so a person using speech input reaches the control by saying them.
  */
-function ActionsCell({ name, added }: { name: string; added: AddedCluster | undefined }) {
-  if (added === undefined) return <td />;
+function RowActions({ name, added }: { name: string; added: AddedCluster }) {
   return (
-    <td>
-      <div className="actions row-actions">
-        {added.setUpAgain ? (
-          <a className="button button-link" href={setUpAgainPath(name)} aria-label={`Set it up again: ${name}`}>
-            Set it up again
-          </a>
-        ) : null}
-        <RemoveCluster cluster={name} />
-      </div>
-    </td>
+    <div className="actions row-actions">
+      {added.addOnPage ? (
+        <a className="button button-link" href={setUpAgainPath(name)} aria-label={`Add it on the page: ${name}`}>
+          Add it
+        </a>
+      ) : null}
+      {added.setUpAgain ? (
+        <a className="button button-link" href={setUpAgainPath(name)} aria-label={`Set it up again: ${name}`}>
+          Set it up again
+        </a>
+      ) : null}
+      {added.remove ? <RemoveCluster cluster={name} /> : null}
+    </div>
   );
 }
 
-function NameCell({ name }: { name: string }) {
+/** A row's first cell: the link to the cluster's map and, for a cluster added on the page or waiting to be, its actions. */
+function NameCell({ name, added }: { name: string; added: AddedCluster | undefined }) {
   return (
     <td className="name">
       <a href={mapHref(name)}>{name}</a>
+      {added === undefined ? null : <RowActions name={name} added={added} />}
     </td>
   );
 }
@@ -73,36 +79,34 @@ function Findings({ cells }: { cells: FindingsCells }) {
   );
 }
 
-/** One cluster's row; `actions` is its last cell, absent while no cluster was added on the page. */
-function Row({ row, renderedAt, actions }: { row: OverviewRow; renderedAt: string; actions: ReactNode }) {
+/** One cluster's row; `added` holds its actions, absent where it has none: a cluster the values list with another login. */
+function Row({ row, renderedAt, added }: { row: OverviewRow; renderedAt: string; added: AddedCluster | undefined }) {
   const age = (style: 'short' | 'long') => (row.kind === 'connecting' || row.dataAt === null ? null : <Age at={row.dataAt.toISOString()} renderedAt={renderedAt} style={style} />);
   switch (row.kind) {
     case 'connecting':
       return (
         <tr>
-          <NameCell name={row.name} />
+          <NameCell name={row.name} added={added} />
           <td colSpan={8} className="muted">
             Connecting
           </td>
           <td />
-          {actions}
         </tr>
       );
     case 'unreachable':
       return (
         <tr className="row-down">
-          <NameCell name={row.name} />
+          <NameCell name={row.name} added={added} />
           <td colSpan={8}>
             Unreachable since <LocalTime iso={row.since.toISOString()} />: {row.reason}. {lastData(row, age)}
           </td>
           <td className="age">{age('short')}</td>
-          {actions}
         </tr>
       );
     case 'reachable':
       return (
         <tr>
-          <NameCell name={row.name} />
+          <NameCell name={row.name} added={added} />
           <td>{row.kubernetes}</td>
           <td className="num">{row.workloads ?? CANNOT_READ}</td>
           <td className="num">{policyCountText(row.policies, 'cell')}</td>
@@ -112,19 +116,21 @@ function Row({ row, renderedAt, actions }: { row: OverviewRow; renderedAt: strin
           <Findings cells={row.findings} />
           {/* A reader starting again holds old data, which never reads as just updated. */}
           <td className="muted age">{row.reading ? <>reading, data from {age('short')}</> : age('short')}</td>
-          {actions}
         </tr>
       );
   }
 }
 
 /**
- * One row per cluster; a name opens the cluster's map. While any cluster was added on the page, a last column holds
- * Remove for each of those, and Set it up again where its setup note asks for it; an install that only lists clusters
- * in values shows the table as before. What a removal left shows above the table. `addCluster` puts the link to the
- * form at the end of the heading's line, outside the heading, so the section stays named Clusters: the overview shows
- * it whenever its first screen does not ask to add a cluster, so the page always has exactly one way to the form.
- * `query` is the overview's search, which decides what an empty table says.
+ * One row per cluster; a name opens the cluster's map. Under the name of each cluster added on the page sits Remove, and
+ * Set it up again where its setup note or renewal note asks for it; under the name of each one waiting to be added sits
+ * Add it. A cluster the values list with another login shows only its name. What a removal left shows above the table.
+ * `addCluster` puts the link to the form at the end of the heading's line, outside the heading, so the section stays
+ * named Clusters: the overview shows it whenever its first screen does not ask to add a cluster, so the page has exactly
+ * one way to the form.
+ * To a person not in login.proxy.writers the overview passes no added clusters and `addCluster` false, so this table
+ * shows no link and no actions, as for an install that only lists clusters in values: the server would refuse each of
+ * them. `query` is the overview's search, which decides what an empty table says.
  */
 export function ClusterTable({
   rows,
@@ -139,7 +145,6 @@ export function ClusterTable({
   addCluster: boolean;
   query: string;
 }) {
-  const withActions = added.size > 0;
   return (
     <RemovedClusters>
       <section className="section" aria-labelledby="clusters-title">
@@ -177,19 +182,14 @@ export function ClusterTable({
                   Failed controls in workloads<span className="th-line">critical · high</span>
                 </th>
                 <th scope="col">Updated</th>
-                {withActions ? (
-                  <th scope="col">
-                    <span className="visually-hidden">Actions</span>
-                  </th>
-                ) : null}
               </tr>
             </thead>
             <tbody>
               {rows.length ? (
-                rows.map((r) => <Row key={r.name} row={r} renderedAt={renderedAt} actions={withActions ? <ActionsCell name={r.name} added={added.get(r.name)} /> : null} />)
+                rows.map((r) => <Row key={r.name} row={r} renderedAt={renderedAt} added={added.get(r.name)} />)
               ) : (
                 <tr>
-                  <td colSpan={withActions ? 11 : 10} className="empty">
+                  <td colSpan={10} className="empty">
                     {emptyTableText(query)}
                   </td>
                 </tr>

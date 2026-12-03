@@ -19,10 +19,14 @@ export type KubeMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 export interface KubeRequester {
   /**
    * Sends one request to `path` of the cluster, with `body` as JSON when there is one, of `contentType`
-   * (`application/json` unless given). Never throws: a failure is an answer with its reason.
+   * (`application/json` unless given), asking for `accept` (`application/json` unless given: another form, such as an
+   * object's metadata alone, is still JSON). Never throws: a failure is an answer with its reason.
    */
-  request(method: KubeMethod, path: string, o?: { body?: unknown; contentType?: string; signal?: AbortSignal }): Promise<KubeAnswer>;
+  request(method: KubeMethod, path: string, o?: { body?: unknown; contentType?: string; accept?: string; signal?: AbortSignal }): Promise<KubeAnswer>;
 }
+
+/** The API path of the Secret `name` in `namespace`, each part encoded, as a GET or PATCH of it names it. */
+export const secretPath = (namespace: string, name: string): string => `/api/v1/namespaces/${encodeURIComponent(namespace)}/secrets/${encodeURIComponent(name)}`;
 
 const NOT_JSON = "the API server's answer was not JSON";
 
@@ -67,7 +71,7 @@ export function kubeRequester(kc: KubeConfig, opts: { timeoutMs?: number; maxByt
       const body = o.body === undefined ? undefined : JSON.stringify(o.body);
       const sent = body === undefined ? {} : { 'Content-Type': o.contentType ?? 'application/json', 'Content-Length': String(Buffer.byteLength(body)) };
       let url: URL;
-      const options: RequestOptions = { headers: { Accept: 'application/json', ...sent } };
+      const options: RequestOptions = { headers: { Accept: o.accept ?? 'application/json', ...sent } };
       try {
         url = new URL(`${(kc.getCurrentCluster()?.server ?? '').replace(/\/+$/, '')}${path}`);
         await kc.applyToHTTPSOptions(options);

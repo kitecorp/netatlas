@@ -1,10 +1,12 @@
 import { expect, it } from 'vitest';
-import { cannotReadLines } from './cannot-read';
-import { SHOP } from './fixtures/shop';
+import { cannotReadLines, outboundCannotReadLines } from './cannot-read';
+import { AMBIENT_SHOP, RECOMMENDER_AT_SERVICE, SHOP, withPolicies } from './fixtures/shop';
 import type { ClusterResources, WatchedKind } from './types';
 
-/** SHOP as a reader delivers it when the API server refuses these kinds: each named in readErrors. */
-const refusing = (...kinds: WatchedKind[]): ClusterResources => ({ ...SHOP, readErrors: kinds.map((kind) => ({ kind, reason: 'forbidden' as const })) });
+/** `r` as a reader delivers it when the API server refuses these kinds: each named in readErrors. */
+const refusingIn = (r: ClusterResources, ...kinds: WatchedKind[]): ClusterResources => ({ ...r, readErrors: kinds.map((kind) => ({ kind, reason: 'forbidden' as const })) });
+/** SHOP, whose pods run sidecars and whose policies all have selectors, refusing these kinds. */
+const refusing = (...kinds: WatchedKind[]): ClusterResources => refusingIn(SHOP, ...kinds);
 
 // The views read the namespaces, the pods, the ReplicaSets and Jobs that own pods, both kinds of policy, the
 // ServiceEntries and the Sidecars, and name each of them netatlas may not read, always in that order. Without the
@@ -34,4 +36,41 @@ it.each<[string, ClusterResources, string[]]>([
   ],
 ])('cannotReadLines: %s', (_name, r, expected) => {
   expect(cannotReadLines(r)).toStrictEqual(expected);
+});
+
+// Services, Gateways and GatewayClasses matter only where a waypoint may decide calls: to a pod in ambient mode, or
+// through a policy attached by targetRefs. So the Policy map and the Traffic page name them only in such a cluster, after
+// the kinds above and in this order, while the Overview names every kind netatlas may not read.
+it.each<[string, ClusterResources, string[]]>([
+  ['Services refused, with pods in ambient mode', refusingIn(AMBIENT_SHOP, 'services'), ["Cannot read Services: netatlas's role does not allow it."]],
+  ['GatewayClasses refused, with pods in ambient mode', refusingIn(AMBIENT_SHOP, 'gatewayclasses'), ["Cannot read GatewayClasses: netatlas's role does not allow it."]],
+  ['Gateways refused, with a policy attached by targetRefs and no pod in ambient mode', refusingIn(withPolicies(SHOP, RECOMMENDER_AT_SERVICE), 'gateways'), ["Cannot read Gateways: netatlas's role does not allow it."]],
+  ['all three refused, with neither a pod in ambient mode nor a policy attached by targetRefs', refusing('services', 'gateways', 'gatewayclasses'), []],
+  [
+    'every kind refused, with pods in ambient mode, in another order',
+    refusingIn(AMBIENT_SHOP, 'gatewayclasses', 'sidecars', 'services', 'serviceentries', 'daemonsets', 'gateways', 'jobs', 'replicasets', 'authorizationpolicies', 'networkpolicies', 'pods', 'namespaces'),
+    [
+      "Cannot read Namespaces: netatlas's role does not allow it.",
+      "Cannot read Pods: netatlas's role does not allow it.",
+      "Cannot read ReplicaSets: netatlas's role does not allow it.",
+      "Cannot read Jobs: netatlas's role does not allow it.",
+      "Cannot read NetworkPolicies: netatlas's role does not allow it.",
+      "Cannot read AuthorizationPolicies: netatlas's role does not allow it.",
+      "Cannot read ServiceEntries: netatlas's role does not allow it.",
+      "Cannot read Sidecars: netatlas's role does not allow it.",
+      "Cannot read Services: netatlas's role does not allow it.",
+      "Cannot read Gateways: netatlas's role does not allow it.",
+      "Cannot read GatewayClasses: netatlas's role does not allow it.",
+    ],
+  ],
+])('cannotReadLines, where a waypoint may decide calls: %s', (_name, r, expected) => {
+  expect(cannotReadLines(r)).toStrictEqual(expected);
+});
+
+// Outbound rests on none of the kinds that place a waypoint, so its part names none of their lines, even with pods in
+// ambient mode; it still names a kind it rests on (here ServiceEntries).
+it('outboundCannotReadLines: the waypoint kinds and ServiceEntries refused, with pods in ambient mode', () => {
+  expect(outboundCannotReadLines(refusingIn(AMBIENT_SHOP, 'gatewayclasses', 'services', 'serviceentries', 'gateways'))).toStrictEqual([
+    "Cannot read ServiceEntries: netatlas's role does not allow it.",
+  ]);
 });

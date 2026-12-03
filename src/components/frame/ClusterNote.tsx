@@ -4,9 +4,18 @@ import type { ClusterSnapshot } from '@/model/types';
 import { Age } from './Age';
 import { LocalTime } from './LocalTime';
 
-/** What a person should do about netatlas's access to a cluster added on the page: it holds whether the cluster is live or not. */
+/**
+ * What a person should do about netatlas's access to a cluster added on the page: the setup's note, then the renewal's,
+ * each whether the cluster is live or not. Every signed-in person sees them: one who may not set the cluster up again
+ * can tell one who may.
+ */
 function SetupNote({ c }: { c: ClusterSnapshot }) {
-  return c.setupNote === undefined ? null : <p className="banner banner-open">{c.setupNote}</p>;
+  return (
+    <>
+      {c.setupNote === undefined ? null : <p className="banner banner-open">{c.setupNote}</p>}
+      {c.renewalNote === undefined ? null : <p className="banner banner-open">{c.renewalNote}</p>}
+    </>
+  );
 }
 
 /**

@@ -39,11 +39,18 @@ const toBottomOf = (element: Locator) =>
 test('overview.png: the overview of both clusters', async ({ page }) => {
   await page.goto('/');
 
-  for (const cluster of ['atlas-a', 'atlas-b']) {
-    await expect(page.getByRole('row', { name: new RegExp(`^${cluster}`) }).getByRole('cell').last()).toHaveText(/^\d+ s ago$/, { timeout: 30_000 });
+  // Until netatlas has read Kubescape, atlas-b's findings are one cell that says it is reading, and after that two, so
+  // they are waited for first: only then is atlas-b's Updated cell where the loop below reads it.
+  await expect(page.getByRole('row', { name: /^atlas-b/ }).getByRole('cell').nth(7)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
+  // Each row's Updated cell, its last, is read by its position, as journey 01 reads it: atlas-a's findings take one cell
+  // where atlas-b's take two.
+  for (const [cluster, updated] of [
+    [/^atlas-a/, 8],
+    [/^atlas-b/, 9],
+  ] as const) {
+    await expect(page.getByRole('row', { name: cluster }).getByRole('cell').nth(updated)).toHaveText(/^\d+ s ago$/, { timeout: 30_000 });
   }
   await expect(page.getByRole('navigation', { name: 'Views' })).toContainText('Kubernetes API, 2 of 2');
-  await expect(page.getByRole('row', { name: /^atlas-b/ }).getByRole('cell').nth(7)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
   await take(page, 'overview.png');
 });
 

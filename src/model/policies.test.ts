@@ -2,7 +2,22 @@ import { describe, expect, it } from 'vitest';
 import { DEV, PROD } from './fixtures/clusters';
 import { withStatus } from './fixtures/findings';
 import { dataOf, RECOMMENDER_IN_FROM_CLIENT, RECORDS, replacing, TRAFFIC_RECORDS, trafficResources, withAppContainers, withoutPods, withPods } from './fixtures/observed';
-import { app, authorizationPolicy, networkPolicy, SHOP, withPolicies } from './fixtures/shop';
+import {
+  app,
+  authorizationPolicy,
+  gateway,
+  networkPolicy,
+  RECOMMENDER_AT_SERVICE,
+  recommenderAs,
+  service,
+  SHOP,
+  WAYPOINT_FOR_ALL,
+  WAYPOINT_FRONTEND,
+  WAYPOINT_SHOP,
+  withGateways,
+  withPolicies,
+  withServices,
+} from './fixtures/shop';
 import { coverage, missingPolicyText, policyRows, suggestedRows } from './policies';
 import type { ClusterResources, ClusterSnapshot, NetworkPolicyObject, PolicyRef } from './types';
 
@@ -63,8 +78,18 @@ describe('the policy list of a cluster whose role refuses a policy kind', () => 
   });
 });
 
+// Istio compares a target's group and kind together, so a Gateway target with no group attaches nowhere (istio/istio
+// d7bcf1d, pilot/pkg/model/policyattachment.go, matchesGroupKind).
 const waypoint = authorizationPolicy('shop', 'cart-waypoint', { targetRefs: [{ kind: 'Gateway', name: 'waypoint' }], rules: [{}] });
 const gatewayCallers = authorizationPolicy('ingress', 'gateway-callers', { selector: { matchLabels: { app: 'gateway' } }, rules: [{}] });
+/** A policy of `namespace` aimed at one target, by targetRefs. */
+const aimedAt = (namespace: string, name: string, target: { group: string; kind: string; name: string }) => authorizationPolicy(namespace, name, { targetRefs: [target], rules: [{}] });
+const GATEWAY_API = 'gateway.networking.k8s.io';
+/** WAYPOINT_SHOP with an ingress Gateway in shop, of Istio's class for gateways, which is no waypoint class. */
+const WITH_INGRESS_GATEWAY: ClusterResources = {
+  ...withGateways(WAYPOINT_SHOP, gateway('shop', 'shop-ingress', { className: 'istio', labels: {}, listeners: [{ port: 80, protocol: 'HTTP', from: 'Same' }] })),
+  gatewayClasses: [...(typeof WAYPOINT_SHOP.gatewayClasses === 'string' ? [] : WAYPOINT_SHOP.gatewayClasses), { name: 'istio', controllerName: 'istio.io/gateway-controller', labels: {} }],
+};
 
 it.each<[string, ClusterSnapshot[], { cluster?: string; query?: string }, [string, string[]][]]>([
   ['a cluster filter keeps that cluster only', [PROD, DEV], { cluster: 'dev-eu' }, [['dev-eu', ['web-1', 'web-2', 'web-3']]]],
@@ -76,8 +101,99 @@ it.each<[string, ClusterSnapshot[], { cluster?: string; query?: string }, [strin
 });
 
 it.each<[string, ClusterResources, string, { covers: string[]; notes: string[] }]>([
-  ['a policy attached by targetRefs is not evaluated', withPolicies(SHOP, waypoint), 'cart-waypoint', { covers: [], notes: ['Not evaluated: attached by targetRef or targetRefs, not by a selector.'] }],
+  ['a Gateway target with no group, which Istio matches nowhere', withPolicies(WAYPOINT_SHOP, waypoint), 'cart-waypoint', { covers: [], notes: ['Enforced nowhere: Istio matches a Gateway target only with group gateway.networking.k8s.io.'] }],
   ['an Istio policy on a workload outside the mesh is not enforced', withPolicies(SHOP, gatewayCallers), 'gateway-callers', { covers: ['Deployment gateway'], notes: ['Istio not enforced'] }],
+  // The waypoint applies a policy aimed at a Service it serves to the calls to that Service, one aimed at the waypoint
+  // to every call it receives, and the root namespace's one aimed at the class istio-waypoint at every waypoint.
+  [
+    'a Service target, the Service using a waypoint',
+    withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE),
+    'recommender-at-service',
+    { covers: ['Deployment recommender'], notes: ['At waypoint shop / waypoint, for calls to Service recommender.'] },
+  ],
+  [
+    'a Gateway target, a waypoint',
+    withPolicies(WAYPOINT_SHOP, WAYPOINT_FRONTEND),
+    'waypoint-frontend',
+    { covers: ['Deployment cart', 'Deployment frontend', 'Deployment recommender'], notes: ['At waypoint shop / waypoint: decides calls to the Services that use it, not calls straight to their pods.'] },
+  ],
+  [
+    'the class istio-waypoint, from the root namespace',
+    withPolicies(WAYPOINT_SHOP, aimedAt('istio-system', 'mesh-waypoints', { group: GATEWAY_API, kind: 'GatewayClass', name: 'istio-waypoint' })),
+    'mesh-waypoints',
+    { covers: ['Deployment cart', 'Deployment frontend', 'Deployment recommender'], notes: ['At every waypoint of the mesh: decides calls to the Services and pods that use them.'] },
+  ],
+  // The waypoint takes calls addressed to pods too, and a waypoint applies a GatewayClass policy to every call it takes,
+  // as it applies one aimed at it (policyattachment.go at Istio 1.32.0), so the note says so as the Gateway note does.
+  [
+    'the class istio-waypoint, from the root namespace, where the waypoint takes calls to pods too',
+    withPolicies(WAYPOINT_FOR_ALL, aimedAt('istio-system', 'mesh-waypoints', { group: GATEWAY_API, kind: 'GatewayClass', name: 'istio-waypoint' })),
+    'mesh-waypoints',
+    { covers: ['Deployment cart', 'Deployment frontend', 'Deployment recommender'], notes: ['At every waypoint of the mesh: decides calls to the Services and pods that use them.'] },
+  ],
+  // recommender-a selects one of recommender's two pods and uses the waypoint by its namespace's label: the policy
+  // covers recommender, whose pod it decides calls to.
+  [
+    'a Service target, the Service selecting one pod of two and using a waypoint',
+    withPolicies(
+      withServices(recommenderAs(WAYPOINT_SHOP, ['recommender-8f6b5d4c7-z5p9k', { slot: 'a' }], ['recommender-8f6b5d4c7-c4n7r', { slot: 'b' }]), service('shop', 'recommender-a', { slot: 'a' })),
+      aimedAt('shop', 'recommender-a-callers', { group: '', kind: 'Service', name: 'recommender-a' }),
+    ),
+    'recommender-a-callers',
+    { covers: ['Deployment recommender'], notes: ['At waypoint shop / waypoint, for calls to Service recommender-a.'] },
+  ],
+  [
+    'a Service target in a cluster with no Gateway API',
+    withPolicies(SHOP, RECOMMENDER_AT_SERVICE),
+    'recommender-at-service',
+    { covers: [], notes: ['Enforced nowhere: this cluster has no Gateway API, so it has no waypoint or Gateway to apply it.'] },
+  ],
+  // The group is served, so this is no cluster without a Gateway API, but not at v1, the one version netatlas reads.
+  [
+    'a Gateway target in a cluster that serves the Gateway API without v1',
+    withPolicies({ ...WAYPOINT_SHOP, gateways: 'no-v1', gatewayClasses: 'no-v1' }, WAYPOINT_FRONTEND),
+    'waypoint-frontend',
+    { covers: [], notes: ['Not evaluated: the cluster serves the Gateway API without version v1, which netatlas reads.'] },
+  ],
+  ['a Service target, no such Service', withPolicies(WAYPOINT_SHOP, aimedAt('shop', 'search-callers', { group: '', kind: 'Service', name: 'search' })), 'search-callers', { covers: [], notes: ['Enforced nowhere: this namespace has no Service search.'] }],
+  [
+    'a Service target, the Service using no waypoint',
+    withPolicies(withServices(WAYPOINT_SHOP, service('shop', 'recommender', { app: 'recommender' }, { 'istio.io/use-waypoint': 'none' })), RECOMMENDER_AT_SERVICE),
+    'recommender-at-service',
+    { covers: [], notes: ['Enforced nowhere: Service recommender uses no waypoint, and only a waypoint applies a policy attached to a Service.'] },
+  ],
+  [
+    'the class istio-waypoint, from another namespace',
+    withPolicies(WAYPOINT_SHOP, aimedAt('shop', 'shop-waypoints', { group: GATEWAY_API, kind: 'GatewayClass', name: 'istio-waypoint' })),
+    'shop-waypoints',
+    { covers: [], notes: ["Enforced nowhere: a policy attached to a GatewayClass applies only from the mesh's root namespace, istio-system."] },
+  ],
+  [
+    'a Gateway target, a Gateway that is no waypoint',
+    withPolicies(WITH_INGRESS_GATEWAY, aimedAt('shop', 'shop-gateway', { group: GATEWAY_API, kind: 'Gateway', name: 'shop-ingress' })),
+    'shop-gateway',
+    { covers: [], notes: ['Not evaluated: attached to Gateway shop-ingress, which is no waypoint. netatlas does not evaluate policies attached to ingress gateways yet.'] },
+  ],
+  [
+    'a ServiceEntry target',
+    withPolicies(WAYPOINT_SHOP, aimedAt('shop', 'partner-api-callers', { group: 'networking.istio.io', kind: 'ServiceEntry', name: 'partner-api' })),
+    'partner-api-callers',
+    { covers: [], notes: ['Not evaluated: attached to ServiceEntry partner-api. netatlas does not evaluate policies for ServiceEntries yet.'] },
+  ],
+  [
+    'a Gateway target where the role may not read Gateways',
+    withPolicies({ ...WAYPOINT_SHOP, gateways: [], readErrors: [{ kind: 'gateways', reason: 'forbidden' }] }, WAYPOINT_FRONTEND),
+    'waypoint-frontend',
+    { covers: [], notes: ["Not evaluated: netatlas's role may not read Gateways."] },
+  ],
+  ['a Gateway target, no such Gateway', withPolicies(WAYPOINT_SHOP, aimedAt('shop', 'gone-callers', { group: GATEWAY_API, kind: 'Gateway', name: 'gone' })), 'gone-callers', { covers: [], notes: ['Enforced nowhere: this namespace has no Gateway gone.'] }],
+  // A Service target whose waypoint netatlas cannot tell reads "Not evaluated" with the reason, as the refused kinds do.
+  [
+    'a Service target, the Service sending a share of its calls to a second waypoint',
+    withPolicies(withServices(WAYPOINT_SHOP, service('shop', 'recommender', { app: 'recommender' }, { 'istio.io/use-waypoint-canary': 'waypoint-v2' })), RECOMMENDER_AT_SERVICE),
+    'recommender-at-service',
+    { covers: [], notes: ['Not evaluated: its Service recommender sends a share of its calls to a second waypoint, shop / waypoint-v2 (istio.io/use-waypoint-canary).'] },
+  ],
 ])('policy notes %#: %s', (_name, r, name, expected) => {
   const row = policyRows([withShop(r)], { query: name })[0]?.rows.find((x) => x.name === name);
   expect(row && { covers: row.covers, notes: row.notes }).toStrictEqual(expected);
@@ -157,7 +273,7 @@ describe("Kubescape's suggestions in the Policies view", () => {
     ['open workloads first, then the others', [observedCluster(AS_ATLAS_B)], {}, ['shop / recommender', 'traffic / client', 'traffic / server']],
     ['a workload a policy restricts after the open ones, whatever its name', [observedCluster(withPolicies(AS_ATLAS_B, RECOMMENDER_IN_FROM_CLIENT))], {}, ['traffic / client', 'shop / recommender', 'traffic / server']],
     ['the search server keeps one row', [observedCluster(AS_ATLAS_B)], { query: 'server' }, ['traffic / server']],
-    // Ruling 13: the search reads the namespace, the workload's name and Kubescape's name for the policy, as the policy
+    // The search reads the namespace, the workload's name and Kubescape's name for the policy, as the policy
     // list's own search reads its fields: part of one, ignoring case and the spaces around the query.
     ['the search matches the namespace, ignoring case and spaces around it', [observedCluster(AS_ATLAS_B)], { query: '  SHOP  ' }, ['shop / recommender']],
     ["the search matches Kubescape's name for the policy, ignoring case", [observedCluster(AS_ATLAS_B)], { query: 'Deployment-C' }, ['traffic / client']],

@@ -22,6 +22,11 @@ it.each<[string, boolean]>([
   ['fd00:ec2::253', true],
   ['fd00:ec3::1', false],
   ['fd00:ec2:0:1::1', false],
+  // Two more clouds' metadata servers, each at one IPv6 address: alone, as the rest of fd00::/8 may be a cluster's own.
+  ['fd20:ce::254', true],
+  ['fd00:c1::a9fe:a9fe', true],
+  ['fd20:ce::253', false],
+  ['fd00:c1::a9fe:a9ff', false],
   // Alibaba Cloud's metadata service, alone: the rest of 100.64.0.0/10 may be a cluster's own network.
   ['100.100.100.200', true],
   ['100.100.100.201', false],
@@ -69,6 +74,8 @@ it.each<[string, { url: string } | { refused: string }]>([
   ['https://[::ffff:127.0.0.1]:6443', { refused: 'https://[::ffff:127.0.0.1]:6443 is a loopback or metadata address, which netatlas never connects to.' }],
   ['https://2130706433:6443', { refused: 'https://2130706433:6443 is a loopback or metadata address, which netatlas never connects to.' }],
   ['https://[::]:6443', { refused: 'https://[::]:6443 is a loopback or metadata address, which netatlas never connects to.' }],
+  ['https://[fd20:ce::254]', { refused: 'https://[fd20:ce::254] is a loopback or metadata address, which netatlas never connects to.' }],
+  ['https://[fd00:c1::a9fe:a9fe]', { refused: 'https://[fd00:c1::a9fe:a9fe] is a loopback or metadata address, which netatlas never connects to.' }],
   // A refusal names the server as pasted up to its path, never the path.
   ['https://[::ffff:127.0.0.1]:6443/k8s/clusters/c-1', { refused: 'https://[::ffff:127.0.0.1]:6443 is a loopback or metadata address, which netatlas never connects to.' }],
   ['https://h:6443/k8s/clusters/c-1', { url: 'https://h:6443/k8s/clusters/c-1' }],

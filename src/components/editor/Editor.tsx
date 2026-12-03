@@ -11,7 +11,6 @@ import type { Coverage } from '@/model/policies';
 import { policyEffect } from '@/model/policy-effect';
 import { draftNotes, type Suggestion } from '@/model/suggestion';
 import type { ClusterResources, NetworkPolicyObject } from '@/model/types';
-import type { Settings } from '@/server/settings';
 import { copyYaml } from './copy';
 import { CoverageCard } from './CoverageCard';
 import { Lock } from './Lock';
@@ -56,8 +55,8 @@ export interface EditorProps {
    */
   readonly tokenGoesTo: string;
   readonly reachable: boolean;
-  /** The install's mode (settings.json): in writer the token panel also offers netatlas's own account, in viewer only the token. */
-  readonly installMode: Settings['mode'];
+  /** Whether the token panel also offers netatlas's own account (offersNetatlasAccount); else only the token. */
+  readonly offersNetatlas: boolean;
   /** Set on a suggestion's page: the editor creates the policy, which the cluster does not have yet. */
   readonly create?: CreateContext;
 }
@@ -69,7 +68,7 @@ export interface EditorProps {
  * cluster moved on. In create mode the draft is Kubescape's suggestion, named in a field of its own,
  * and what it would change is worked out again on every edit.
  */
-export function Editor({ cluster, policy, coverage, tokenHint, tokenGoesTo, reachable, installMode, create }: EditorProps) {
+export function Editor({ cluster, policy, coverage, tokenHint, tokenGoesTo, reachable, offersNetatlas, create }: EditorProps) {
   const [s, dispatch] = useReducer(reduce, policy, create ? startCreate : startSession);
   const [sending, setSending] = useState<WriteAs | null>(null);
   const status = useRef<HTMLDivElement>(null);
@@ -199,7 +198,7 @@ export function Editor({ cluster, policy, coverage, tokenHint, tokenGoesTo, reac
         {s.tokenOpen && s.phase === 'reviewing' ? (
           <TokenPanel
             mode={s.mode}
-            offersNetatlas={installMode === 'writer'}
+            offersNetatlas={offersNetatlas}
             token={s.token}
             hint={tokenHint}
             tokenGoesTo={tokenGoesTo}

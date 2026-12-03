@@ -3,13 +3,14 @@ import { POST as signInPOST } from '@/app/api/session/route';
 import type { KubeAnswer, KubeRequester } from './kube-request';
 import type { ClusterConfig } from './registry';
 import { bodyOf, cookieOf, SETTINGS, signInRequest, tagOf, withSession } from './session.fixture';
-import { decideObject, plannedObjects, recordOf, rulesHash, setupResponse, type AddedRecord, type SetupObject } from './setup';
+import { decideObject, plannedObjects, rulesHash, setupResponse, type AddedRecord, type SetupObject } from './setup';
 import { setupDepsFor } from './setup-deps';
 import {
   fakeCluster,
   fakeOwn,
   fakeClock,
   fakeSetupDeps,
+  NETATLAS_USER,
   PATHS,
   pastedKubeconfig,
   RECORD,
@@ -25,11 +26,10 @@ import {
   type FakeCluster,
   type FakeClusterOptions,
 } from './setup.fixture';
-import { heldSleep } from './sign-in.fixture';
 import { requireSession, type SignedIn } from './signed-in';
 
 // Before any module loads: the session routes read the settings NETATLAS_SETTINGS_FILE names, and setupDepsFor reads
-// the two rules files beside them, as the chart mounts all three from netatlas's ConfigMap into /etc/netatlas.
+// the three rules files beside them, as the chart mounts all four from netatlas's ConfigMap into /etc/netatlas.
 const server = await vi.hoisted(async () => {
   const { serverSettingsFile } = await import('./session.fixture');
   const { writeRulesFiles } = await import('./setup.fixture');
@@ -58,9 +58,11 @@ vi.mock('./store', async (importOriginal) => {
   const real = await importOriginal<typeof import('./store')>();
   return { ...real, getStore: () => (registry.clusters === undefined ? undefined : real.createStore({ clusters: registry.clusters })) };
 });
+// The registry's clusters here are the values' entries, so the login a name is listed with is its entry's.
 vi.mock('./start', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./start')>()),
   registeredCluster: (name: string) => registry.clusters?.find((c) => c.name === name),
+  listedLogin: (name: string) => registry.clusters?.find((c) => c.name === name)?.login.type,
 }));
 
 // One session for the file, signed in through the real route, so the setup gets the SignedIn requireSession makes.
@@ -102,7 +104,7 @@ type DepsOptions = Omit<Parameters<typeof fakeSetupDeps>[0], 'cluster'>;
 /** What a row reads from its cluster and clock once the setup has ended. */
 type After = (c: FakeCluster, clock: FakeClock) => unknown;
 
-const MARKERS = /paste-under-test|token-under-test/;
+const MARKERS = /paste-under-test|token-under-test|tr-token/;
 const BODY = { name: 'atlas-b-added', kubeconfig: pastedKubeconfig() };
 /** Resolves after one macrotask: a setup whose fakes all answer at once has then done all it was going to do. */
 const macrotask = <T>(value: T): Promise<T> => new Promise((resolve) => setImmediate(() => resolve(value)));
@@ -142,17 +144,42 @@ async function linesSoFar(response: Response): Promise<string[]> {
 }
 
 /**
- * Starts a setup of `name` that waits for its token, which Kubernetes never fills, and holds at its first wait; it ends
- * after the row. The sleep's `called` settles once it waits. Its answer is read in the background, as a browser reads it.
+ * A fake cluster's options that hold the answer to its first TokenRequest until `release`; every other request answers
+ * at once. `called` settles once that TokenRequest was sent.
  */
-function heldSetup(name: string): ReturnType<typeof heldSleep> {
-  const held = heldSleep();
+function heldTokenRequest(): { options: Pick<FakeClusterOptions, 'before' | 'hold'>; called: Promise<void>; release(): void } {
+  const called = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  let holding = false;
+  return {
+    called: called.promise,
+    release: () => released.resolve(),
+    options: {
+      before: (call) => {
+        if (call.path === PATHS.tokenRequest) called.resolve();
+      },
+      hold: (call) => {
+        if (holding || call.path !== PATHS.tokenRequest) return undefined;
+        holding = true;
+        return released.promise;
+      },
+    },
+  };
+}
+
+/**
+ * Starts a setup of `name` whose TokenRequest is never answered while the row runs, so it holds its name; it ends after
+ * the row. Its answer is read in the background, as a browser reads it. `waits` settles once the setup waits for its
+ * TokenRequest's answer, or once its answer ended without one, saying which.
+ */
+function heldSetup(name: string): { waits: Promise<string> } {
+  const held = heldTokenRequest();
   const controller = new AbortController();
   running.push({ controller, release: held.release });
-  const f = fakeSetupDeps({ cluster: fakeCluster({ fillsToken: false }), sleep: held.sleep });
+  const f = fakeSetupDeps({ cluster: fakeCluster(held.options) });
   const answer = setupResponse(setupRequest({ ...BODY, name }, { signal: controller.signal }), signedIn, f.deps);
-  void answer.then((r: Response) => r.text()).catch(() => undefined);
-  return held;
+  const ended = answer.then((r: Response) => r.text()).catch(() => undefined);
+  return { waits: Promise.race([held.called.then(() => 'waiting for its token'), ended.then(() => 'ended without asking for a token')]) };
 }
 
 const failedLog = () => `cluster {"event":"setup-failed","cluster":"atlas-b-added","server":"h","session":"${tag}"}`;
@@ -179,20 +206,28 @@ const PLANNED: SetupObject[] = [
     namespace: 'netatlas-access',
     body: { apiVersion: 'v1', kind: 'ServiceAccount', metadata: { name: 'netatlas', namespace: 'netatlas-access', labels: SETUP_LABELS, annotations: SET_UP_BY } },
   },
+  // The one rule that lets the account make tokens of itself, by its own name, so the token netatlas keeps can expire.
   {
-    kind: 'Secret',
-    name: 'netatlas-token',
+    kind: 'Role',
+    name: 'netatlas-renew',
     namespace: 'netatlas-access',
     body: {
-      apiVersion: 'v1',
-      kind: 'Secret',
-      type: 'kubernetes.io/service-account-token',
-      metadata: {
-        name: 'netatlas-token',
-        namespace: 'netatlas-access',
-        labels: SETUP_LABELS,
-        annotations: { 'kubernetes.io/service-account.name': 'netatlas', 'netatlas.dev/set-up-by': 't.default' },
-      },
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      kind: 'Role',
+      metadata: { name: 'netatlas-renew', namespace: 'netatlas-access', labels: SETUP_LABELS, annotations: SET_UP_BY },
+      rules: [{ apiGroups: [''], resources: ['serviceaccounts/token'], verbs: ['create'], resourceNames: ['netatlas'] }],
+    },
+  },
+  {
+    kind: 'RoleBinding',
+    name: 'netatlas-renew',
+    namespace: 'netatlas-access',
+    body: {
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      kind: 'RoleBinding',
+      metadata: { name: 'netatlas-renew', namespace: 'netatlas-access', labels: SETUP_LABELS, annotations: SET_UP_BY },
+      roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'netatlas-renew' },
+      subjects: ACCOUNT,
     },
   },
   {
@@ -228,19 +263,21 @@ const PLANNED: SetupObject[] = [
     },
   },
 ];
-const [NAMESPACE, SERVICE_ACCOUNT, , READER_ROLE] = PLANNED as [SetupObject, SetupObject, SetupObject, SetupObject];
+const [NAMESPACE, SERVICE_ACCOUNT, , , READER_ROLE] = PLANNED as [SetupObject, SetupObject, SetupObject, SetupObject, SetupObject];
 
 // The account is bound by name only: netatlas reads an added cluster with that ServiceAccount's token, so the group of
-// an access release is never bound here. viewer gets no writer role or binding.
+// an access release is never bound here. No token Secret: netatlas asks the cluster for a token that expires. viewer
+// gets no writer role or binding.
 it.each<[string, 'writer' | 'viewer', SetupObject[]]>([
   ['writer', 'writer', PLANNED],
-  ['viewer', 'viewer', PLANNED.slice(0, 5)],
+  ['viewer', 'viewer', PLANNED.slice(0, 6)],
 ])('the objects a setup in %s plans, in their order', (_name, mode, expected) => {
   expect(plannedObjects(mode, RULES, 't.default')).toStrictEqual(expected);
 });
 
-it('the rules hash is the SHA-256 of both rule lists as JSON', () => {
-  expect(rulesHash(RULES.reader, RULES.writer)).toBe(RULES_HASH);
+// A later change of the renew rule asks for a new setup, as a change of the other two does.
+it('the rules hash is the SHA-256 of the three rule lists as JSON', () => {
+  expect(rulesHash(RULES.reader, RULES.writer, RULES.renew)).toBe(RULES_HASH);
 });
 
 const madeByChart = (rules: unknown[]): KubeAnswer => ({
@@ -294,7 +331,7 @@ it.each<[string, SetupObject, KubeAnswer, ReturnType<typeof decideObject>]>([
 /** A body of exactly `bytes` bytes: BODY as JSON, then spaces, which JSON allows after a value. */
 const bodyOfBytes = (bytes: number): string => JSON.stringify(BODY).padEnd(bytes, ' ');
 /** A record of atlas-b-added, set up earlier for `server`. */
-const addedFor = (server: string): AddedRecord => ({ server, caData: SETUP_CA, token: 'token-under-test', mode: 'writer', rules: RULES_HASH, version: '0.5.0', at: '2026-11-29T12:00:00.000Z' });
+const addedFor = (server: string): AddedRecord => ({ ...RECORD, server });
 
 // Refused before a step runs: the Host check before the body is read, then the body, then the name. None of these
 // connects to anything.
@@ -326,7 +363,6 @@ it.each<[string, Request, DepsOptions, number, unknown]>([
     400,
     { message: "A cluster name is a DNS label: lower case letters, digits and '-', at most 63 characters." },
   ],
-  ['the name of a cluster in the values', setupRequest({ ...BODY, name: 'local' }), {}, 409, { message: 'netatlas already reads a cluster named local from its values.' }],
   [
     'the name of a cluster set up for another server',
     setupRequest(BODY),
@@ -344,30 +380,47 @@ it.each<[string, Request, DepsOptions, number, unknown]>([
 });
 
 const KUBE_SYSTEM = '{"step":"get Namespace kube-system","status":200}';
+const PASTE_REVIEW = '{"step":"create SelfSubjectReview for the pasted login","status":201}';
 const CREATED = [
   '{"step":"create Namespace netatlas-access","status":201}',
   '{"step":"create ServiceAccount netatlas in netatlas-access","status":201}',
-  '{"step":"create Secret netatlas-token in netatlas-access","status":201}',
+  '{"step":"create Role netatlas-renew in netatlas-access","status":201}',
+  '{"step":"create RoleBinding netatlas-renew in netatlas-access","status":201}',
   '{"step":"create ClusterRole netatlas-reader","status":201}',
   '{"step":"create ClusterRoleBinding netatlas-reader","status":201}',
 ];
 const WRITER_CREATED = ['{"step":"create ClusterRole netatlas-writer","status":201}', '{"step":"create ClusterRoleBinding netatlas-writer","status":201}'];
+/** The metadata-only read of an earlier release's token Secret, when there is none. */
+const NO_OLD_SECRET = '{"step":"get Secret netatlas-token in netatlas-access","status":404}';
+const TOKEN_MADE = '{"step":"create token of ServiceAccount netatlas in netatlas-access","status":201}';
 const CHECKED = [
-  '{"step":"get Secret netatlas-token in netatlas-access","status":200}',
   '{"step":"create SelfSubjectReview","status":201}',
   '{"step":"create SelfSubjectAccessReview list pods","status":201}',
   '{"step":"create SelfSubjectAccessReview get secrets","status":201}',
   '{"step":"create SelfSubjectAccessReview list secrets","status":201}',
   '{"step":"create SelfSubjectAccessReview watch secrets","status":201}',
+  '{"step":"create SelfSubjectAccessReview create serviceaccounts/token netatlas in netatlas-access","status":201}',
+  '{"step":"create SelfSubjectAccessReview create serviceaccounts/token","status":201}',
   '{"step":"create SelfSubjectAccessReview update networkpolicies","status":201}',
 ];
 const RECORDED = '{"step":"patch Secret t-clusters in default","status":200}';
 const SET_UP = '{"result":"set up"}';
 const text = (lines: readonly string[]): string => `${lines.join('\n')}\n`;
+/** The questions netatlas's new token asks, in the fake's words: its own token by its name in netatlas-access, and any token. */
+const REVIEWS = [
+  'list pods',
+  'get secrets',
+  'list secrets',
+  'watch secrets',
+  'create serviceaccounts/token netatlas in netatlas-access',
+  'create serviceaccounts/token',
+  'update networking.k8s.io/networkpolicies',
+];
 
-// The whole setup in writer: one line per step as it happens, the record of netatlas's own token, the start of the
-// cluster's reads and one log line. The checks of the new account ask cluster-wide, with no namespace, so a grant in one
-// namespace is not mistaken for none.
+// The whole setup in writer where nothing exists: one line per step as it happens, the record of netatlas's own token,
+// the start of the cluster's reads and one log line. The paste asks the cluster for a token of netatlas's account
+// rather than making a token Secret, and the checks of the new account ask cluster-wide, with no namespace, so a grant
+// in one namespace is not mistaken for none: it may make its own token, and no other account's.
 it("sets a cluster up in writer, one line per step, keeping only netatlas's own token", async () => {
   const cluster = fakeCluster();
   const f = fakeSetupDeps({ cluster });
@@ -387,12 +440,87 @@ it("sets a cluster up in writer, one line per step, keeping only netatlas's own 
   }).toStrictEqual({
     status: 200,
     headers: ['application/x-ndjson; charset=utf-8', 'no-store', 'no'],
-    body: text([KUBE_SYSTEM, ...CREATED, ...WRITER_CREATED, ...CHECKED, RECORDED, SET_UP]),
+    body: text([KUBE_SYSTEM, PASTE_REVIEW, ...CREATED, ...WRITER_CREATED, NO_OLD_SECRET, TOKEN_MADE, ...CHECKED, RECORDED, SET_UP]),
     records: [['atlas-b-added', RECORD]],
     starts: [['atlas-b-added', RECORD]],
     logs: [`cluster {"event":"set-up","cluster":"atlas-b-added","server":"h","session":"${tag}"}`],
-    reviews: ['list pods', 'get secrets', 'list secrets', 'watch secrets', 'update networking.k8s.io/networkpolicies'],
+    reviews: REVIEWS,
     leaks: [],
+  });
+});
+
+// The TokenRequest asks for SETTINGS' 1440 minutes, and the record keeps the token with when it was received and when
+// the cluster says it expires: the renewal counts from both.
+it('keeps the token the TokenRequest answered, with the time it was received and the expiry the cluster gave', async () => {
+  const f = fakeSetupDeps({ cluster: fakeCluster({ issued: { token: 'tr-token', expirationTimestamp: '2026-12-03T00:00:00Z' } }), clock: fakeClock('2026-12-02T00:00:00.000Z') });
+
+  const ran = await run(f);
+
+  expect({ results: ran.results, records: f.records, leaks: ran.leaks }).toStrictEqual({
+    results: [SET_UP],
+    records: [['atlas-b-added', { ...RECORD, token: 'tr-token', at: '2026-12-02T00:00:00.000Z', issuedAt: '2026-12-02T00:00:00.000Z', expiresAt: '2026-12-03T00:00:00.000Z' }]],
+    leaks: [],
+  });
+});
+
+// A cluster may cap a token's lifetime below what netatlas asked. netatlas then counts from what it got, and says once
+// that a netatlas stopped for longer needs the cluster set up again.
+it('a cluster that gives a shorter token than asked: one note says how long it gave, and the record keeps that expiry', async () => {
+  const f = fakeSetupDeps({ cluster: fakeCluster({ issued: { expirationTimestamp: '2026-11-30T13:00:00Z' } }) });
+
+  const ran = await run(f, setupRequest({ ...BODY, name: 'atlas-b' }));
+
+  expect({ notes: ran.text.split('\n').filter((line) => line.startsWith('{"note":')), results: ran.results, records: f.records, leaks: ran.leaks }).toStrictEqual({
+    notes: ['{"note":"atlas-b gave netatlas a token for 1 hour, not 24 hours: a netatlas stopped for longer than that needs atlas-b set up again."}'],
+    results: [SET_UP],
+    records: [['atlas-b', { ...RECORD, expiresAt: '2026-11-30T13:00:00.000Z' }]],
+    leaks: [],
+  });
+});
+
+// Every upgrader does this first: netatlas 0.5.1 kept a record whose token has no expiry, which this release does not
+// read, so the record is no current one to hold the server to, and setting the name up again goes ahead.
+it('a cluster netatlas 0.5.1 added is set up again with any server, and the record it keeps has its times', async () => {
+  const cluster = fakeCluster();
+  const f = fakeSetupDeps({ cluster, added: { 'atlas-b-added': { old: true, version: '0.5.1' } } });
+
+  const ran = await run(f);
+
+  expect({ first: cluster.calls.slice(0, 1).map((c) => [c.method, c.path]), results: ran.results, records: f.records, leaks: ran.leaks }).toStrictEqual({
+    first: [['GET', '/api/v1/namespaces/kube-system']],
+    results: [SET_UP],
+    records: [['atlas-b-added', RECORD]],
+    leaks: [],
+  });
+});
+
+/** The values entry of `lab`, with `login`. */
+const labIn = (login: ClusterConfig['login']): ClusterConfig => ({ name: 'lab', login, istio: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' } });
+
+// A values entry with clusters[].login.type added names a cluster added on the page, so its name may be added there;
+// a name the values list with another login is read from the values, and the page refuses it before it connects.
+it('a name the values list with login type added is set up on the page; a name they list with another login is refused, connecting to nothing', async () => {
+  registry.clusters = [labIn({ type: 'added' })];
+  const waitingCluster = fakeCluster();
+  const waiting = fakeSetupDeps({ cluster: waitingCluster, listed: setupDepsFor(signedIn).listed });
+  const added = await run(waiting, setupRequest({ ...BODY, name: 'lab' }));
+  registry.clusters = [labIn({ type: 'token', tokenFile: '/var/run/lab/token' })];
+  const tokenCluster = fakeCluster();
+  const token = fakeSetupDeps({ cluster: tokenCluster, listed: setupDepsFor(signedIn).listed });
+
+  const refused = await setupResponse(setupRequest({ ...BODY, name: 'lab' }), signedIn, token.deps);
+
+  expect({
+    added: [waitingCluster.calls.slice(0, 1).map((c) => [c.method, c.path]), added.results],
+    refused: [refused.status, await bodyOf(refused), token.calls().length, tokenCluster.connects()],
+  }).toStrictEqual({
+    added: [[['GET', '/api/v1/namespaces/kube-system']], [SET_UP]],
+    refused: [
+      409,
+      { message: 'netatlas already reads a cluster named lab from its values. Only a values entry with clusters[].login.type: added can be added on the page.' },
+      0,
+      0,
+    ],
   });
 });
 
@@ -474,14 +602,18 @@ it.each<[string, string, string]>([
   expect([ran.status, ran.results, f.calls().length, cluster.connects(), f.records, ran.leaks]).toStrictEqual([200, [expected], 0, 0, [], []]);
 });
 
-/** A netatlas-token made in advance with the setup's label, for another account, holding that account's token. */
-const THEIR_TOKEN = {
+/**
+ * A Secret netatlas-token as an earlier release left it, of the type whose token has no expiry, with the UID `uid` and
+ * `labels`: it holds the token Kubernetes filled in, which a setup must never read.
+ */
+const oldTokenSecret = (uid: string, labels?: Record<string, string>) => ({
   apiVersion: 'v1',
   kind: 'Secret',
   type: 'kubernetes.io/service-account-token',
-  metadata: { name: 'netatlas-token', namespace: 'netatlas-access', labels: SETUP_LABELS, annotations: { 'kubernetes.io/service-account.name': 'other' } },
+  metadata: { name: 'netatlas-token', namespace: 'netatlas-access', uid, ...(labels ? { labels } : {}), annotations: { 'kubernetes.io/service-account.name': 'netatlas' } },
   data: { token: Buffer.from('token-under-test').toString('base64') },
-};
+});
+const tokenRequestAnswer = (status: Record<string, string>): KubeAnswer => ({ type: 'ok', status: 201, body: { apiVersion: 'authentication.k8s.io/v1', kind: 'TokenRequest', status } });
 /** A ClusterRole and ClusterRoleBinding netatlas-writer, binding netatlas's account, with `labels`. */
 const writerObjects = (labels: Record<string, string> | undefined) => ({
   [PATHS.writerRole]: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRole', metadata: { name: 'netatlas-writer', ...(labels ? { labels } : {}) }, rules: RULES.writer },
@@ -495,6 +627,50 @@ const writerObjects = (labels: Record<string, string> | undefined) => ({
 });
 const VIEWER = { ...SETTINGS, mode: 'viewer' as const };
 const writerWrites = (c: FakeCluster): string[] => writesIn(c.calls).filter((w) => w.includes('netatlas-writer'));
+
+const NOTE = '{"note":"upgrade the access release in atlas-b-added"}';
+/**
+ * What an access release of the chart made in a cluster, labelled by Helm and not by the setup: the Namespace (with no
+ * label of netatlas's), the account, and the reader role, holding `reader`, and its binding; with `writer`, also a writer
+ * role holding `writer` and its binding. The ClusterRoleBindings also name the release's group. A release of 0.6.0 also
+ * made the Role netatlas-renew and its binding, which names the account alone; one of 0.5.0 made instead a token Secret
+ * of the account, filled.
+ */
+function accessRelease(o: { reader: unknown[]; writer?: unknown[]; release?: '0.6.0' | '0.5.0' }): Record<string, unknown> {
+  const labels = { 'helm.sh/chart': `netatlas-${o.release ?? '0.6.0'}` };
+  const rbac = 'rbac.authorization.k8s.io';
+  const role = (name: string, rules: unknown[]) => ({ apiVersion: `${rbac}/v1`, kind: 'ClusterRole', metadata: { name, labels }, rules });
+  const binding = (name: string) => ({
+    apiVersion: `${rbac}/v1`,
+    kind: 'ClusterRoleBinding',
+    metadata: { name, labels },
+    roleRef: { apiGroup: rbac, kind: 'ClusterRole', name },
+    subjects: [...ACCOUNT, { kind: 'Group', apiGroup: rbac, name: 'netatlas.dev:netatlas' }],
+  });
+  const renewOrSecret =
+    o.release === '0.5.0'
+      ? { [PATHS.oldTokenSecret]: oldTokenSecret('uid-of-the-release-token', labels) }
+      : {
+          [PATHS.renewRole]: { apiVersion: `${rbac}/v1`, kind: 'Role', metadata: { name: 'netatlas-renew', namespace: 'netatlas-access', labels }, rules: RULES.renew },
+          [PATHS.renewBinding]: {
+            apiVersion: `${rbac}/v1`,
+            kind: 'RoleBinding',
+            metadata: { name: 'netatlas-renew', namespace: 'netatlas-access', labels },
+            roleRef: { apiGroup: rbac, kind: 'Role', name: 'netatlas-renew' },
+            subjects: ACCOUNT,
+          },
+        };
+  return {
+    [PATHS.namespace]: { apiVersion: 'v1', kind: 'Namespace', metadata: { name: 'netatlas-access' } },
+    [PATHS.serviceAccount]: { apiVersion: 'v1', kind: 'ServiceAccount', metadata: { name: 'netatlas', namespace: 'netatlas-access', labels } },
+    ...renewOrSecret,
+    [PATHS.readerRole]: role('netatlas-reader', o.reader),
+    [PATHS.readerBinding]: binding('netatlas-reader'),
+    ...(o.writer === undefined ? {} : { [PATHS.writerRole]: role('netatlas-writer', o.writer), [PATHS.writerBinding]: binding('netatlas-writer') }),
+  };
+}
+/** A paste of a token of netatlas's own account, as access mode's notes give it, beside the cluster's kubeconfig. */
+const OWN_TOKEN: Pick<FakeClusterOptions, 'pastedUser'> = { pastedUser: NETATLAS_USER };
 
 // Stops once it has connected: what it found in the cluster, or in its new account, is not what netatlas may use. None
 // keeps a record or starts reading; each logs one setup-failed line naming the session, and gives its name back.
@@ -570,35 +746,87 @@ it.each<[string, DepsOptions, FakeClusterOptions, string, After, unknown]>([
     null,
   ],
   [
-    'a netatlas-token annotated for another account',
-    {},
-    { objects: { [PATHS.token]: THEIR_TOKEN }, answers: { [`GET ${PATHS.token}`]: { type: 'ok', status: 200, body: THEIR_TOKEN } } },
-    'setup failed: netatlas-token in atlas-b-added belongs to another account.',
-    () => null,
-    null,
-  ],
-  [
     'a token whose SelfSubjectReview names another account',
     {},
     { reviewedUser: 'system:serviceaccount:default:other' },
-    'setup failed: netatlas-token in atlas-b-added belongs to another account.',
+    "setup failed: netatlas's token in atlas-b-added belongs to another account.",
     () => null,
     null,
   ],
-  // The API server chooses the token it fills in, so the token is held to what a header can carry, as a pasted one is.
+  // A Secret of that name may hold a token of netatlas's account with no expiry: only one an earlier setup or an access
+  // release made is known, and anything else is left as it is.
   [
-    'a filled token longer than 16 KiB',
+    'a Secret netatlas-token that neither an earlier setup nor an access release made',
     {},
-    { filledToken: 'x'.repeat(16_385) },
+    { objects: { [PATHS.oldTokenSecret]: oldTokenSecret('u2') } },
+    'setup failed: Secret netatlas-token in atlas-b-added was not made by netatlas. Delete it, or list this cluster in values with a login you made.',
+    (c) => [c.objects.has(PATHS.oldTokenSecret), c.calls.filter((call) => call.method === 'DELETE')],
+    [true, []],
+  ],
+  [
+    'a paste that may not create a token of netatlas',
+    {},
+    { answers: { [`POST ${PATHS.tokenRequest}`]: { type: 'status', status: 403 } } },
+    'setup failed: the pasted kubeconfig may not create token of ServiceAccount netatlas in atlas-b-added. Paste one with cluster-admin, or the rights docs/clusters.md lists.',
+    () => null,
+    null,
+  ],
+  [
+    'a TokenRequest answered with no token',
+    {},
+    { answers: { [`POST ${PATHS.tokenRequest}`]: tokenRequestAnswer({ expirationTimestamp: '2026-12-01T12:00:00Z' }) } },
+    "setup failed: the API server's answer in atlas-b-added held no token.",
+    () => null,
+    null,
+  ],
+  [
+    'a TokenRequest answered with no expiry',
+    {},
+    { answers: { [`POST ${PATHS.tokenRequest}`]: tokenRequestAnswer({ token: 'token-under-test' }) } },
+    'setup failed: atlas-b-added gave netatlas a token with no expiry time, or one that has already expired.',
+    () => null,
+    null,
+  ],
+  [
+    'a TokenRequest answered with a token that expires now',
+    {},
+    { issued: { expirationTimestamp: '2026-11-30T12:00:00Z' } },
+    'setup failed: atlas-b-added gave netatlas a token with no expiry time, or one that has already expired.',
+    () => null,
+    null,
+  ],
+  // The API server chooses the token it answers, so the token is held to what a header can carry, as a pasted one is.
+  [
+    'a TokenRequest token longer than 16 KiB',
+    {},
+    { issued: { token: `token-under-test${'x'.repeat(16_385)}` } },
     'setup failed: the token is longer than any Kubernetes token.',
     () => null,
     null,
   ],
   [
-    'a filled token holding a character a header cannot carry',
+    'a TokenRequest token holding a character a header cannot carry',
     {},
-    { filledToken: 'token-under test' },
+    { issued: { token: 'token-under-test and more' } },
     'setup failed: the token holds a character an Authorization header cannot carry.',
+    () => null,
+    null,
+  ],
+  [
+    'an account that may not make its own token',
+    {},
+    { refuses: ['create serviceaccounts/token netatlas in netatlas-access'] },
+    "setup failed: netatlas's account in atlas-b-added may not make its own token (checked in netatlas-access).",
+    () => null,
+    null,
+  ],
+  // The right to renew must name netatlas's account: a grant that lets it make tokens of any account could make one of
+  // any account in the cluster.
+  [
+    'an account that may make tokens of other accounts',
+    {},
+    { allows: ['create serviceaccounts/token'] },
+    "setup failed: netatlas's account in atlas-b-added may make tokens of other accounts through another binding (checked cluster-wide); netatlas will not use it.",
     () => null,
     null,
   ],
@@ -628,20 +856,39 @@ it.each<[string, DepsOptions, FakeClusterOptions, string, After, unknown]>([
     null,
   ],
   [
-    'a token Kubernetes never fills, after 30 waits of one second',
-    {},
-    { fillsToken: false },
-    'setup failed: Kubernetes did not fill netatlas-token in atlas-b-added within 30 seconds.',
-    (_c, clock) => clock.sleeps,
-    Array.from({ length: 30 }, () => 1000),
-  ],
-  [
     'a viewer setup beside a netatlas-writer someone else made, which it leaves as it is',
     { settings: VIEWER },
     { objects: writerObjects(undefined) },
     "setup failed: netatlas's account in atlas-b-added may still change NetworkPolicies through another binding.",
     (c) => [writerWrites(c), c.objects.has(PATHS.writerRole), c.objects.has(PATHS.writerBinding)],
     [[], true, true],
+  ],
+  // A token of netatlas's own account, pasted for a cluster an access release gave its access: the release decides what
+  // the account may do, so the refusal names the release's value to upgrade with.
+  [
+    "netatlas's own token in writer, where the access release has no writer role",
+    {},
+    { ...OWN_TOKEN, objects: accessRelease({ reader: RULES.reader }) },
+    "setup failed: netatlas's account in atlas-b-added may not update networkpolicies (checked cluster-wide): upgrade the access release in atlas-b-added with --set access.writer=true.",
+    () => null,
+    null,
+  ],
+  [
+    "netatlas's own token in viewer, where the access release has the writer role",
+    { settings: VIEWER },
+    { ...OWN_TOKEN, objects: accessRelease({ reader: RULES.reader, writer: RULES.writer }) },
+    "setup failed: netatlas's account in atlas-b-added may still change NetworkPolicies through another binding.",
+    () => null,
+    null,
+  ],
+  // An access release of 0.5.0 has no Role netatlas-renew, so the account may not make its own token there.
+  [
+    "netatlas's own token, where the access release is one of 0.5.0",
+    {},
+    { ...OWN_TOKEN, objects: accessRelease({ reader: RULES.reader, writer: RULES.writer, release: '0.5.0' }) },
+    "setup failed: netatlas's account in atlas-b-added may not make its own token: upgrade the access release in atlas-b-added.",
+    () => null,
+    null,
   ],
 ])('stops at %s', async (_name, options, clusterOptions, expected, after, expectedAfter) => {
   const cluster = fakeCluster(clusterOptions);
@@ -677,9 +924,12 @@ it('a viewer setup deletes the netatlas-writer binding and role it made', async 
   }).toStrictEqual({
     text: text([
       KUBE_SYSTEM,
+      PASTE_REVIEW,
       ...CREATED,
       '{"step":"delete ClusterRoleBinding netatlas-writer","status":200}',
       '{"step":"delete ClusterRole netatlas-writer","status":200}',
+      NO_OLD_SECRET,
+      TOKEN_MADE,
       ...CHECKED,
       RECORDED,
       SET_UP,
@@ -690,42 +940,132 @@ it('a viewer setup deletes the netatlas-writer binding and role it made', async 
   });
 });
 
-const CHART = { 'helm.sh/chart': 'netatlas-0.5.0' };
-const NOTE = '{"note":"upgrade the access release in atlas-b-added"}';
-/**
- * What an access release of the chart made in a cluster, labelled by Helm and not by the setup: the Namespace (with no
- * label of netatlas's), the account, its token Secret, filled, and the reader role, holding `reader`, and its binding;
- * with `writer`, also a writer role holding `writer` and its binding. The bindings also name the release's group.
- */
-function accessRelease(reader: unknown[], writer?: unknown[]): Record<string, unknown> {
-  const role = (name: string, rules: unknown[]) => ({ apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRole', metadata: { name, labels: CHART }, rules });
-  const binding = (name: string) => ({
-    apiVersion: 'rbac.authorization.k8s.io/v1',
-    kind: 'ClusterRoleBinding',
-    metadata: { name, labels: CHART },
-    roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name },
-    subjects: [...ACCOUNT, { kind: 'Group', apiGroup: 'rbac.authorization.k8s.io', name: 'netatlas.dev:netatlas' }],
+// An earlier setup's token Secret holds a token of netatlas's account with no expiry. It is read for its metadata alone,
+// so its token never reaches netatlas, and deleted with a precondition on the UID that read gave, so a Secret made again
+// under that name in between is never deleted. The new token does not depend on it.
+it('a token Secret an earlier setup made is read for its metadata alone and deleted with its UID as a precondition', async () => {
+  const cluster = fakeCluster({ objects: { [PATHS.oldTokenSecret]: oldTokenSecret('u1', SETUP_LABELS) } });
+
+  const ran = await run(fakeSetupDeps({ cluster }));
+
+  expect({
+    text: ran.text,
+    accept: cluster.calls.filter((c) => c.method === 'GET' && c.path === PATHS.oldTokenSecret).map((c) => c.accept),
+    deletes: cluster.calls.filter((c) => c.method === 'DELETE').map((c) => [c.path, c.body]),
+    left: cluster.objects.has(PATHS.oldTokenSecret),
+    leaks: ran.leaks,
+  }).toStrictEqual({
+    text: text([
+      KUBE_SYSTEM,
+      PASTE_REVIEW,
+      ...CREATED,
+      ...WRITER_CREATED,
+      '{"step":"get Secret netatlas-token in netatlas-access","status":200}',
+      '{"step":"delete Secret netatlas-token in netatlas-access","status":200}',
+      TOKEN_MADE,
+      ...CHECKED,
+      RECORDED,
+      SET_UP,
+    ]),
+    accept: ['application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1'],
+    deletes: [[PATHS.oldTokenSecret, { apiVersion: 'v1', kind: 'DeleteOptions', preconditions: { uid: 'u1' } }]],
+    left: false,
+    leaks: [],
   });
-  return {
-    [PATHS.namespace]: { apiVersion: 'v1', kind: 'Namespace', metadata: { name: 'netatlas-access' } },
-    [PATHS.serviceAccount]: { apiVersion: 'v1', kind: 'ServiceAccount', metadata: { name: 'netatlas', namespace: 'netatlas-access', labels: CHART } },
-    [PATHS.token]: {
-      apiVersion: 'v1',
-      kind: 'Secret',
-      type: 'kubernetes.io/service-account-token',
-      metadata: { name: 'netatlas-token', namespace: 'netatlas-access', labels: CHART, annotations: { 'kubernetes.io/service-account.name': 'netatlas' } },
-      data: { token: Buffer.from('token-under-test').toString('base64') },
-    },
-    [PATHS.readerRole]: role('netatlas-reader', reader),
-    [PATHS.readerBinding]: binding('netatlas-reader'),
-    ...(writer === undefined ? {} : { [PATHS.writerRole]: role('netatlas-writer', writer), [PATHS.writerBinding]: binding('netatlas-writer') }),
-  };
-}
+});
+
+// An access release of 0.5.0 made its token Secret, and lacks the Role netatlas-renew, which the setup makes beside it.
+// The Secret is the release's: upgrading the release deletes it, so the setup leaves it and says so once.
+it("a writer setup over an access release of 0.5.0 makes the renew Role, leaves the release's token Secret and notes the upgrade", async () => {
+  const cluster = fakeCluster({ objects: accessRelease({ reader: RULES.reader, release: '0.5.0' }) });
+
+  const ran = await run(fakeSetupDeps({ cluster }));
+
+  expect({ text: ran.text, left: cluster.objects.has(PATHS.oldTokenSecret), deletes: cluster.calls.filter((c) => c.method === 'DELETE'), leaks: ran.leaks }).toStrictEqual({
+    text: text([
+      KUBE_SYSTEM,
+      PASTE_REVIEW,
+      '{"step":"use Namespace netatlas-access","status":409}',
+      '{"step":"use ServiceAccount netatlas in netatlas-access","status":200}',
+      '{"step":"create Role netatlas-renew in netatlas-access","status":201}',
+      '{"step":"create RoleBinding netatlas-renew in netatlas-access","status":201}',
+      '{"step":"use ClusterRole netatlas-reader","status":200}',
+      '{"step":"use ClusterRoleBinding netatlas-reader","status":200}',
+      ...WRITER_CREATED,
+      '{"step":"get Secret netatlas-token in netatlas-access","status":200}',
+      NOTE,
+      TOKEN_MADE,
+      ...CHECKED,
+      RECORDED,
+      SET_UP,
+    ]),
+    left: true,
+    deletes: [],
+    leaks: [],
+  });
+});
+
+// Both causes ask for the same upgrade, so a release of 0.5.0 whose reader role also lacks a rule gets the line once,
+// right after the first object that asks for it.
+it('a writer setup over an access release of 0.5.0 that also lacks a rule notes the upgrade once', async () => {
+  const cluster = fakeCluster({ objects: accessRelease({ reader: [RULES.reader[0]], release: '0.5.0' }) });
+
+  const ran = await run(fakeSetupDeps({ cluster }));
+
+  expect({ text: ran.text, leaks: ran.leaks }).toStrictEqual({
+    text: text([
+      KUBE_SYSTEM,
+      PASTE_REVIEW,
+      '{"step":"use Namespace netatlas-access","status":409}',
+      '{"step":"use ServiceAccount netatlas in netatlas-access","status":200}',
+      '{"step":"create Role netatlas-renew in netatlas-access","status":201}',
+      '{"step":"create RoleBinding netatlas-renew in netatlas-access","status":201}',
+      '{"step":"use ClusterRole netatlas-reader","status":200}',
+      NOTE,
+      '{"step":"use ClusterRoleBinding netatlas-reader","status":200}',
+      ...WRITER_CREATED,
+      '{"step":"get Secret netatlas-token in netatlas-access","status":200}',
+      TOKEN_MADE,
+      ...CHECKED,
+      RECORDED,
+      SET_UP,
+    ]),
+    leaks: [],
+  });
+});
+
+// A token of netatlas's own account pasted beside the cluster's kubeconfig, for a cluster an access release gave its
+// access: the account may make no object and read no Secret, so the setup makes its own token with the pasted one and
+// runs the same checks. It sends nothing that changes the cluster, and keeps the record as any setup does.
+it("sets a cluster up with a token of netatlas's own account: its own token and the checks, and nothing made in the cluster", async () => {
+  const cluster = fakeCluster({ ...OWN_TOKEN, objects: accessRelease({ reader: RULES.reader, writer: RULES.writer }) });
+  const f = fakeSetupDeps({ cluster });
+
+  const ran = await run(f);
+
+  const reviews = Array.from({ length: 7 }, () => ['POST', '/apis/authorization.k8s.io/v1/selfsubjectaccessreviews']);
+  expect({ text: ran.text, sent: cluster.calls.map((c) => [c.method, c.path]), records: f.records, starts: f.starts, leaks: ran.leaks }).toStrictEqual({
+    text: text([KUBE_SYSTEM, PASTE_REVIEW, TOKEN_MADE, ...CHECKED, RECORDED, SET_UP]),
+    sent: [
+      ['GET', '/api/v1/namespaces/kube-system'],
+      ['POST', '/apis/authentication.k8s.io/v1/selfsubjectreviews'],
+      ['POST', '/api/v1/namespaces/netatlas-access/serviceaccounts/netatlas/token'],
+      ['POST', '/apis/authentication.k8s.io/v1/selfsubjectreviews'],
+      ...reviews,
+    ],
+    records: [['atlas-b-added', RECORD]],
+    starts: [['atlas-b-added', RECORD]],
+    leaks: [],
+  });
+});
+
 const USED = [
   KUBE_SYSTEM,
+  PASTE_REVIEW,
   '{"step":"use Namespace netatlas-access","status":409}',
   '{"step":"use ServiceAccount netatlas in netatlas-access","status":200}',
-  '{"step":"use Secret netatlas-token in netatlas-access","status":200}',
+  '{"step":"use Role netatlas-renew in netatlas-access","status":200}',
+  '{"step":"use RoleBinding netatlas-renew in netatlas-access","status":200}',
   '{"step":"use ClusterRole netatlas-reader","status":200}',
 ];
 const USED_READER_BINDING = '{"step":"use ClusterRoleBinding netatlas-reader","status":200}';
@@ -740,25 +1080,25 @@ const MAY_NOT_UPDATE = `{"result":"setup failed: netatlas's account in atlas-b-a
 it.each<[string, Record<string, unknown>, readonly string[], string, AddedRecord | null, 'set-up' | 'setup-failed']>([
   [
     'a reader role lacking a rule, whose checks all pass',
-    accessRelease([RULES.reader[0]]),
+    accessRelease({ reader: [RULES.reader[0]] }),
     [],
-    text([...USED, NOTE, USED_READER_BINDING, ...WRITER_CREATED, ...CHECKED, RECORDED, SET_UP]),
+    text([...USED, NOTE, USED_READER_BINDING, ...WRITER_CREATED, NO_OLD_SECRET, TOKEN_MADE, ...CHECKED, RECORDED, SET_UP]),
     RECORD,
     'set-up',
   ],
   [
     'a writer role lacking the networkpolicies rule',
-    accessRelease(RULES.reader, []),
+    accessRelease({ reader: RULES.reader, writer: [] }),
     ['update networking.k8s.io/networkpolicies'],
-    text([...USED, USED_READER_BINDING, USED_WRITER_ROLE, NOTE, USED_WRITER_BINDING, ...CHECKED, MAY_NOT_UPDATE]),
+    text([...USED, USED_READER_BINDING, USED_WRITER_ROLE, NOTE, USED_WRITER_BINDING, NO_OLD_SECRET, TOKEN_MADE, ...CHECKED, MAY_NOT_UPDATE]),
     null,
     'setup-failed',
   ],
   [
     'both roles lacking a rule, with one note',
-    accessRelease([RULES.reader[0]], []),
+    accessRelease({ reader: [RULES.reader[0]], writer: [] }),
     ['update networking.k8s.io/networkpolicies'],
-    text([...USED, NOTE, USED_READER_BINDING, USED_WRITER_ROLE, USED_WRITER_BINDING, ...CHECKED, MAY_NOT_UPDATE]),
+    text([...USED, NOTE, USED_READER_BINDING, USED_WRITER_ROLE, USED_WRITER_BINDING, NO_OLD_SECRET, TOKEN_MADE, ...CHECKED, MAY_NOT_UPDATE]),
     null,
     'setup-failed',
   ],
@@ -782,49 +1122,51 @@ it.each<[string, Record<string, unknown>, readonly string[], string, AddedRecord
 // One setup per name and two at once for the install, so a flood of pastes cannot keep the pod connecting everywhere.
 // Each refusal comes before the setup connects.
 it('a second setup of a name being set up answers 409, and a third setup while two run answers 429', async () => {
-  const first = heldSetup('atlas-b-added');
-  await first.called;
+  const first = await heldSetup('atlas-b-added').waits;
   const sameName = fakeSetupDeps({ cluster: fakeCluster() });
   const sameNameAnswer = await setupResponse(setupRequest(BODY), signedIn, sameName.deps);
-  const second = heldSetup('atlas-c-added');
-  await second.called;
+  const second = await heldSetup('atlas-c-added').waits;
   const third = fakeSetupDeps({ cluster: fakeCluster() });
   const thirdAnswer = await setupResponse(setupRequest({ ...BODY, name: 'atlas-d-added' }), signedIn, third.deps);
 
   expect([
+    [first, second],
     [sameNameAnswer.status, await bodyOf(sameNameAnswer), sameName.calls().length],
     [thirdAnswer.status, await bodyOf(thirdAnswer), third.calls().length],
   ]).toStrictEqual([
+    ['waiting for its token', 'waiting for its token'],
     [409, { message: 'atlas-b-added is being set up.' }, 0],
     [429, { message: 'netatlas sets up two clusters at a time. Try again when one is done.' }, 0],
   ]);
 });
 
-// A browser that leaves the page aborts the request. The setup then gives its name back at once, even while it waits, keeps
-// no record, and logs its failure, since it had made objects in the cluster; what it made stays labelled, so the next
-// setup of the name updates it. The lines it sent before the abort show that each line is sent as its step happens.
-it('a setup aborted while it waits for its token gives its name back at once, keeps no record and logs its failure; the next setup updates what it made', async () => {
-  const cluster = fakeCluster({ fillsToken: false });
-  const held = heldSleep();
+// A browser that leaves the page aborts the request. The setup then gives its name back at once, even while its
+// TokenRequest is unanswered, keeps no record, and logs its failure, since it had made objects in the cluster; what it
+// made stays labelled, so the next setup of the name updates it. The lines it sent before the abort show that each line
+// is sent as its step happens.
+it('a setup aborted while its TokenRequest is unanswered gives its name back at once, keeps no record and logs its failure; the next setup updates what it made', async () => {
+  const held = heldTokenRequest();
+  const cluster = fakeCluster(held.options);
   const controller = new AbortController();
   running.push({ controller, release: held.release });
-  const aborted = fakeSetupDeps({ cluster, sleep: held.sleep });
+  const aborted = fakeSetupDeps({ cluster });
   const answer = setupResponse(setupRequest(BODY, { signal: controller.signal }), signedIn, aborted.deps);
-  await held.called;
+  const ended = answer.then((r: Response) => r.clone().text()).catch(() => undefined);
+  const waited = await Promise.race([held.called.then(() => 'waiting for its token'), ended.then(() => 'ended without asking for a token')]);
   const response = await Promise.race([answer, macrotask('no answer while the setup runs' as const)]);
   const sent = typeof response === 'string' ? response : await linesSoFar(response);
   const callsAtAbort = aborted.calls().length;
 
   controller.abort();
-  cluster.fillTokens();
   const next = fakeSetupDeps({ cluster });
   const nextAnswer = await setupResponse(setupRequest({ ...BODY, name: 'atlas-b-added' }), signedIn, next.deps);
   const nextText = await nextAnswer.text();
   held.release();
-  // The aborted setup's fakes answer at once, so whatever it does after its wait has run before this macrotask.
+  // The aborted setup's fakes answer at once, so whatever it does after its TokenRequest has run before this macrotask.
   await macrotask(null);
 
   expect({
+    waited,
     sent,
     callsAfterAbort: aborted.calls().slice(callsAtAbort),
     abortedRecords: aborted.records,
@@ -832,7 +1174,8 @@ it('a setup aborted while it waits for its token gives its name back at once, ke
     next: [nextAnswer.status, nextText],
     nextRecords: next.records.map(([name]) => name),
   }).toStrictEqual({
-    sent: [KUBE_SYSTEM, ...CREATED, ...WRITER_CREATED],
+    waited: 'waiting for its token',
+    sent: [KUBE_SYSTEM, PASTE_REVIEW, ...CREATED, ...WRITER_CREATED, NO_OLD_SECRET],
     callsAfterAbort: [],
     abortedRecords: [],
     abortedLogs: [failedLog()],
@@ -840,13 +1183,17 @@ it('a setup aborted while it waits for its token gives its name back at once, ke
       200,
       text([
         KUBE_SYSTEM,
+        PASTE_REVIEW,
         '{"step":"use Namespace netatlas-access","status":409}',
         '{"step":"update ServiceAccount netatlas in netatlas-access","status":200}',
-        '{"step":"update Secret netatlas-token in netatlas-access","status":200}',
+        '{"step":"update Role netatlas-renew in netatlas-access","status":200}',
+        '{"step":"update RoleBinding netatlas-renew in netatlas-access","status":200}',
         '{"step":"update ClusterRole netatlas-reader","status":200}',
         '{"step":"update ClusterRoleBinding netatlas-reader","status":200}',
         '{"step":"update ClusterRole netatlas-writer","status":200}',
         '{"step":"update ClusterRoleBinding netatlas-writer","status":200}',
+        NO_OLD_SECRET,
+        TOKEN_MADE,
         ...CHECKED,
         RECORDED,
         SET_UP,
@@ -869,7 +1216,7 @@ it('a request aborted before its setup connects makes no request, logs nothing, 
     (response: Response) => void response.text().catch(() => undefined),
     () => undefined,
   );
-  // The fakes answer at once and fill the token at its create, so a setup that went on has ended before this macrotask.
+  // The fakes answer at once, so a setup that went on has ended before this macrotask.
   await macrotask(null);
 
   expect({ calls: f.calls().length, connects: cluster.connects(), logs: f.logs, records: f.records, again: await nextSetupStatus() }).toStrictEqual({
@@ -887,7 +1234,8 @@ it('a setup whose clock passes 60 seconds ends with its sentence, keeps no recor
   const clock = fakeClock();
   const cluster = fakeCluster({
     before: (call) => {
-      if (call.path === PATHS.selfSubjectReviews) clock.advance(61_000);
+      // The new token's own review, after the setup made its objects: the pasted login's review comes before them.
+      if (call.path === PATHS.selfSubjectReviews && call.as === 'netatlas') clock.advance(61_000);
     },
   });
   const f = fakeSetupDeps({ cluster, clock });
@@ -938,59 +1286,19 @@ const EARLIER_ROLE = {
   aggregationRule: { clusterRoleSelectors: [{ matchLabels: { 'rbac.authorization.k8s.io/aggregate-to-admin': 'true' } }] },
   rules: [RULES.reader[0]],
 };
-/** The token Secret an earlier setup made, as Kubernetes filled it. */
-const FILLED = {
-  token: Buffer.from('token-under-test').toString('base64'),
-  'ca.crt': SETUP_CA,
-  namespace: Buffer.from('netatlas-access').toString('base64'),
-};
-const EARLIER_TOKEN = {
-  apiVersion: 'v1',
-  kind: 'Secret',
-  type: 'kubernetes.io/service-account-token',
-  metadata: {
-    name: 'netatlas-token',
-    namespace: 'netatlas-access',
-    resourceVersion: '7',
-    labels: SETUP_LABELS,
-    annotations: { 'kubernetes.io/service-account.name': 'netatlas', 'kubernetes.io/service-account.uid': 'uid-of-the-account' },
-  },
-  data: FILLED,
-};
 
 // An update keeps the object's metadata as it was read: the resourceVersion it was read with, so a change made since
-// fails, and the labels and annotations it had, with the plan's set over them, so a label someone added stays, and so
-// does Kubernetes' own service-account.uid on the token Secret. The token Secret keeps the data Kubernetes filled in.
-// Every other field comes from the plan alone, so one the plan does not have, such as the earlier role's
-// aggregationRule, is not sent.
-it("an update keeps the object's metadata with the plan's labels and annotations over it, the token Secret's data, and sends no field the plan lacks", async () => {
-  const cluster = fakeCluster({ objects: { [PATHS.readerRole]: EARLIER_ROLE, [PATHS.token]: EARLIER_TOKEN } });
+// fails, and the labels and annotations it had, with the plan's set over them, so a label someone added stays. Every
+// other field comes from the plan alone, so one the plan does not have, such as the earlier role's aggregationRule, is
+// not sent.
+it("an update keeps the object's metadata with the plan's labels and annotations over it, and sends no field the plan lacks", async () => {
+  const cluster = fakeCluster({ objects: { [PATHS.readerRole]: EARLIER_ROLE } });
 
   const ran = await run(fakeSetupDeps({ cluster }));
 
   expect({ results: ran.results, puts: cluster.calls.filter((c) => c.method === 'PUT').map((c) => [c.path, c.body]) }).toStrictEqual({
     results: [SET_UP],
     puts: [
-      [
-        PATHS.token,
-        {
-          apiVersion: 'v1',
-          kind: 'Secret',
-          type: 'kubernetes.io/service-account-token',
-          metadata: {
-            name: 'netatlas-token',
-            namespace: 'netatlas-access',
-            resourceVersion: '7',
-            labels: SETUP_LABELS,
-            annotations: {
-              'kubernetes.io/service-account.name': 'netatlas',
-              'kubernetes.io/service-account.uid': 'uid-of-the-account',
-              'netatlas.dev/set-up-by': 't.default',
-            },
-          },
-          data: FILLED,
-        },
-      ],
       [
         PATHS.readerRole,
         {
@@ -1007,21 +1315,6 @@ it("an update keeps the object's metadata with the plan's labels and annotations
       ],
     ],
   });
-});
-
-/** RECORD without `key`, as JSON. */
-const recordWithout = (key: keyof AddedRecord): string => JSON.stringify(Object.fromEntries(Object.entries(RECORD).filter(([k]) => k !== key)));
-
-// A kept record as <release>-clusters holds it, read back: anything that is not a whole record is no record, so a
-// damaged key never becomes a cluster netatlas reads with half a login.
-it.each<[string, string, AddedRecord | undefined]>([
-  ['a whole record', JSON.stringify(RECORD), RECORD],
-  ['a whole record in viewer', JSON.stringify({ ...RECORD, mode: 'viewer' }), { ...RECORD, mode: 'viewer' }],
-  ['text that is not JSON', '{"server":', undefined],
-  ...(['server', 'caData', 'token', 'mode', 'rules', 'version', 'at'] as const).map((key): [string, string, undefined] => [`a record without ${key}`, recordWithout(key), undefined]),
-  ['a record whose mode is access', JSON.stringify({ ...RECORD, mode: 'access' }), undefined],
-])('recordOf reads %s', (_name, json, expected) => {
-  expect(recordOf(json)).toStrictEqual(expected);
 });
 
 const ISTIO = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
@@ -1068,9 +1361,9 @@ it('a setup before start() has made the store answers 503 starting with a messag
   });
 });
 
-// The server's deps, as the route builds them: the rules come from the two files beside settings.json, parsed, so a
+// The server's deps, as the route builds them: the rules come from the three files beside settings.json, parsed, so a
 // comment in them changes nothing.
-it('the server reads the rules from reader-rules.yaml and writer-rules.yaml beside its settings', () => {
+it('the server reads the rules from reader-rules.yaml, writer-rules.yaml and renew-rules.yaml beside its settings', () => {
   expect(setupDepsFor(signedIn).rules).toStrictEqual(RULES);
 });
 

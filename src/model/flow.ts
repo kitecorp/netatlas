@@ -72,6 +72,9 @@ export const VULNERABLE_TITLE = 'open, with critical or high vulnerabilities';
 /** What the legends of both maps say about that mark. */
 export const VULNERABLE_LEGEND = 'open and vulnerable: open, with critical or high vulnerabilities in its own containers';
 
+/** The Policy map's legend line, after the open one, for a workload open except through its waypoint (WorkloadNode `exceptWaypoint`). */
+export const EXCEPT_WAYPOINT_LEGEND = 'open except through its waypoint: a policy at its waypoint decides calls to its Service, and nothing restricts calls that skip the waypoint';
+
 /** The Policy map's legend of what Kubescape saw, one line per mark, each drawn in its mark's look. */
 export const OBSERVED_LEGEND: readonly { readonly mark: ObservedMark; readonly text: string }[] = [
   { mark: 'allowed', text: 'Kubescape saw it, and a policy allows it' },
@@ -133,14 +136,17 @@ function subOf(w: WorkloadNode): string {
  * no ALLOW policy decides who gets in, or one lets every request in, so Istio lets in every caller its
  * CUSTOM and DENY policies do not refuse, and the mark names them. With no ALLOW policy no Istio line is
  * drawn for those callers; an ALLOW policy that lets every request in draws its lines as any ALLOW policy does.
+ * An open workload whose waypoint restricts the calls through it lets in only the callers that skip the waypoint.
  */
 function marksOf(w: WorkloadNode): string[] {
   if (w.noPolicy) return [];
   const refusers = w.open && w.openRefusers.length ? refusersPhrase(w.openRefusers) : undefined;
-  const caller = w.open ? 'any caller' : w.istioEnforced.length ? 'any caller on the network' : 'any caller';
+  const caller = w.exceptWaypoint ? 'any caller not through its waypoint' : w.open ? 'any caller' : w.istioEnforced.length ? 'any caller on the network' : 'any caller';
   const peerless = (side: 'ingress' | 'egress', text: string) => w.anyPeer.filter((m) => m.side === side).map((m) => `${text} on ${m.ports}`);
-  // After the ports the refusing policies follow with `that`, so the mark does not read as if they refused on some ports only.
-  const ingress = w.ingressOpen ? [refusers ? `${caller} ${refusers}` : caller] : peerless('ingress', caller).map((m) => (refusers ? `${m} that ${refusers}` : m));
+  // After the ports, or after the waypoint, the refusing policies follow with `that`, so the mark does not read as if
+  // they refused on some ports only, or as if the waypoint were among them.
+  const joined = (m: string) => (refusers ? `${m}${w.exceptWaypoint ? ' that' : ''} ${refusers}` : m);
+  const ingress = w.ingressOpen ? [joined(caller)] : peerless('ingress', caller).map((m) => (refusers ? `${m} that ${refusers}` : m));
   return [...ingress, ...(w.egressOpen ? ['may call anything'] : peerless('egress', 'may call anything'))];
 }
 
@@ -184,7 +190,7 @@ export function toFlow(g: ClusterGraph, o: FlowOptions, observed?: ObservedLines
   // An Istio edge no ALLOW policy decides is allowed by no policy: it says why Istio lets the call in.
   const allowedBy = (e: GraphEdge) => (e.kind === 'istio' && !e.via.length ? noAllowPolicyText(nameOf(e.to), e.mayRefuse ?? []) : `allowed by ${KIND_TEXT[e.kind]}`);
   const ariaLabel = (e: GraphEdge) =>
-    [`From ${nameOf(e.from)} to ${nameOf(e.to)}`, e.label, allowedBy(e), ...(e.depends ? [e.depends] : []), ...(e.plainText ? [e.plainText] : [])].join(', ');
+    [`From ${nameOf(e.from)} to ${nameOf(e.to)}`, e.label, allowedBy(e), ...(e.depends ? [e.depends] : []), ...(e.plainText ? [e.plainText] : []), ...(e.way ? [e.way] : [])].join(', ');
   const nodes: FlowNode[] = shown.flatMap((n) => [
     { id: namespaceNodeId(n.name), type: 'namespace' as const, label: `namespace ${n.name}`, sub: '', tone: 'normal' as const },
     ...n.workloads.map((w): FlowNode => {
@@ -211,7 +217,7 @@ export function toFlow(g: ClusterGraph, o: FlowOptions, observed?: ObservedLines
     ],
     counts: {
       workloads: workloads.length,
-      // Policies attached by targetRef or targetRefs select no workload, so they are counted by their namespace.
+      // A policy the map names apart may cover no workload it shows, so such a policy is counted by its namespace.
       policies: uniqueRefs([...workloads.flatMap((w) => w.policies), ...g.notEvaluated.filter((r) => shownNamespaces.has(r.namespace))]).length,
       open: workloads.filter((w) => w.open).length,
     },

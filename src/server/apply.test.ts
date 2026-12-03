@@ -84,7 +84,7 @@ const ATLAS_A: ClusterConfig = { name: 'atlas-a', login: { type: 'inCluster' }, 
 /** A cluster the values list with a token login: the registry is the only place a write takes its address from. */
 const ATLAS_B: ClusterConfig = { name: 'atlas-b', server: 'https://172.18.0.3:6443', ca: { data: 'LS0t' }, login: { type: 'token', tokenFile: '/var/run/netatlas/atlas-b/token' }, istio };
 /** A cluster added on the page, read with netatlas's own token there, which its record keeps. */
-const ADDED: ClusterConfig = { name: 'atlas-b-added', server: 'https://172.18.0.3:6443', ca: { data: RECORD.caData }, login: { type: 'added', token: RECORD.token }, istio };
+const ADDED: ClusterConfig = { name: 'atlas-b-added', server: 'https://172.18.0.3:6443', ca: { data: RECORD.caData }, login: { type: 'added' }, istio };
 
 const target: ApplyTarget = { cluster: 'atlas-a', namespace: 'shop', name: 'cart-allow' };
 const at = (cluster: string, namespace: string): ApplyTarget => ({ cluster, namespace, name: 'cart-allow' });
@@ -275,7 +275,7 @@ const asToken = (over: Record<string, unknown> = {}) => JSON.stringify({ as: 'to
 const asNetatlas = (over: Record<string, unknown> = {}) => JSON.stringify({ as: 'netatlas', resourceVersion: '41', spec, ...over });
 
 describe('applyResponse', () => {
-  // The order of design section 9, each check before the next: a body without "as"; a policy that names another
+  // The checks in their order, each before the next: a body without "as"; a policy that names another
   // namespace than the address, for either account; netatlas's account in mode viewer; a namespace netatlas refuses its
   // account in, the one named like its own namespace in every cluster; only then the write, with the cluster's own login
   // for netatlas's account. A refusal writes nothing. The person's token is refused by none of these: Kubernetes decides.

@@ -1,8 +1,7 @@
-// The NetworkPolicy Kubescape suggests for one workload, as its page reviews it (design section 7, "The suggestion page"):
-// the policy as Kubescape wrote it under its own name, the names Kubescape saw for its addresses, the rules only an
-// earlier version of the workload explains, and whether netatlas offers it for review, with why. Storage builds the
-// suggestion from the workload's profiles when it is asked, an earlier version's among them, so the rules are matched
-// against the profiles of the version that runs.
+// The NetworkPolicy Kubescape suggests for one workload, as its page reviews it: the policy as Kubescape wrote it under
+// its own name, the names Kubescape saw for its addresses, the rules only an earlier version of the workload explains,
+// and whether netatlas offers it for review, with why. Storage builds the suggestion from the workload's profiles when
+// it is asked, an earlier version's among them, so the rules are matched against the profiles of the version that runs.
 import { groupsOf, ruleOfRow, type Draft, type Side } from '@/editor/draft';
 import { blockAdmits } from './cidr';
 import { compareText } from './classes';
@@ -216,11 +215,12 @@ function notReadReason(read: Exclude<GeneratedRead, { kind: 'read' }>): string {
 }
 
 /**
- * The banners above an offered policy, in the order the design lists them. A record is started late as a whole when an
- * init container has no record, but Kubescape watched the other containers from their start then, so the started-late
- * banner, which says it did not, comes only with a profile Kubescape began late or a sidecar with no record. Only a
- * Deployment's pods carry the ReplicaSet's hash that tells a version's profiles from another's (observed.ts); a bare Pod
- * has one version only.
+ * The banners above an offered policy: a record started late, each init container with no record, the rules only an
+ * earlier version explains, then a kind whose versions cannot be told apart. A record is started late as a whole when
+ * an init container has no record, but Kubescape watched the other containers from their start then, so the
+ * started-late banner, which says it did not, comes only with a profile Kubescape began late or a sidecar with no
+ * record. Only a Deployment's pods carry the ReplicaSet's hash that tells a version's profiles from another's
+ * (observed.ts); a bare Pod has one version only.
  */
 function bannersOf(w: ObservedWorkload, workload: SuggestedFor, current: readonly ProfileRecord[], earlierOnly: Suggestion['earlierOnly']): string[] {
   const command = restartCommand(workload);

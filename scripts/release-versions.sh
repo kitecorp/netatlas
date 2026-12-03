@@ -6,8 +6,8 @@
 # each tag the docs fetch the Terraform example at, the version the docs' prose names netatlas at in the two forms
 # read below, and the tag of netatlas's image and the appVersion the docs name. A release publishes the image and the chart under one version, and Artifact Hub does not read a
 # version of the chart again once it has indexed it, so a place left behind stays wrong there. It also checks that the
-# annotation's other images are Kubescape's, and that every place naming Kubescape's chart names the version the chart
-# depends on.
+# annotation's oauth2-proxy entry names its image by tag and digest, that its other images are Kubescape's, and that
+# every place naming Kubescape's chart names the version the chart depends on.
 # Given the git tag (v<version>), it compares every place with the tag; without one, with package.json, so CI finds a
 # disagreement before anyone pushes a tag. It prints the version when every place agrees, and otherwise one error for
 # each value that disagrees, on stderr, where GitHub Actions reads ::error:: lines too.
@@ -59,13 +59,16 @@ entries() {
 }
 
 # The entry named netatlas is the image the release pushes (release.yml), so an image of another repository disagrees
-# even with the right tag. Every other entry is an image of Kubescape's chart, which the chart installs when Kubescape is
-# on. This check runs before the release sets Helm up, so it cannot render the chart: it holds those entries only to
-# Kubescape's registry, and the chart test holds them to the render. An entry with no image is held to netatlas's, so
-# its error names the one image every listing must name. The names and the images are read in the same order, an entry
-# a line each.
+# even with the right tag. The entry named oauth2-proxy is the image the chart runs beside netatlas with login.type
+# proxy, which values.yaml pins by tag and digest where Dependabot moves both; it is held to that form, so a copy that
+# lost its digest fails here. Every other entry is an image of Kubescape's chart, which the chart installs when Kubescape
+# is on. This check runs before the release sets Helm up, so it cannot render the chart: it holds those entries only to
+# their registries, and the chart test holds them to the render. An entry with no image is held to netatlas's, so its
+# error names the one image every listing must name. The names and the images are read in the same order, an entry a
+# line each.
 pushed=ghcr.io/kitecorp/netatlas:$version
 kubescape_registry=quay.io/kubescape/
+proxy_pinned='^quay\.io/oauth2-proxy/oauth2-proxy:[A-Za-z0-9_][A-Za-z0-9_.-]*@sha256:[0-9a-f]{64}$'
 names=$(entries artifacthub.io/images name)
 images=$(entries artifacthub.io/images image)
 if [[ -z $images ]]; then
@@ -76,9 +79,12 @@ else
   while IFS= read -r name <&3 && IFS= read -r image <&4; do
     name=${name#- } image=${image#- }
     [[ $name != netatlas ]] || named_netatlas=$((named_netatlas + 1))
-    if [[ $name != netatlas && -n $image ]]; then
+    if [[ $name == oauth2-proxy && -n $image ]]; then
+      [[ $image =~ $proxy_pinned ]] ||
+        fail "Chart.yaml artifacthub.io/images names $image for oauth2-proxy where $against: oauth2-proxy's entry must be quay.io/oauth2-proxy/oauth2-proxy with a tag and a sha256 digest"
+    elif [[ $name != netatlas && -n $image ]]; then
       [[ $image == "$kubescape_registry"* ]] ||
-        fail "Chart.yaml artifacthub.io/images names $image where $against: an image other than netatlas must be one of Kubescape's, under $kubescape_registry"
+        fail "Chart.yaml artifacthub.io/images names $image where $against: an image other than netatlas and oauth2-proxy must be one of Kubescape's, under $kubescape_registry"
     elif [[ $image != "$pushed" ]]; then
       fail "Chart.yaml artifacthub.io/images names ${image:-an entry with no image} where $against: the release pushes $pushed"
     fi
@@ -212,7 +218,7 @@ while IFS= read -r command; do
   [[ -n $command ]] || continue
   file=${command%%:*} rest=${command#*:}
   line=${rest%%:*} text=${rest#*:}
-  # Each command of the line on its own line, so a word is read only in the command it belongs to.
+  # Each command of the line on its own line, so a word counts only in the command it belongs to.
   parts=${text//&&/$'\n'}
   while IFS= read -r part; do
     read -r -a words <<<"$part"
@@ -229,7 +235,7 @@ while IFS= read -r command; do
       # A clone that names no tag has its own error, so it counts as a clone named.
       clones=$((clones + 1))
       ((tags > 0)) || fail "$file line $line clones kitecorp/netatlas with no tag where $against: the example must be the one at the tag v$version"
-    # A checkout or switch is read only on a line that fetches: elsewhere it is a person's own work, such as a branch
+    # A checkout or switch counts only on a line that fetches: elsewhere it is a person's own work, such as a branch
     # for a change. Its last word is what it checks out.
     elif [[ $text == *'git fetch '* ]]; then
       if [[ $part == *'git fetch '* ]]; then

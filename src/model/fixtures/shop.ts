@@ -7,9 +7,14 @@ import type {
   AuthorizationPolicySpec,
   ClusterResources,
   ContainerPort,
+  GatewayClassInfo,
+  GatewayInfo,
+  GatewayListener,
+  Labels,
   NetworkPolicyObject,
   NetworkPolicySpec,
   PodInfo,
+  ServiceInfo,
 } from '../types';
 import type { DaemonSetInfo, OwnedObject, RawPod } from '../workloads';
 
@@ -139,6 +144,10 @@ export const SHOP: ClusterResources = {
   meshConfig: { state: 'found', outbound: 'unset' },
   // Kubescape is not installed here: no DaemonSet of its node agent runs.
   nodeAgent: null,
+  // No Gateway API here, so no waypoint can exist; Services matter only through one, so none are listed.
+  services: [],
+  gateways: 'not-installed',
+  gatewayClasses: 'not-installed',
 };
 
 /**
@@ -226,3 +235,163 @@ export function withPolicies(r: ClusterResources, ...policies: readonly (Network
   }
   return { ...r, networkPolicies, authorizationPolicies };
 }
+
+// Waypoints. Istio's sentences behind these objects are quoted in the AuthorizationPolicy and waypoint pages of
+// Istio 1.32 (https://istio.io/latest/docs/ambient/usage/waypoint/, read on 2 December 2026).
+
+/** A Service as the reader keeps it: the pods its selector names, its labels, and whether it has no cluster IP. */
+export const service = (namespace: string, name: string, selector: Labels, labels: Labels = {}, headless = false): ServiceInfo => ({ namespace, name, labels, selector, headless });
+
+/** The listener `istioctl waypoint generate` writes: HBONE on 15008, with no allowedRoutes, which reads as Same. */
+const HBONE_SAME: GatewayListener = { port: 15008, protocol: 'HBONE', from: 'Same' };
+
+export interface GatewayOptions {
+  readonly className?: string;
+  readonly labels?: Labels;
+  readonly listeners?: readonly GatewayListener[];
+  readonly addressed?: boolean;
+  readonly inboundBinding?: string;
+}
+
+/** A Gateway, by default a waypoint for Services as `istioctl waypoint generate` writes one, with an address in its status. */
+export const gateway = (
+  namespace: string,
+  name: string,
+  { className = 'istio-waypoint', labels = { 'istio.io/waypoint-for': 'service' }, listeners = [HBONE_SAME], addressed = true, inboundBinding }: GatewayOptions = {},
+): GatewayInfo => ({ namespace, name, labels, className, listeners, addressed, ...(inboundBinding === undefined ? {} : { inboundBinding }) });
+
+/** The class istiod makes for waypoints. */
+export const ISTIO_WAYPOINT_CLASS: GatewayClassInfo = { name: 'istio-waypoint', controllerName: 'istio.io/mesh-controller', labels: {} };
+
+const sameObject = (a: { readonly namespace: string; readonly name: string }, b: { readonly namespace: string; readonly name: string }) => a.namespace === b.namespace && a.name === b.name;
+
+/** `r` with each Service given replacing the one of the same namespace and name, or added. */
+export const withServices = (r: ClusterResources, ...services: readonly ServiceInfo[]): ClusterResources => ({
+  ...r,
+  services: services.reduce<readonly ServiceInfo[]>((list, s) => upsert(list, s, sameObject), r.services),
+});
+
+/** `r` with each Gateway given replacing the one of the same namespace and name, or added; a cluster without the Gateway API gains it. */
+export const withGateways = (r: ClusterResources, ...gateways: readonly GatewayInfo[]): ClusterResources => ({
+  ...r,
+  gateways: gateways.reduce<readonly GatewayInfo[]>((list, g) => upsert(list, g, sameObject), typeof r.gateways === 'string' ? [] : r.gateways),
+});
+
+/** The rule of the policies below that admits frontend alone. */
+export const FRONTEND_ONLY = { from: [{ source: { principals: ['cluster.local/ns/shop/sa/frontend'] } }] };
+
+/** recommender's Service, aimed at by a policy's targetRefs: only a waypoint the Service uses applies it. */
+export const RECOMMENDER_AT_SERVICE: AuthorizationPolicyObject = authorizationPolicy('shop', 'recommender-at-service', {
+  targetRefs: [{ group: '', kind: 'Service', name: 'recommender' }],
+  rules: [FRONTEND_ONLY],
+});
+
+/** The same rule as RECOMMENDER_AT_SERVICE, by a selector: ztunnel or a sidecar applies it at recommender's pods. */
+export const RECOMMENDER_FRONTEND: AuthorizationPolicyObject = authorizationPolicy('shop', 'recommender-frontend', { selector: app('recommender'), rules: [FRONTEND_ONLY] });
+
+/** Istio's remedy for calls that skip the waypoint: a selector policy that admits the waypoint's identity alone ("Require traffic to traverse the waypoint"). */
+export const REQUIRE_WAYPOINT: AuthorizationPolicyObject = authorizationPolicy('shop', 'require-waypoint', {
+  selector: app('recommender'),
+  rules: [{ from: [{ source: { principals: ['cluster.local/ns/shop/sa/waypoint'] } }] }],
+});
+
+/** The waypoint shop/waypoint itself, aimed at by a Gateway target: it applies to every call the waypoint receives. */
+export const WAYPOINT_FRONTEND: AuthorizationPolicyObject = authorizationPolicy('shop', 'waypoint-frontend', {
+  targetRefs: [{ group: 'gateway.networking.k8s.io', kind: 'Gateway', name: 'waypoint' }],
+  rules: [FRONTEND_ONLY],
+});
+
+/**
+ * The waypoint's pod as Istio deploys it: labelled with its Gateway and class, and as managed by the mesh controller,
+ * its proxy run as `waypoint`. Its proxy container is named istio-proxy and it carries no ambient redirection, so the
+ * reader gives it mesh `sidecar`, which the shop namespace gives here too.
+ */
+const WAYPOINT_PODS: readonly PodInfo[] = deployment('shop', 'waypoint', ['waypoint-6c8f9d7b5-w2x7k'], [], {
+  'gateway.networking.k8s.io/gateway-name': 'waypoint',
+  'gateway.networking.k8s.io/gateway-class-name': 'istio-waypoint',
+  'gateway.istio.io/managed': 'istio.io-mesh-controller',
+}).map((p) => ({ ...p, proxyRole: 'waypoint' as const }));
+
+/** The shop's and the payments' namespaces in ambient mode: their pods carry no sidecar, so injection's label is gone. */
+const ambientNamespaces = (shopLabels: Labels) =>
+  SHOP.namespaces.map((n) =>
+    n.name === 'shop' || n.name === 'payments' ? { name: n.name, labels: { 'kubernetes.io/metadata.name': n.name, 'istio.io/dataplane-mode': 'ambient', ...(n.name === 'shop' ? shopLabels : {}) } } : n,
+  );
+
+/** Every workload of shop and payments has a Service that selects its pods by `app`. */
+const SHOP_SERVICES: readonly ServiceInfo[] = [
+  service('shop', 'frontend', { app: 'frontend' }),
+  service('shop', 'cart', { app: 'cart' }),
+  service('shop', 'recommender', { app: 'recommender' }),
+  service('payments', 'api', { app: 'api' }),
+  service('payments', 'postgres', { app: 'postgres' }),
+];
+
+/**
+ * SHOP in ambient mode with a waypoint: the shop's and the payments' pods in ambient mode, and namespace shop labelled
+ * to use the waypoint shop/waypoint, a waypoint for Services with an address. The waypoint's own Service, which Istio
+ * labels as managed by the mesh controller, selects its pods by their Gateway's name.
+ */
+export const WAYPOINT_SHOP: ClusterResources = {
+  ...SHOP,
+  istio: 'ambient',
+  namespaces: ambientNamespaces({ 'istio.io/use-waypoint': 'waypoint' }),
+  pods: [...SHOP.pods.map((p) => (p.mesh === 'sidecar' ? { ...p, mesh: 'ambient' as const } : p)), ...WAYPOINT_PODS],
+  services: [...SHOP_SERVICES, service('shop', 'waypoint', { 'gateway.networking.k8s.io/gateway-name': 'waypoint' }, { 'gateway.istio.io/managed': 'istio.io-mesh-controller' })],
+  gateways: [gateway('shop', 'waypoint')],
+  gatewayClasses: [ISTIO_WAYPOINT_CLASS],
+};
+
+/** The same mesh with no waypoint: no namespace names one, and the waypoint's pod, Gateway and Service are gone. */
+export const AMBIENT_SHOP: ClusterResources = {
+  ...WAYPOINT_SHOP,
+  namespaces: ambientNamespaces({}),
+  pods: WAYPOINT_SHOP.pods.filter((p) => p.workload.name !== 'waypoint'),
+  services: SHOP_SERVICES,
+  gateways: [],
+};
+
+/**
+ * WAYPOINT_SHOP with its waypoint for all traffic: it takes the calls addressed to the pods of shop's workloads as well
+ * as those addressed to their Services.
+ */
+export const WAYPOINT_FOR_ALL: ClusterResources = withGateways(WAYPOINT_SHOP, gateway('shop', 'waypoint', { labels: { 'istio.io/waypoint-for': 'all' } }));
+
+/**
+ * WAYPOINT_SHOP with no pod of its waypoint that netatlas sees: its Gateway still has an address, so ztunnel still sends
+ * the calls to it, but netatlas does not know the identity the waypoint's pods run as.
+ */
+export const WAYPOINT_UNSEEN: ClusterResources = { ...WAYPOINT_SHOP, pods: WAYPOINT_SHOP.pods.filter((p) => p.workload.name !== 'waypoint') };
+
+/** WAYPOINT_SHOP with payments/postgres's Service naming the waypoint of shop, whose HBONE listener admits every namespace. */
+export const POSTGRES_THROUGH_SHOP: ClusterResources = withServices(
+  withGateways(WAYPOINT_SHOP, gateway('shop', 'waypoint', { listeners: [{ port: 15008, protocol: 'HBONE', from: 'All' }] })),
+  service('payments', 'postgres', { app: 'postgres' }, { 'istio.io/use-waypoint': 'waypoint', 'istio.io/use-waypoint-namespace': 'shop' }),
+);
+
+/** The waypoint shop/waypoint, aimed at by a Gateway target, admitting payments/api alone. */
+export const WAYPOINT_API: AuthorizationPolicyObject = authorizationPolicy('shop', 'waypoint-api', {
+  targetRefs: [{ group: 'gateway.networking.k8s.io', kind: 'Gateway', name: 'waypoint' }],
+  rules: [{ from: [{ source: { principals: ['cluster.local/ns/payments/sa/api'] } }] }],
+});
+
+/**
+ * `r` with shop/recommender run as these pods in place of its one, each named and with labels of its own beside
+ * app: recommender, as the pods of two ReplicaSets or the slots of a StatefulSet carry theirs: a Service may then select
+ * some of its pods only.
+ */
+export function recommenderAs(r: ClusterResources, ...pods: readonly (readonly [name: string, labels: Labels])[]): ClusterResources {
+  return {
+    ...r,
+    pods: r.pods.flatMap((p) => (p.workload.name === 'recommender' ? pods.map(([name, labels]) => ({ ...p, name, labels: { ...p.labels, ...labels } })) : [p])),
+  };
+}
+
+/**
+ * `r` with shop/recommender's pod and its Service each labelled istio.io/use-waypoint: none, which opts both out of the
+ * waypoint their namespace names: no waypoint takes a call addressed to either.
+ */
+export const recommenderWithoutWaypoint = (r: ClusterResources): ClusterResources => {
+  const none = { 'istio.io/use-waypoint': 'none' };
+  return withServices(recommenderAs(r, ['recommender-8f6b5d4c7-z5p9k', none]), service('shop', 'recommender', { app: 'recommender' }, none));
+};

@@ -1,7 +1,7 @@
 import { field, text } from './is-record';
 
-// What the page shows of a cluster added from it (design sections 8 and 11): each line of a setup as it comes, the form
-// to set a cluster up again, and the commands a removal leaves. In the model, so the setup's server code and the page
+// What the page shows of a cluster added from it: each line of a setup as it comes, the form to set a cluster up again,
+// and the commands a removal leaves. In the model, so the setup's server code and the page
 // name the same label and namespace, and a test reads the same words the page shows.
 
 /** The label on what a setup makes: a later setup changes only what carries it, and the removal commands delete by it. */
@@ -26,15 +26,16 @@ export const CONTEXT_PLACEHOLDER = '<cluster>';
 export const ownContextSentence = (cluster: string): string => `Use your own kubectl context for ${cluster} in place of ${CONTEXT_PLACEHOLDER}.`;
 
 /**
- * What someone with admin in the cluster runs to remove what a setup made there, in the order design section 11 gives:
- * the namespace last, and only once no access release is left in it, since the commands delete only what carries the
- * setup's label and a namespace an access release made carries none. They name the context with the placeholder, which
+ * What someone with admin in the cluster runs to remove what a setup made there: the account, the Role and RoleBinding
+ * that let it renew its own token, the token Secret an earlier release's setup made, then the cluster roles, and the
+ * namespace last, only once no access release is left in it, since the commands delete only what carries the setup's
+ * label and a namespace an access release made carries none. They name the context with the placeholder, which
  * ownContextSentence explains above them.
  */
 export function removalCommands(): readonly string[] {
   const context = CONTEXT_PLACEHOLDER;
   return [
-    `kubectl --context ${context} -n ${ACCESS_NAMESPACE} delete serviceaccount,secret -l ${BY_SETUP}`,
+    `kubectl --context ${context} -n ${ACCESS_NAMESPACE} delete serviceaccount,role,rolebinding,secret -l ${BY_SETUP}`,
     `kubectl --context ${context} delete clusterrolebinding,clusterrole -l ${BY_SETUP}`,
     `# Last, and only when no Helm release is left there (helm --kube-context ${context} -n ${ACCESS_NAMESPACE} list prints none):`,
     `kubectl --context ${context} delete namespace -l ${BY_SETUP}`,

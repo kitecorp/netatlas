@@ -28,7 +28,7 @@ Every edit changes the draft in your browser tab; nothing reaches netatlas or th
 
 Apply writes the draft to the cluster, and asks how when you press `Apply to cluster`:
 
-- **Apply with netatlas's account** needs no token. The write uses the rights this install gave netatlas: in mode writer, the default, create and update on NetworkPolicies in every namespace, in the cluster netatlas runs in and in each cluster added on the page, and no delete. Whoever is signed in may press it.
+- **Apply with netatlas's account** needs no token. The write uses the rights this install gave netatlas: in mode writer, the default, create and update on NetworkPolicies in every namespace, in the cluster netatlas runs in and in each cluster added on the page, and no delete. Whoever is signed in may press it. With `login.type: proxy` and `login.proxy.writers` set, only the people in that list may, and the editor offers the others only their own token ([Identity proxy](identity-proxy.md#who-may-change-things-with-netatlass-account)).
 - **Apply with my own token** asks for a token for the policy's cluster and writes the draft with it, so Kubernetes decides whether you may change the policy. The token is sent in that one request and is not stored, logged or shown again.
 
 In mode viewer the panel offers only the token. Create policy, for the NetworkPolicy Kubescape suggests, works the same way and asks `Create with netatlas's account` or `Create with my own token`.
@@ -43,12 +43,13 @@ netatlas refuses to write with its own account, and says to apply with your own 
 
 - **A refused namespace.** The namespaces of `apply.refusedNamespaces`, `kube-system`, `kube-public`, `kube-node-lease` and `netatlas-access` by default, and any namespace named like the one netatlas is installed in, in every cluster: `netatlas does not apply with its own account in <namespace> (apply.refusedNamespaces). Apply with your own token.` The check is netatlas's own. In Kubernetes the account may write NetworkPolicies in every namespace.
 - **Mode viewer.** `This netatlas is installed in mode viewer: Apply takes your own token.`
+- **A person not in `login.proxy.writers`**, with `login.type: proxy`: `netatlas applies with its own account only for the people in login.proxy.writers. Apply with your own token.`
 - **A cluster where netatlas's account may not change NetworkPolicies**, for example one listed in your values with a token that holds the reader role only: `netatlas's account may not change NetworkPolicies in <cluster>: it was given read access only. Apply with your own token.`
 - **A cluster that does not accept netatlas's own login:** `<cluster> did not accept netatlas's own login. Apply with your own token.`
 
 A write with your own token is never refused for these reasons, since Kubernetes decides what the token may do.
 
-The log records each Apply with the account and the session: `apply {"cluster":...,"namespace":...,"name":...,"status":...,"action":...,"as":...,"session":...}`. The session is the first 8 characters of the sign-in's hash. netatlas cannot tell the people who signed in apart, because they share one username and password, so the log names no person.
+The log records each Apply with the account and the session: `apply {"cluster":...,"namespace":...,"name":...,"status":...,"action":...,"as":...,"session":...}`. The session is the first 8 characters of the sign-in's hash. With the password sign-in netatlas cannot tell the people who signed in apart, because they share one username and password, so the log names no person. With `login.type: proxy` the line names the person in place of the session, `"user":...`, as oauth2-proxy sent the name.
 
 ### Get a token
 

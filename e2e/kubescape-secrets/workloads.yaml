@@ -1,0 +1,44 @@
+# The two workloads of the measurement's cluster (scripts/e2e/kubescape-secrets.sh), which applies this file once with
+# PROBE_IMAGE and FORTIO_IMAGE replaced. Both run fortio's server and nothing else, so Kubescape finds the same packages
+# in each: private/app pulls the probe, fortio's image with one label added, from the job's own registry, which answers
+# only with the password in the pull Secret regcred the script makes; public/app pulls FORTIO_IMAGE from its public
+# registry. What Kubescape records of private/app with and without cluster-wide Secret access is what the measurement
+# compares, and public/app, which needs no Secret, is the control. The names are the ones the lists and the outcome
+# script read: the Deployment app with one container app, so a list names private/app/app or private/deployment-app.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+  namespace: private
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: app }
+  template:
+    metadata:
+      labels: { app: app }
+    spec:
+      imagePullSecrets:
+        - name: regcred
+      containers:
+        - name: app
+          image: PROBE_IMAGE
+          args: [server]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+  namespace: public
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: app }
+  template:
+    metadata:
+      labels: { app: app }
+    spec:
+      containers:
+        - name: app
+          image: FORTIO_IMAGE
+          args: [server]

@@ -1,7 +1,8 @@
-import { compareText, OUTSIDE, uniqueRefs, workloadIdOf } from './classes';
+import { compareText, OUTSIDE, refOf, uniqueRefs, workloadIdOf } from './classes';
 import { workloadIndex } from './destinations';
 import { cannotReadLine, capitalised, forbidden, joinNames, workloadText } from './format';
-import { enforcedPolicies, evaluateAuthorizationPolicies, noAllowPolicyText, refusersPhrase, type IstioResult } from './istio';
+import { enforcedPolicies, evaluateAuthorizationPolicies, noAllowPolicyText, refusersPhrase, restrictsCallers, type IstioEdge, type IstioResult } from './istio';
+import { GATEWAY_NAME } from './istio-proxies';
 import { meshEgressGaps, meshEgressText, type MeshEgressGap } from './mesh-egress';
 import { evaluateNetworkPolicies, netpolEvaluator } from './netpol';
 // Types only: observed.ts reads this module's HIDDEN, so a value from it would be a circle.
@@ -9,6 +10,7 @@ import type { ObservedWorkload } from './observed';
 import { suggestionHref, UNTIL, type ObservedLine, type OutsideDestination } from './observed-common';
 import { formatPorts } from './ports';
 import type { ClusterResources, Mesh, PolicyRef, WatchedKind } from './types';
+import { counts, servicesWithoutWaypoint, targetOutcomes, waypointIdentities, waypointText, workloadWays } from './waypoints';
 
 export interface WorkloadNode {
   readonly id: string;
@@ -30,6 +32,11 @@ export interface WorkloadNode {
   readonly open: boolean;
   /** For an open workload, the CUSTOM and DENY policies that still refuse some of its callers; empty otherwise. */
   readonly openRefusers: readonly PolicyRef[];
+  /**
+   * Open, while a waypoint that takes some calls to it applies policies that restrict who may call through it: "open
+   * except through its waypoint". A waypoint never stops a call straight to the pods, so it changes nothing of `open`.
+   */
+  readonly exceptWaypoint: boolean;
   /**
    * For an open workload, the NetworkPolicies whose rules with no peers let any caller in on every port (`anyCaller`), and the ALLOW
    * policies with an empty rule; each list empty when no policy of that kind selects it, and both empty when it is not open.
@@ -62,13 +69,14 @@ export interface GraphEdge {
   readonly peer?: string;
   readonly depends?: 'depends on the request';
   readonly plainText?: 'accepted unless mutual TLS is STRICT';
+  /** On an Istio edge from a caller that may pass a waypoint, which way in its calls take (IstioEdge `way`). */
+  readonly way?: IstioEdge['way'];
 }
 
 export interface ClusterGraph {
   readonly namespaces: readonly { readonly name: string; readonly workloads: readonly WorkloadNode[] }[];
+  /** The policies attached by targetRef or targetRefs that the map names apart, with why (IstioResult `notEvaluated`, `mapPolicyLines`). */
   readonly notEvaluated: readonly PolicyRef[];
-  /** The policies of notEvaluated that may restrict a workload of any namespace (IstioResult `notEvaluatedMeshWide`). */
-  readonly notEvaluatedMeshWide: readonly PolicyRef[];
   readonly edges: readonly GraphEdge[];
   /**
    * The kinds the map needs that the API server refused to list: without the policies nothing is said
@@ -78,8 +86,12 @@ export interface ClusterGraph {
   readonly unreadable: readonly WatchedKind[];
   /** The pairs of workloads whose every call Istio refuses (IstioResult `denied`). */
   readonly istioDenied: IstioResult['denied'];
+  /** The pairs refused on the way straight to the callee's pods (IstioResult `deniedStraight`). */
+  readonly istioDeniedStraight: IstioResult['deniedStraight'];
   /** The workloads no ALLOW policy selects, with the CUSTOM and DENY policies that do (IstioResult `withoutAllow`). */
   readonly istioWithoutAllow: IstioResult['withoutAllow'];
+  /** The panel's waypoint line of each workload that has one (`WorkloadDetail.waypoint`). */
+  readonly waypointLines: ReadonlyMap<string, string>;
 }
 
 export interface DetailLine {
@@ -100,10 +112,10 @@ export interface WorkloadDetail {
   /** Why the workload is open (`openText`); null when it is not. */
   readonly open: string | null;
   /**
-   * The policies netatlas does not evaluate (attached by targetRef or targetRefs) that may restrict who may call it: those
-   * of its namespace, and those of the mesh's root namespace aimed at a GatewayClass; null when there are none.
+   * Which waypoints take calls to it and what they apply, which calls skip them, and what netatlas cannot tell about
+   * them; null when no waypoint takes any call to it and there is nothing to tell.
    */
-  readonly notEvaluated: string | null;
+  readonly waypoint: string | null;
   /**
    * The NetworkPolicy Kubescape suggests for it, and where its review stands: `ready to review`, or for a record still
    * learning `after Kubescape stops learning, about ` with UNTIL where the view writes the time; null while there is
@@ -174,6 +186,8 @@ export function clusterGraph(r: ClusterResources): ClusterGraph {
   const nodes: WorkloadNode[] = [...pods].map(([id, w]) => {
     const restrictedBy = netpol.covered.get(id) ?? NO_SIDES;
     const applied = istio.applied.get(id) ?? [], enforced = enforcedPolicies(istio, id);
+    // The policies its waypoints apply to calls to it count among its policies, so the box counts them.
+    const ways = workloadWays(r, id), atWaypoints = ways.waypoints.flatMap((x) => x.policies.map(refOf));
     const mesh = index.mesh(id), ingressOpen = npRead && !restrictedBy.ingress.length;
     // NetworkPolicies add up, so the rules with no peers that together cover every port let any caller in whatever the others say.
     const anyCaller = netpol.anyCaller.get(id) ?? [];
@@ -184,13 +198,14 @@ export function clusterGraph(r: ClusterResources): ClusterGraph {
     return {
       id,
       ...w,
-      policies: uniqueRefs([...restrictedBy.ingress, ...restrictedBy.egress, ...applied]),
+      policies: uniqueRefs([...restrictedBy.ingress, ...restrictedBy.egress, ...applied, ...atWaypoints]),
       restrictedBy,
       ingressOpen,
       egressOpen: npRead && !restrictedBy.egress.length,
-      noPolicy: allRead && !restrictedBy.ingress.length && !restrictedBy.egress.length && !enforced.length,
+      noPolicy: allRead && !restrictedBy.ingress.length && !restrictedBy.egress.length && !enforced.length && !atWaypoints.length,
       open,
       openRefusers: open ? (mesh === 'ambient' ? refusers.filter((p) => !custom.has(`${p.namespace}/${p.name}`)) : refusers) : [],
+      exceptWaypoint: open && ways.waypoints.some((x) => restrictsCallers(x.policies)),
       openedBy: open ? { networkPolicies: anyCaller, allow: allowEvery?.allow ?? [] } : { networkPolicies: [], allow: [] },
       anyCaller,
       istioNotEnforced: istio.notEnforced.has(id),
@@ -208,7 +223,22 @@ export function clusterGraph(r: ClusterResources): ClusterGraph {
     ...netpol.edges.map((e): GraphEdge => ({ from: e.from, to: e.to, kind: 'networkpolicy', label: formatPorts(e.ports), via: e.via, ...(e.peer === undefined ? {} : { peer: e.peer }) })),
     ...istio.edges.map(({ from, to, label, via, ...marks }): GraphEdge => ({ from, to, kind: 'istio', label, via, ...marks })),
   ].sort(byOrder((e) => e.from, (e) => e.to, (e) => e.kind, (e) => e.label, (e) => e.peer ?? ''));
-  const graph = { namespaces, notEvaluated: istio.notEvaluated, notEvaluatedMeshWide: istio.notEvaluatedMeshWide, edges, unreadable, istioDenied: istio.denied, istioWithoutAllow: istio.withoutAllow };
+  const waypointLines = new Map(
+    nodes.flatMap((n) => {
+      const line = waypointLine(r, n, istio);
+      return line ? [[n.id, line] as const] : [];
+    }),
+  );
+  const graph = {
+    namespaces,
+    notEvaluated: istio.notEvaluated,
+    edges,
+    unreadable,
+    istioDenied: istio.denied,
+    istioDeniedStraight: istio.deniedStraight,
+    istioWithoutAllow: istio.withoutAllow,
+    waypointLines,
+  };
   graphs.set(r, graph);
   return graph;
 }
@@ -265,18 +295,79 @@ export function openText(w: WorkloadNode): string | null {
 }
 
 /**
- * The panel's line naming the policies attached by targetRef or targetRefs that may restrict the workload: those of its
- * namespace, then those of the mesh's root namespace aimed at a GatewayClass; null when there are none.
+ * The panel's waypoint line: for each waypoint that takes calls to the workload from pods in ambient mode, what it
+ * applies, and, where the workload's own policies refuse the waypoint's identity, that they refuse every call through
+ * it ("Waypoint proxies do not impersonate the identity of the source workload",
+ * https://istio.io/latest/docs/ambient/usage/l4-policy/); for an open workload, which calls skip the waypoint, and,
+ * where only the waypoint restricts it, the selector policy Istio advises ("Require traffic to traverse the waypoint",
+ * https://istio.io/latest/docs/ambient/usage/waypoint/); what netatlas cannot tell; and, on an ingress gateway, the
+ * policies attached to its Gateway, which netatlas does not evaluate. Null when it says nothing.
  */
-export function notEvaluatedText(own: readonly PolicyRef[], meshWide: readonly PolicyRef[]): string | null {
-  const names = (refs: readonly PolicyRef[]) => joinNames(refs.map((r) => r.name));
-  const where = [
-    ...(own.length ? [`${names(own)} in this namespace`] : []),
-    ...(meshWide.length ? [`${names(meshWide)} in the mesh's root namespace ${meshWide[0]?.namespace}`] : []),
+function waypointLine(r: ClusterResources, node: WorkloadNode, istio: IstioResult): string | null {
+  const ways = workloadWays(r, node.id);
+  const refused = istio.refusesWaypoint.get(node.id) ?? [];
+  const through = ways.waypoints.flatMap((w) => {
+    const services = w.services.length ? `its ${w.services.length > 1 ? 'Services' : 'Service'} ${joinNames(w.services)}` : '';
+    const calls = services && w.pods ? `Calls to ${services}, and calls straight to its pods,` : services ? `Calls to ${services}` : 'Calls straight to its pods';
+    const applies = w.policies.length ? policyNames(w.policies.map(refOf)) : 'no AuthorizationPolicy';
+    const identities = waypointIdentities(r, w.waypoint);
+    return [
+      `${calls} from pods in ambient mode pass its waypoint ${waypointText(w.waypoint)}, which applies ${applies}.`,
+      ...(refused.includes(w.waypoint) ? [`Its own policies then see the waypoint's identity, ${identities.length ? `${joinNames(identities)}, ` : ''}not the caller's, and refuse every one of those calls.`] : []),
+    ];
+  });
+  // A call to a Service with a cluster IP that uses no waypoint reaches the pods with none between, whatever waypoint the
+  // pods use (src/proxy/outbound.rs, ztunnel 1.32.0), so such a Service skips it too.
+  const without = servicesWithoutWaypoint(r, node.id);
+  const skippers = [
+    ...(without.length ? [`calls to its ${without.length > 1 ? 'Services' : 'Service'} ${joinNames(without)}`] : []),
+    ...(ways.waypoints.some((w) => w.pods) ? [] : ['calls straight to its pods']),
   ];
-  if (!where.length) return null;
-  const one = own.length + meshWide.length === 1;
-  return `${where.join(' and ')} ${one ? 'is' : 'are'} attached by targetRef or targetRefs, not by a selector, so netatlas does not evaluate ${one ? 'it: it' : 'them: they'} may restrict who may call this workload.`;
+  const others = 'calls from sidecars, gateways and pods outside the mesh';
+  const skip = capitalised(skippers.length ? `${skippers.join(', ')}, and ${others}, skip the waypoint.` : `${others} skip the waypoint.`);
+  const identities = [...new Set(ways.waypoints.flatMap((w) => waypointIdentities(r, w.waypoint)))];
+  const advice = `To make every call pass the waypoint, Istio advises an ALLOW AuthorizationPolicy with a selector that admits only the waypoint's identity${identities.length ? `, ${joinNames(identities)}` : ''}.`;
+  const cannotTell = ways.notKnown.map((x) => `netatlas cannot tell whether a waypoint decides calls to ${x.service === undefined ? 'it' : `its Service ${x.service}`}: ${x.reason}.`);
+  const sentences = [...through, ...(through.length && node.open ? [skip] : []), ...(node.exceptWaypoint ? [advice] : []), ...cannotTell, ...ingressSentences(r, node)];
+  return sentences.length ? sentences.join(' ') : null;
+}
+
+/**
+ * On an ingress gateway, the policies of its namespace attached to its Gateway, one sentence per Gateway: a Gateway
+ * target attaches to the proxies whose pods carry the Gateway's name (policyattachment.go, ShouldAttachPolicy).
+ */
+function ingressSentences(r: ClusterResources, node: WorkloadNode): string[] {
+  const gatewayNames = new Set(r.pods.filter((p) => workloadIdOf(p) === node.id).flatMap((p) => p.labels[GATEWAY_NAME] ?? []));
+  const byGateway = new Map<string, PolicyRef[]>();
+  for (const p of r.authorizationPolicies === 'not-installed' ? [] : r.authorizationPolicies) {
+    if (p.metadata.namespace !== node.namespace || !counts(p)) continue;
+    for (const o of targetOutcomes(r, p)) if (o.kind === 'not-applied' && o.ingress !== undefined && gatewayNames.has(o.ingress)) byGateway.set(o.ingress, [...(byGateway.get(o.ingress) ?? []), refOf(p)]);
+  }
+  return [...byGateway]
+    .sort(([a], [b]) => compareText(a, b))
+    .map(([gateway, refs]) => {
+      const one = uniqueRefs(refs).length === 1;
+      return `${policyNames(refs)} ${one ? 'is' : 'are'} attached to its Gateway ${gateway}, which is no waypoint. netatlas does not evaluate policies attached to ingress gateways yet, and ${one ? 'this one' : 'these'} may restrict who may call it.`;
+    });
+}
+
+/** `a and b`: each policy once, by name. */
+const policyNames = (refs: readonly PolicyRef[]) => joinNames(uniqueRefs(refs).map((p) => p.name));
+
+/**
+ * The Policy map's lines for the policies it names apart, `<namespace> / <name>: <note>`, one for each target that is
+ * enforced nowhere, not evaluated, or whose waypoint netatlas cannot tell, for the namespaces it shows. An evaluated
+ * target shows on the panels of the workloads it covers instead.
+ */
+export function mapPolicyLines(r: ClusterResources, hidden: ReadonlySet<string>): string[] {
+  const policies = r.authorizationPolicies === 'not-installed' ? [] : r.authorizationPolicies;
+  const lines = clusterGraph(r)
+    .notEvaluated.filter((ref) => !hidden.has(ref.namespace))
+    .flatMap((ref) => {
+      const p = policies.find((x) => x.metadata.namespace === ref.namespace && x.metadata.name === ref.name);
+      return p ? targetOutcomes(r, p).flatMap((o) => (o.kind === 'not-applied' ? [`${workloadText(ref.namespace, ref.name)}: ${o.note}`] : [])) : [];
+    });
+  return [...new Set(lines)];
 }
 
 /** What the side panel shows for one workload, with what Kubescape saw when `observed` is given; undefined when the graph has no such workload. */
@@ -294,6 +385,7 @@ export function workloadDetail(g: ClusterGraph, id: string, hidden: ReadonlySet<
       ...(outward && e.kind === 'istio' ? [e.via.length ? `its policy ${joinNames(e.via.map((v) => v.name))}` : noAllowPolicyText('it', e.mayRefuse ?? [])] : []),
       ...(e.depends ? [e.depends] : []),
       ...(e.plainText ? [e.plainText] : []),
+      ...(e.way ? [e.way] : []),
       ...(isHidden(peerId) ? [HIDDEN] : []),
     ];
     const text = peerId === OUTSIDE ? 'Internet' : peer ? workloadText(peer.namespace, peer.name) : peerId;
@@ -315,13 +407,7 @@ export function workloadDetail(g: ClusterGraph, id: string, hidden: ReadonlySet<
     summary: summary(node, g),
     needs: node.meshEgress.map((gap) => capitalised(meshEgressText(gap))),
     open: openText(node),
-    // Such a policy selects no pod by label and netatlas does not read which workloads its Gateway serves, so each workload
-    // of its namespace names it, and every workload one of the root namespace aimed at a GatewayClass. A workload that uses
-    // a waypoint of another namespace is not told about that waypoint's policies yet (docs/todo.md).
-    notEvaluated: notEvaluatedText(
-      g.notEvaluated.filter((r) => r.namespace === node.namespace),
-      g.notEvaluatedMeshWide.filter((r) => r.namespace !== node.namespace),
-    ),
+    waypoint: g.waypointLines.get(id) ?? null,
     suggestion: observed ? suggestionOf(observed.cluster, node, observed.model.workloads.get(id)) : null,
     observed: observed?.model.workloads.get(id) ?? null,
   };

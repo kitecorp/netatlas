@@ -2,17 +2,18 @@ import { expect, test } from '@playwright/test';
 import { applyObject, kubectl } from './kube';
 import { drawnTextsOf } from './lines';
 
-// netatlas does not evaluate an AuthorizationPolicy attached by targetRefs: finding what it restricts needs the
-// Gateways and Services it names, which the reader role does not read. So the Policy map lists it, and the panel of
-// each workload in its namespace names it, since such a workload reads as open while the policy may restrict who
-// may call it. atlas-b has no such policy otherwise, so this file makes one in a namespace of its own and deletes
-// the namespace at its end, which keeps the counts of the other journeys as they are.
+// netatlas reads the Gateways, GatewayClasses and Services an AuthorizationPolicy attached by targetRefs names, to find
+// the waypoint or Gateway that applies it. atlas-b serves no Gateway API (its Istio is sidecars only, and nothing
+// installs the Gateway API's CRDs), so no waypoint or Gateway can apply a policy aimed at a Gateway: the Policy map
+// lists it as enforced nowhere, it covers no workload, and the panel of a workload in its namespace does not name it.
+// atlas-b has no such policy otherwise, so this file makes one in a namespace of its own and deletes the namespace at
+// its end, which keeps the counts of the other journeys as they are.
 
 const ATLAS_B = 'kind-atlas-b';
 const NAMESPACE = 'target-ref';
 
-// An ALLOW policy attached to a Gateway named waypoint, with a rule that names a caller. The Gateway need not exist:
-// the API checks only the reference's form (and refuses one to another namespace), and netatlas reads no Gateway.
+// An ALLOW policy attached to a Gateway named waypoint, with a rule that names a caller. The API server checks only the
+// reference's form (and refuses one to another namespace), so it takes the policy in a cluster with no Gateway API.
 const PROBE_WAYPOINT = {
   apiVersion: 'security.istio.io/v1',
   kind: 'AuthorizationPolicy',
@@ -24,14 +25,11 @@ const PROBE_WAYPOINT = {
   },
 };
 
-/** The Policy map's line for the policy, as src/app/map/[cluster]/page.tsx writes it with NOT_EVALUATED (src/model/istio.ts). */
-const MAP_LINE = 'target-ref / probe-waypoint: Not evaluated: attached by targetRef or targetRefs, not by a selector.';
+/** The Policy map's line for the policy, as src/app/map/[cluster]/page.tsx writes it, in a cluster with no Gateway API. */
+const MAP_LINE = 'target-ref / probe-waypoint: Enforced nowhere: this cluster has no Gateway API, so it has no waypoint or Gateway to apply it.';
 
 /** The map's line for the policy whatever it says of it, so the other rows wait for the policy, not for its words. */
 const LISTED = /^target-ref \/ probe-waypoint: /;
-
-/** The panel's line for one such policy, as notEvaluatedText (src/model/graph.ts) gives it. */
-const PANEL_LINE = 'probe-waypoint in this namespace is attached by targetRef or targetRefs, not by a selector, so netatlas does not evaluate it: it may restrict who may call this workload.';
 
 /**
  * How long the map waits for the policy: the reader's watch hands the event over at once, the store makes its
@@ -58,22 +56,25 @@ test.describe('an AuthorizationPolicy attached by targetRefs', () => {
     deleteNamespace();
   });
 
-  test('the Policy map lists it as not evaluated', async ({ page }) => {
+  test('the Policy map lists it as enforced nowhere', async ({ page }) => {
     await page.goto('/map/atlas-b');
 
     await expect(page.getByText(MAP_LINE, { exact: true })).toBeVisible({ timeout: POLICY_WAIT });
   });
 
-  test('the panel of a workload in its namespace names it', async ({ page }) => {
+  // A policy enforced nowhere covers nothing, so not even the panel of a workload in its own namespace names it.
+  test('the panel of a workload in its namespace does not name it', async ({ page }) => {
     await page.goto('/map/atlas-b');
     await expect(page.getByText(LISTED)).toBeVisible({ timeout: POLICY_WAIT });
     await page.getByRole('link', { name: /^probe\b/ }).click();
 
     const panel = page.getByRole('complementary', { name: 'probe' });
-    await expect(panel.getByText(PANEL_LINE, { exact: true })).toBeVisible();
+    // The panel is open on probe before its lines are counted, so the count of 0 is read from probe's panel.
+    await expect(panel.getByRole('heading', { name: 'probe', exact: true })).toBeVisible();
+    await expect(panel.getByText(/probe-waypoint/)).toHaveCount(0);
   });
 
-  // The policy is not evaluated, so it closes nothing: probe stays a workload no policy selects, and its panel says
+  // The policy is enforced nowhere, so it closes nothing: probe stays a workload no policy selects, and its panel says
   // it is open. A workload no policy selects carries no mark on the map, its box says so in words instead.
   test('a workload only such a policy restricts still reads as open', async ({ page }) => {
     await page.goto('/map/atlas-b');
@@ -95,6 +96,6 @@ test.describe('an AuthorizationPolicy attached by targetRefs', () => {
     const panel = page.getByRole('complementary', { name: 'cart' });
     // The panel is open on cart before its lines are counted, so the count of 0 is read from cart's panel.
     await expect(panel.getByRole('heading', { name: 'cart', exact: true })).toBeVisible();
-    await expect(panel.getByText(/netatlas does not evaluate/)).toHaveCount(0);
+    await expect(panel.getByText(/probe-waypoint/)).toHaveCount(0);
   });
 });

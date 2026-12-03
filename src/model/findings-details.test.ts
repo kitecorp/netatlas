@@ -36,7 +36,7 @@ function withPaths(...rules: readonly (readonly { readonly failedPath: string; r
   };
 }
 
-/** A summary as Task 5's reader gives it; the fixture reads whole (kubescape.test.ts pins it). */
+/** A summary as readConfigSummary gives it; the fixture reads whole (kubescape.test.ts pins it). */
 function summaryOf(item: unknown): ConfigSummary {
   const r = readConfigSummary(item);
   if (r.kind !== 'read') throw new Error(`the summary reads as ${r.kind}`);

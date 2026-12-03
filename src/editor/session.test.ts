@@ -351,7 +351,7 @@ describe("create mode, on Kubescape's suggestion for traffic / client", () => {
     expect([s.mode, reviewOf(s.draft).changed, specOf(s.draft)]).toStrictEqual(['create', YAML_LINES, clientSuggested.spec.spec]);
   });
 
-  // Ruling 14: the name is part of what Discard starts again from, as board K's reset does.
+  // Discard goes back to the policy as Kubescape suggested it, and its name is part of that.
   it("discard gives the policy back the name Kubescape gave it, in the session and in the YAML", () => {
     const s = run(startCreate(DEPLOYMENT_CLIENT), { type: 'name', name: 'client-egress' }, { type: 'discard' });
     expect([s.name, reviewOf(s.draft).lines[3]]).toStrictEqual(['deployment-client', '  name: deployment-client']);
@@ -374,7 +374,7 @@ describe("create mode, on Kubescape's suggestion for traffic / client", () => {
     expect(createdHref(run(startCreate(DEPLOYMENT_CLIENT), ...actions), 'atlas-b')).toBe(expected);
   });
 
-  // Ruling 12, board K: a policy the cluster does not have yet has no line "changed" until the create succeeds. Then the
+  // A policy the cluster does not have yet has no line "changed" until the create succeeds. Then the
   // cluster holds what the draft is, and the line says what edit mode says of a draft the cluster holds as it is.
   it.each<[string, SessionAction[]]>([
     ['as Kubescape suggested it', []],

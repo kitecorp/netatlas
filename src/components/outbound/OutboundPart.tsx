@@ -4,7 +4,7 @@ import { ClusterSection } from '@/components/frame/ClusterSection';
 import { SearchBox } from '@/components/frame/SearchBox';
 import { NoteText, ReadAt } from '@/components/map/KubescapeSection';
 import { TrafficNote } from '@/components/traffic/TrafficNote';
-import { cannotReadLines } from '@/model/cannot-read';
+import { outboundCannotReadLines } from '@/model/cannot-read';
 import { compareText } from '@/model/classes';
 import { connectionsNote, shownRecords, type ConnectionsNote } from '@/model/connections-note';
 import { clusterGraph } from '@/model/graph';
@@ -13,6 +13,7 @@ import { noDestinationText, outboundRows, searchOutboundRows } from '@/model/out
 import { OUTBOUND_PART } from '@/model/traffic-page';
 import { trafficNote } from '@/model/traffic-status';
 import type { ClusterSnapshot } from '@/model/types';
+import { serverSettings } from '@/server/settings';
 import type { SignedIn } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { grantHint, RELEASE_VERSIONS, snapshots, type GrantHint } from '@/server/views';
@@ -69,7 +70,7 @@ function ClusterPart({ c, hints, query, notes, renderedAt }: { c: ClusterSnapsho
       {notes ? (
         <>
           <ClusterNote c={c} renderedAt={renderedAt} />
-          {cannotReadLines(c.resources).map((n) => (
+          {outboundCannotReadLines(c.resources).map((n) => (
             <p key={n} className="banner">
               {n}
             </p>
@@ -100,7 +101,7 @@ export function OutboundPart({ signedIn, cluster, query, renderedAt }: { signedI
   const shown = cluster === undefined ? [...clusters].sort((a, b) => compareText(a.name, b.name)) : clusters.filter((c) => c.name === cluster);
   const hintsOf = (name: string) => {
     const config = store?.clusters.get(name)?.config;
-    return config ? grantHint(config) : [];
+    return config ? grantHint(config, serverSettings().mode) : [];
   };
   const title = `${OUTBOUND_PART}-title`;
   return (
