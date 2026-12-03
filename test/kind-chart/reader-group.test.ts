@@ -2,11 +2,12 @@ import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 
 // test/chart reads what the chart renders; these rows read what atlas-b's API server grants once access mode is
-// installed there (scripts/e2e/kubescape.sh installs it). A binding that renders as the tests expect but that the server
-// reads otherwise, a subject's kind or apiGroup or a rule's resourceNames, shows only here. Each row asks kubectl auth
-// can-i as kind's admin, impersonating a user in a group, because the API server impersonates a group only together
-// with a user; that user is also in system:authenticated, which the "no" rows include. The Gateway API rows ask with a
-// SubjectAccessReview instead, for the reason given there. A row reads only yes or no: no token is read.
+// installed there (scripts/e2e/kubescape.sh installs it, with access.writer=true). A binding that renders as the tests
+// expect but that the server reads otherwise, a subject's kind or apiGroup or a rule's resourceNames, shows only here.
+// Each row asks kubectl auth can-i as kind's admin, impersonating a user in a group, because the API server impersonates
+// a group only together with a user; that user is also in system:authenticated, which the "no" rows include. The
+// Gateway API rows ask with a SubjectAccessReview instead, for the reason given there. A row reads only yes or no: no
+// token is read.
 
 const ATLAS_B = 'kind-atlas-b';
 
@@ -31,7 +32,10 @@ describe("atlas-b's API server, with access mode installed", () => {
     ['get', 'configmaps/kube-root-ca.crt', 'netatlas.dev:netatlas', NO],
     ['get', 'secrets', 'netatlas.dev:netatlas', NO],
     ['list', 'secrets', 'netatlas.dev:netatlas', NO],
-    ['create', 'networkpolicies.networking.k8s.io', 'netatlas.dev:netatlas', NO],
+    // access.writer binds the writer role to the group too, and it grants create and update on NetworkPolicies, never
+    // delete.
+    ['create', 'networkpolicies.networking.k8s.io', 'netatlas.dev:netatlas', YES],
+    ['delete', 'networkpolicies.networking.k8s.io', 'netatlas.dev:netatlas', NO],
     ['watch', 'services', 'netatlas.dev:netatlas', YES],
   ])('answers %s %s for a member of the group %s', (verb, resource, group, expected) => {
     expect(canI([verb, resource, '--as', 'netatlas-test-user', '--as-group', group])).toStrictEqual(expected);

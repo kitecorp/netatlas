@@ -24,6 +24,7 @@ const istiodPod = {
   mesh: 'none',
   containers: ['discovery'],
   initContainers: [],
+  ips: [],
 } as const satisfies Omit<PodInfo, 'workload'>;
 
 it("names each pod by its workload and finds the enforcer, Istio and Kubescape's node agent from what the caches hold", () =>
@@ -44,6 +45,7 @@ it("names each pod by its workload and finds the enforcer, Istio and Kubescape's
       services: SHOP.services,
       gateways: SHOP.gateways,
       gatewayClasses: SHOP.gatewayClasses,
+      endpointSlices: [],
     }),
   ).toEqual({ ...SHOP, pods: [...SHOP.pods, { ...istiodPod, workload: { kind: 'Deployment', name: 'istiod' } }], nodeAgent: { desired: 3, ready: 2 } }));
 
@@ -66,6 +68,53 @@ it('leaves out pods that finished', () => {
     services: [],
     gateways: 'not-installed',
     gatewayClasses: 'not-installed',
+    endpointSlices: [],
   });
   expect(r.pods.filter((p) => p.labels.app === 'report').map((p) => p.name)).toStrictEqual(['report-running']);
+});
+
+// The model matches a Service's EndpointSlices with pods by name and by address, so the snapshot carries both as the
+// source read them.
+it("the snapshot carries the EndpointSlices and each pod's addresses as read", () => {
+  const r = buildResources({
+    namespaces: SHOP.namespaces,
+    pods: [{ ...istiodPod, ips: ['10.244.1.7'], owner: { kind: 'ReplicaSet', name: 'istiod-7d4b9c6f5' } }],
+    replicaSets: [{ namespace: 'istio-system', name: 'istiod-7d4b9c6f5', owner: { kind: 'Deployment', name: 'istiod' } }],
+    jobs: [],
+    daemonSets: [],
+    networkPolicies: [],
+    authorizationPolicies: 'not-installed',
+    readErrors: [],
+    istioSettings: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' },
+    serviceEntries: 'not-installed',
+    sidecars: 'not-installed',
+    meshConfig: { state: 'not-installed' },
+    services: [],
+    gateways: 'not-installed',
+    gatewayClasses: 'not-installed',
+    endpointSlices: [
+      {
+        namespace: 'payments',
+        name: 'legacy-x7k2p',
+        service: 'legacy',
+        addressType: 'IPv4',
+        pods: [{ namespace: 'istio-system', name: 'istiod-7d4b9c6f5-x2k9m', addresses: ['10.244.1.7'] }],
+        addresses: ['10.244.2.9'],
+      },
+    ],
+  });
+
+  expect({ endpointSlices: r.endpointSlices, ips: r.pods.map((p) => [p.name, p.ips]) }).toStrictEqual({
+    endpointSlices: [
+      {
+        namespace: 'payments',
+        name: 'legacy-x7k2p',
+        service: 'legacy',
+        addressType: 'IPv4',
+        pods: [{ namespace: 'istio-system', name: 'istiod-7d4b9c6f5-x2k9m', addresses: ['10.244.1.7'] }],
+        addresses: ['10.244.2.9'],
+      },
+    ],
+    ips: [['istiod-7d4b9c6f5-x2k9m', ['10.244.1.7']]],
+  });
 });

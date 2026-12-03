@@ -42,6 +42,52 @@ function ipv6Of(address: string): bigint | null {
   return [...head, ...Array<bigint>(8 - count).fill(0n), ...tail].reduce((value, word) => (value << 16n) | word, 0n);
 }
 
+/** An IPv4 address of 32 bits, dotted. */
+const ipv4Text = (value: bigint): string => [24n, 16n, 8n, 0n].map((shift) => ((value >> shift) & 0xffn).toString()).join('.');
+
+/** An IPv6 address of 128 bits in RFC 5952's form: lower case, no leading zeros, the first longest run of two or more zero groups as `::`. */
+function ipv6Text(value: bigint): string {
+  const words = Array.from({ length: 8 }, (_, i) => Number((value >> BigInt(112 - 16 * i)) & 0xffffn));
+  let run = { start: 0, length: 0 };
+  for (let i = 0; i < 8; i++) {
+    let end = i;
+    while (end < 8 && words[end] === 0) end++;
+    if (end - i > run.length) run = { start: i, length: end - i };
+  }
+  const hex = (from: number, to?: number) => words.slice(from, to).map((w) => w.toString(16)).join(':');
+  return run.length < 2 ? hex(0) : `${hex(0, run.start)}::${hex(run.start + run.length)}`;
+}
+
+/** The IPv4-mapped IPv6 addresses, ::ffff:0:0/96. */
+const MAPPED = 0xffffn;
+
+/**
+ * One form of an address or a CIDR, so that one address written two ways is the same text: Istio parses each address
+ * (netip.ParseAddr, pilot/pkg/serviceregistry/ambient/workloads.go:1121-1131 at 1.32.0) and ztunnel compares the parsed
+ * value. IPv6 is written short and in lower case, and an IPv4 address written as IPv4-mapped IPv6 as the IPv4 address.
+ * A CIDR keeps its prefix, so a mapped one keeps its IPv6 form, dotted at the end. Anything else, a host name or an
+ * address that does not parse, is kept as written, so that it still compares as text and is never lost.
+ */
+export function canonicalAddress(text: string): string {
+  const slash = text.indexOf('/');
+  const address = slash < 0 ? text : text.slice(0, slash);
+  const prefix = slash < 0 ? '' : text.slice(slash);
+  const value = ipv4Of(address) === null ? ipv6Of(address) : null;
+  if (value === null || (slash >= 0 && rangeOf(text) === null)) return text;
+  if (value >> 32n !== MAPPED) return `${ipv6Text(value)}${prefix}`;
+  const v4 = ipv4Text(value & 0xffffffffn);
+  return slash < 0 ? v4 : `::ffff:${v4}${prefix}`;
+}
+
+/**
+ * Whether an address or a CIDR covers the address `address`. An IPv4 address is covered by an IPv4-mapped IPv6 CIDR
+ * of it too, since netatlas reads a mapped address as the IPv4 one, and text that does not parse covers only the same
+ * text (`canonicalAddress` keeps it as written).
+ */
+export function coversAddress(range: string, address: string): boolean {
+  return range === address || blockAdmits({ cidr: range }, address) || (ipv4Of(address) !== null && blockAdmits({ cidr: range }, `::ffff:${address}`));
+}
+
 /** An address or a CIDR as the range it covers, with its host bits masked; null for anything else. */
 export function rangeOf(text: string): AddressRange | null {
   const slash = text.indexOf('/');

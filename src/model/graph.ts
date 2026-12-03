@@ -10,7 +10,7 @@ import type { ObservedWorkload } from './observed';
 import { suggestionHref, UNTIL, type ObservedLine, type OutsideDestination } from './observed-common';
 import { formatPorts } from './ports';
 import type { ClusterResources, Mesh, PolicyRef, WatchedKind } from './types';
-import { counts, servicesWithoutWaypoint, targetOutcomes, waypointIdentities, waypointText, workloadWays } from './waypoints';
+import { counts, serviceEntriesWithoutWaypoint, servicesWithoutWaypoint, targetOutcomes, waypointIdentities, waypointText, workloadWays } from './waypoints';
 
 export interface WorkloadNode {
   readonly id: string;
@@ -294,6 +294,9 @@ export function openText(w: WorkloadNode): string | null {
   return w.openRefusers.length ? `${why}, so Istio lets in every request that ${refusersPhrase(w.openRefusers)}.` : `${why}.`;
 }
 
+/** `its Service a` or `its Services a and b`, by the kind's word for one and for several; nothing for no names. */
+const namesOf = (one: string, several: string, names: readonly string[]): string[] => (names.length ? [`its ${names.length > 1 ? several : one} ${joinNames(names)}`] : []);
+
 /**
  * The panel's waypoint line: for each waypoint that takes calls to the workload from pods in ambient mode, what it
  * applies, and, where the workload's own policies refuse the waypoint's identity, that they refuse every call through
@@ -307,8 +310,8 @@ function waypointLine(r: ClusterResources, node: WorkloadNode, istio: IstioResul
   const ways = workloadWays(r, node.id);
   const refused = istio.refusesWaypoint.get(node.id) ?? [];
   const through = ways.waypoints.flatMap((w) => {
-    const services = w.services.length ? `its ${w.services.length > 1 ? 'Services' : 'Service'} ${joinNames(w.services)}` : '';
-    const calls = services && w.pods ? `Calls to ${services}, and calls straight to its pods,` : services ? `Calls to ${services}` : 'Calls straight to its pods';
+    const addressed = [...namesOf('Service', 'Services', w.services), ...namesOf('ServiceEntry', 'ServiceEntries', w.serviceEntries)].join(' and ');
+    const calls = addressed && w.pods ? `Calls to ${addressed}, and calls straight to its pods,` : addressed ? `Calls to ${addressed}` : 'Calls straight to its pods';
     const applies = w.policies.length ? policyNames(w.policies.map(refOf)) : 'no AuthorizationPolicy';
     const identities = waypointIdentities(r, w.waypoint);
     return [
@@ -316,18 +319,22 @@ function waypointLine(r: ClusterResources, node: WorkloadNode, istio: IstioResul
       ...(refused.includes(w.waypoint) ? [`Its own policies then see the waypoint's identity, ${identities.length ? `${joinNames(identities)}, ` : ''}not the caller's, and refuse every one of those calls.`] : []),
     ];
   });
-  // A call to a Service with a cluster IP that uses no waypoint reaches the pods with none between, whatever waypoint the
-  // pods use (src/proxy/outbound.rs, ztunnel 1.32.0), so such a Service skips it too.
-  const without = servicesWithoutWaypoint(r, node.id);
+  // A call to a Service with a cluster IP, or to a ServiceEntry, that uses no waypoint reaches the pods with none
+  // between, whatever waypoint the pods use (src/proxy/outbound.rs, ztunnel 1.32.0), so such a Service or entry skips
+  // it too.
   const skippers = [
-    ...(without.length ? [`calls to its ${without.length > 1 ? 'Services' : 'Service'} ${joinNames(without)}`] : []),
+    ...namesOf('Service', 'Services', servicesWithoutWaypoint(r, node.id)).map((x) => `calls to ${x}`),
+    ...namesOf('ServiceEntry', 'ServiceEntries', serviceEntriesWithoutWaypoint(r, node.id)).map((x) => `calls to ${x}`),
     ...(ways.waypoints.some((w) => w.pods) ? [] : ['calls straight to its pods']),
   ];
   const others = 'calls from sidecars, gateways and pods outside the mesh';
   const skip = capitalised(skippers.length ? `${skippers.join(', ')}, and ${others}, skip the waypoint.` : `${others} skip the waypoint.`);
   const identities = [...new Set(ways.waypoints.flatMap((w) => waypointIdentities(r, w.waypoint)))];
   const advice = `To make every call pass the waypoint, Istio advises an ALLOW AuthorizationPolicy with a selector that admits only the waypoint's identity${identities.length ? `, ${joinNames(identities)}` : ''}.`;
-  const cannotTell = ways.notKnown.map((x) => `netatlas cannot tell whether a waypoint decides calls to ${x.service === undefined ? 'it' : `its Service ${x.service}`}: ${x.reason}.`);
+  const cannotTell = ways.notKnown.map((x) => {
+    const about = x.service !== undefined ? `its Service ${x.service}` : x.serviceEntry !== undefined ? `its ServiceEntry ${x.serviceEntry}` : 'it';
+    return `netatlas cannot tell whether a waypoint decides calls to ${about}: ${x.reason}.`;
+  });
   const sentences = [...through, ...(through.length && node.open ? [skip] : []), ...(node.exceptWaypoint ? [advice] : []), ...cannotTell, ...ingressSentences(r, node)];
   return sentences.length ? sentences.join(' ') : null;
 }

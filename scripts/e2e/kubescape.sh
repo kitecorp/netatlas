@@ -30,8 +30,15 @@ git diff --exit-code -- charts/netatlas/Chart.lock
 # Kubescape on later must do. This also restores a CRD that test/kind-chart/crd-check.test.ts deleted and did not put
 # back.
 kubectl --context kind-atlas-b apply -f deploy/kubescape-crds.yaml
+# A setup of an earlier netatlas may have left objects in atlas-b with the setup's label, such as the writer pair it made
+# beside a release without the writer role, and Helm will not install an object of the same name over one of another
+# owner. A setup now makes nothing beside the release, so these find only what such a run left.
+kubectl --context kind-atlas-b -n netatlas-access delete serviceaccount,role,rolebinding,secret -l app.kubernetes.io/managed-by=netatlas-setup --ignore-not-found
+kubectl --context kind-atlas-b delete clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup --ignore-not-found
+# access.writer=true: the journeys' global setup sets atlas-b up in mode writer, and journey 23 applies there with
+# netatlas's own account, which the release's writer role lets it do.
 helm upgrade --install netatlas charts/netatlas --kube-context kind-atlas-b --namespace netatlas-access --create-namespace \
-  --set mode=access --values e2e/kubescape-values.yaml --wait --timeout 5m
+  --set mode=access --set access.writer=true --values e2e/kubescape-values.yaml --wait --timeout 5m
 kubectl --context kind-atlas-b wait --for=condition=Available apiservice/v1beta1.spdx.softwarecomposition.kubescape.io --timeout=180s
 
 # Storage starts its cleanup as it starts, beside its API, and the API answers before that pass ends: after a restart of

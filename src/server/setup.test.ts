@@ -263,7 +263,18 @@ const PLANNED: SetupObject[] = [
     },
   },
 ];
-const [NAMESPACE, SERVICE_ACCOUNT, , , READER_ROLE] = PLANNED as [SetupObject, SetupObject, SetupObject, SetupObject, SetupObject];
+const [NAMESPACE, SERVICE_ACCOUNT, , , READER_ROLE, , WRITER_ROLE] = PLANNED as [SetupObject, SetupObject, SetupObject, SetupObject, SetupObject, SetupObject, SetupObject];
+/** Where each object of PLANNED is, in its order. */
+const PLANNED_PATHS = [PATHS.namespace, PATHS.serviceAccount, PATHS.renewRole, PATHS.renewBinding, PATHS.readerRole, PATHS.readerBinding, PATHS.writerRole, PATHS.writerBinding];
+/** What an earlier writer setup left in a cluster with no access release: every object of PLANNED, by its path. */
+const EARLIER_SETUP: Record<string, unknown> = Object.fromEntries(PLANNED_PATHS.map((path, i) => [path, PLANNED[i]?.body]));
+/** `obj` with the labels `labels` in place of its own. */
+const relabelled = (obj: unknown, labels: Record<string, string>): unknown => {
+  const o = obj as { metadata: Record<string, unknown> };
+  return { ...o, metadata: { ...o.metadata, labels } };
+};
+/** The label an access release of the chart gives its objects, as Helm writes it. */
+const CHART_LABEL = { 'helm.sh/chart': 'netatlas-0.6.1' };
 
 // The account is bound by name only: netatlas reads an added cluster with that ServiceAccount's token, so the group of
 // an access release is never bound here. No token Secret: netatlas asks the cluster for a token that expires. viewer
@@ -286,46 +297,96 @@ const madeByChart = (rules: unknown[]): KubeAnswer => ({
   body: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRole', metadata: { name: 'netatlas-reader', labels: { 'helm.sh/chart': 'netatlas-0.5.0' } }, rules },
 });
 
-// What the setup does with an object it finds: it changes only what carries its own label, uses what an access release
-// of this chart made, and stops at anything else. A 403 names the verb the paste lacks.
-it.each<[string, SetupObject, KubeAnswer, ReturnType<typeof decideObject>]>([
-  ['an absent object is created', SERVICE_ACCOUNT, { type: 'status', status: 404 }, { action: 'create' }],
+// What the setup does with an object it finds depends on who owns netatlas's objects in the cluster. Where the setup owns
+// them, it changes only what carries its own label, uses what an access release of this chart made, and stops at
+// anything else. Where an access release made netatlas's account, the release owns them all: the setup makes nothing,
+// deletes what an earlier setup made there, since Helm refuses to take over an object of another owner and the
+// release's upgrade would stop at it, and still stops at what neither made. A 403 names the verb the paste lacks.
+it.each<[string, SetupObject, KubeAnswer, 'setup' | 'release', ReturnType<typeof decideObject>]>([
+  ['an absent object is created', SERVICE_ACCOUNT, { type: 'status', status: 404 }, 'setup', { action: 'create' }],
   [
     'an object with the setup label is updated',
     SERVICE_ACCOUNT,
     { type: 'ok', status: 200, body: { apiVersion: 'v1', kind: 'ServiceAccount', metadata: { name: 'netatlas', namespace: 'netatlas-access', labels: SETUP_LABELS } } },
+    'setup',
     { action: 'update' },
   ],
-  ['an object an access release of the chart made, with every rule, is used', READER_ROLE, madeByChart(RULES.reader), { action: 'use' }],
-  ['the same without the networkpolicies rule is used, lacking', READER_ROLE, madeByChart([RULES.reader[0]]), { action: 'use', lacking: true }],
+  ['an object an access release of the chart made, with every rule, is used', READER_ROLE, madeByChart(RULES.reader), 'setup', { action: 'use' }],
+  ['the same without the networkpolicies rule is used, lacking', READER_ROLE, madeByChart([RULES.reader[0]]), 'setup', { action: 'use', lacking: true }],
   [
     'an object of another chart stops the setup',
     READER_ROLE,
     { type: 'ok', status: 200, body: { kind: 'ClusterRole', metadata: { name: 'netatlas-reader', labels: { 'helm.sh/chart': 'kubescape-operator-1.30.2' } }, rules: RULES.reader } },
+    'setup',
     { action: 'stop', reason: 'ClusterRole netatlas-reader in atlas-b-added was not made by netatlas. Delete it, or list this cluster in values with a login you made.' },
   ],
   [
     'an object with no label stops the setup',
     SERVICE_ACCOUNT,
     { type: 'ok', status: 200, body: { apiVersion: 'v1', kind: 'ServiceAccount', metadata: { name: 'netatlas', namespace: 'netatlas-access' } } },
+    'setup',
     { action: 'stop', reason: 'ServiceAccount netatlas in atlas-b-added was not made by netatlas. Delete it, or list this cluster in values with a login you made.' },
   ],
-  ['a Namespace with no label is used as it is', NAMESPACE, { type: 'ok', status: 200, body: { apiVersion: 'v1', kind: 'Namespace', metadata: { name: 'netatlas-access' } } }, { action: 'use' }],
-  ['a Namespace whose create answered 409 is used', NAMESPACE, { type: 'status', status: 409 }, { action: 'use' }],
+  [
+    'a Namespace with no label is used as it is',
+    NAMESPACE,
+    { type: 'ok', status: 200, body: { apiVersion: 'v1', kind: 'Namespace', metadata: { name: 'netatlas-access' } } },
+    'setup',
+    { action: 'use' },
+  ],
+  ['a Namespace whose create answered 409 is used', NAMESPACE, { type: 'status', status: 409 }, 'setup', { action: 'use' }],
   [
     'a 403 to the read of an object stops the setup',
     SERVICE_ACCOUNT,
     { type: 'status', status: 403 },
+    'setup',
     { action: 'stop', reason: 'the pasted kubeconfig may not get ServiceAccount netatlas in atlas-b-added. Paste one with cluster-admin, or the rights docs/clusters.md lists.' },
   ],
   [
     "a 403 to the Namespace's create stops the setup",
     NAMESPACE,
     { type: 'status', status: 403 },
+    'setup',
     { action: 'stop', reason: 'the pasted kubeconfig may not create Namespace netatlas-access in atlas-b-added. Paste one with cluster-admin, or the rights docs/clusters.md lists.' },
   ],
-])('%s', (_name, obj, found, expected) => {
-  expect(decideObject('atlas-b-added', obj, found)).toStrictEqual(expected);
+  ['beside an access release, an absent object is skipped', WRITER_ROLE, { type: 'status', status: 404 }, 'release', { action: 'skip' }],
+  [
+    'beside an access release, an object with the setup label is deleted',
+    WRITER_ROLE,
+    { type: 'ok', status: 200, body: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRole', metadata: { name: 'netatlas-writer', labels: SETUP_LABELS }, rules: RULES.writer } },
+    'release',
+    { action: 'delete' },
+  ],
+  [
+    'beside an access release, an object the release made is used',
+    WRITER_ROLE,
+    {
+      type: 'ok',
+      status: 200,
+      body: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRole', metadata: { name: 'netatlas-writer', labels: { 'helm.sh/chart': 'netatlas-0.6.1' } }, rules: RULES.writer },
+    },
+    'release',
+    { action: 'use' },
+  ],
+  ['beside an access release, an object the release made without the networkpolicies rule is used, lacking', READER_ROLE, madeByChart([RULES.reader[0]]), 'release', { action: 'use', lacking: true }],
+  // A 403 read as absent would skip a leftover of an earlier setup, which would then stop the release's upgrade.
+  [
+    'beside an access release, a 403 to the read of an object stops the setup',
+    WRITER_ROLE,
+    { type: 'status', status: 403 },
+    'release',
+    { action: 'stop', reason: 'the pasted kubeconfig may not get ClusterRole netatlas-writer in atlas-b-added. Paste one with cluster-admin, or the rights docs/clusters.md lists.' },
+  ],
+  [
+    'beside an access release, an object with no label stops the setup',
+    WRITER_ROLE,
+    { type: 'ok', status: 200, body: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRole', metadata: { name: 'netatlas-writer' }, rules: RULES.writer } },
+    'release',
+    { action: 'stop', reason: 'ClusterRole netatlas-writer in atlas-b-added was not made by netatlas. Delete it, or list this cluster in values with a login you made.' },
+  ],
+  ['beside an access release, a Namespace whose create answered 409 is used', NAMESPACE, { type: 'status', status: 409 }, 'release', { action: 'use' }],
+])('%s', (_name, obj, found, owner, expected) => {
+  expect(decideObject('atlas-b-added', obj, found, owner)).toStrictEqual(expected);
 });
 
 /** A body of exactly `bytes` bytes: BODY as JSON, then spaces, which JSON allows after a value. */
@@ -393,16 +454,18 @@ const WRITER_CREATED = ['{"step":"create ClusterRole netatlas-writer","status":2
 /** The metadata-only read of an earlier release's token Secret, when there is none. */
 const NO_OLD_SECRET = '{"step":"get Secret netatlas-token in netatlas-access","status":404}';
 const TOKEN_MADE = '{"step":"create token of ServiceAccount netatlas in netatlas-access","status":201}';
-const CHECKED = [
+/** The checks of netatlas's new token up to the one that asks whether it may make its own token, where a setup may stop. */
+const RENEW_CHECKED = [
   '{"step":"create SelfSubjectReview","status":201}',
   '{"step":"create SelfSubjectAccessReview list pods","status":201}',
   '{"step":"create SelfSubjectAccessReview get secrets","status":201}',
   '{"step":"create SelfSubjectAccessReview list secrets","status":201}',
   '{"step":"create SelfSubjectAccessReview watch secrets","status":201}',
   '{"step":"create SelfSubjectAccessReview create serviceaccounts/token netatlas in netatlas-access","status":201}',
-  '{"step":"create SelfSubjectAccessReview create serviceaccounts/token","status":201}',
-  '{"step":"create SelfSubjectAccessReview update networkpolicies","status":201}',
 ];
+/** The last check, whether netatlas's account may change NetworkPolicies, which the writer note follows. */
+const UPDATE_CHECK = '{"step":"create SelfSubjectAccessReview update networkpolicies","status":201}';
+const CHECKED = [...RENEW_CHECKED, '{"step":"create SelfSubjectAccessReview create serviceaccounts/token","status":201}', UPDATE_CHECK];
 const RECORDED = '{"step":"patch Secret t-clusters in default","status":200}';
 const SET_UP = '{"result":"set up"}';
 const text = (lines: readonly string[]): string => `${lines.join('\n')}\n`;
@@ -630,6 +693,55 @@ const writerWrites = (c: FakeCluster): string[] => writesIn(c.calls).filter((w) 
 
 const NOTE = '{"note":"upgrade the access release in atlas-b-added"}';
 /**
+ * The note a writer setup beside an access release without the writer role sends: the setup makes no writer role there,
+ * so that the release, which owns netatlas's objects in that cluster, can add its own with no step by hand.
+ */
+const W_NOTE = '{"note":"upgrade the access release in atlas-b-added with --set access.writer=true, so that netatlas may apply NetworkPolicies there with its own account"}';
+/** Where an access release of 0.5.0 made netatlas's account: it has no Role netatlas-renew, and only its upgrade adds one. */
+const RELEASE_LACKS_RENEW = `{"result":"setup failed: netatlas's account in atlas-b-added may not make its own token: upgrade the access release in atlas-b-added."}`;
+/** A Role and RoleBinding netatlas-renew in netatlas-access, binding netatlas's account, with `labels`. */
+const renewObjects = (labels: Record<string, string>) => ({
+  [PATHS.renewRole]: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'Role', metadata: { name: 'netatlas-renew', namespace: 'netatlas-access', labels }, rules: RULES.renew },
+  [PATHS.renewBinding]: {
+    apiVersion: 'rbac.authorization.k8s.io/v1',
+    kind: 'RoleBinding',
+    metadata: { name: 'netatlas-renew', namespace: 'netatlas-access', labels },
+    roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'netatlas-renew' },
+    subjects: ACCOUNT,
+  },
+});
+/** What the API server wrote last in an object's metadata: the UID it gave the object, and the version of that write. */
+interface Written {
+  uid: string;
+  resourceVersion: string;
+}
+/** `obj` with the metadata `written`, which the API server sets on every object it writes. */
+const asWrittenBy = (obj: unknown, written: Written): unknown => {
+  const o = obj as { metadata: Record<string, unknown> };
+  return { ...o, metadata: { ...o.metadata, ...written } };
+};
+/** The UID and resourceVersion of each object of the writer pair and the renew pair, by path, for the rows that read a delete's precondition. */
+const LEFT_WRITTEN: Readonly<Record<string, Written>> = {
+  [PATHS.writerBinding]: { uid: 'uid-of-the-writer-binding', resourceVersion: '4101' },
+  [PATHS.writerRole]: { uid: 'uid-of-the-writer-role', resourceVersion: '4102' },
+  [PATHS.renewBinding]: { uid: 'uid-of-the-renew-binding', resourceVersion: '4103' },
+  [PATHS.renewRole]: { uid: 'uid-of-the-renew-role', resourceVersion: '4104' },
+};
+/** `objects` with the metadata of LEFT_WRITTEN where it names the path. */
+const asWritten = (objects: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(objects).map(([path, obj]) => {
+      const written = LEFT_WRITTEN[path];
+      return [path, written === undefined ? obj : asWrittenBy(obj, written)];
+    }),
+  );
+/**
+ * The body of a delete that holds only while the object is still the one read: the UID and the resourceVersion read, as
+ * its precondition. The UID refuses an object made again under that name, the resourceVersion one changed since the
+ * read, as an object another owner takes over is.
+ */
+const deleteOf = (uid: string, resourceVersion: string) => ({ apiVersion: 'v1', kind: 'DeleteOptions', preconditions: { uid, resourceVersion } });
+/**
  * What an access release of the chart made in a cluster, labelled by Helm and not by the setup: the Namespace (with no
  * label of netatlas's), the account, and the reader role, holding `reader`, and its binding; with `writer`, also a writer
  * role holding `writer` and its binding. The ClusterRoleBindings also name the release's group. A release of 0.6.0 also
@@ -647,19 +759,7 @@ function accessRelease(o: { reader: unknown[]; writer?: unknown[]; release?: '0.
     roleRef: { apiGroup: rbac, kind: 'ClusterRole', name },
     subjects: [...ACCOUNT, { kind: 'Group', apiGroup: rbac, name: 'netatlas.dev:netatlas' }],
   });
-  const renewOrSecret =
-    o.release === '0.5.0'
-      ? { [PATHS.oldTokenSecret]: oldTokenSecret('uid-of-the-release-token', labels) }
-      : {
-          [PATHS.renewRole]: { apiVersion: `${rbac}/v1`, kind: 'Role', metadata: { name: 'netatlas-renew', namespace: 'netatlas-access', labels }, rules: RULES.renew },
-          [PATHS.renewBinding]: {
-            apiVersion: `${rbac}/v1`,
-            kind: 'RoleBinding',
-            metadata: { name: 'netatlas-renew', namespace: 'netatlas-access', labels },
-            roleRef: { apiGroup: rbac, kind: 'Role', name: 'netatlas-renew' },
-            subjects: ACCOUNT,
-          },
-        };
+  const renewOrSecret = o.release === '0.5.0' ? { [PATHS.oldTokenSecret]: oldTokenSecret('uid-of-the-release-token', labels) } : renewObjects(labels);
   return {
     [PATHS.namespace]: { apiVersion: 'v1', kind: 'Namespace', metadata: { name: 'netatlas-access' } },
     [PATHS.serviceAccount]: { apiVersion: 'v1', kind: 'ServiceAccount', metadata: { name: 'netatlas', namespace: 'netatlas-access', labels } },
@@ -863,16 +963,28 @@ it.each<[string, DepsOptions, FakeClusterOptions, string, After, unknown]>([
     (c) => [writerWrites(c), c.objects.has(PATHS.writerRole), c.objects.has(PATHS.writerBinding)],
     [[], true, true],
   ],
-  // A token of netatlas's own account, pasted for a cluster an access release gave its access: the release decides what
-  // the account may do, so the refusal names the release's value to upgrade with.
+  // viewer beside an access release still asks that netatlas's account may change no NetworkPolicy, and the release's
+  // writer role grants it: the release owns that role, so the setup leaves it.
   [
-    "netatlas's own token in writer, where the access release has no writer role",
-    {},
-    { ...OWN_TOKEN, objects: accessRelease({ reader: RULES.reader }) },
-    "setup failed: netatlas's account in atlas-b-added may not update networkpolicies (checked cluster-wide): upgrade the access release in atlas-b-added with --set access.writer=true.",
-    () => null,
-    null,
+    'a viewer setup beside an access release that grants the writer role',
+    { settings: VIEWER },
+    { objects: accessRelease({ reader: RULES.reader, writer: RULES.writer }) },
+    "setup failed: netatlas's account in atlas-b-added may still change NetworkPolicies through another binding.",
+    (c) => [writerWrites(c), c.objects.has(PATHS.writerRole), c.objects.has(PATHS.writerBinding)],
+    [[], true, true],
   ],
+  // Beside an access release the setup deletes only what an earlier setup made: a writer role that neither made is left
+  // as it is, and nothing is deleted before the stop.
+  [
+    'a ClusterRole netatlas-writer that neither an earlier setup nor the access release made, beside an access release',
+    {},
+    { objects: { ...accessRelease({ reader: RULES.reader }), ...writerObjects(undefined) } },
+    'setup failed: ClusterRole netatlas-writer in atlas-b-added was not made by netatlas. Delete it, or list this cluster in values with a login you made.',
+    (c) => [c.calls.filter((call) => call.method === 'DELETE'), c.objects.has(PATHS.writerRole), c.objects.has(PATHS.writerBinding)],
+    [[], true, true],
+  ],
+  // A token of netatlas's own account, pasted for a cluster an access release gave its access: the release decides what
+  // the account may do, so viewer stops where the release grants the writer role, as from an admin paste.
   [
     "netatlas's own token in viewer, where the access release has the writer role",
     { settings: VIEWER },
@@ -889,6 +1001,18 @@ it.each<[string, DepsOptions, FakeClusterOptions, string, After, unknown]>([
     "setup failed: netatlas's account in atlas-b-added may not make its own token: upgrade the access release in atlas-b-added.",
     () => null,
     null,
+  ],
+  // The ServiceAccount says who owns netatlas's objects in the cluster, a setup or an access release. One that carries
+  // both labels says neither for certain: taken as the setup's, the setup would update it and then, beside the release
+  // it also names, delete its own objects. So the setup stops at its read, before it changes or deletes anything; the
+  // Namespace's create, sent first as in every setup, is answered 409 and makes nothing.
+  [
+    'a ServiceAccount netatlas that carries both the label a setup gives and the label an access release gives',
+    {},
+    { objects: { ...EARLIER_SETUP, [PATHS.serviceAccount]: relabelled(SERVICE_ACCOUNT.body, { ...SETUP_LABELS, ...CHART_LABEL }) } },
+    "setup failed: ServiceAccount netatlas in atlas-b-added carries both a setup's label app.kubernetes.io/managed-by=netatlas-setup and an access release's label helm.sh/chart, so netatlas cannot tell which of them made it. Remove the label of the one that did not make it.",
+    (c) => c.calls.map((call) => `${call.method} ${call.path}`),
+    [`GET ${PATHS.kubeSystem}`, `POST ${PATHS.selfSubjectReviews}`, `POST ${PATHS.namespaces}`, `GET ${PATHS.serviceAccount}`],
   ],
 ])('stops at %s', async (_name, options, clusterOptions, expected, after, expectedAfter) => {
   const cluster = fakeCluster(clusterOptions);
@@ -909,15 +1033,18 @@ it.each<[string, DepsOptions, FakeClusterOptions, string, After, unknown]>([
 });
 
 // In viewer the setup takes back the write access an earlier writer setup gave: it deletes the netatlas-writer binding
-// and role that carry its label, binding first, so the account never holds a binding to a role that is gone.
-it('a viewer setup deletes the netatlas-writer binding and role it made', async () => {
-  const cluster = fakeCluster({ objects: writerObjects(SETUP_LABELS) });
+// and role that carry its label, binding first, so the account never holds a binding to a role that is gone. Each delete
+// holds only while the object is the one read, so one made again under that name, or changed, in between is never
+// deleted.
+it('a viewer setup deletes the netatlas-writer binding and role it made, each with the UID and resourceVersion it read as a precondition', async () => {
+  const cluster = fakeCluster({ objects: asWritten(writerObjects(SETUP_LABELS)) });
   const f = fakeSetupDeps({ cluster, settings: VIEWER });
 
   const ran = await run(f);
 
   expect({
     text: ran.text,
+    deletes: cluster.calls.filter((c) => c.method === 'DELETE').map((c) => [c.path, c.body]),
     left: [cluster.objects.has(PATHS.writerRole), cluster.objects.has(PATHS.writerBinding)],
     record: f.records.map(([name, r]) => [name, r?.mode]),
     leaks: ran.leaks,
@@ -934,6 +1061,50 @@ it('a viewer setup deletes the netatlas-writer binding and role it made', async 
       RECORDED,
       SET_UP,
     ]),
+    deletes: [
+      [PATHS.writerBinding, deleteOf('uid-of-the-writer-binding', '4101')],
+      [PATHS.writerRole, deleteOf('uid-of-the-writer-role', '4102')],
+    ],
+    left: [false, false],
+    record: [['atlas-b-added', 'viewer']],
+    leaks: [],
+  });
+});
+
+// The binding goes away between viewer's read and its delete, so the API server answers the delete 404: the object is
+// gone, which is what the delete was for, as for every delete the setup sends. The line shows the status, the role's
+// delete follows, and the setup ends as it does when the delete answers 200.
+it('a viewer setup whose delete of the writer binding is answered 404, because it went away after the read, shows its status and goes on', async () => {
+  const cluster = fakeCluster({
+    objects: writerObjects(SETUP_LABELS),
+    before: (call) => {
+      if (call.method === 'DELETE' && call.path === PATHS.writerBinding) cluster.objects.delete(PATHS.writerBinding);
+    },
+  });
+  const f = fakeSetupDeps({ cluster, settings: VIEWER });
+
+  const ran = await run(f);
+
+  expect({
+    text: ran.text,
+    deletes: cluster.calls.filter((c) => c.method === 'DELETE').map((c) => c.path),
+    left: [cluster.objects.has(PATHS.writerRole), cluster.objects.has(PATHS.writerBinding)],
+    record: f.records.map(([name, r]) => [name, r?.mode]),
+    leaks: ran.leaks,
+  }).toStrictEqual({
+    text: text([
+      KUBE_SYSTEM,
+      PASTE_REVIEW,
+      ...CREATED,
+      '{"step":"delete ClusterRoleBinding netatlas-writer","status":404}',
+      '{"step":"delete ClusterRole netatlas-writer","status":200}',
+      NO_OLD_SECRET,
+      TOKEN_MADE,
+      ...CHECKED,
+      RECORDED,
+      SET_UP,
+    ]),
+    deletes: [PATHS.writerBinding, PATHS.writerRole],
     left: [false, false],
     record: [['atlas-b-added', 'viewer']],
     leaks: [],
@@ -941,10 +1112,11 @@ it('a viewer setup deletes the netatlas-writer binding and role it made', async 
 });
 
 // An earlier setup's token Secret holds a token of netatlas's account with no expiry. It is read for its metadata alone,
-// so its token never reaches netatlas, and deleted with a precondition on the UID that read gave, so a Secret made again
-// under that name in between is never deleted. The new token does not depend on it.
-it('a token Secret an earlier setup made is read for its metadata alone and deleted with its UID as a precondition', async () => {
-  const cluster = fakeCluster({ objects: { [PATHS.oldTokenSecret]: oldTokenSecret('u1', SETUP_LABELS) } });
+// so its token never reaches netatlas, and deleted with a precondition on the UID and the resourceVersion that read
+// gave, so a Secret made again under that name, or changed, in between is never deleted. The new token does not depend
+// on it.
+it('a token Secret an earlier setup made is read for its metadata alone and deleted with its UID and resourceVersion as a precondition', async () => {
+  const cluster = fakeCluster({ objects: { [PATHS.oldTokenSecret]: asWrittenBy(oldTokenSecret('u1', SETUP_LABELS), { uid: 'u1', resourceVersion: '2201' }) } });
 
   const ran = await run(fakeSetupDeps({ cluster }));
 
@@ -968,46 +1140,176 @@ it('a token Secret an earlier setup made is read for its metadata alone and dele
       SET_UP,
     ]),
     accept: ['application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1'],
-    deletes: [[PATHS.oldTokenSecret, { apiVersion: 'v1', kind: 'DeleteOptions', preconditions: { uid: 'u1' } }]],
+    deletes: [[PATHS.oldTokenSecret, deleteOf('u1', '2201')]],
     left: false,
     leaks: [],
   });
 });
 
-// An access release of 0.5.0 made its token Secret, and lacks the Role netatlas-renew, which the setup makes beside it.
-// The Secret is the release's: upgrading the release deletes it, so the setup leaves it and says so once.
-it("a writer setup over an access release of 0.5.0 makes the renew Role, leaves the release's token Secret and notes the upgrade", async () => {
-  const cluster = fakeCluster({ objects: accessRelease({ reader: RULES.reader, release: '0.5.0' }) });
+// The Secret goes away between the setup's read and its delete, so the API server answers the delete 404. The Secret is
+// gone, and its token with it, which is what the delete was for, as for every delete the setup sends: the line shows the
+// status, and the setup ends as it does when the delete answers 200.
+it('a token Secret an earlier setup made whose delete is answered 404, because it went away after the read, shows its status and the setup goes on', async () => {
+  const cluster = fakeCluster({
+    objects: { [PATHS.oldTokenSecret]: oldTokenSecret('u1', SETUP_LABELS) },
+    before: (call) => {
+      if (call.method === 'DELETE' && call.path === PATHS.oldTokenSecret) cluster.objects.delete(PATHS.oldTokenSecret);
+    },
+  });
+  const f = fakeSetupDeps({ cluster });
 
-  const ran = await run(fakeSetupDeps({ cluster }));
+  const ran = await run(f);
 
-  expect({ text: ran.text, left: cluster.objects.has(PATHS.oldTokenSecret), deletes: cluster.calls.filter((c) => c.method === 'DELETE'), leaks: ran.leaks }).toStrictEqual({
+  expect({
+    text: ran.text,
+    deletes: cluster.calls.filter((c) => c.method === 'DELETE').map((c) => c.path),
+    left: cluster.objects.has(PATHS.oldTokenSecret),
+    records: f.records,
+    leaks: ran.leaks,
+  }).toStrictEqual({
     text: text([
       KUBE_SYSTEM,
       PASTE_REVIEW,
-      '{"step":"use Namespace netatlas-access","status":409}',
-      '{"step":"use ServiceAccount netatlas in netatlas-access","status":200}',
-      '{"step":"create Role netatlas-renew in netatlas-access","status":201}',
-      '{"step":"create RoleBinding netatlas-renew in netatlas-access","status":201}',
-      '{"step":"use ClusterRole netatlas-reader","status":200}',
-      '{"step":"use ClusterRoleBinding netatlas-reader","status":200}',
+      ...CREATED,
       ...WRITER_CREATED,
       '{"step":"get Secret netatlas-token in netatlas-access","status":200}',
-      NOTE,
+      '{"step":"delete Secret netatlas-token in netatlas-access","status":404}',
       TOKEN_MADE,
       ...CHECKED,
       RECORDED,
       SET_UP,
     ]),
+    deletes: [PATHS.oldTokenSecret],
+    left: false,
+    records: [['atlas-b-added', RECORD]],
+    leaks: [],
+  });
+});
+
+// An access release of 0.5.0 made its token Secret, and has no Role netatlas-renew. The release owns netatlas's objects
+// there, so the setup makes no renew Role beside it (the release's upgrade would stop at one), and netatlas's account
+// cannot make its own token until that upgrade: the setup stops at that check and keeps no record. The Secret is the
+// release's: its upgrade deletes it, so the setup leaves it and says so once.
+it('a setup beside an access release of 0.5.0 makes no renew Role, and stops: the release must be upgraded first', async () => {
+  const cluster = fakeCluster({ objects: accessRelease({ reader: RULES.reader, release: '0.5.0' }) });
+  const f = fakeSetupDeps({ cluster });
+
+  const ran = await run(f);
+
+  expect({
+    text: ran.text,
+    records: f.records,
+    left: cluster.objects.has(PATHS.oldTokenSecret),
+    deletes: cluster.calls.filter((c) => c.method === 'DELETE'),
+    leaks: ran.leaks,
+  }).toStrictEqual({
+    text: text([
+      KUBE_SYSTEM,
+      PASTE_REVIEW,
+      '{"step":"use Namespace netatlas-access","status":409}',
+      '{"step":"use ServiceAccount netatlas in netatlas-access","status":200}',
+      '{"step":"use ClusterRole netatlas-reader","status":200}',
+      '{"step":"use ClusterRoleBinding netatlas-reader","status":200}',
+      '{"step":"get Secret netatlas-token in netatlas-access","status":200}',
+      NOTE,
+      TOKEN_MADE,
+      ...RENEW_CHECKED,
+      RELEASE_LACKS_RENEW,
+    ]),
+    records: [],
     left: true,
     deletes: [],
     leaks: [],
   });
 });
 
+// An earlier setup made the Role netatlas-renew and its binding beside an access release of 0.5.0, and the release's
+// upgrade, which makes its own, would stop at them. So the setup deletes them, binding first, so the account never holds
+// a binding to a role that is gone, and then stops as where there were none: the account cannot make its own token.
+it('a setup beside an access release of 0.5.0 deletes the renew Role and binding an earlier setup made, binding first, then stops: the release must be upgraded first', async () => {
+  const cluster = fakeCluster({ objects: { ...accessRelease({ reader: RULES.reader, release: '0.5.0' }), ...renewObjects(SETUP_LABELS) } });
+  const f = fakeSetupDeps({ cluster });
+
+  const ran = await run(f);
+
+  expect({
+    text: ran.text,
+    records: f.records,
+    deletes: cluster.calls.filter((c) => c.method === 'DELETE').map((c) => c.path),
+    left: [cluster.objects.has(PATHS.renewRole), cluster.objects.has(PATHS.renewBinding)],
+    leaks: ran.leaks,
+  }).toStrictEqual({
+    text: text([
+      KUBE_SYSTEM,
+      PASTE_REVIEW,
+      '{"step":"use Namespace netatlas-access","status":409}',
+      '{"step":"use ServiceAccount netatlas in netatlas-access","status":200}',
+      '{"step":"use ClusterRole netatlas-reader","status":200}',
+      '{"step":"use ClusterRoleBinding netatlas-reader","status":200}',
+      '{"step":"delete RoleBinding netatlas-renew in netatlas-access","status":200}',
+      '{"step":"delete Role netatlas-renew in netatlas-access","status":200}',
+      '{"step":"get Secret netatlas-token in netatlas-access","status":200}',
+      NOTE,
+      TOKEN_MADE,
+      ...RENEW_CHECKED,
+      RELEASE_LACKS_RENEW,
+    ]),
+    records: [],
+    deletes: [PATHS.renewBinding, PATHS.renewRole],
+    left: [false, false],
+    leaks: [],
+  });
+});
+
+// Both pairs an earlier setup may have left beside an access release of 0.5.0: the writer pair, and the renew pair 0.6.0
+// made. The deletes run in the planned order reversed, so the writer pair goes first, and each binding before its role.
+// The setup then stops at the renew check, before the writer check, so it sends no writer note. Each delete holds only
+// while the object is the one read: it names the UID and the resourceVersion read as its precondition.
+it('a setup beside an access release of 0.5.0 deletes the writer role and binding and the renew Role and binding an earlier setup made, each binding before its role, then stops: the release must be upgraded first', async () => {
+  const cluster = fakeCluster({ objects: asWritten({ ...accessRelease({ reader: RULES.reader, release: '0.5.0' }), ...renewObjects(SETUP_LABELS), ...writerObjects(SETUP_LABELS) }) });
+  const f = fakeSetupDeps({ cluster });
+
+  const ran = await run(f);
+
+  expect({
+    text: ran.text,
+    records: f.records,
+    deletes: cluster.calls.filter((c) => c.method === 'DELETE').map((c) => [c.path, c.body]),
+    left: [PATHS.writerBinding, PATHS.writerRole, PATHS.renewBinding, PATHS.renewRole].map((path) => cluster.objects.has(path)),
+    leaks: ran.leaks,
+  }).toStrictEqual({
+    text: text([
+      KUBE_SYSTEM,
+      PASTE_REVIEW,
+      '{"step":"use Namespace netatlas-access","status":409}',
+      '{"step":"use ServiceAccount netatlas in netatlas-access","status":200}',
+      '{"step":"use ClusterRole netatlas-reader","status":200}',
+      '{"step":"use ClusterRoleBinding netatlas-reader","status":200}',
+      '{"step":"delete ClusterRoleBinding netatlas-writer","status":200}',
+      '{"step":"delete ClusterRole netatlas-writer","status":200}',
+      '{"step":"delete RoleBinding netatlas-renew in netatlas-access","status":200}',
+      '{"step":"delete Role netatlas-renew in netatlas-access","status":200}',
+      '{"step":"get Secret netatlas-token in netatlas-access","status":200}',
+      NOTE,
+      TOKEN_MADE,
+      ...RENEW_CHECKED,
+      RELEASE_LACKS_RENEW,
+    ]),
+    records: [],
+    deletes: [
+      [PATHS.writerBinding, deleteOf('uid-of-the-writer-binding', '4101')],
+      [PATHS.writerRole, deleteOf('uid-of-the-writer-role', '4102')],
+      [PATHS.renewBinding, deleteOf('uid-of-the-renew-binding', '4103')],
+      [PATHS.renewRole, deleteOf('uid-of-the-renew-role', '4104')],
+    ],
+    left: [false, false, false, false],
+    leaks: [],
+  });
+});
+
 // Both causes ask for the same upgrade, so a release of 0.5.0 whose reader role also lacks a rule gets the line once,
-// right after the first object that asks for it.
-it('a writer setup over an access release of 0.5.0 that also lacks a rule notes the upgrade once', async () => {
+// right after the first object that asks for it; the stop at the renew check follows as where nothing lacks.
+it('a setup beside an access release of 0.5.0 that also lacks a rule notes the upgrade once, then stops: the release must be upgraded first', async () => {
   const cluster = fakeCluster({ objects: accessRelease({ reader: [RULES.reader[0]], release: '0.5.0' }) });
 
   const ran = await run(fakeSetupDeps({ cluster }));
@@ -1018,17 +1320,13 @@ it('a writer setup over an access release of 0.5.0 that also lacks a rule notes 
       PASTE_REVIEW,
       '{"step":"use Namespace netatlas-access","status":409}',
       '{"step":"use ServiceAccount netatlas in netatlas-access","status":200}',
-      '{"step":"create Role netatlas-renew in netatlas-access","status":201}',
-      '{"step":"create RoleBinding netatlas-renew in netatlas-access","status":201}',
       '{"step":"use ClusterRole netatlas-reader","status":200}',
       NOTE,
       '{"step":"use ClusterRoleBinding netatlas-reader","status":200}',
-      ...WRITER_CREATED,
       '{"step":"get Secret netatlas-token in netatlas-access","status":200}',
       TOKEN_MADE,
-      ...CHECKED,
-      RECORDED,
-      SET_UP,
+      ...RENEW_CHECKED,
+      RELEASE_LACKS_RENEW,
     ]),
     leaks: [],
   });
@@ -1071,49 +1369,329 @@ const USED = [
 const USED_READER_BINDING = '{"step":"use ClusterRoleBinding netatlas-reader","status":200}';
 const USED_WRITER_ROLE = '{"step":"use ClusterRole netatlas-writer","status":200}';
 const USED_WRITER_BINDING = '{"step":"use ClusterRoleBinding netatlas-writer","status":200}';
-const MAY_NOT_UPDATE = `{"result":"setup failed: netatlas's account in atlas-b-added may not update networkpolicies (checked cluster-wide)."}`;
+/** What a setup that keeps its record logs. */
+const setUpLog = () => `cluster {"event":"set-up","cluster":"atlas-b-added","server":"h","session":"${tag}"}`;
+
+// One owner per cluster: beside an access release the release decides what netatlas's account may do, so a writer setup
+// makes no writer role there. The release's upgrade with access.writer=true then adds its own, which it could not over a
+// role of another owner. Until then the account may not change NetworkPolicies, and Apply says so; the setup goes on, says
+// once what to upgrade, right after the check that found it, and keeps the record in writer, so that the upgrade needs no
+// second setup. The paste may still create the Namespace (it answers 409) and netatlas's token; it writes no RBAC object.
+it('a writer setup beside an access release without the writer role makes nothing, notes the upgrade with access.writer=true, and keeps a writer record', async () => {
+  const cluster = fakeCluster({ objects: accessRelease({ reader: RULES.reader }), refuses: ['update networking.k8s.io/networkpolicies'] });
+  const f = fakeSetupDeps({ cluster });
+
+  const ran = await run(f);
+
+  expect({ text: ran.text, writes: writesIn(cluster.calls), records: f.records, starts: f.starts, logs: f.logs, leaks: ran.leaks }).toStrictEqual({
+    text: text([...USED, USED_READER_BINDING, NO_OLD_SECRET, TOKEN_MADE, ...CHECKED, W_NOTE, RECORDED, SET_UP]),
+    writes: ['POST /api/v1/namespaces', 'POST /api/v1/namespaces/netatlas-access/serviceaccounts/netatlas/token'],
+    records: [['atlas-b-added', RECORD]],
+    starts: [['atlas-b-added', RECORD]],
+    logs: [setUpLog()],
+    leaks: [],
+  });
+});
+
+// An earlier setup made the writer role and binding beside the release, and the release's upgrade with access.writer=true
+// would stop at them. So the setup deletes them, after the objects it reads and binding first, so the account never
+// holds a binding to a role that is gone; the account then may not change NetworkPolicies, and the note says why.
+it('a writer setup beside an access release deletes the writer role and binding an earlier setup made, binding first, and notes the upgrade', async () => {
+  const cluster = fakeCluster({ objects: { ...accessRelease({ reader: RULES.reader }), ...writerObjects(SETUP_LABELS) } });
+  const f = fakeSetupDeps({ cluster });
+
+  const ran = await run(f);
+
+  expect({
+    text: ran.text,
+    deletes: cluster.calls.filter((c) => c.method === 'DELETE').map((c) => c.path),
+    left: [cluster.objects.has(PATHS.writerRole), cluster.objects.has(PATHS.writerBinding)],
+    records: f.records,
+    leaks: ran.leaks,
+  }).toStrictEqual({
+    text: text([
+      ...USED,
+      USED_READER_BINDING,
+      '{"step":"delete ClusterRoleBinding netatlas-writer","status":200}',
+      '{"step":"delete ClusterRole netatlas-writer","status":200}',
+      NO_OLD_SECRET,
+      TOKEN_MADE,
+      ...CHECKED,
+      W_NOTE,
+      RECORDED,
+      SET_UP,
+    ]),
+    deletes: [PATHS.writerBinding, PATHS.writerRole],
+    left: [false, false],
+    records: [['atlas-b-added', RECORD]],
+    leaks: [],
+  });
+});
+
+// A delete is a write of the paste's: refused, it stops the setup with the verb the paste lacks, before the token, so
+// no record is kept and nothing more is deleted. As for every refused write, no line is sent for it.
+it('beside an access release, a refused delete of what an earlier setup made stops the setup, and keeps no record', async () => {
+  const cluster = fakeCluster({
+    objects: { ...accessRelease({ reader: RULES.reader }), ...writerObjects(SETUP_LABELS) },
+    answers: { [`DELETE ${PATHS.writerBinding}`]: { type: 'status', status: 403 } },
+  });
+  const f = fakeSetupDeps({ cluster });
+
+  const ran = await run(f);
+
+  expect({
+    text: ran.text,
+    records: f.records,
+    deletes: cluster.calls.filter((c) => c.method === 'DELETE').map((c) => c.path),
+    left: [cluster.objects.has(PATHS.writerBinding), cluster.objects.has(PATHS.writerRole)],
+    leaks: ran.leaks,
+  }).toStrictEqual({
+    text: text([
+      ...USED,
+      USED_READER_BINDING,
+      '{"result":"setup failed: the pasted kubeconfig may not delete ClusterRoleBinding netatlas-writer in atlas-b-added. Paste one with cluster-admin, or the rights docs/clusters.md lists."}',
+    ]),
+    records: [],
+    deletes: [PATHS.writerBinding],
+    left: [true, true],
+    leaks: [],
+  });
+});
+
+// The binding goes away between the setup's read and its delete, so the API server answers the delete 404. The object is
+// gone, which is what the delete was for: the line shows the status as every step does, the role's delete follows, and
+// the setup ends as it does when the delete answers 200.
+it('beside an access release, a delete answered 404 because the object went away after the read shows its status and the setup goes on', async () => {
+  const cluster = fakeCluster({
+    objects: { ...accessRelease({ reader: RULES.reader }), ...writerObjects(SETUP_LABELS) },
+    before: (call) => {
+      if (call.method === 'DELETE' && call.path === PATHS.writerBinding) cluster.objects.delete(PATHS.writerBinding);
+    },
+  });
+  const f = fakeSetupDeps({ cluster });
+
+  const ran = await run(f);
+
+  expect({
+    text: ran.text,
+    deletes: cluster.calls.filter((c) => c.method === 'DELETE').map((c) => c.path),
+    left: [cluster.objects.has(PATHS.writerBinding), cluster.objects.has(PATHS.writerRole)],
+    records: f.records,
+    leaks: ran.leaks,
+  }).toStrictEqual({
+    text: text([
+      ...USED,
+      USED_READER_BINDING,
+      '{"step":"delete ClusterRoleBinding netatlas-writer","status":404}',
+      '{"step":"delete ClusterRole netatlas-writer","status":200}',
+      NO_OLD_SECRET,
+      TOKEN_MADE,
+      ...CHECKED,
+      W_NOTE,
+      RECORDED,
+      SET_UP,
+    ]),
+    deletes: [PATHS.writerBinding, PATHS.writerRole],
+    left: [false, false],
+    records: [['atlas-b-added', RECORD]],
+    leaks: [],
+  });
+});
+
+// The binding is made again under its name between the setup's read and its delete, with another UID. The delete names
+// the UID read, so the API server answers 409 and deletes nothing: the binding there is not the one the setup read, and
+// netatlas changes no object it did not make. The setup stops before its next delete and keeps no record.
+it('beside an access release, a delete answered 409 because the object was made again after the read stops the setup, and keeps no record', async () => {
+  const cluster = fakeCluster({
+    objects: asWritten({ ...accessRelease({ reader: RULES.reader }), ...writerObjects(SETUP_LABELS) }),
+    before: (call) => {
+      if (call.method === 'DELETE' && call.path === PATHS.writerBinding) {
+        cluster.objects.set(PATHS.writerBinding, asWrittenBy(writerObjects(SETUP_LABELS)[PATHS.writerBinding], { uid: 'uid-of-a-binding-made-again', resourceVersion: '4201' }));
+      }
+    },
+  });
+  const f = fakeSetupDeps({ cluster });
+
+  const ran = await run(f);
+
+  expect({
+    text: ran.text,
+    records: f.records,
+    deletes: cluster.calls.filter((c) => c.method === 'DELETE').map((c) => c.path),
+    left: [cluster.objects.has(PATHS.writerBinding), cluster.objects.has(PATHS.writerRole)],
+    leaks: ran.leaks,
+  }).toStrictEqual({
+    text: text([
+      ...USED,
+      USED_READER_BINDING,
+      '{"result":"setup failed: netatlas cannot delete ClusterRoleBinding netatlas-writer in atlas-b-added: the API server answered 409."}',
+    ]),
+    records: [],
+    deletes: [PATHS.writerBinding],
+    left: [true, true],
+    leaks: [],
+  });
+});
+
+// Where the release has the writer role, the account may change NetworkPolicies through it: nothing to upgrade.
+it('a writer setup beside an access release with the writer role uses it, with no note', async () => {
+  const f = fakeSetupDeps({ cluster: fakeCluster({ objects: accessRelease({ reader: RULES.reader, writer: RULES.writer }) }) });
+
+  const ran = await run(f);
+
+  expect({ text: ran.text, records: f.records, leaks: ran.leaks }).toStrictEqual({
+    text: text([...USED, USED_READER_BINDING, USED_WRITER_ROLE, USED_WRITER_BINDING, NO_OLD_SECRET, TOKEN_MADE, ...CHECKED, RECORDED, SET_UP]),
+    records: [['atlas-b-added', RECORD]],
+    leaks: [],
+  });
+});
+
+// The two halves of a ServiceAccount that carries both labels, which stops the setup: with the setup's label alone the
+// cluster is the setup's, and the setup updates what it made; with the chart's label alone it is the release's, and the
+// setup uses what the release made. Neither deletes anything.
+it.each<[string, Record<string, unknown>, readonly string[], readonly string[]]>([
+  [
+    "the setup's label alone: the setup updates every object it made",
+    EARLIER_SETUP,
+    [
+      KUBE_SYSTEM,
+      PASTE_REVIEW,
+      '{"step":"use Namespace netatlas-access","status":409}',
+      '{"step":"update ServiceAccount netatlas in netatlas-access","status":200}',
+      '{"step":"update Role netatlas-renew in netatlas-access","status":200}',
+      '{"step":"update RoleBinding netatlas-renew in netatlas-access","status":200}',
+      '{"step":"update ClusterRole netatlas-reader","status":200}',
+      '{"step":"update ClusterRoleBinding netatlas-reader","status":200}',
+      '{"step":"update ClusterRole netatlas-writer","status":200}',
+      '{"step":"update ClusterRoleBinding netatlas-writer","status":200}',
+      NO_OLD_SECRET,
+      TOKEN_MADE,
+      ...CHECKED,
+      RECORDED,
+      SET_UP,
+    ],
+    [
+      `POST ${PATHS.namespaces}`,
+      `PUT ${PATHS.serviceAccount}`,
+      `PUT ${PATHS.renewRole}`,
+      `PUT ${PATHS.renewBinding}`,
+      `PUT ${PATHS.readerRole}`,
+      `PUT ${PATHS.readerBinding}`,
+      `PUT ${PATHS.writerRole}`,
+      `PUT ${PATHS.writerBinding}`,
+      `POST ${PATHS.tokenRequest}`,
+    ],
+  ],
+  [
+    "the chart's label alone: the setup uses what the access release made",
+    accessRelease({ reader: RULES.reader, writer: RULES.writer }),
+    [...USED, USED_READER_BINDING, USED_WRITER_ROLE, USED_WRITER_BINDING, NO_OLD_SECRET, TOKEN_MADE, ...CHECKED, RECORDED, SET_UP],
+    [`POST ${PATHS.namespaces}`, `POST ${PATHS.tokenRequest}`],
+  ],
+])('a ServiceAccount netatlas that carries %s', async (_name, objects, lines, writes) => {
+  const cluster = fakeCluster({ objects });
+  const f = fakeSetupDeps({ cluster });
+
+  const ran = await run(f);
+
+  expect({ text: ran.text, writes: writesIn(cluster.calls), records: f.records, leaks: ran.leaks }).toStrictEqual({
+    text: text(lines),
+    writes,
+    records: [['atlas-b-added', RECORD]],
+    leaks: [],
+  });
+});
+
+// A token of netatlas's own account makes nothing in any case: the release decides what the account may do, and the
+// setup completes in writer with the same note as from an admin paste.
+it('the own-token paste in writer beside a release without the writer role completes with the note', async () => {
+  const f = fakeSetupDeps({ cluster: fakeCluster({ ...OWN_TOKEN, objects: accessRelease({ reader: RULES.reader }), refuses: ['update networking.k8s.io/networkpolicies'] }) });
+
+  const ran = await run(f);
+
+  expect({ text: ran.text, records: f.records, starts: f.starts, logs: f.logs, leaks: ran.leaks }).toStrictEqual({
+    text: text([KUBE_SYSTEM, PASTE_REVIEW, TOKEN_MADE, ...CHECKED, W_NOTE, RECORDED, SET_UP]),
+    records: [['atlas-b-added', RECORD]],
+    starts: [['atlas-b-added', RECORD]],
+    logs: [setUpLog()],
+    leaks: [],
+  });
+});
+
+// netatlas's own account may delete no RBAC object, so a setup with its token reads, deletes and writes none, also where
+// an earlier setup left the writer pair and the renew pair beside a release of 0.5.0: a pasted kubeconfig deletes those.
+// Until then the account holds what they grant: it makes its own token through the renew binding, and may update
+// NetworkPolicies through the writer binding, so the setup ends set up in writer with no note.
+it("a setup with a token of netatlas's account beside what an earlier setup left deletes nothing, and sends no write to those objects", async () => {
+  const cluster = fakeCluster({
+    ...OWN_TOKEN,
+    objects: { ...accessRelease({ reader: RULES.reader, release: '0.5.0' }), ...renewObjects(SETUP_LABELS), ...writerObjects(SETUP_LABELS) },
+  });
+  const f = fakeSetupDeps({ cluster });
+
+  const ran = await run(f);
+
+  const reviews = Array.from({ length: 7 }, () => ['POST', '/apis/authorization.k8s.io/v1/selfsubjectaccessreviews']);
+  expect({
+    text: ran.text,
+    sent: cluster.calls.map((c) => [c.method, c.path]),
+    deletes: cluster.calls.filter((c) => c.method === 'DELETE').map((c) => c.path),
+    left: [PATHS.writerBinding, PATHS.writerRole, PATHS.renewBinding, PATHS.renewRole].map((path) => cluster.objects.has(path)),
+    records: f.records,
+    starts: f.starts,
+    leaks: ran.leaks,
+  }).toStrictEqual({
+    text: text([KUBE_SYSTEM, PASTE_REVIEW, TOKEN_MADE, ...CHECKED, RECORDED, SET_UP]),
+    sent: [
+      ['GET', '/api/v1/namespaces/kube-system'],
+      ['POST', '/apis/authentication.k8s.io/v1/selfsubjectreviews'],
+      ['POST', '/api/v1/namespaces/netatlas-access/serviceaccounts/netatlas/token'],
+      ['POST', '/apis/authentication.k8s.io/v1/selfsubjectreviews'],
+      ...reviews,
+    ],
+    deletes: [],
+    left: [true, true, true, true],
+    records: [['atlas-b-added', RECORD]],
+    starts: [['atlas-b-added', RECORD]],
+    leaks: [],
+  });
+});
 
 // What an access release of the chart made is used as it is. One that lacks a rule this release needs does not stop the
 // setup: right after its step line comes one note, once per setup however many objects lack, and nothing of it is kept
-// in the record. A writer role that lacks the networkpolicies rule then leaves the account without that right, which
-// stops the setup. The fake grants by binding, so `refuses` says what the API server answers for a role without the rule.
-it.each<[string, Record<string, unknown>, readonly string[], string, AddedRecord | null, 'set-up' | 'setup-failed']>([
+// in the record. A writer role that lacks the networkpolicies rule, or no writer role at all, leaves the account without
+// that right: the setup goes on, and the writer note follows the update check. The fake grants by binding, so `refuses`
+// says what the API server answers for a role without the rule.
+it.each<[string, Record<string, unknown>, readonly string[], string]>([
   [
-    'a reader role lacking a rule, whose checks all pass',
+    'a reader role lacking a rule, and no writer role: the release note, then the writer note, and a record',
     accessRelease({ reader: [RULES.reader[0]] }),
     [],
-    text([...USED, NOTE, USED_READER_BINDING, ...WRITER_CREATED, NO_OLD_SECRET, TOKEN_MADE, ...CHECKED, RECORDED, SET_UP]),
-    RECORD,
-    'set-up',
+    text([...USED, NOTE, USED_READER_BINDING, NO_OLD_SECRET, TOKEN_MADE, ...CHECKED, W_NOTE, RECORDED, SET_UP]),
   ],
   [
-    'a writer role lacking the networkpolicies rule',
+    'a writer role lacking the networkpolicies rule: the release note, then the writer note, and a record',
     accessRelease({ reader: RULES.reader, writer: [] }),
     ['update networking.k8s.io/networkpolicies'],
-    text([...USED, USED_READER_BINDING, USED_WRITER_ROLE, NOTE, USED_WRITER_BINDING, NO_OLD_SECRET, TOKEN_MADE, ...CHECKED, MAY_NOT_UPDATE]),
-    null,
-    'setup-failed',
+    text([...USED, USED_READER_BINDING, USED_WRITER_ROLE, NOTE, USED_WRITER_BINDING, NO_OLD_SECRET, TOKEN_MADE, ...CHECKED, W_NOTE, RECORDED, SET_UP]),
   ],
   [
-    'both roles lacking a rule, with one note',
+    'both roles lacking a rule: one release note, then the writer note, and a record',
     accessRelease({ reader: [RULES.reader[0]], writer: [] }),
     ['update networking.k8s.io/networkpolicies'],
-    text([...USED, NOTE, USED_READER_BINDING, USED_WRITER_ROLE, USED_WRITER_BINDING, NO_OLD_SECRET, TOKEN_MADE, ...CHECKED, MAY_NOT_UPDATE]),
-    null,
-    'setup-failed',
+    text([...USED, NOTE, USED_READER_BINDING, USED_WRITER_ROLE, USED_WRITER_BINDING, NO_OLD_SECRET, TOKEN_MADE, ...CHECKED, W_NOTE, RECORDED, SET_UP]),
   ],
-])('a writer setup over an access release of the chart with %s', async (_name, objects, refuses, expected, expectedRecord, event) => {
+])('a writer setup over an access release of the chart with %s', async (_name, objects, refuses, expected) => {
   const f = fakeSetupDeps({ cluster: fakeCluster({ objects, refuses }) });
 
   const ran = await run(f);
   const again = await nextSetupStatus();
 
-  const kept = expectedRecord === null ? [] : [['atlas-b-added', expectedRecord]];
   expect({ text: ran.text, records: f.records, starts: f.starts, logs: f.logs, again, leaks: ran.leaks }).toStrictEqual({
     text: expected,
-    records: kept,
-    starts: kept,
-    logs: [`cluster {"event":"${event}","cluster":"atlas-b-added","server":"h","session":"${tag}"}`],
+    records: [['atlas-b-added', RECORD]],
+    starts: [['atlas-b-added', RECORD]],
+    logs: [setUpLog()],
     again: 200,
     leaks: [],
   });

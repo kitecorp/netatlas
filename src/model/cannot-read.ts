@@ -1,6 +1,6 @@
 import { cannotReadLine, forbidden } from './format';
-import { attachedByTarget } from './istio';
 import type { ClusterResources, WatchedKind } from './types';
+import { waypointsMatter } from './waypoints';
 
 /**
  * The kinds the Policy map, the Traffic map and Outbound read, in the order their lines are shown.
@@ -10,18 +10,15 @@ import type { ClusterResources, WatchedKind } from './types';
  */
 const VIEW_KINDS: readonly WatchedKind[] = ['namespaces', 'pods', 'replicasets', 'jobs', 'networkpolicies', 'authorizationpolicies', 'serviceentries', 'sidecars'];
 
-/** The kinds that say which waypoint takes a call, which only the Policy map and the Traffic map rest on, after the others. */
-const WAYPOINT_KINDS: readonly WatchedKind[] = ['services', 'gateways', 'gatewayclasses'];
+/**
+ * The kinds that decide the ways in to a pod: the Services that send calls to it, found by their selector or by an
+ * EndpointSlice of theirs in any namespace, and the waypoint that takes those calls. Only the Policy map and the Traffic
+ * map rest on them, after the others.
+ */
+const WAYPOINT_KINDS: readonly WatchedKind[] = ['services', 'gateways', 'gatewayclasses', 'endpointslices'];
 
 /** The kinds those three rest on that netatlas may not read, in the order their lines are shown. */
 export const unreadViewKinds = (r: ClusterResources): WatchedKind[] => VIEW_KINDS.filter((k) => forbidden(r, k));
-
-/**
- * Whether a waypoint may decide calls in the cluster: one takes calls only from pods in ambient mode, and applies only
- * policies attached by targetRef or targetRefs. Elsewhere the kinds that place a waypoint change nothing the maps say.
- */
-const waypointsMatter = (r: ClusterResources): boolean =>
-  r.pods.some((p) => p.mesh === 'ambient') || (r.authorizationPolicies !== 'not-installed' && r.authorizationPolicies.some(attachedByTarget));
 
 /**
  * The lines the Policy map and the Traffic page, once for both its parts, show for the kinds netatlas may not read

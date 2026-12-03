@@ -22,10 +22,13 @@ import { RELEASE_VERSIONS } from './views';
 // token of its own account there, which the setup asks the cluster for, checks, and records in `<release>-clusters`
 // with when it was received and when it expires, so that netatlas renews it (token-renewal.ts).
 
-/** The modes a setup grants: writer adds the writer role beside the reader role. */
+/**
+ * The modes a setup sets a cluster up in: where the setup owns netatlas's objects, writer adds the writer role beside
+ * the reader role.
+ */
 export type SetupMode = 'writer' | 'viewer';
 
-/** One object the setup makes in the pasted cluster, with the body it creates or updates it with. */
+/** One object the setup plans in the pasted cluster, with the body it creates or updates it with where it owns them. */
 export interface SetupObject {
   kind: 'Namespace' | 'ServiceAccount' | 'Secret' | 'Role' | 'RoleBinding' | 'ClusterRole' | 'ClusterRoleBinding';
   name: string;
@@ -34,7 +37,20 @@ export interface SetupObject {
 }
 
 /** What the setup does with an object it planned, from what the cluster answered about it. */
-export type ObjectStep = ({ action: 'create' | 'update' | 'use' } & { lacking?: true }) | { action: 'stop'; reason: string };
+export type ObjectStep =
+  | { action: 'create' }
+  | { action: 'update' }
+  | { action: 'use'; lacking?: true }
+  | { action: 'skip' }
+  | { action: 'delete' }
+  | { action: 'stop'; reason: string };
+
+/**
+ * Who owns netatlas's objects in a cluster: the setup, or the access release that made netatlas's ServiceAccount there.
+ * A cluster has one owner, because Helm refuses to take over an object of another owner: an upgrade of the release that
+ * adds an object the setup made would stop at it, and need a person to delete it by hand.
+ */
+type Owner = 'setup' | 'release';
 
 /** What `<release>-clusters` keeps for a cluster added on the page, under the cluster's name. */
 export interface AddedRecord {
@@ -156,6 +172,9 @@ const TOO_LONG = `the setup took longer than ${seconds(SETUP_MS)}.`;
 const ownCluster = (local: string) => `this is netatlas's own cluster, which netatlas reads as ${local}.`;
 const notMadeByNetatlas = (o: SetupObject, cluster: string) =>
   `${o.kind} ${o.name} in ${cluster} was not made by netatlas. Delete it, or list this cluster in values with a login you made.`;
+const madeByBoth = (o: SetupObject, cluster: string) =>
+  `${o.kind} ${o.name} in ${cluster} carries both a setup's label ${MANAGED_BY}=${SETUP_MANAGER} and an access release's label ${HELM_CHART}, ` +
+  'so netatlas cannot tell which of them made it. Remove the label of the one that did not make it.';
 const mayNot = (verb: string, kind: string, name: string, cluster: string) =>
   `the pasted kubeconfig may not ${verb} ${kind} ${name} in ${cluster}. Paste one with cluster-admin, or the rights docs/clusters.md lists.`;
 const anotherAccount = (cluster: string) => `netatlas's token in ${cluster} belongs to another account.`;
@@ -165,8 +184,9 @@ const releaseLacksRenew = (cluster: string) => `netatlas's account in ${cluster}
 const mayNotRenew = (cluster: string) => `netatlas's account in ${cluster} may not make its own token (checked in ${NAMESPACE}).`;
 const mayMakeOthers = (cluster: string) =>
   `netatlas's account in ${cluster} may make tokens of other accounts through another binding (checked cluster-wide); netatlas will not use it.`;
-const releaseLacksWriter = (cluster: string) =>
-  `netatlas's account in ${cluster} may not update networkpolicies (checked cluster-wide): upgrade the access release in ${cluster} with --set access.writer=true.`;
+/** A note, not a reason: beside an access release a writer setup goes on where netatlas's account may not apply. */
+const upgradeWithWriter = (cluster: string) =>
+  `upgrade the access release in ${cluster} with --set access.writer=true, so that netatlas may apply NetworkPolicies there with its own account`;
 /** A token's life as a note gives it: in hours when whole, else in minutes. */
 const lifetime = (minutes: number): string => (minutes % 60 === 0 ? count(minutes / 60, 'hour', 'hours') : count(minutes, 'minute', 'minutes'));
 const shorterToken = (cluster: string, granted: number, asked: number) =>
@@ -185,10 +205,11 @@ function refusedTo(answer: KubeAnswer, verb: string, kind: string, name: string,
 const OLD_TOKEN: SetupObject = { kind: 'Secret', name: TOKEN_SECRET, namespace: NAMESPACE, body: undefined };
 
 /**
- * What a setup makes, in the order it makes them: the Namespace, the ServiceAccount, the Role that lets that account
- * make tokens of itself and its binding, the reader role and its binding, and in writer the writer role and its binding.
- * No token Secret: netatlas asks the cluster for a token that expires. Each binding's one subject is the ServiceAccount:
- * netatlas reads the cluster with that account's token, so the group an access release also binds is never bound here.
+ * What a setup makes where it owns netatlas's objects, in the order it makes them, and reads in that order beside an
+ * access release: the Namespace, the ServiceAccount, the Role that lets that account make tokens of itself and its
+ * binding, the reader role and its binding, and in writer the writer role and its binding. No token Secret: netatlas
+ * asks the cluster for a token that expires. Each binding's one subject is the ServiceAccount: netatlas reads the
+ * cluster with that account's token, so the group an access release also binds is never bound here.
  */
 export function plannedObjects(mode: SetupMode, rules: ReleaseRules, setUpBy: string): SetupObject[] {
   const metadata = (name: string, namespace?: string) => ({
@@ -270,18 +291,25 @@ function lacks(planned: unknown, found: unknown): boolean {
 
 /**
  * What the setup does with a planned object, from the cluster's answer about it: the answer to its read, or for the
- * Namespace to its create. Absent, it is created; carrying the setup's label, it is updated; made by an access release
- * of the chart, it is used as it is, `lacking` when it lacks a rule or subject this release needs; anything else stops
- * the setup, since netatlas changes no object it did not make. The Namespace is created and never read: a 409 says it
- * is there, and it is then used as it is and never labelled, so the removal commands, which delete by the setup's
- * label, never delete a namespace someone else made. A 403 names the verb the paste lacks.
+ * Namespace to its create. Where the setup owns netatlas's objects, an absent one is created and one carrying the
+ * setup's label is updated. Where an access release owns them, the setup makes nothing: an absent one is skipped, and
+ * one carrying the setup's label, which an earlier setup made, is deleted, since the release's upgrade would stop at it.
+ * For either owner, one an access release of the chart made is used as it is, `lacking` when it lacks a rule or subject
+ * this release needs, and anything else stops the setup, since netatlas changes no object it did not make. The
+ * Namespace is created and never read: a 409 says it is there, and it is then used as it is and never labelled, so the
+ * removal commands, which delete by the setup's label, never delete a namespace someone else made. A 403 names the verb
+ * the paste lacks: read as absent, it would skip an earlier setup's object, which would then stop the release's upgrade.
+ * The ServiceAccount's labels say who owns the cluster's objects, so one that carries both owners' labels stops the
+ * setup at its read: taken as the setup's, it would be updated, and beside the release it also names, the setup would
+ * then delete its own objects.
  */
-export function decideObject(cluster: string, obj: SetupObject, found: KubeAnswer): ObjectStep {
+export function decideObject(cluster: string, obj: SetupObject, found: KubeAnswer, owner: Owner): ObjectStep {
   const namespace = obj.kind === 'Namespace';
   if (namespace && (found.type === 'ok' || (found.type === 'status' && found.status === 409))) return { action: 'use' };
-  if (!namespace && found.type === 'status' && found.status === 404) return { action: 'create' };
+  if (!namespace && found.type === 'status' && found.status === 404) return owner === 'release' ? { action: 'skip' } : { action: 'create' };
   if (!namespace && found.type === 'ok') {
-    if (madeBySetup(found.body)) return { action: 'update' };
+    if (obj.kind === 'ServiceAccount' && madeBySetup(found.body) && madeByAccessRelease(found.body)) return { action: 'stop', reason: madeByBoth(obj, cluster) };
+    if (madeBySetup(found.body)) return owner === 'release' ? { action: 'delete' } : { action: 'update' };
     if (madeByAccessRelease(found.body)) return lacks(obj.body, found.body) ? { action: 'use', lacking: true } : { action: 'use' };
     return { action: 'stop', reason: notMadeByNetatlas(obj, cluster) };
   }
@@ -458,6 +486,19 @@ async function steps(c: Setup): Promise<AddedRecord> {
     if (answer.type !== 'ok') throw new Stop(refusedTo(answer, verb, obj.kind, obj.name, name));
     return answer;
   };
+  /**
+   * Every delete the setup sends, of an object it read as one a setup made: on condition that it is still the one read.
+   * The UID refuses one made again under that name in between, and the resourceVersion one changed since the read, such
+   * as one an access release took over (the API server answers 409 to either, which stops the setup as a write that
+   * fails does). A 404 says the object went away after the read, which is what the delete was for.
+   */
+  const deleteAsRead = async (obj: SetupObject, read: unknown): Promise<void> => {
+    const metadata = field(read, 'metadata');
+    const preconditions = { uid: text(field(metadata, 'uid')), resourceVersion: text(field(metadata, 'resourceVersion')) };
+    const gone = await askPasted('DELETE', pathOf(obj), { body: { apiVersion: 'v1', kind: 'DeleteOptions', preconditions } });
+    if (gone.type !== 'ok' && gone.status !== 404) throw new Stop(refusedTo(gone, 'delete', obj.kind, obj.name, name));
+    c.send(stepLine(`delete ${named(obj)}`, gone));
+  };
 
   // Before any write: a kube-system with the UID of netatlas's own cluster's is that cluster, which netatlas already
   // reads, pasted under another name.
@@ -472,12 +513,18 @@ async function steps(c: Setup): Promise<AddedRecord> {
   }
 
   // A token of netatlas's own account, pasted for a cluster whose access an access release installed, may make no
-  // object and read no Secret: with it the setup only makes netatlas's own token and checks it.
+  // object and read no Secret: with it the setup only makes netatlas's own token and checks it. It deletes nothing
+  // either, since that account may not delete RBAC objects: what an earlier setup left there waits for a setup from a
+  // pasted kubeconfig.
   const pastedLogin = 'create SelfSubjectReview for the pasted login';
   const pasteReview = await askPasted('POST', SELF_SUBJECT_REVIEWS, { body: SELF_SUBJECT_REVIEW });
   if (pasteReview.type !== 'ok') throw new Stop(cannot(pastedLogin, name, pasteReview));
   c.send(stepLine(pastedLogin, pasteReview));
   const ownToken = userOf(pasteReview.body) === ACCOUNT_USER;
+  // Access mode's notes give that token to paste, so the setup takes its cluster as one an access release owns: with
+  // it, the setup reads no object that could say otherwise. From a paste of another login, the ServiceAccount's answer
+  // below says who owns the cluster's objects.
+  let owner: Owner = ownToken ? 'release' : 'setup';
 
   // Both causes of the note ask for the same upgrade, so it is sent once, after the first step that asks for it.
   let noted = false;
@@ -487,29 +534,40 @@ async function steps(c: Setup): Promise<AddedRecord> {
     noted = true;
   };
   const setUpBy = `${release}.${namespace}`;
-  /** One planned object: its line once done, and its decision, which says whether it lacks a rule. */
-  const setUpObject = async (obj: SetupObject): Promise<ObjectStep> => {
+  /**
+   * One planned object: its line once done, its decision, which says whether it lacks a rule or waits to be deleted, and
+   * the object as read, which a delete names. A skipped object, and one to delete, get no line here.
+   */
+  const setUpObject = async (obj: SetupObject): Promise<{ step: ObjectStep; read: unknown }> => {
     let found: Answered;
     let step: ObjectStep;
     if (obj.kind === 'Namespace') {
       found = await askPasted('POST', collectionOf(obj), { body: obj.body });
-      step = found.type === 'ok' ? { action: 'create' } : decideObject(name, obj, found);
+      step = found.type === 'ok' ? { action: 'create' } : decideObject(name, obj, found, owner);
     } else {
       found = await askPasted('GET', pathOf(obj));
-      step = decideObject(name, obj, found);
+      step = decideObject(name, obj, found, owner);
     }
-    let done = found;
     if (step.action === 'stop') throw new Stop(step.reason);
+    const read = found.type === 'ok' ? found.body : undefined;
+    // The ServiceAccount is decided for the setup as owner, and every object after it for the owner it shows.
+    if (obj.kind === 'ServiceAccount' && madeByAccessRelease(read)) owner = 'release';
+    if (step.action === 'skip' || step.action === 'delete') return { step, read };
+    let done = found;
     if (step.action === 'create' && obj.kind !== 'Namespace') done = await write('POST', 'create', obj, collectionOf(obj), obj.body);
-    if (step.action === 'update') done = await write('PUT', 'update', obj, pathOf(obj), updated(obj, found.type === 'ok' ? found.body : undefined));
+    if (step.action === 'update') done = await write('PUT', 'update', obj, pathOf(obj), updated(obj, read));
     c.send(stepLine(`${step.action} ${named(obj)}`, done));
-    return step;
+    return { step, read };
   };
 
   if (!ownToken) {
+    // An earlier setup's objects beside an access release are deleted once every object is read, so a setup that stops
+    // at a later object deletes none, and in the planned order reversed, so each binding goes before its role.
+    const leftovers: { obj: SetupObject; read: unknown }[] = [];
     for (const obj of plannedObjects(mode, c.rules, setUpBy)) {
-      const step = await setUpObject(obj);
-      if (step.action !== 'stop' && step.lacking === true) noteUpgrade();
+      const { step, read } = await setUpObject(obj);
+      if (step.action === 'use' && step.lacking === true) noteUpgrade();
+      if (step.action === 'delete') leftovers.unshift({ obj, read });
     }
 
     // viewer takes back the write access an earlier writer setup gave, binding first, so the account never holds a
@@ -519,23 +577,25 @@ async function steps(c: Setup): Promise<AddedRecord> {
         const found = await askPasted('GET', pathOf(obj));
         if (found.type === 'status' && found.status === 404) continue;
         if (found.type !== 'ok') throw new Stop(refusedTo(found, 'get', obj.kind, obj.name, name));
-        if (!madeBySetup(found.body)) continue;
-        c.send(stepLine(`delete ${named(obj)}`, await write('DELETE', 'delete', obj, pathOf(obj))));
+        if (madeBySetup(found.body)) await deleteAsRead(obj, found.body);
       }
     }
 
+    // After viewer's deletes, so that beside an access release the writer pair always goes before the renew pair. They
+    // run before the token and its checks, so a setup that then stops, as beside a release older than 0.6.0, has
+    // already cleared the way for the release's upgrade.
+    for (const { obj, read } of leftovers) await deleteAsRead(obj, read);
+
     // The token Secret an earlier release made holds a token of netatlas's account with no expiry. Its metadata alone is
-    // read, so that token never reaches netatlas. An earlier setup's is deleted, on condition that it is still the one
-    // read: one made again under that name in between is not. An access release's goes when the release is upgraded.
-    // Any other could hold such a token too, and netatlas changes no object it did not make.
+    // read, so that token never reaches netatlas, and holds the UID its delete names. An earlier setup's is deleted. An
+    // access release's goes when the release is upgraded. Any other could hold such a token too, and netatlas changes no
+    // object it did not make.
     const old = await askPasted('GET', pathOf(OLD_TOKEN), { accept: METADATA_ONLY });
     if (old.type !== 'ok' && old.status !== 404) throw new Stop(refusedTo(old, 'get', OLD_TOKEN.kind, OLD_TOKEN.name, name));
     c.send(stepLine(`get ${named(OLD_TOKEN)}`, old));
     if (old.type === 'ok') {
-      if (madeBySetup(old.body)) {
-        const preconditions = { uid: text(field(field(old.body, 'metadata'), 'uid')) };
-        c.send(stepLine(`delete ${named(OLD_TOKEN)}`, await write('DELETE', 'delete', OLD_TOKEN, pathOf(OLD_TOKEN), { apiVersion: 'v1', kind: 'DeleteOptions', preconditions })));
-      } else if (madeByAccessRelease(old.body)) noteUpgrade();
+      if (madeBySetup(old.body)) await deleteAsRead(OLD_TOKEN, old.body);
+      else if (madeByAccessRelease(old.body)) noteUpgrade();
       else throw new Stop(notMadeByNetatlas(OLD_TOKEN, name));
     }
   }
@@ -569,23 +629,45 @@ async function steps(c: Setup): Promise<AddedRecord> {
   const may = (verb: string, resource: string) => `netatlas's account in ${name} may not ${verb} ${resource} (checked cluster-wide).`;
   const readsSecrets = `netatlas's account in ${name} may read Secrets through another binding (checked cluster-wide); netatlas will not use it.`;
   const ownTokens = { subresource: 'token', name: ACCOUNT, namespace: NAMESPACE };
-  const checks: { asks: string; review: unknown; allowed: boolean; otherwise: string }[] = [
-    { asks: 'list pods', review: accessReview('list', 'pods', ''), allowed: true, otherwise: may('list', 'pods') },
-    ...(['get', 'list', 'watch'] as const).map((verb) => ({ asks: `${verb} secrets`, review: accessReview(verb, 'secrets', ''), allowed: false, otherwise: readsSecrets })),
-    { asks: `create serviceaccounts/token ${ACCOUNT} in ${NAMESPACE}`, review: accessReview('create', 'serviceaccounts', '', ownTokens), allowed: true, otherwise: mayNotRenew(name) },
-    { asks: 'create serviceaccounts/token', review: accessReview('create', 'serviceaccounts', '', { subresource: 'token' }), allowed: false, otherwise: mayMakeOthers(name) },
-    // A setup from an admin paste made the writer role itself; with netatlas's own token the access release decides,
-    // so the reason names the value that installs it.
+  const besideRelease = owner === 'release';
+  /** What a check's other answer does: stops the setup with a reason, or sends a note and lets it go on. */
+  type Otherwise = { stop: string } | { note: string };
+  const checks: { asks: string; review: unknown; allowed: boolean; otherwise: Otherwise }[] = [
+    { asks: 'list pods', review: accessReview('list', 'pods', ''), allowed: true, otherwise: { stop: may('list', 'pods') } },
+    ...(['get', 'list', 'watch'] as const).map((verb) => ({ asks: `${verb} secrets`, review: accessReview(verb, 'secrets', ''), allowed: false, otherwise: { stop: readsSecrets } })),
+    // Beside an access release only the release's upgrade adds the renew Role, so the reason names that upgrade.
+    {
+      asks: `create serviceaccounts/token ${ACCOUNT} in ${NAMESPACE}`,
+      review: accessReview('create', 'serviceaccounts', '', ownTokens),
+      allowed: true,
+      otherwise: { stop: besideRelease ? releaseLacksRenew(name) : mayNotRenew(name) },
+    },
+    { asks: 'create serviceaccounts/token', review: accessReview('create', 'serviceaccounts', '', { subresource: 'token' }), allowed: false, otherwise: { stop: mayMakeOthers(name) } },
+    // Beside an access release the release decides what the account may do, and the setup made no writer role there.
+    // The setup goes on and names the upgrade that adds the release's own, which then needs no setup again; until then
+    // Apply with netatlas's account says the account may not change NetworkPolicies there.
     mode === 'writer'
-      ? { asks: 'update networkpolicies', review: accessReview(...CHANGE_POLICIES), allowed: true, otherwise: ownToken ? releaseLacksWriter(name) : may('update', 'networkpolicies') }
-      : { asks: 'update networkpolicies', review: accessReview(...CHANGE_POLICIES), allowed: false, otherwise: `netatlas's account in ${name} may still change NetworkPolicies through another binding.` },
+      ? {
+          asks: 'update networkpolicies',
+          review: accessReview(...CHANGE_POLICIES),
+          allowed: true,
+          otherwise: besideRelease ? { note: upgradeWithWriter(name) } : { stop: may('update', 'networkpolicies') },
+        }
+      : {
+          asks: 'update networkpolicies',
+          review: accessReview(...CHANGE_POLICIES),
+          allowed: false,
+          otherwise: { stop: `netatlas's account in ${name} may still change NetworkPolicies through another binding.` },
+        },
   ];
   for (const { asks, review: question, allowed, otherwise } of checks) {
     const step = `create SelfSubjectAccessReview ${asks}`;
     const answer = await ask(account, paste.server, 'POST', SELF_SUBJECT_ACCESS_REVIEWS, { body: question });
     if (answer.type !== 'ok') throw new Stop(cannot(step, name, answer));
     c.send(stepLine(step, answer));
-    if (reviewAllows(answer.body) !== allowed) throw new Stop(otherwise);
+    if (reviewAllows(answer.body) === allowed) continue;
+    if ('note' in otherwise) c.send(noteLine(otherwise.note));
+    else throw new Stop(otherwise.stop);
   }
 
   const record: AddedRecord = {

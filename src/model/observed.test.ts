@@ -24,7 +24,21 @@ import {
   withPods,
   withSpec,
 } from './fixtures/observed';
-import { app, authorizationPolicy, gateway, networkPolicy, RECOMMENDER_AT_SERVICE, REQUIRE_WAYPOINT, service, WAYPOINT_SHOP, withGateways, withPolicies, withServices } from './fixtures/shop';
+import {
+  app,
+  authorizationPolicy,
+  endpointSlice,
+  gateway,
+  legacyOf,
+  networkPolicy,
+  RECOMMENDER_AT_SERVICE,
+  REQUIRE_WAYPOINT,
+  WAYPOINT_SHOP,
+  withEndpointSlices,
+  withGateways,
+  withPolicies,
+  withServices,
+} from './fixtures/shop';
 import { evaluateAuthorizationPolicies } from './istio';
 import { netpolEvaluator } from './netpol';
 import { clusterGraph, defaultHidden, type DetailLine } from './graph';
@@ -679,12 +693,14 @@ describe('a call Kubescape saw into a workload behind a waypoint', () => {
     judgeObserved(r, netpolEvaluator(r), evaluateAuthorizationPolicies(r), { from, to: recommender, protocol: 'TCP', port: 8080 });
   /**
    * recommender-at-service and require-waypoint, and legacy, a Service of shop with a cluster IP and no selector, on a
-   * second waypoint where nothing is attached.
+   * second waypoint where nothing is attached, with no EndpointSlice.
    */
-  const withLegacy = withGateways(
-    withServices(withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE, REQUIRE_WAYPOINT), service('shop', 'legacy', {}, { 'istio.io/use-waypoint': 'waypoint-b' })),
+  const withLegacyUnnamed = withGateways(
+    withServices(withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE, REQUIRE_WAYPOINT), legacyOf('shop', { 'istio.io/use-waypoint': 'waypoint-b' })),
     gateway('shop', 'waypoint-b'),
   );
+  /** The same, with an EndpointSlice of legacy that names recommender's pod. */
+  const withLegacy = withEndpointSlices(withLegacyUnnamed, endpointSlice('shop', 'legacy-1', 'legacy', [['shop', 'recommender-8f6b5d4c7-z5p9k']]));
   const recommenderPostgresAndWaypoint = authorizationPolicy('shop', 'recommender-postgres-and-waypoint', {
     selector: app('recommender'),
     rules: [{ from: [{ source: { principals: ['cluster.local/ns/payments/sa/postgres', 'cluster.local/ns/shop/sa/waypoint'] } }] }],
@@ -694,9 +710,16 @@ describe('a call Kubescape saw into a workload behind a waypoint', () => {
     { name: 'a policy at its Service only: not evaluated', actual: () => judged(withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE)), expected: 'not-evaluated' },
     // Through the waypoint the policy at the Service refuses postgres, and straight to the pods require-waypoint does.
     { name: 'a policy at its Service, and a selector policy that admits the waypoint alone: refused both ways', actual: () => judged(withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE, REQUIRE_WAYPOINT)), expected: 'refused' },
-    // The same with legacy: a call from postgres to legacy passes legacy's waypoint and may reach recommender's pods, a
-    // way netatlas cannot judge.
-    { name: 'the same, and a Service with no selector on a second waypoint: not evaluated', actual: () => judged(withLegacy), expected: 'not-evaluated' },
+    // The same with legacy: a call from postgres to legacy passes legacy's waypoint, where nothing refuses it, and
+    // reaches recommender's pod, which legacy's EndpointSlice names, with that waypoint's identity, whose pods netatlas
+    // does not see: require-waypoint may let it in, so the ways differ.
+    {
+      name: "the same, and a Service with no selector on a second waypoint, whose EndpointSlice names recommender's pod: not evaluated",
+      actual: () => judged(withLegacy),
+      expected: 'not-evaluated',
+    },
+    // With no EndpointSlice, legacy reaches no pod, and both ways that remain refuse postgres.
+    { name: 'the same, and a Service with no selector on a second waypoint that no EndpointSlice names: refused', actual: () => judged(withLegacyUnnamed), expected: 'refused' },
     // coredns runs outside the mesh, so it never passes legacy's waypoint: whichever Service it calls, its call goes
     // straight to the pods, where require-waypoint refuses it.
     { name: 'the same, from coredns, outside the mesh: refused', actual: () => judged(withLegacy, 'kube-system/Deployment/coredns'), expected: 'refused' },

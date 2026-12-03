@@ -1,8 +1,10 @@
+import { coversAddress } from './cidr';
 import { compareText, workloadIdOf } from './classes';
 import { cannotReadDepends, forbidden, mayNotReadText, workloadText } from './format';
 import { GATEWAY_NAME } from './istio-proxies';
+import { PUBLIC_VISIBILITY, istiodSharedMeshConfig } from './mesh-config';
 import { matchesSelector } from './selectors';
-import type { AuthorizationPolicyObject, ClusterResources, GatewayClassInfo, GatewayInfo, IstioTargetRef, Labels, PodInfo, ServiceInfo } from './types';
+import type { AuthorizationPolicyObject, ClusterResources, GatewayClassInfo, GatewayInfo, IstioTargetRef, Labels, PodInfo, ServiceEntryObject, ServiceInfo } from './types';
 
 // Which waypoint takes the calls to a Service or a pod follows Istio 1.32's documentation where it is clear
 // (https://istio.io/latest/docs/ambient/usage/waypoint/ and the labels reference
@@ -36,6 +38,8 @@ const MANAGED = 'gateway.istio.io/managed';
 const NO_WAYPOINT_FOR = new Set(['istio.io-mesh-controller', 'istio.io-eastwest-controller']);
 /** The controller of the class istiod makes for waypoints; netatlas reads what a Gateway of that class enforces. */
 const MESH_CONTROLLER = 'istio.io/mesh-controller';
+/** The group Istio matches a ServiceEntry target with (matchesGroupKind, policyattachment.go). */
+const SERVICE_ENTRY_GROUP = 'networking.istio.io';
 /** The class a root-namespace policy aims at to apply at every waypoint (policyattachment.go, ShouldAttachPolicy). */
 const WAYPOINT_CLASS = 'istio-waypoint';
 const GATEWAY_API_GROUP = 'gateway.networking.k8s.io';
@@ -145,25 +149,41 @@ function mayHaveWaypoint(g: Gateways): boolean {
 
 /**
  * What an edge between two workloads in ambient mode depends on where netatlas cannot read what could place a waypoint
- * between them: why it cannot read the Gateways (the Gateway API served without v1, or the first refused of Gateways
- * and GatewayClasses), else refused Services; undefined where it reads them all, or where the cluster serves no Gateway
- * API and so has no waypoint. A refused kind reads as `cannotReadDepends` writes it, the reason being `mayNotReadText`.
+ * between them, or which Services reach the callee: why it cannot read the Gateways (the Gateway API served without v1,
+ * or the first refused of Gateways and GatewayClasses), else refused Services while it reads a Gateway API, else
+ * refused EndpointSlices (`slicesUnread`) or ServiceEntries (`entriesUnread`), whatever the Gateway API, since an
+ * endpoint or an entry netatlas cannot read may take a call at the callee's address with no identity. Undefined where
+ * it reads them all, or where the cluster serves no Gateway API and only Services are refused, as no waypoint exists
+ * there. A refused kind reads as `cannotReadDepends` writes it, the reason being `mayNotReadText`.
  */
 export function waypointDepends(r: ClusterResources): string | undefined {
   const g = gatewaysOf(r);
   if (g.kind === 'not-known') return `depends: ${g.reason}`;
-  return g.kind === 'read' && forbidden(r, 'services') ? cannotReadDepends(['services']) : undefined;
+  if (g.kind === 'read' && forbidden(r, 'services')) return cannotReadDepends(['services']);
+  if (slicesUnread(r)) return cannotReadDepends(['endpointslices']);
+  return entriesUnread(r) ? cannotReadDepends(['serviceentries']) : undefined;
 }
 
 /**
- * The second waypoint a Service sends a share of its calls to, as `<namespace>/<name>`: its own
- * istio.io/use-waypoint-canary, else its namespace's while the Service names no waypoint of its own
+ * What a call may be addressed to where a waypoint takes it: a Service or a ServiceEntry, whose waypoint Istio finds
+ * alike (fetchWaypointForService, pilot/pkg/serviceregistry/ambient/waypoints.go:152-177 at 1.32.0), with the labels
+ * it carries.
+ */
+interface Addressed {
+  readonly namespace: string;
+  readonly name: string;
+  readonly labels: Labels;
+}
+
+/**
+ * The second waypoint a Service or a ServiceEntry sends a share of its calls to, as `<namespace>/<name>`: its own
+ * istio.io/use-waypoint-canary, else its namespace's while it names no waypoint of its own
  * (ResolveUseWaypointCanary); `none` names none.
  */
-function canaryOf(s: ServiceInfo, namespaceLabels: Labels): string | undefined {
-  const carrier = s.labels[CANARY] === undefined && s.labels[USE_WAYPOINT] === undefined ? namespaceLabels : s.labels;
+function canaryOf(o: Addressed, namespaceLabels: Labels): string | undefined {
+  const carrier = o.labels[CANARY] === undefined && o.labels[USE_WAYPOINT] === undefined ? namespaceLabels : o.labels;
   const name = carrier[CANARY];
-  return !name || name === 'none' ? undefined : `${carrier[CANARY_NAMESPACE] ?? s.namespace}/${name}`;
+  return !name || name === 'none' ? undefined : `${carrier[CANARY_NAMESPACE] ?? o.namespace}/${name}`;
 }
 
 /**
@@ -176,34 +196,88 @@ function isInstance(g: Gateways, pod: Pick<PodInfo, 'namespace' | 'labels'>): bo
   return name !== undefined && (g.kind !== 'read' || g.gateways.some((gw) => gw.namespace === pod.namespace && gw.name === name && gw.addressed));
 }
 
+/**
+ * The waypoint that takes calls addressed to a Service or a ServiceEntry (`kind` names which in a reason), read alike
+ * for both. A headless Service's calls go to pod addresses.
+ */
+function addressedBinding(r: ClusterResources, g: Gateways, kind: 'Service' | 'ServiceEntry', o: Addressed, headless = false): Binding {
+  if (NO_WAYPOINT_FOR.has(o.labels[MANAGED] ?? '')) return NONE;
+  const namespaceLabels = labelsOfNamespace(r, o.namespace);
+  const named = namedWaypoint(o.labels, o.namespace, namespaceLabels);
+  if (!named) return NONE;
+  const its = `its ${kind} ${o.name}`;
+  const bound = bindTo(g, named, o.namespace, namespaceLabels, 'service');
+  if (bound.kind === 'wrong-traffic') {
+    // The documentation says the namespace's waypoint then takes the calls; the code gives none (waypoints.go:152-177).
+    const fromNamespace = named.own ? namedWaypoint({}, o.namespace, namespaceLabels) : undefined;
+    const theirs = fromNamespace ? bindTo(g, fromNamespace, o.namespace, namespaceLabels, 'service') : NONE;
+    if (theirs.kind === 'not-known') return theirs;
+    return theirs.kind === 'waypoint'
+      ? notKnown(
+          `${its} names the waypoint ${workloadText(named.namespace, named.name)}, which does not handle service traffic, and Istio's documentation and code differ on whether the namespace's waypoint then takes the calls`,
+        )
+      : NONE;
+  }
+  if (bound.kind !== 'waypoint') return bound;
+  if (headless) return notKnown(`${its} has no cluster IP, so calls to it go to pod addresses, and Istio's documentation does not say which waypoint they pass`);
+  // A canary of the same name is no second waypoint (buildWeightedWaypoints).
+  const canary = canaryOf(o, namespaceLabels);
+  if (canary && canary !== bound.waypoint) return notKnown(`${its} sends a share of its calls to a second waypoint, ${waypointText(canary)} (istio.io/use-waypoint-canary)`);
+  return bound;
+}
+
 /** The waypoint that takes calls addressed to the Service `namespace/name`. */
 export function serviceBinding(r: ClusterResources, namespace: string, name: string): Binding {
   const g = gatewaysOf(r);
   if (g.kind === 'none') return NONE;
   if (forbidden(r, 'services')) return mayHaveWaypoint(g) ? notKnown(mayNotReadText(['services'])) : NONE;
   const s = r.services.find((x) => x.namespace === namespace && x.name === name);
-  if (!s || NO_WAYPOINT_FOR.has(s.labels[MANAGED] ?? '')) return NONE;
-  const namespaceLabels = labelsOfNamespace(r, namespace);
-  const named = namedWaypoint(s.labels, namespace, namespaceLabels);
-  if (!named) return NONE;
-  const bound = bindTo(g, named, namespace, namespaceLabels, 'service');
-  if (bound.kind === 'wrong-traffic') {
-    // The documentation says the namespace's waypoint then takes the calls; the code gives none (waypoints.go:152-177).
-    const fromNamespace = named.own ? namedWaypoint({}, namespace, namespaceLabels) : undefined;
-    const theirs = fromNamespace ? bindTo(g, fromNamespace, namespace, namespaceLabels, 'service') : NONE;
-    if (theirs.kind === 'not-known') return theirs;
-    return theirs.kind === 'waypoint'
-      ? notKnown(
-          `its Service ${name} names the waypoint ${workloadText(named.namespace, named.name)}, which does not handle service traffic, and Istio's documentation and code differ on whether the namespace's waypoint then takes the calls`,
-        )
-      : NONE;
-  }
-  if (bound.kind !== 'waypoint') return bound;
-  if (s.headless) return notKnown(`its Service ${name} has no cluster IP, so calls to it go to pod addresses, and Istio's documentation does not say which waypoint they pass`);
-  // A canary of the same name is no second waypoint (buildWeightedWaypoints).
-  const canary = canaryOf(s, namespaceLabels);
-  if (canary && canary !== bound.waypoint) return notKnown(`its Service ${name} sends a share of its calls to a second waypoint, ${waypointText(canary)} (istio.io/use-waypoint-canary)`);
-  return bound;
+  return s ? addressedBinding(r, g, 'Service', s, s.headless) : NONE;
+}
+
+/**
+ * What the mesh config's serviceEntryVisibility makes of a ServiceEntry, as far as its default tells it, the same for
+ * every namespace: `public` where it is left out, `namespace` or `none` where its default says so with no policy, and
+ * `not-known` where a policy may pick entries by their namespace's labels, which netatlas keeps only the count of, or
+ * where netatlas cannot read the mesh config whole (pilot/pkg/model/serviceentry_visibility.go:90-139 at 1.32.0). A
+ * ConfigMap istiod also loads may set it where the ConfigMap istio leaves it out.
+ */
+function entriesVisibility(r: ClusterResources): 'public' | 'namespace' | 'none' | 'not-known' {
+  if (r.meshConfig.state !== 'found' || istiodSharedMeshConfig(r)) return 'not-known';
+  const v = r.meshConfig.serviceEntryVisibility;
+  if (!v) return 'public';
+  if (v.policies > 0) return 'not-known';
+  if (PUBLIC_VISIBILITY.has(v.defaultVisibility)) return 'public';
+  return v.defaultVisibility === 'NAMESPACE' ? 'namespace' : v.defaultVisibility === 'NONE' ? 'none' : 'not-known';
+}
+
+/**
+ * The way a ServiceEntry gives into the pods it selects: through the waypoint it uses, straight where it uses none, or
+ * one netatlas cannot judge (`not-known`, with the panel's reason); null where it gives none. ztunnel sends a call to
+ * the entry's address to the pods of the entry's namespace that its non-empty workloadSelector selects
+ * (pilot/pkg/serviceregistry/ambient/workloads.go:694-702 and services.go:471 at 1.32.0), through the waypoint found
+ * as for a Service (services.go:439, waypoints.go:152-177). None where:
+ * - its workloadSelector has no labels, which selects nothing (workloads.go:695);
+ * - its resolution is NONE, the API's default (networking/v1alpha3/service_entry.proto:533-540 and 590 of istio/api
+ *   1.32.0), whose calls ztunnel sends on to the address called, not to the pods (services.go:566-570);
+ * - serviceEntryVisibility hides every entry, which drops it (services.go:499-505).
+ * Istio skips a waypoint of another namespace where serviceEntryVisibility keeps the entry to its own namespace
+ * (waypoints.go:179-193), so the calls go straight. Istio reads neither exportTo nor location for ambient, so neither
+ * is read here. Where Istio may drop an entry netatlas cannot tell it drops, netatlas counts its way: a way counted
+ * never adds a refusal.
+ */
+export function serviceEntryBinding(r: ClusterResources, se: ServiceEntryObject): Binding | null {
+  if (Object.keys(se.spec.workloadSelector?.labels ?? {}).length === 0) return null;
+  if ((se.spec.resolution ?? 'NONE') === 'NONE') return null;
+  const visibility = entriesVisibility(r);
+  if (visibility === 'none') return null;
+  const { namespace, name, labels = {} } = se.metadata;
+  const bound = addressedBinding(r, gatewaysOf(r), 'ServiceEntry', { namespace, name, labels });
+  if (bound.kind !== 'waypoint' || splitName(bound.waypoint)[0] === namespace || visibility === 'public') return bound;
+  if (visibility === 'namespace') return NONE;
+  return notKnown(
+    `its ServiceEntry ${name} names the waypoint ${waypointText(bound.waypoint)} of another namespace, which Istio skips where the mesh config's serviceEntryVisibility keeps the entry to its own namespace, and netatlas cannot tell what that setting does here`,
+  );
 }
 
 /** The waypoint that takes calls addressed to the pod; Istio reads a canary for Services only. */
@@ -236,13 +310,6 @@ export function waypointIdentities(r: ClusterResources, waypoint: string): strin
 const selects = (s: ServiceInfo, labels: Labels): boolean => Object.keys(s.selector).length > 0 && matchesSelector({ matchLabels: s.selector }, labels);
 
 /**
- * The Services that send calls to a pod: those of its namespace whose selector its labels match, whatever other pods
- * they select or leave out. A Service with no selector reaches endpoints netatlas does not read (the index's `untold`).
- */
-const servicesSelecting = (r: ClusterResources, pod: Pick<PodInfo, 'namespace' | 'labels'>): ServiceInfo[] =>
-  r.services.filter((s) => s.namespace === pod.namespace && selects(s, pod.labels));
-
-/**
  * Whether a call addressed to the Service may reach its pods with no waypoint between: it has a cluster IP, and uses no
  * waypoint or one netatlas cannot tell. ztunnel sends a call addressed to a Service through that Service's waypoint only,
  * and skips the pod's own (src/proxy/outbound.rs at ztunnel 1.32.0). A call to a Service with no cluster IP is addressed
@@ -250,24 +317,211 @@ const servicesSelecting = (r: ClusterResources, pod: Pick<PodInfo, 'namespace' |
  */
 const mayGoStraight = (s: ServiceInfo, b: Binding): boolean => !s.headless && b.kind !== 'waypoint';
 
-/** The API server's own Service, which every cluster has: it has no selector, and sends calls to the API server, never to a pod. */
-const isApiServerService = (s: ServiceInfo): boolean => s.namespace === 'default' && s.name === 'kubernetes';
+/**
+ * The API server's own Service, which every cluster has, with no selector: the endpoint its controller writes names no
+ * pod and holds the API server's address, which on kind is the node's, shared by the pods of the host network. Istio
+ * treats it as any other Service otherwise (pilot/pkg/serviceregistry/ambient/workloads.go:805-848 at 1.32.0).
+ */
+const isApiServerService = (s: Pick<ServiceInfo, 'namespace' | 'name'>): boolean => s.namespace === 'default' && s.name === 'kubernetes';
 
-/** Why a Service with a cluster IP, no selector and no waypoint leaves the ways straight to a workload's pods untold. */
-const noSelectorReason = (name: string): string =>
-  `the Service ${name} of its namespace has no selector, so netatlas does not read which pods it sends calls to, and calls to it pass no waypoint`;
+/**
+ * Whether istio.io/ingress-use-waypoint on the Service or ServiceEntry, else on its own namespace, is true
+ * (ingressUseWaypointFromLabels, pilot/pkg/serviceregistry/ambient/services.go:268-277 and 479-481 at 1.32.0). Never the
+ * namespace of the pods it reaches, which an EndpointSlice may put in another.
+ */
+const ingressUsesWaypoint = (r: ClusterResources, o: Pick<Addressed, 'namespace' | 'labels'>): boolean =>
+  readsAsTrue(o.labels[INGRESS_USE_WAYPOINT] ?? labelsOfNamespace(r, o.namespace)[INGRESS_USE_WAYPOINT]);
 
-/** Why a Service with a cluster IP and no selector that uses a waypoint leaves untold what decides the calls to a workload of its namespace. */
-const noSelectorThroughReason = (name: string, waypoint: string): string =>
-  `the Service ${name} of its namespace has no selector, so netatlas does not read which pods it sends calls to, and calls to it pass its waypoint ${waypointText(waypoint)}`;
+/** A Service as a workload of `namespace` names it in a sentence or an edge note: its name there, `<namespace> / <name>` from another. */
+const serviceText = (s: Pick<ServiceInfo, 'namespace' | 'name'>, namespace: string): string => (s.namespace === namespace ? s.name : workloadText(s.namespace, s.name));
 
-/** Whether istio.io/ingress-use-waypoint on the Service, else its namespace, is true (ingressUseWaypointFromLabels, services.go). */
-const ingressUsesWaypoint = (s: ServiceInfo, namespaceLabels: Labels): boolean => readsAsTrue(s.labels[INGRESS_USE_WAYPOINT] ?? namespaceLabels[INGRESS_USE_WAYPOINT]);
+/** What the ways in are worked out for: one pod, or a class of pods alike in their labels, named by its pods. */
+export type WaysTarget = Pick<PodInfo, 'namespace' | 'labels'> & ({ readonly name: string } | { readonly pods: readonly string[] });
 
-/** One waypoint of a workload: which of its Services use it, whether its pods do, and the policies it applies to calls to it. */
+/** `<namespace>/<name>` of each pod of the target. */
+const podKeys = (t: WaysTarget): string[] => ('pods' in t ? t.pods : [t.name]).map((name) => `${t.namespace}/${name}`);
+
+/** An endpoint that names no pod, at a pod's address: the Service it belongs to, and whether an ingress gateway may take its way. */
+interface AddressMatch {
+  readonly namespace: string;
+  readonly name: string;
+  readonly ingress: boolean;
+}
+
+/** Why an AddressMatch leaves a pod's ways untold, as the panel gives it after the Service it names. */
+const ADDRESS_ONLY =
+  'an EndpointSlice of it lists the address of a pod of this workload without naming the pod, so a call to it may reach that pod with no identity, which netatlas does not judge';
+
+/** What the cluster's EndpointSlices say about each pod, by `<namespace>/<name>`, worked out once per resources object. */
+interface SliceIndex {
+  /** The Services whose EndpointSlices name the pod. */
+  readonly naming: ReadonlyMap<string, readonly ServiceInfo[]>;
+  /** The Services whose EndpointSlices list the pod's address in an endpoint that names no pod, or names another pod, each once. */
+  readonly atAddress: ReadonlyMap<string, readonly AddressMatch[]>;
+  /** The pods an EndpointSlice names, whether or not netatlas may read its Service. */
+  readonly named: ReadonlySet<string>;
+}
+
+const sliceIndexes = new WeakMap<ClusterResources, SliceIndex>();
+
+/** Adds `value` to the list under `key`, unless the list holds one `same` finds. */
+function addOnce<T>(m: Map<string, T[]>, key: string, value: T, same: (x: T) => boolean) {
+  const list = m.get(key);
+  if (!list) m.set(key, [value]);
+  else if (!list.some(same)) list.push(value);
+}
+
+function sliceIndexOf(r: ClusterResources): SliceIndex {
+  const cached = sliceIndexes.get(r);
+  if (cached) return cached;
+  const byName = new Map(r.services.map((s) => [`${s.namespace}/${s.name}`, s] as const));
+  const podsAt = Map.groupBy(
+    r.pods.flatMap((p) => p.ips.map((ip) => ({ ip, pod: `${p.namespace}/${p.name}` }))),
+    (x) => x.ip,
+  );
+  const servicesUnread = forbidden(r, 'services');
+  const naming = new Map<string, ServiceInfo[]>(), atAddress = new Map<string, AddressMatch[]>(), named = new Set<string>();
+  for (const slice of r.endpointSlices) {
+    // Istio skips a slice of host names and one with no Service label, and finds the Service by that label in the slice's
+    // own namespace (pilot/pkg/serviceregistry/ambient/workloads.go:798-848 at 1.32.0). It builds no Service for an
+    // ExternalName one (services.go:253-260), so a slice of it sends no call.
+    const ref = { namespace: slice.namespace, name: slice.service };
+    if (slice.addressType === 'FQDN' || !slice.service) continue;
+    const s = byName.get(`${ref.namespace}/${ref.name}`);
+    if (s?.externalName) continue;
+    // A Pod targetRef names its pod by namespace and name, and its UID is not compared: Istio's waypoints and sidecars
+    // match it that way (pilot/pkg/serviceregistry/kube/controller/endpointslice.go:276-357), and the UID check ztunnel
+    // adds (workloads.go:1460-1497) can only take a way away, so leaving it out never adds a refusal.
+    for (const pod of slice.pods) {
+      named.add(`${pod.namespace}/${pod.name}`);
+      if (s) addOnce(naming, `${pod.namespace}/${pod.name}`, s, (x) => x === s);
+    }
+    // ztunnel sends a call to an endpoint that names no pod in plain text (src/proxy/outbound.rs:915, ztunnel 1.32.0), and
+    // a pod at that address judges it with no identity (src/proxy/inbound_passthrough.rs:156), which netatlas does not
+    // judge yet. Only a Service with a cluster IP sends calls that way: a call to one with none is addressed to the pod and
+    // takes the pod's own ways (services.go:738-750; src/proxy/outbound.rs:859-889). While the Services may not be read,
+    // netatlas cannot tell whether the Service exists or has a cluster IP, nor read its labels, so it counts one that does,
+    // which an ingress gateway may use too.
+    const match: AddressMatch | undefined = servicesUnread ? { ...ref, ingress: true } : s && !s.headless ? { ...ref, ingress: ingressUsesWaypoint(r, s) } : undefined;
+    if (!match) continue;
+    const add = (pod: string) => addOnce(atAddress, pod, match, (x) => x.namespace === match.namespace && x.name === match.name);
+    // An endpoint of the API server's own Service that names no pod is the API server's own address.
+    for (const address of isApiServerService(ref) ? [] : slice.addresses) for (const { pod } of podsAt.get(address) ?? []) add(pod);
+    // Istio's waypoints and sidecars send the Service's calls to an endpoint's address, not to the address of the pod
+    // it names (pilot/pkg/serviceregistry/kube/controller/endpointslice.go:317 and 349, endpoint_builder.go:121), so
+    // another pod at that address may get them, as from an endpoint that names no pod.
+    for (const pod of slice.pods) {
+      const key = `${pod.namespace}/${pod.name}`;
+      for (const address of pod.addresses) for (const at of podsAt.get(address) ?? []) if (at.pod !== key) add(at.pod);
+    }
+  }
+  const index: SliceIndex = { naming, atAddress, named };
+  sliceIndexes.set(r, index);
+  return index;
+}
+
+/**
+ * The Services that send calls to the target, one pod or each pod of a class: those of its namespace whose selector its
+ * labels match, and those of any namespace whose EndpointSlices name one of its pods (workloads.go:694-702 at 1.32.0),
+ * each once, in the order the cluster lists them. An endpoint that gives only a pod's address makes its Service none of
+ * these (`addressMatches`).
+ */
+function servicesReaching(r: ClusterResources, target: WaysTarget): ServiceInfo[] {
+  const { naming } = sliceIndexOf(r);
+  const named = new Set(podKeys(target).flatMap((key) => naming.get(key) ?? []));
+  return r.services.filter((s) => named.has(s) || (s.namespace === target.namespace && selects(s, target.labels)));
+}
+
+/** The Services whose EndpointSlices list the address of one of these pods, `<namespace>/<name>`, without naming it, each once. */
+function addressMatches(r: ClusterResources, pods: readonly string[]): AddressMatch[] {
+  const { atAddress } = sliceIndexOf(r);
+  const byService = new Map(pods.flatMap((key) => atAddress.get(key) ?? []).map((m) => [`${m.namespace}/${m.name}`, m] as const));
+  return [...byService.values()];
+}
+
+/** A ServiceEntry whose addresses or endpoints cover a pod's address. */
+interface CoveringEntry {
+  readonly namespace: string;
+  readonly name: string;
+}
+
+/** Why a CoveringEntry leaves a pod's ways untold, as the panel gives it after the entry it names. */
+const COVERS_ADDRESS =
+  'its addresses or endpoints cover the address of a pod of this workload, so a call to it may reach that pod with no identity, which netatlas does not judge';
+
+/** The ServiceEntries that cover each pod's address, and all of them in the order the cluster lists them. */
+interface CoveringIndex {
+  readonly entries: readonly CoveringEntry[];
+  readonly byPod: ReadonlyMap<string, ReadonlySet<CoveringEntry>>;
+}
+
+const coveringIndexes = new WeakMap<ClusterResources, CoveringIndex>();
+
+/**
+ * ztunnel looks a called address up among the addresses of Services and ServiceEntries, CIDRs included, before the
+ * workloads (src/state.rs:327-335 and src/state/service.rs:487-530 at ztunnel 1.32.0), and Istio gives it an entry's
+ * CIDR with its prefix (pilot/pkg/serviceregistry/ambient/helpers.go:95-107 at 1.32.0). Where the entry has no upstream
+ * for the call, as with resolution NONE, ztunnel sends it on in plain text before it looks for the pod's waypoint
+ * (src/proxy/outbound.rs:782-813), and an entry's endpoint at a pod's address is a workload with no HBONE, reached in
+ * plain text too (workloads.go:884-990). A sidecar sends such a call in plain text as well, so every caller in the mesh
+ * may take the way. The pod judges the call with no identity (src/proxy/inbound_passthrough.rs:156), which netatlas
+ * does not judge. So an entry whose addresses or endpoints cover a pod's address is a way in netatlas cannot judge,
+ * whatever its resolution, selector and visibility: a way counted never adds a refusal. Counted only where the ways
+ * model runs (`waypointsMatter`).
+ */
+function coveringIndexOf(r: ClusterResources): CoveringIndex {
+  const cached = coveringIndexes.get(r);
+  if (cached) return cached;
+  const entries: CoveringEntry[] = [], byPod = new Map<string, Set<CoveringEntry>>();
+  if (waypointsMatter(r) && r.serviceEntries !== 'not-installed') {
+    for (const se of r.serviceEntries) {
+      const ranges = [...(se.spec.addresses ?? []), ...(se.spec.endpoints ?? []).flatMap((e) => (e.address === undefined ? [] : [e.address]))];
+      const covered = r.pods.filter((p) => p.ips.some((ip) => ranges.some((range) => coversAddress(range, ip))));
+      if (!covered.length) continue;
+      const entry: CoveringEntry = { namespace: se.metadata.namespace, name: se.metadata.name };
+      entries.push(entry);
+      for (const p of covered) {
+        const key = `${p.namespace}/${p.name}`;
+        byPod.set(key, (byPod.get(key) ?? new Set()).add(entry));
+      }
+    }
+  }
+  const index: CoveringIndex = { entries, byPod };
+  coveringIndexes.set(r, index);
+  return index;
+}
+
+/** The ServiceEntries whose addresses or endpoints cover an address of one of these pods, `<namespace>/<name>`, each once, in the order the cluster lists them. */
+function coveringEntries(r: ClusterResources, pods: readonly string[]): CoveringEntry[] {
+  const { entries, byPod } = coveringIndexOf(r);
+  const hit = new Set(pods.flatMap((key) => [...(byPod.get(key) ?? [])]));
+  return entries.filter((e) => hit.has(e));
+}
+
+/** A pod by what the ways in read of it. */
+type PodOf = Pick<PodInfo, 'namespace' | 'labels' | 'name'>;
+
+/** The pods of a target, one pod or each pod of a class. */
+const podsOf = (t: WaysTarget): PodOf[] => ('pods' in t ? t.pods : [t.name]).map((name) => ({ namespace: t.namespace, labels: t.labels, name }));
+
+/**
+ * Whether Services netatlas may not read may send calls to one of these pods through a waypoint it cannot tell: where
+ * a waypoint may exist, any Service may name one and select any pod but a Gateway's own, which takes none, and an
+ * EndpointSlice may name any pod, a Gateway's too, for a Service netatlas cannot see.
+ */
+function servicesUnreadReach(r: ClusterResources, g: Gateways, pods: readonly PodOf[]): boolean {
+  if (!forbidden(r, 'services') || !mayHaveWaypoint(g)) return false;
+  const { named } = sliceIndexOf(r);
+  return pods.some((p) => !isInstance(g, p) || named.has(`${p.namespace}/${p.name}`));
+}
+
+/** One waypoint of a workload: which of its Services and ServiceEntries use it, whether its pods do, and the policies it applies to calls to it. */
 export interface WorkloadWaypoint {
   readonly waypoint: string;
+  /** The Services that reach its pods and use it, as `serviceText` names them for the workload, sorted. */
   readonly services: readonly string[];
+  /** The ServiceEntries that select its pods and use it, by name, sorted: an entry selects pods of its own namespace only. */
+  readonly serviceEntries: readonly string[];
   readonly pods: boolean;
   /** The policies attached at it for calls to this workload that count (neither AUDIT nor a dry run). */
   readonly policies: readonly AuthorizationPolicyObject[];
@@ -277,10 +531,10 @@ export interface WorkloadWaypoint {
 export interface WorkloadWays {
   readonly waypoints: readonly WorkloadWaypoint[];
   /**
-   * Each binding netatlas cannot tell, by the Service it is about; no Service where it is about the pods, the Services
-   * cannot be read, or a Service of the namespace with no selector may reach the pods, straight or through its waypoint.
+   * What netatlas cannot tell, by the Service it is about, as `serviceText` names it for the workload, or by the
+   * ServiceEntry, by name; neither where it is about the pods, or about a kind netatlas may not read.
    */
-  readonly notKnown: readonly { readonly service?: string; readonly reason: string }[];
+  readonly notKnown: readonly { readonly service?: string; readonly serviceEntry?: string; readonly reason: string }[];
 }
 
 const NO_WAYS: WorkloadWays = { waypoints: [], notKnown: [] };
@@ -305,6 +559,30 @@ export type TargetOutcome =
 export const targetsOf = (p: AuthorizationPolicyObject): readonly IstioTargetRef[] => (p.spec.targetRefs?.length ? p.spec.targetRefs : p.spec.targetRef ? [p.spec.targetRef] : []);
 
 /**
+ * Whether a waypoint may decide calls in the cluster: one takes calls only from pods in ambient mode, and applies only
+ * policies attached by targetRef or targetRefs. Elsewhere the kinds that place a waypoint, and the EndpointSlices that
+ * say which Services reach a pod, change nothing the maps say.
+ */
+export const waypointsMatter = (r: ClusterResources): boolean =>
+  r.pods.some((p) => p.mesh === 'ambient') || (r.authorizationPolicies !== 'not-installed' && r.authorizationPolicies.some((p) => targetsOf(p).length > 0));
+
+/**
+ * Whether netatlas may not read the EndpointSlices where a waypoint may decide calls. Any Service, of any namespace, may
+ * then send calls to any pod, straight or through a waypoint netatlas does not judge, and any endpoint may give a pod's
+ * address without naming the pod, so every pod has a way straight and a way netatlas cannot judge, which an ingress
+ * gateway may take too. Only "cannot tell" is never wrong there.
+ */
+const slicesUnread = (r: ClusterResources): boolean => forbidden(r, 'endpointslices') && waypointsMatter(r);
+
+/**
+ * Whether netatlas may not read the ServiceEntries where the ways model runs. Any entry may then select any pod and
+ * send calls to it straight, or through a waypoint netatlas cannot judge, and any entry's addresses may cover a pod's
+ * address, a way every caller in the mesh may take, an ingress gateway too (`coveringIndexOf`), whether or not the
+ * cluster serves the Gateway API.
+ */
+const entriesUnread = (r: ClusterResources): boolean => forbidden(r, 'serviceentries') && waypointsMatter(r);
+
+/**
  * Whether a policy decides anything: Istio only logs what an AUDIT policy would decide, or one in dry-run mode, whose
  * istio.io/dry-run Go's strconv.ParseBool reads as true (isDryRun in pilot/pkg/security/authz/builder/builder.go for
  * sidecars and waypoints, convertAuthorizationPolicy in pilot/pkg/serviceregistry/ambient/authorization.go for ztunnel,
@@ -317,7 +595,7 @@ const KIND_GROUPS: Readonly<Record<string, { readonly group: string; readonly te
   Gateway: { group: GATEWAY_API_GROUP, text: GATEWAY_API_GROUP },
   GatewayClass: { group: GATEWAY_API_GROUP, text: GATEWAY_API_GROUP },
   Service: { group: 'core', text: 'core or an empty group' },
-  ServiceEntry: { group: 'networking.istio.io', text: 'networking.istio.io' },
+  ServiceEntry: { group: SERVICE_ENTRY_GROUP, text: SERVICE_ENTRY_GROUP },
 };
 
 const NO_GATEWAY_API = 'Enforced nowhere: this cluster has no Gateway API, so it has no waypoint or Gateway to apply it.';
@@ -367,10 +645,21 @@ function outcomeOf(r: ClusterResources, g: Gateways, p: AuthorizationPolicyObjec
   }
 }
 
-/** A Service of the index's `untoldThrough`, with the reason each workload of its namespace gives for it. */
-interface UntoldThrough {
-  readonly service: ServiceInfo;
-  readonly reason: { readonly service?: string; readonly reason: string };
+/** A ServiceEntry that gives a way in to the pods it selects (`serviceEntryBinding`), as the ways in read it. */
+interface EntryWay {
+  readonly namespace: string;
+  readonly name: string;
+  /** Its workloadSelector's labels, never empty. */
+  readonly selector: Labels;
+  readonly binding: Binding;
+  /** Whether an ingress gateway may take its way through a waypoint (`ingressUsesWaypoint`). */
+  readonly ingress: boolean;
+  /**
+   * Why netatlas cannot judge its way, as the panel gives it after the entry: the reason its binding gives, or, where
+   * it uses a waypoint, a policy that counts attached to it, which the waypoint applies to the calls to it
+   * (pilot/pkg/model/policyattachment.go:175-184 at 1.32.0) and netatlas does not evaluate (`outcomeOf`).
+   */
+  readonly untold?: string;
 }
 
 /** The cluster's waypoints as the views read them, worked out once per resources object, as the graph is. */
@@ -378,25 +667,36 @@ interface WaypointIndex {
   readonly targets: (p: AuthorizationPolicyObject) => readonly TargetOutcome[];
   /** Every workload's id, sorted. */
   readonly ids: readonly string[];
-  /** The Services of a workload: those that select any of its pods (`servicesSelecting`). */
+  /** The Services of a workload: those that reach any of its pods (`servicesReaching`). */
   readonly services: (workloadId: string) => readonly ServiceInfo[];
   /** The waypoint that takes calls addressed to the Service (`serviceBinding`). */
   readonly binding: (s: ServiceInfo) => Binding;
-  /**
-   * The Services of the namespace with a cluster IP and no selector that may reach its pods with no waypoint between,
-   * the API server's own left out: netatlas does not read which pods they send calls to.
-   */
-  readonly untold: (namespace: string) => readonly ServiceInfo[];
-  /**
-   * The Services of the namespace with a cluster IP and no selector that use a waypoint, or one netatlas cannot tell,
-   * the API server's own left out, each with the reason a workload of the namespace gives: a call to one may pass a
-   * waypoint netatlas does not judge on that way and then reach pods it does not read, so netatlas cannot judge that way
-   * into any workload of the namespace.
-   */
-  readonly untoldThrough: (namespace: string) => readonly UntoldThrough[];
+  /** The ServiceEntries that give a way in to pods of this namespace with these labels, in the order the cluster lists them. */
+  readonly entries: (pod: Pick<PodInfo, 'namespace' | 'labels'>) => readonly EntryWay[];
+  /** The ServiceEntries that give a way in to any pod of the workload, each once, in the order the cluster lists them. */
+  readonly entriesOf: (workloadId: string) => readonly EntryWay[];
+  /** `entriesUnread` of the cluster. */
+  readonly entriesUnread: boolean;
   readonly ways: (workloadId: string) => WorkloadWays;
-  /** The workloads whose Services or pods use the waypoint `namespace/name`; with no name, any waypoint. */
+  /** The workloads whose Services, ServiceEntries or pods use the waypoint `namespace/name`; with no name, any waypoint. */
   readonly bound: (waypoint?: string) => readonly string[];
+}
+
+/** The reason a way through `waypoint` to the ServiceEntry `name` is untold where a policy is attached to the entry. */
+const attachedToEntry = (name: string, waypoint: string): string =>
+  `a policy attached to its ServiceEntry ${name} applies at its waypoint ${waypointText(waypoint)}, and netatlas does not evaluate policies attached to ServiceEntries yet`;
+
+/** The ServiceEntries that give a way in, each with its binding and whether netatlas can judge that way. */
+function entryWaysOf(r: ClusterResources, policies: readonly AuthorizationPolicyObject[]): EntryWay[] {
+  return (r.serviceEntries === 'not-installed' ? [] : r.serviceEntries).flatMap((se): EntryWay[] => {
+    const binding = serviceEntryBinding(r, se);
+    if (!binding) return [];
+    const { namespace, name, labels = {} } = se.metadata;
+    // Istio matches a ServiceEntry target by its group, kind and name, in the policy's namespace (policyattachment.go:175-184).
+    const attached = policies.some((p) => p.metadata.namespace === namespace && targetsOf(p).some((t) => t.kind === 'ServiceEntry' && t.group === SERVICE_ENTRY_GROUP && t.name === name));
+    const untold = binding.kind === 'not-known' ? binding.reason : binding.kind === 'waypoint' && attached ? attachedToEntry(name, binding.waypoint) : undefined;
+    return [{ namespace, name, selector: se.spec.workloadSelector?.labels ?? {}, binding, ingress: ingressUsesWaypoint(r, { namespace, labels }), ...(untold !== undefined && { untold }) }];
+  });
 }
 
 const indexes = new WeakMap<ClusterResources, WaypointIndex>();
@@ -416,36 +716,37 @@ function indexOf(r: ClusterResources): WaypointIndex {
   const policies = (r.authorizationPolicies === 'not-installed' ? [] : r.authorizationPolicies).filter((p) => targetsOf(p).length && counts(p));
   const bindings = new Map(r.services.map((s) => [s, serviceBinding(r, s.namespace, s.name)] as const));
   const binding = (s: ServiceInfo): Binding => bindings.get(s) ?? NONE;
-  // A Service with no cluster IP is never addressed, so only one with a cluster IP may send calls to pods netatlas does not read.
-  const noSelector = r.services.filter((s) => !Object.keys(s.selector).length && !s.headless && !isApiServerService(s));
-  const untoldByNamespace = Map.groupBy(
-    noSelector.filter((s) => mayGoStraight(s, binding(s))),
-    (s) => s.namespace,
-  );
-  const untold = (namespace: string): readonly ServiceInfo[] => untoldByNamespace.get(namespace) ?? [];
-  // One whose waypoint netatlas cannot tell (a canary, a Gateway of another class) may still send its calls through a
-  // proxy whose policies netatlas does not judge on that way, so it leaves the same thing untold as one with a waypoint.
-  const throughByNamespace = Map.groupBy(
-    noSelector.flatMap((s): UntoldThrough[] => {
-      const b = binding(s);
-      if (b.kind === 'waypoint') return [{ service: s, reason: { reason: noSelectorThroughReason(s.name, b.waypoint) } }];
-      return b.kind === 'not-known' ? [{ service: s, reason: { service: s.name, reason: b.reason } }] : [];
-    }),
-    (x) => x.service.namespace,
-  );
-  const untoldThrough = (namespace: string): readonly UntoldThrough[] => throughByNamespace.get(namespace) ?? [];
+  const entryWays = entryWaysOf(r, policies);
+  // An entry selects pods of its own namespace only (workloads.go:695).
+  const entries = (pod: Pick<PodInfo, 'namespace' | 'labels'>) => entryWays.filter((e) => e.namespace === pod.namespace && matchesSelector({ matchLabels: e.selector }, pod.labels));
   const podsById = Map.groupBy(r.pods, workloadIdOf);
   const ids = [...podsById.keys()].sort(compareText);
-  // Every Service that selects any pod of the workload, each once, in the order the cluster lists them.
-  const servicesById = new Map(ids.map((id) => [id, r.services.filter((s) => (podsById.get(id) ?? []).some((p) => p.namespace === s.namespace && selects(s, p.labels)))] as const));
-  const waysById = new Map(ids.map((id) => [id, waysOf(r, g, podsById.get(id) ?? [], servicesById.get(id) ?? [], { binding, untold, untoldThrough }, policies, targets)] as const));
+  // Every Service that reaches any pod of the workload, and every ServiceEntry that selects one, each once, in the
+  // order the cluster lists them.
+  const servicesById = new Map(
+    ids.map((id) => {
+      const reaching = new Set((podsById.get(id) ?? []).flatMap((p) => servicesReaching(r, p)));
+      return [id, r.services.filter((s) => reaching.has(s))] as const;
+    }),
+  );
+  const entriesById = new Map(
+    ids.map((id) => {
+      const selecting = new Set((podsById.get(id) ?? []).flatMap(entries));
+      return [id, entryWays.filter((e) => selecting.has(e))] as const;
+    }),
+  );
+  const unread = entriesUnread(r);
+  const waysById = new Map(
+    ids.map((id) => [id, waysOf(r, g, podsById.get(id) ?? [], servicesById.get(id) ?? [], entriesById.get(id) ?? [], unread, binding, policies, targets)] as const),
+  );
   const index: WaypointIndex = {
     targets,
     ids,
     services: (id) => servicesById.get(id) ?? [],
     binding,
-    untold,
-    untoldThrough,
+    entries,
+    entriesOf: (id) => entriesById.get(id) ?? [],
+    entriesUnread: unread,
     ways: (id) => waysById.get(id) ?? NO_WAYS,
     bound: (waypoint) => ids.filter((id) => (waysById.get(id)?.waypoints ?? []).some((w) => waypoint === undefined || w.waypoint === waypoint)),
   };
@@ -454,68 +755,91 @@ function indexOf(r: ClusterResources): WaypointIndex {
 }
 
 /**
- * Whether a call addressed to a Service may reach the pod with no waypoint between: through a Service that selects it
- * (`mayGoStraight`), through a Service of its namespace with no selector, which may send calls to any of its pods, or
- * through a Service netatlas may not read.
+ * Whether a call addressed to a Service or a ServiceEntry may reach the target with no waypoint between: through a
+ * Service that reaches it (`mayGoStraight`), or an entry that selects it and uses no waypoint, or through any Service
+ * or entry, while netatlas may not read the Services, the EndpointSlices or the ServiceEntries.
  */
-function mayReachStraight(r: ClusterResources, index: Pick<WaypointIndex, 'binding' | 'untold'>, pod: Pick<PodInfo, 'namespace' | 'labels'>): boolean {
-  return forbidden(r, 'services') || index.untold(pod.namespace).length > 0 || servicesSelecting(r, pod).some((s) => mayGoStraight(s, index.binding(s)));
+function mayReachStraight(r: ClusterResources, index: WaypointIndex, reaching: readonly ServiceInfo[], entries: readonly EntryWay[]): boolean {
+  return (
+    forbidden(r, 'services') ||
+    slicesUnread(r) ||
+    index.entriesUnread ||
+    reaching.some((s) => mayGoStraight(s, index.binding(s))) ||
+    entries.some((e) => e.binding.kind === 'none')
+  );
 }
+
+/**
+ * Whether a target outcome applies at `waypoint` to calls addressed to one of `services`, or, with none, to a pod: a
+ * Service target applies only to calls to its Service, which is in the policy's namespace.
+ */
+const appliesOn = (o: TargetOutcome, p: AuthorizationPolicyObject, waypoint: string, services: readonly ServiceInfo[]): boolean => {
+  if (o.kind !== 'applies') return false;
+  if ('every' in o.at) return true;
+  if (o.at.gateway !== waypoint) return false;
+  if (!('service' in o.at)) return true;
+  const { service } = o.at;
+  return services.some((s) => s.namespace === p.metadata.namespace && s.name === service);
+};
 
 function waysOf(
   r: ClusterResources,
   g: Gateways,
   pods: readonly PodInfo[],
   ofWorkload: readonly ServiceInfo[],
-  index: Pick<WaypointIndex, 'binding' | 'untold' | 'untoldThrough'>,
+  entries: readonly EntryWay[],
+  entriesRefused: boolean,
+  binding: (s: ServiceInfo) => Binding,
   policies: readonly AuthorizationPolicyObject[],
   targets: (p: AuthorizationPolicyObject) => readonly TargetOutcome[],
 ): WorkloadWays {
   const [first] = pods;
   if (!first || g.kind === 'none') return NO_WAYS;
-  const services = ofWorkload.map((s) => ({ s, b: index.binding(s) }));
+  const { namespace } = first;
+  const services = ofWorkload.map((s) => ({ s, b: binding(s) }));
   const podBindings = pods.map((p) => podBinding(r, p));
-  type Entry = { readonly services: string[]; pods: boolean };
-  const byWaypoint = new Map<string, Entry>();
-  const entry = (w: string): Entry => {
+  type AtWaypoint = { readonly services: ServiceInfo[]; readonly serviceEntries: string[]; pods: boolean };
+  const byWaypoint = new Map<string, AtWaypoint>();
+  const at = (w: string): AtWaypoint => {
     const seen = byWaypoint.get(w);
     if (seen) return seen;
-    const made: Entry = { services: [], pods: false };
+    const made: AtWaypoint = { services: [], serviceEntries: [], pods: false };
     byWaypoint.set(w, made);
     return made;
   };
-  for (const { s, b } of services) if (b.kind === 'waypoint') entry(b.waypoint).services.push(s.name);
-  for (const b of podBindings) if (b.kind === 'waypoint') entry(b.waypoint).pods = true;
-  // A Service target applies at its waypoint only to calls to that Service, which is in the policy's namespace.
-  const appliesAt = (o: TargetOutcome, p: AuthorizationPolicyObject, waypoint: string, names: readonly string[]) =>
-    o.kind === 'applies' && ('every' in o.at || (o.at.gateway === waypoint && (!('service' in o.at) || (p.metadata.namespace === first.namespace && names.includes(o.at.service)))));
+  for (const { s, b } of services) if (b.kind === 'waypoint') at(b.waypoint).services.push(s);
+  // An entry whose way through its waypoint netatlas cannot judge still sends its calls through that waypoint.
+  for (const e of entries) if (e.binding.kind === 'waypoint') at(e.binding.waypoint).serviceEntries.push(e.name);
+  for (const b of podBindings) if (b.kind === 'waypoint') at(b.waypoint).pods = true;
   const waypoints = [...byWaypoint]
     .sort(([a], [b]) => compareText(a, b))
     .map(([waypoint, w]): WorkloadWaypoint => ({
       waypoint,
-      services: w.services.toSorted(compareText),
+      services: w.services.map((s) => serviceText(s, namespace)).sort(compareText),
+      serviceEntries: w.serviceEntries.toSorted(compareText),
       pods: w.pods,
-      policies: policies.filter((p) => targets(p).some((o) => appliesAt(o, p, waypoint, w.services))),
+      policies: policies.filter((p) => targets(p).some((o) => appliesOn(o, p, waypoint, w.services))),
     }));
-  // A Gateway's own pods take no waypoint, nor does a waypoint's Service, so the Services netatlas cannot read change nothing for them.
-  const servicesUnread = forbidden(r, 'services') && mayHaveWaypoint(g) && !pods.every((p) => isInstance(g, p));
-  // A Service with no selector and no waypoint changes what netatlas can tell only for a pod that every call passes a
-  // waypoint to, by what it reads: one that uses a waypoint, and that no Service which selects it reaches straight.
-  const passedOnly = pods.some((p, i) => podBindings[i]?.kind === 'waypoint' && !services.some(({ s, b }) => mayGoStraight(s, b) && selects(s, p.labels)));
-  const reasons = [
-    ...(servicesUnread ? [{ reason: mayNotReadText(['services']) }] : []),
-    ...services.flatMap(({ s, b }) => (b.kind === 'not-known' ? [{ service: s.name, reason: b.reason }] : [])),
-    ...(passedOnly ? index.untold(first.namespace).flatMap((s) => (index.binding(s).kind === 'none' ? [{ reason: noSelectorReason(s.name) }] : [])) : []),
-    // Whatever the workload's own pods and Services use: what a waypoint, or a proxy netatlas cannot tell, lets in may
-    // reach any pod of the namespace.
-    ...index.untoldThrough(first.namespace).map((x) => x.reason),
+  const keys = pods.map((p) => `${p.namespace}/${p.name}`);
+  // The EndpointSlices and ServiceEntries netatlas cannot read may send calls to a Gateway's own pods too.
+  const reasons: { readonly service?: string; readonly serviceEntry?: string; readonly reason: string }[] = [
+    ...(servicesUnreadReach(r, g, pods) ? [{ reason: mayNotReadText(['services']) }] : []),
+    ...(slicesUnread(r) ? [{ reason: mayNotReadText(['endpointslices']) }] : []),
+    ...(entriesRefused ? [{ reason: mayNotReadText(['serviceentries']) }] : []),
+    ...services.flatMap(({ s, b }) => (b.kind === 'not-known' ? [{ service: serviceText(s, namespace), reason: b.reason }] : [])),
+    // Only the reason: an endpoint that names no pod makes its Service none of the workload's.
+    ...addressMatches(r, keys).map((m) => ({ service: serviceText(m, namespace), reason: ADDRESS_ONLY })),
+    ...entries.flatMap((e) => (e.untold === undefined ? [] : [{ serviceEntry: e.name, reason: e.untold }])),
+    ...coveringEntries(r, keys).map((e) => ({ serviceEntry: serviceText(e, namespace), reason: COVERS_ADDRESS })),
     ...podBindings.flatMap((b) => (b.kind === 'not-known' ? [{ reason: b.reason }] : [])),
   ];
-  return {
-    waypoints,
-    // One sentence per reason: a reason one of its Services gives already says it for its pods.
-    notKnown: reasons.filter((x, i) => reasons.findIndex((y) => y.reason === x.reason) === i),
-  };
+  // A reason about a whole kind, the Gateways netatlas cannot read, is one sentence whatever it is about, and a reason
+  // about the pods alone is said already where a Service or an entry gives the same; any other is said once for each
+  // Service or entry it is about.
+  const wholeKind = g.kind === 'not-known' ? g.reason : undefined;
+  const said = (x: (typeof reasons)[number], y: (typeof reasons)[number]) =>
+    y.reason === x.reason && (x.reason === wholeKind || (x.service === undefined && x.serviceEntry === undefined) || (y.service === x.service && y.serviceEntry === x.serviceEntry));
+  return { waypoints, notKnown: reasons.filter((x, i) => !reasons.slice(0, i).some((y) => said(x, y))) };
 }
 
 /** How calls reach the workload: which waypoints take some of them, and what netatlas cannot tell. */
@@ -528,16 +852,26 @@ export function takesNoWaypoint(r: ClusterResources, workloadId: string): boolea
 }
 
 /**
- * The Services with a cluster IP that select pods of the workload and use no waypoint, by name, sorted: a call to one
- * reaches those pods with no waypoint between, whatever waypoint the pods use. One whose waypoint netatlas cannot tell
- * is left out: the workload's untold reasons name it.
+ * The Services with a cluster IP that reach pods of the workload and use no waypoint, as `serviceText` names them,
+ * sorted: a call to one reaches those pods with no waypoint between, whatever waypoint the pods use. One whose waypoint
+ * netatlas cannot tell is left out: the workload's untold reasons name it.
  */
 export function servicesWithoutWaypoint(r: ClusterResources, workloadId: string): string[] {
   const index = indexOf(r);
+  const [namespace] = splitName(workloadId);
   return index
     .services(workloadId)
     .filter((s) => !s.headless && index.binding(s).kind === 'none')
-    .map((s) => s.name)
+    .map((s) => serviceText(s, namespace))
+    .sort(compareText);
+}
+
+/** The ServiceEntries that select pods of the workload and use no waypoint, by name, sorted, as `servicesWithoutWaypoint` for Services. */
+export function serviceEntriesWithoutWaypoint(r: ClusterResources, workloadId: string): string[] {
+  return indexOf(r)
+    .entriesOf(workloadId)
+    .filter((e) => e.binding.kind === 'none')
+    .map((e) => e.name)
     .sort(compareText);
 }
 
@@ -559,20 +893,26 @@ export function coveredWorkloads(r: ClusterResources, p: AuthorizationPolicyObje
   return [...new Set(ids)].sort(compareText);
 }
 
-/** One way in through a waypoint to a pod of a workload: a call addressed to one of its Services, or to the pod itself. */
+/** One way in through a waypoint to a pod of a workload: a call addressed to one of its Services or ServiceEntries, or to the pod itself. */
 export interface WayThrough {
   readonly waypoint: string;
-  /** The Service the call is addressed to; absent for a call addressed to the pod. */
+  /** The Service the call is addressed to, as `serviceText` names it for the workload; absent for a call addressed to a ServiceEntry or the pod. */
   readonly service?: string;
+  /** The ServiceEntry the call is addressed to, by name; absent for a call addressed to a Service or the pod. */
+  readonly serviceEntry?: string;
   /**
-   * Whether the Service, or its namespace, asks ingress gateways to pass the waypoint too (istio.io/ingress-use-waypoint).
-   * Never on a call addressed to the pod: an ingress gateway addresses a Service.
+   * Whether the Service or ServiceEntry, or its own namespace, asks ingress gateways to pass the waypoint too
+   * (istio.io/ingress-use-waypoint). Never on a call addressed to the pod: an ingress gateway addresses a Service.
    */
   readonly ingress: boolean;
-  /** The policies the waypoint applies to the calls that come this way: those aimed at it, at the Service, or at every waypoint. */
+  /**
+   * The policies the waypoint applies to the calls that come this way: those aimed at it, at the Service, or at every
+   * waypoint. A way to a ServiceEntry with a policy attached to the entry is not one of these ways: netatlas cannot
+   * judge it (`EntryWay.untold`).
+   */
   readonly policies: readonly AuthorizationPolicyObject[];
   /**
-   * On a call addressed to the pod, where the waypoint also has policies attached to the Services that select the pod:
+   * On a call addressed to the pod, where the waypoint also has policies attached to the Services that reach the pod:
    * all its policies for this pod, in its order, which it applies if it applies those of the Services to such a call
    * too. Istio 1.32.0's code does not: the waypoint builds its chains for calls addressed to a pod with no Service
    * (buildWaypointNetworkFilters(nil, ...) for direct-tcp and direct-http, listener_waypoint.go), and a policy attached to
@@ -583,46 +923,96 @@ export interface WayThrough {
   readonly wider?: readonly AuthorizationPolicyObject[];
 }
 
-/** Whether the policy applies at `waypoint` to calls addressed to `service`, or with none to a pod: a Service target applies to calls to its Service only. */
-const appliesOnWay = (r: ClusterResources, p: AuthorizationPolicyObject, waypoint: string, service: string | undefined) =>
-  targetOutcomes(r, p).some((o) => o.kind === 'applies' && ('every' in o.at || (o.at.gateway === waypoint && (!('service' in o.at) || o.at.service === service))));
+/** Whether the policy applies at `waypoint` to calls addressed to `service`, or with none to a pod (`appliesOn`). */
+const appliesOnWay = (r: ClusterResources, p: AuthorizationPolicyObject, waypoint: string, service?: ServiceInfo) =>
+  targetOutcomes(r, p).some((o) => appliesOn(o, p, waypoint, service ? [service] : []));
 
 /**
- * The ways in to the pods `pod` of a workload, which share its labels, for a caller in ambient mode, whose ztunnel sends a
- * call through the waypoint of the Service or pod it addresses: through a waypoint for each Service that selects them and
- * uses one, and for the pods when they use one; and straight to the pods unless they use one and no call addressed to a
- * Service may reach them with no waypoint between (`mayReachStraight`; "Waypoint traffic types",
- * https://istio.io/latest/docs/ambient/usage/waypoint/). A pair is then refused for certain only where every way refuses
- * it. An ingress gateway takes only the ways through a waypoint marked `ingress`, and those only if istiod sends ingress
- * calls through waypoints. A binding netatlas cannot tell gives no way through: the panel says it cannot tell, and the
- * calls are judged by the selector policies. `untold` holds each Service of the namespace with no selector that may
- * send calls through a waypoint, its own or one netatlas cannot tell, to pods netatlas does not read: a way in that
- * netatlas cannot judge may reach these pods, for a caller that may pass that waypoint, which `ingress` says as on a
- * way through.
+ * The ways in to the target that netatlas cannot judge, one per cause, each with whether an ingress gateway may take it
+ * as on a way through: each Service whose EndpointSlice gives the address of one of its pods without naming the pod, or
+ * naming another (`addressMatches`); each Service with a cluster IP that reaches its pods and whose waypoint netatlas
+ * cannot tell, since a call to it may pass a proxy whose identity the pods see, not the caller's; each ServiceEntry
+ * that selects its pods and whose way netatlas cannot judge (`EntryWay.untold`); each ServiceEntry whose addresses
+ * cover a pod's address (`coveringEntries`), which an ingress gateway may take too; the pods' own waypoint where
+ * netatlas cannot tell it, which no ingress gateway takes, as it addresses a Service; the Services netatlas may not
+ * read (`servicesUnreadReach`); and EndpointSlices or ServiceEntries that may not be read (`slicesUnread`,
+ * `entriesUnread`). A Service with no cluster IP gives no way of its own: a call to it is addressed to a pod and takes
+ * the pod's own ways.
+ */
+function untoldWays(
+  r: ClusterResources,
+  index: WaypointIndex,
+  target: WaysTarget,
+  reaching: readonly ServiceInfo[],
+  entries: readonly EntryWay[],
+  bound: Binding,
+): { readonly ingress: boolean }[] {
+  const byCause = new Map<string, boolean>();
+  const keys = podKeys(target);
+  for (const m of addressMatches(r, keys)) byCause.set(`Service ${m.namespace}/${m.name}`, m.ingress);
+  for (const s of reaching) if (!s.headless && index.binding(s).kind === 'not-known') byCause.set(`Service ${s.namespace}/${s.name}`, ingressUsesWaypoint(r, s));
+  for (const e of entries) if (e.untold !== undefined) byCause.set(`ServiceEntry ${e.namespace}/${e.name}`, e.ingress);
+  for (const e of coveringEntries(r, keys)) byCause.set(`the addresses of ServiceEntry ${e.namespace}/${e.name}`, true);
+  if (bound.kind === 'not-known') byCause.set('the pods', false);
+  if (servicesUnreadReach(r, gatewaysOf(r), podsOf(target))) byCause.set('Services', true);
+  return [...[...byCause.values()].map((ingress) => ({ ingress })), ...(slicesUnread(r) ? [{ ingress: true }] : []), ...(index.entriesUnread ? [{ ingress: true }] : [])];
+}
+
+/**
+ * Whether a way into the target that netatlas cannot judge is one a caller with a sidecar may take too, as every caller
+ * in the mesh may: a ServiceEntry whose addresses cover a pod's address (`coveringIndexOf`), or ServiceEntries netatlas
+ * may not read, any of which may.
+ */
+export function untoldForEveryCaller(r: ClusterResources, target: WaysTarget): boolean {
+  return entriesUnread(r) || coveringEntries(r, podKeys(target)).length > 0;
+}
+
+/**
+ * The ways in to the target, one pod or a class of pods of a workload, for a caller in ambient mode, whose ztunnel sends
+ * a call through the waypoint of the Service, ServiceEntry or pod it addresses: through a waypoint for each Service that
+ * reaches the target (`servicesReaching`) and each ServiceEntry that selects it (`serviceEntryBinding`) and uses one, and
+ * for the pods when they use one; and straight to the pods unless they use one and no call addressed to a Service or a
+ * ServiceEntry may reach them with no waypoint between (`mayReachStraight`; "Waypoint traffic types",
+ * https://istio.io/latest/docs/ambient/usage/waypoint/). A class has the ways of any of its pods: a way counted never
+ * adds a refusal, and a pair is refused for certain only where every way refuses it. An ingress gateway takes only the
+ * ways through a waypoint marked `ingress`, and those only if istiod sends ingress calls through waypoints. A binding
+ * netatlas cannot tell gives no way through: the panel says it cannot tell, the calls are judged straight to the pods
+ * too, and `untold` holds a way for it. `untold` holds the ways netatlas cannot judge (`untoldWays`), which a caller
+ * takes by the same rule as a way through, and every caller in the mesh where `untoldForEveryCaller` says so.
  */
 export function ambientWaysIn(
   r: ClusterResources,
   workloadId: string,
-  pod: Pick<PodInfo, 'namespace' | 'labels'>,
+  target: WaysTarget,
 ): { readonly through: readonly WayThrough[]; readonly straight: boolean; readonly untold: readonly { readonly ingress: boolean }[] } {
   const index = indexOf(r);
-  const ways = index.ways(workloadId), bound = podBinding(r, pod);
-  const namespaceLabels = labelsOfNamespace(r, pod.namespace), selecting = servicesSelecting(r, pod);
+  const ways = index.ways(workloadId), bound = podBinding(r, target);
+  const reaching = servicesReaching(r, target), entries = index.entries(target);
   const through = ways.waypoints.flatMap((w): WayThrough[] => {
-    const on = (service?: string) => w.policies.filter((p) => appliesOnWay(r, p, w.waypoint, service));
-    // A Service that uses this waypoint and selects other pods of the workload only is no way in to these.
-    const toServices = w.services.flatMap((service): WayThrough[] => {
-      const s = selecting.find((x) => x.name === service);
-      return s ? [{ waypoint: w.waypoint, service, ingress: ingressUsesWaypoint(s, namespaceLabels), policies: on(service) }] : [];
-    });
-    if (bound.kind !== 'waypoint' || bound.waypoint !== w.waypoint) return toServices;
+    const on = (service?: ServiceInfo) => w.policies.filter((p) => appliesOnWay(r, p, w.waypoint, service));
+    // A Service that uses this waypoint and reaches other pods of the workload only is no way in to these.
+    const atWaypoint = reaching
+      .filter((s) => {
+        const b = index.binding(s);
+        return b.kind === 'waypoint' && b.waypoint === w.waypoint;
+      })
+      .map((s) => ({ s, text: serviceText(s, target.namespace) }))
+      .sort((a, b) => compareText(a.text, b.text));
+    const toServices = atWaypoint.map(({ s, text }): WayThrough => ({ waypoint: w.waypoint, service: text, ingress: ingressUsesWaypoint(r, s), policies: on(s) }));
+    // A policy attached to a Service applies only to calls to that Service, so a call to an entry meets those aimed at
+    // the waypoint or at every waypoint, as a call to the pod does (policyattachment.go:164-184).
+    const toEntries = entries
+      .filter((e) => e.untold === undefined && e.binding.kind === 'waypoint' && e.binding.waypoint === w.waypoint)
+      .toSorted((a, b) => compareText(a.name, b.name))
+      .map((e): WayThrough => ({ waypoint: w.waypoint, serviceEntry: e.name, ingress: e.ingress, policies: on() }));
+    if (bound.kind !== 'waypoint' || bound.waypoint !== w.waypoint) return [...toServices, ...toEntries];
     const toPod = on();
-    const forThesePods = w.policies.filter((p) => appliesOnWay(r, p, w.waypoint, undefined) || toServices.some((x) => appliesOnWay(r, p, w.waypoint, x.service)));
-    return [...toServices, { waypoint: w.waypoint, ingress: false, policies: toPod, ...(toPod.length < forThesePods.length ? { wider: forThesePods } : {}) }];
+    const forThesePods = w.policies.filter((p) => appliesOnWay(r, p, w.waypoint) || atWaypoint.some(({ s }) => appliesOnWay(r, p, w.waypoint, s)));
+    return [...toServices, ...toEntries, { waypoint: w.waypoint, ingress: false, policies: toPod, ...(toPod.length < forThesePods.length ? { wider: forThesePods } : {}) }];
   });
   return {
     through,
-    straight: bound.kind !== 'waypoint' || mayReachStraight(r, index, pod),
-    untold: index.untoldThrough(pod.namespace).map(({ service }) => ({ ingress: ingressUsesWaypoint(service, namespaceLabels) })),
+    straight: bound.kind !== 'waypoint' || mayReachStraight(r, index, reaching, entries),
+    untold: untoldWays(r, index, target, reaching, entries, bound),
   };
 }

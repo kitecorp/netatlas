@@ -2,8 +2,8 @@ apiVersion: v2
 name: netatlas
 description: "Open-source security UI for all your Kubernetes clusters: NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings."
 type: application
-version: 0.6.0
-appVersion: "0.6.0"
+version: 0.6.1
+appVersion: "0.6.1"
 # Off by default (values.yaml). Helm drops a dependency whose condition is false before it renders anything, with its
 # CRDs and its own subcharts, and passes the values section named after the chart to it, so Kubescape's value names
 # stay as its docs give them.
@@ -15,7 +15,7 @@ dependencies:
 home: https://github.com/kitecorp/netatlas
 # Artifact Hub downloads the icon when it indexes a version and never reads that version again, so the address names the
 # release's tag, as the screenshots do; scripts/release-versions.sh holds it there.
-icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/logo/netatlas-icon.svg
+icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.1/docs/logo/netatlas-icon.svg
 sources:
   - https://github.com/kitecorp/netatlas
 keywords:
@@ -64,7 +64,7 @@ annotations:
   # login.type proxy.
   artifacthub.io/images: |
     - name: netatlas
-      image: ghcr.io/kitecorp/netatlas:0.6.0
+      image: ghcr.io/kitecorp/netatlas:0.6.1
       platforms:
         - linux/amd64
         - linux/arm64
@@ -91,29 +91,25 @@ annotations:
       whitelisted: true
   artifacthub.io/screenshots: |
     - title: "Traffic: the calls Istio measured in the last 5 minutes, each marked against the policies"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/traffic.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.1/docs/screenshots/traffic.png
     - title: "Overview: every cluster in one table, and what needs attention in each"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/overview.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.1/docs/screenshots/overview.png
     - title: "Policy map: which workload may call which, by NetworkPolicy and by Istio"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/map.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.1/docs/screenshots/map.png
     - title: "Connections: the calls Kubescape saw, beside what the policies allow"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/connections.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.1/docs/screenshots/connections.png
     - title: "Suggested NetworkPolicy: Kubescape's policy for one workload, what it would change, and creating it with netatlas's account or your own token"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/suggestion.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.1/docs/screenshots/suggestion.png
     - title: "Outbound, on the Traffic page: each destination outside the cluster, who may call it and who does"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/outbound.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.1/docs/screenshots/outbound.png
     - title: "Findings: each workload's vulnerabilities and failed controls from Kubescape, the most severe first in each namespace"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/findings.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.1/docs/screenshots/findings.png
   artifacthub.io/changes: |
-    - "login.type proxy signs each person in through oauth2-proxy, which the chart runs beside netatlas in its pod, and the log names who did what"
-    - "login.proxy.writers names the people who may apply with netatlas's account and add, set up again or remove a cluster; everyone else applies with their own token"
-    - "The token netatlas keeps for each cluster added on the page lasts at most a day, and netatlas renews it at least every hour"
-    - "Access mode makes no token Secret: add the cluster on the page with a 10-minute token of netatlas's account, and access.writer=true lets netatlas apply there"
-    - "A clusters entry with clusters[].login.type added takes its token from the page, so a cluster netatlas renews can still show its traffic"
-    - "With Kubescape on, its two accounts still read every Secret by default: a measurement found that turning this off ends the configuration scan of Secrets and leaves two controls with incomplete coverage, and docs/kubescape.md gives the switch"
-    - "A workload restricted only by its waypoint's policies shows as open except through its waypoint, and netatlas now reads Services, Gateways and GatewayClasses"
-    - "Calls through a waypoint are judged in two steps, the waypoint's policies and then the callee's, as Istio enforces them"
-    - "Upgrading from 0.5: upgrade each access release, then set up each cluster added on the page again"
+    - "netatlas reads EndpointSlices, so a Service with a cluster IP and no selector counts as a way in to the pods its EndpointSlices name, in any namespace"
+    - "A ServiceEntry with a workloadSelector and a resolution other than NONE counts as a way in to the pods it selects, through its waypoint or straight to them"
+    - "Where netatlas cannot tell which waypoint decides the calls into a workload, it no longer shows a call that may pass that waypoint as refused by an Istio policy for certain"
+    - "A setup from a pasted kubeconfig makes nothing in a cluster with an access release, so the upgrade with access.writer=true needs no step by hand"
+    - "Upgrading from 0.6.0: upgrade netatlas, set up each cluster added on the page again, then upgrade each access release"
   # Kubescape's chart alone: netatlas reads its findings. oauth2-proxy's own chart runs the proxy in a pod of its own,
   # and netatlas takes a person's name only from the oauth2-proxy this chart runs in netatlas's pod.
   artifacthub.io/recommendations: |

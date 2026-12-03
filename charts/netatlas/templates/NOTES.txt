@@ -53,12 +53,13 @@ kubectl --context <cluster> delete namespace -l app.kubernetes.io/managed-by=net
 The notes read nothing from the cluster: Helm stores them with the release and prints them again with helm get notes.
 No token is kept here, so they give the command that makes a short one, which a person pastes on netatlas's page once
 and which expires by itself 10 minutes later; netatlas swaps it for a token it renews. A cluster read through IAM on
-EKS needs no token, so the last line names that login too. A netatlas in mode writer refuses to set up a cluster where
-its account may not update NetworkPolicies, so without access.writer the notes say how to add that right.
+EKS needs no token, so the last line names that login too. A setup from netatlas's page makes nothing in a cluster
+with this release, so that the release's upgrade never meets an object it does not own, which Helm refuses to take
+over. So without access.writer, the notes say how to let a netatlas in mode writer apply NetworkPolicies here.
 */ -}}
 netatlas's read access is installed in {{ .Release.Namespace }}: the ServiceAccount netatlas, the Role and RoleBinding netatlas-renew, which let that ServiceAccount make new tokens of itself and nothing else, and the ClusterRole and ClusterRoleBinding netatlas-reader, which binds the role to that ServiceAccount and to the group netatlas.dev:netatlas. {{ if .Values.access.writer }}The ClusterRole and ClusterRoleBinding netatlas-writer let them create and update NetworkPolicies too. {{ end }}This release runs no netatlas.
 {{- if not .Values.access.writer }}
-A netatlas in mode writer sets this cluster up only once this release lets it create and update NetworkPolicies: upgrade it with --set access.writer=true.
+A netatlas in mode writer may apply NetworkPolicies in this cluster with its own account once this release lets it create and update them: upgrade it with --set access.writer=true.
 {{- end }}
 
 Add this cluster on netatlas's page: paste its kubeconfig, and in the token box a token of netatlas's account, which netatlas replaces with its own and renews at least every hour:

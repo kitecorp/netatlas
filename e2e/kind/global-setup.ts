@@ -77,11 +77,10 @@ export function atlasBRecordTimes(): RecordTimes | undefined {
 
 /**
  * Removes what journey 25 leaves when it stops before its end: the records of atlas-b-added, atlas-b-none and atlas-b-own
- * in netatlas-clusters, which netatlas's next start would read again; what the setup made in atlas-b, of which only
- * netatlas-writer is there (atlas-b's access release owns the rest); and the ServiceAccount netatlas-e2e-none. The
- * writer role and binding it deletes are the ones atlas-b's own record writes with: in global setup the add of atlas-b
- * that follows makes them again, and journey 25, which calls this too as it ends, pass or fail, puts them back itself.
- * atlas-b's own record is kept. Never a Namespace: the setup uses atlas-b's netatlas-access, which the access release of
+ * in netatlas-clusters, which netatlas's next start would read again; whatever in atlas-b carries the setup's label; and
+ * the ServiceAccount netatlas-e2e-none. A setup makes nothing in atlas-b, whose access release made netatlas's account
+ * and owns every object netatlas uses there, so the label finds only what an earlier netatlas's setup left. atlas-b's own
+ * record is kept. Never a Namespace: the setup uses atlas-b's netatlas-access, which the access release of
  * scripts/e2e/kubescape.sh made, as it is, and deleting it would take that release with it.
  */
 export function forgetAddedClusters(): void {
@@ -239,8 +238,7 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
     if (healthUrl === undefined) throw new Error('this Playwright config starts no web server whose probe the restart could wait for');
     await restartNetatlas(healthUrl);
   }
-  // Last, after forgetAddedClusters deleted the writer role and binding, so the setup makes them again on every run and
-  // its step lines are the same each time; and after any restart, so the server that keeps the record is the one the
-  // journeys reach.
+  // Last, after any restart, so the server that keeps the record is the one the journeys reach. The setup uses every
+  // object atlas-b's access release made and makes none, so its step lines are the same on every run.
   await addAtlasB(config);
 }

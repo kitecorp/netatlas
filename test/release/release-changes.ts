@@ -5,13 +5,9 @@
  * script on the repository's Chart.yaml. Written once here, so the next release changes one list.
  */
 export const CHANGES = [
-  'login.type proxy signs each person in through oauth2-proxy, which the chart runs beside netatlas in its pod, and the log names who did what',
-  "login.proxy.writers names the people who may apply with netatlas's account and add, set up again or remove a cluster; everyone else applies with their own token",
-  'The token netatlas keeps for each cluster added on the page lasts at most a day, and netatlas renews it at least every hour',
-  "Access mode makes no token Secret: add the cluster on the page with a 10-minute token of netatlas's account, and access.writer=true lets netatlas apply there",
-  'A clusters entry with clusters[].login.type added takes its token from the page, so a cluster netatlas renews can still show its traffic',
-  'With Kubescape on, its two accounts still read every Secret by default: a measurement found that turning this off ends the configuration scan of Secrets and leaves two controls with incomplete coverage, and docs/kubescape.md gives the switch',
-  "A workload restricted only by its waypoint's policies shows as open except through its waypoint, and netatlas now reads Services, Gateways and GatewayClasses",
-  "Calls through a waypoint are judged in two steps, the waypoint's policies and then the callee's, as Istio enforces them",
-  'Upgrading from 0.5: upgrade each access release, then set up each cluster added on the page again',
+  'netatlas reads EndpointSlices, so a Service with a cluster IP and no selector counts as a way in to the pods its EndpointSlices name, in any namespace',
+  'A ServiceEntry with a workloadSelector and a resolution other than NONE counts as a way in to the pods it selects, through its waypoint or straight to them',
+  'Where netatlas cannot tell which waypoint decides the calls into a workload, it no longer shows a call that may pass that waypoint as refused by an Istio policy for certain',
+  'A setup from a pasted kubeconfig makes nothing in a cluster with an access release, so the upgrade with access.writer=true needs no step by hand',
+  'Upgrading from 0.6.0: upgrade netatlas, set up each cluster added on the page again, then upgrade each access release',
 ];

@@ -28,34 +28,34 @@ interface Command {
 const INSTALLS: Command[] = [
   {
     name: 'writer, the default',
-    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace',
+    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --create-namespace',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment'],
   },
   {
     name: 'viewer',
-    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace --set mode=viewer',
+    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --create-namespace --set mode=viewer',
     kinds: ['ClusterRole', 'Deployment'],
   },
   {
     name: 'access',
     command:
-      'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true',
+      'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true',
     kinds: ['ClusterRole', 'ClusterRole'],
   },
   {
     name: 'Kubescape on',
-    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true',
+    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment', 'Namespace'],
   },
   {
     name: 'a values file',
-    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace -f values.yaml',
+    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --create-namespace -f values.yaml',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment'],
   },
   {
     name: 'an Ingress with TLS',
     command:
-      'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=netatlas.example.com --set ingress.tls.secretName=netatlas-tls',
+      'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --create-namespace --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=netatlas.example.com --set ingress.tls.secretName=netatlas-tls',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment', 'Ingress'],
   },
 ];
@@ -68,12 +68,12 @@ const INSTALLS: Command[] = [
 const UPGRADES: Command[] = [
   {
     name: 'a cluster read through access mode',
-    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <netatlas-cluster> --namespace netatlas --reset-then-reuse-values -f values.yaml',
+    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --kube-context <netatlas-cluster> --namespace netatlas --reset-then-reuse-values -f values.yaml',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment'],
   },
   {
     name: 'Kubescape on, in a release that runs',
-    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --reset-then-reuse-values --set kubescape-operator.enabled=true',
+    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --reset-then-reuse-values --set kubescape-operator.enabled=true',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment', 'Namespace'],
   },
 ];
@@ -218,18 +218,22 @@ describe.each(['README.md', 'charts/netatlas/README.md'])('%s', (file) => {
     ]);
   });
 
-  // An upgrade from 0.5 asks a person for steps no command of the chart takes for them, so each README lists them in one
-  // section, once. The row counts the section's items, from its heading to the next heading, and leaves their words to
-  // the page; the row above holds that the section adds no helm command of its own.
-  it('has one section Upgrading from 0.5, a list of five items', () => {
+  // Each upgrade asks a person for steps no command of the chart takes for them, so each README lists them in one section
+  // per release upgraded from, once. The row counts the section's items, from its heading to the next heading, and
+  // leaves their words to the page; the row above holds that no section adds a helm command of its own.
+  it.each<[string, number]>([
+    ['0.6.0', 2],
+    ['0.5', 5],
+  ])('has one section Upgrading from %s, a list of %i items', (version, count) => {
     const lines = readFileSync(`${root}${file}`, 'utf8').split('\n');
-    const heading = (line: string) => /^#{1,6} Upgrading from 0\.5$/.test(line);
+    const title = new RegExp(`^#{1,6} Upgrading from ${version.replaceAll('.', '\\.')}$`);
+    const heading = (line: string) => title.test(line);
     const start = lines.findIndex(heading);
     const section = start === -1 ? [] : lines.slice(start + 1);
     const end = section.findIndex((line) => /^#{1,6} /.test(line));
     const items = (end === -1 ? section : section.slice(0, end)).filter((line) => /^(\d+\.|[-*]) /.test(line));
 
-    expect([lines.filter(heading).length, items.length]).toStrictEqual([1, 5]);
+    expect([lines.filter(heading).length, items.length]).toStrictEqual([1, count]);
   });
 
   // helm prints nothing on stderr for a command that renders, so a refusal shows its message here.

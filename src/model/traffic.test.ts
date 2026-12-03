@@ -825,17 +825,20 @@ it.each<[string, ClusterResources, TrafficSnapshot, Judged]>([
 });
 
 // A kind netatlas may not read could place a waypoint between two workloads in ambient mode, so their edge says what
-// it depends on, naming the first refused kind of Gateways, GatewayClasses and Services; a Gateway API served without
-// v1 is said the same way. With no Gateway API there is no waypoint, and a caller outside ambient mode never passes one.
+// it depends on, naming the first refused kind of Gateways, GatewayClasses, Services, EndpointSlices and
+// ServiceEntries; a Gateway API served without v1 is said the same way. With no Gateway API there is no waypoint, so
+// refused Services change nothing there, while an EndpointSlice netatlas may not read may still list a pod's address
+// and take a call there with no identity; a caller outside ambient mode takes no such way.
 // The call's requests are measured, so the edge carries no note on connections measured alone, only this one.
 describe('an edge between workloads in ambient mode, where a waypoint cannot be told', () => {
   const postgresToRecommender = requests(call('source', 'payments/postgres', 'shop/recommender'), '200', '-', 1);
   /** WAYPOINT_SHOP as the reader gives it when the role may not list these kinds: none of them, and each in readErrors. */
-  const refusing = (r: ClusterResources, ...kinds: ('services' | 'gateways' | 'gatewayclasses')[]): ClusterResources => ({
+  const refusing = (r: ClusterResources, ...kinds: ('services' | 'gateways' | 'gatewayclasses' | 'endpointslices' | 'serviceentries')[]): ClusterResources => ({
     ...r,
     ...(kinds.includes('services') ? { services: [] } : {}),
     ...(kinds.includes('gateways') ? { gateways: [] } : {}),
     ...(kinds.includes('gatewayclasses') ? { gatewayClasses: [] } : {}),
+    ...(kinds.includes('serviceentries') ? { serviceEntries: [] } : {}),
     readErrors: kinds.map((kind) => ({ kind, reason: 'forbidden' as const })),
   });
   /** postgres outside ambient mode: its pod runs a sidecar. */
@@ -846,9 +849,18 @@ describe('an edge between workloads in ambient mode, where a waypoint cannot be 
     ['Gateways refused', refusing(WAYPOINT_SHOP, 'gateways'), ["depends: netatlas's role may not read Gateways"]],
     ['GatewayClasses refused', refusing(WAYPOINT_SHOP, 'gatewayclasses'), ["depends: netatlas's role may not read GatewayClasses"]],
     ['Services refused', refusing(WAYPOINT_SHOP, 'services'), ["depends: netatlas's role may not read Services"]],
+    ['EndpointSlices refused', refusing(WAYPOINT_SHOP, 'endpointslices'), ["depends: netatlas's role may not read EndpointSlices"]],
+    ['ServiceEntries refused', refusing(WAYPOINT_SHOP, 'serviceentries'), ["depends: netatlas's role may not read ServiceEntries"]],
     ['Services and GatewayClasses refused: GatewayClasses comes first', refusing(WAYPOINT_SHOP, 'services', 'gatewayclasses'), ["depends: netatlas's role may not read GatewayClasses"]],
     ['the Gateway API served without v1', { ...WAYPOINT_SHOP, gateways: 'no-v1', gatewayClasses: 'no-v1' }, ['depends: the cluster serves the Gateway API without version v1, which netatlas reads']],
     ['no Gateway API, Services refused', refusing(NO_GATEWAY_API, 'services'), []],
+    ['no Gateway API, EndpointSlices refused', refusing(NO_GATEWAY_API, 'endpointslices'), ["depends: netatlas's role may not read EndpointSlices"]],
+    [
+      'no Gateway API, Services and EndpointSlices refused: EndpointSlices, since Services place no waypoint there',
+      refusing(NO_GATEWAY_API, 'services', 'endpointslices'),
+      ["depends: netatlas's role may not read EndpointSlices"],
+    ],
+    ['no Gateway API, EndpointSlices refused, the caller with a sidecar', postgresSidecar(refusing(NO_GATEWAY_API, 'endpointslices')), []],
     ['Gateways refused, the caller with a sidecar', postgresSidecar(refusing(WAYPOINT_SHOP, 'gateways')), []],
   ])('postgres to recommender: %s', (_name, r, expected) => {
     const model = trafficModel(r, withFigures({ requests: [postgresToRecommender] }));

@@ -6,11 +6,11 @@ netatlas runs in your own cluster, needs no account with us and sends nothing to
 
 ## Chart and image
 
-- Chart: `oci://ghcr.io/kitecorp/charts/netatlas`, version `0.6.0`. It carries Kubescape's chart as a dependency, off by default ([Kubescape](kubescape.md)).
-- Image: `ghcr.io/kitecorp/netatlas:0.6.0`, for linux/amd64 and linux/arm64.
+- Chart: `oci://ghcr.io/kitecorp/charts/netatlas`, version `0.6.1`. It carries Kubescape's chart as a dependency, off by default ([Kubescape](kubescape.md)).
+- Image: `ghcr.io/kitecorp/netatlas:0.6.1`, for linux/amd64 and linux/arm64.
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --create-namespace
 ```
 
 That command needs no values file. netatlas reads the cluster it runs in from the start, and you add each other cluster on the page ([Add a cluster on the page](clusters.md#add-a-cluster-on-the-page)). A cluster you keep in your values instead is described in [Clusters](clusters.md), and a cluster that takes the chart in access mode in [Access mode](access-mode.md).
@@ -36,7 +36,7 @@ kubectl -n netatlas get secret netatlas-login -o jsonpath='{.data.password}' | b
 
   ```sh
   kubectl -n netatlas create secret generic netatlas-password --from-literal=password='<a password of 15 or more characters>'
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --reset-then-reuse-values --set login.existingSecret=netatlas-password
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --reset-then-reuse-values --set login.existingSecret=netatlas-password
   ```
 
 - **Rotating the password.** Change `login.password`, or the Secret `login.existingSecret` names. For a password netatlas made, remove it from its Secret and restart netatlas, which then makes a new one that the command above reads:
@@ -62,7 +62,7 @@ In writer and viewer mode netatlas's own objects are named after the release, so
 In writer and viewer mode the chart creates:
 
 - A ServiceAccount, which netatlas reads the cluster it runs in with, patches its two Secrets with, and which carries the AWS role on EKS. Its token is always mounted in netatlas's container, and never in oauth2-proxy's ([What the chart sets and refuses](identity-proxy.md#what-the-chart-sets-and-refuses)).
-- A ClusterRole `<release>-reader` and its binding to that ServiceAccount, only when a cluster is read with `login.type: inCluster`, as the default list does: get, list and watch on namespaces, pods, Services, ReplicaSets, DaemonSets, Jobs, Gateways, GatewayClasses, NetworkPolicies, AuthorizationPolicies, ServiceEntries, Sidecars and the one ConfigMap named `istio`, list on Kubescape's two kinds of summaries, get and list on its images' lists of vulnerabilities and its container profiles, get on its full configuration scans and its generated network policies, and nothing else ([The role](traffic.md#the-role)).
+- A ClusterRole `<release>-reader` and its binding to that ServiceAccount, only when a cluster is read with `login.type: inCluster`, as the default list does: get, list and watch on namespaces, pods, Services, ReplicaSets, DaemonSets, Jobs, EndpointSlices, Gateways, GatewayClasses, NetworkPolicies, AuthorizationPolicies, ServiceEntries, Sidecars and the one ConfigMap named `istio`, list on Kubescape's two kinds of summaries, get and list on its images' lists of vulnerabilities and its container profiles, get on its full configuration scans and its generated network policies, and nothing else ([The role](traffic.md#the-role)).
 - In writer mode, a ClusterRole `<release>-writer` and its binding to the same ServiceAccount, on the same condition: create and update on NetworkPolicies, and no delete.
 - Neither role reads Secrets. In netatlas's own namespace a Role and its binding give the ServiceAccount one more right: `patch` on two Secrets, by name, `<release>-clusters` and, while netatlas makes the password, `<release>-login`. A patch answers with the Secret, so the right also reads those two.
 - The Secret `<release>-clusters`, which netatlas fills with one key for each cluster you add on the page, holding netatlas's token there, which netatlas renews. The Secret `<release>-login` holds the password netatlas makes. With `login.password` the chart makes `<release>-login-values` instead, and with `login.existingSecret` or `login.type: proxy` it makes none.
@@ -78,18 +78,18 @@ In access mode it creates, in the namespace `netatlas-access`, a ServiceAccount 
 
 In every mode, with `kubescape-operator.enabled=true`, it also creates the Namespace `kubescape` and installs Kubescape's chart there ([Kubescape](kubescape.md)).
 
-For each cluster you add on the page, netatlas makes objects in that cluster ([Clusters](clusters.md#what-netatlas-makes-in-the-cluster)).
+For each cluster you add on the page with no access release, netatlas makes objects in that cluster ([Clusters](clusters.md#what-netatlas-makes-in-the-cluster)).
 
 ## Values
 
 | Value | Default | What it does |
 |---|---|---|
 | `image.repository` | `ghcr.io/kitecorp/netatlas` | The image. |
-| `image.tag` | empty | The image tag; empty means the chart's appVersion, `0.6.0`. |
+| `image.tag` | empty | The image tag; empty means the chart's appVersion, `0.6.1`. |
 | `image.pullPolicy` | `IfNotPresent` | When the node pulls the image, and with `login.type: proxy` oauth2-proxy's too. With `Never`, both images must already be on the node. |
 | `serviceAccount.annotations` | none | Annotations on the ServiceAccount, such as `eks.amazonaws.com/role-arn` ([EKS](eks.md)). |
 | `podAnnotations` | none | Annotations on the pod. |
-| `mode` | `writer` | `writer` and `viewer` run netatlas, and in `writer` its own account may apply NetworkPolicies, in this cluster and in each cluster you add on the page. `access` installs the read access in a cluster netatlas reads, and with `access.writer` the writer role ([Access mode](access-mode.md)). |
+| `mode` | `writer` | `writer` and `viewer` run netatlas, and in `writer` its own account may apply NetworkPolicies in this cluster and in each cluster you add on the page; in an added cluster with an access release, once that release has `access.writer`. `access` installs the read access in a cluster netatlas reads, and with `access.writer` the writer role ([Access mode](access-mode.md)). |
 | `login.type` | `password` | How people sign in: `password`, netatlas's sign-in page with the values below, or `proxy`, oauth2-proxy beside netatlas with your identity provider ([Identity proxy](identity-proxy.md)). |
 | `login.username` | `admin` | The username of the sign-in page. |
 | `login.password` | empty | A password of your own, 15 characters or more. Empty means netatlas makes one. Not with `login.existingSecret`, nor with `login.type: proxy`. |
@@ -164,7 +164,7 @@ With Kubescape on, the uninstall also removes Kubescape and its records: it scan
 From 0.5.0 on, netatlas reads every value of that file as 0.4.0 did except `mode`, whose names changed: 0.4.0's `ui` is now `writer` or `viewer`, and its `reader` is now `access`. A file that sets the mode `ui` stops the install with `mode must be writer, viewer or access, not "ui"`. A file that sets no mode installs the new default, `writer`, where netatlas's own account may apply NetworkPolicies ([Apply](editing.md#apply)). To keep what 0.4.0 did, a netatlas whose own account changes no NetworkPolicy, put `mode: viewer` in the file (in place of the line that sets the mode `ui`, where it has one). Then install:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace -f values.yaml
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --create-namespace -f values.yaml
 ```
 
 If you reached 0.4.0 otherwise than through port-forward, read [Who can reach netatlas](#who-can-reach-netatlas) and [The ingress](#the-ingress) first: signing in needs https, and the chart's NetworkPolicy and host names are new. Remove an `image.tag` that names 0.4.0.
@@ -176,7 +176,7 @@ An access release in another cluster, 0.4.0's mode `reader`, keeps its values th
 ```sh
 helm get values netatlas --kube-context <cluster-to-read> --namespace netatlas-access --output yaml > access-values.yaml
 helm uninstall netatlas --kube-context <cluster-to-read> --namespace netatlas-access
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace -f access-values.yaml --set mode=access
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace -f access-values.yaml --set mode=access
 ```
 
 Its ServiceAccount is now named `netatlas`, and the release makes no token Secret, so there is no token to copy. Add that cluster on netatlas's page with a token of netatlas's account, and list it with `clusters[].login.type: added` where it names a Prometheus ([Add it on the page with a token of netatlas's account](access-mode.md#add-it-on-the-page-with-a-token-of-netatlass-account)), or read it with a token of your own making ([A cluster read with a token](clusters.md#a-cluster-read-with-a-token)). A cluster read through IAM on EKS needs neither. With Kubescape on in that release, the uninstall removes Kubescape there too, as above.

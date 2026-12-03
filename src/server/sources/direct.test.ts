@@ -27,6 +27,7 @@ const podJson = (p: RawPod) => ({
 });
 
 const SERVICES_PATH = '/api/v1/services';
+const ENDPOINT_SLICES_PATH = '/apis/discovery.k8s.io/v1/endpointslices';
 
 /** The list each path answers with: SHOP, and Calico's DaemonSet. */
 const LISTS: Record<string, unknown[]> = {
@@ -47,6 +48,15 @@ const LISTS: Record<string, unknown[]> = {
     {
       metadata: { name: 'cart', namespace: 'shop', labels: { app: 'cart' }, resourceVersion: '1' },
       spec: { selector: { app: 'cart' }, clusterIP: '10.96.0.12', ports: [{ name: 'http', port: 8080, protocol: 'TCP' }] },
+    },
+  ],
+  // The slice of that Service, as its controller writes it, naming one of cart's pods: likewise a list of its own.
+  [ENDPOINT_SLICES_PATH]: [
+    {
+      metadata: { name: 'cart-4kq8d', namespace: 'shop', labels: { 'kubernetes.io/service-name': 'cart' }, resourceVersion: '1' },
+      addressType: 'IPv4',
+      endpoints: [{ addresses: ['10.244.1.17'], conditions: { ready: true }, targetRef: { kind: 'Pod', namespace: 'shop', name: 'cart-6d5f7c9b8-4xkqz', uid: 'cart-uid' } }],
+      ports: [{ name: 'http', port: 8080, protocol: 'TCP' }],
     },
   ],
 };
@@ -94,7 +104,8 @@ const forbidden = (res: ServerResponse, path: string) =>
  * Sidecars it refuses. `configMaps` replaces what a read of `istio` by name lists, with or without
  * `networking` (the source reads the mesh config only while that group is served), or refuses every
  * configmaps request with 'forbidden'. `gatewayApi` adds the gateway.networking.k8s.io group at that one
- * version, listing a waypoint and its class at v1 only, and `services: 'forbidden'` refuses every Services request. `revokeNetworkPolicies` acts as a role edited
+ * version, listing a waypoint and its class at v1 only, and `services: 'forbidden'` refuses every Services request, as
+ * `endpointSlices: 'forbidden'` does every EndpointSlices request. `revokeNetworkPolicies` acts as a role edited
  * mid-session: the NetworkPolicies watch ends, and every request for them is refused from then on.
  */
 async function fakeApiServer({
@@ -102,7 +113,8 @@ async function fakeApiServer({
   configMaps,
   gatewayApi,
   services,
-}: { networking?: boolean; configMaps?: 'forbidden' | unknown[]; gatewayApi?: 'v1' | 'v1beta1'; services?: 'forbidden' } = {}): Promise<{
+  endpointSlices,
+}: { networking?: boolean; configMaps?: 'forbidden' | unknown[]; gatewayApi?: 'v1' | 'v1beta1'; services?: 'forbidden'; endpointSlices?: 'forbidden' } = {}): Promise<{
   url: string;
   revokeNetworkPolicies: () => void;
 }> {
@@ -127,6 +139,7 @@ async function fakeApiServer({
       url.pathname === '/apis/security.istio.io/v1/authorizationpolicies' ||
       (networking && url.pathname === SIDECARS_PATH) ||
       (services === 'forbidden' && url.pathname === SERVICES_PATH) ||
+      (endpointSlices === 'forbidden' && url.pathname === ENDPOINT_SLICES_PATH) ||
       (url.pathname.endsWith('/configmaps') && (!byName || configMaps === 'forbidden')) ||
       (revoked && url.pathname === NP_PATH)
     )
@@ -321,4 +334,34 @@ it.each<[string, 'v1' | 'v1beta1' | undefined, { gateways: GatewayApiRead; gatew
   const first = await firstResources({ gatewayApi });
 
   expect({ gateways: namesOf(first.gateways), gatewayClasses: namesOf(first.gatewayClasses), readErrors: first.readErrors.map((e) => e.kind) }).toStrictEqual(expected);
+});
+
+// EndpointSlices are always served, so a refusal of them is a read error like any other kind's, with an empty list. A
+// slice keeps only what the model matches pods with: the fake lists one when it does not refuse them.
+it.each<[string, 'forbidden' | undefined, Pick<ClusterResources, 'endpointSlices' | 'readErrors'>]>([
+  [
+    'lists them',
+    undefined,
+    {
+      endpointSlices: [
+        { namespace: 'shop', name: 'cart-4kq8d', service: 'cart', addressType: 'IPv4', pods: [{ namespace: 'shop', name: 'cart-6d5f7c9b8-4xkqz', addresses: ['10.244.1.17'] }], addresses: [] },
+      ],
+      readErrors: [{ kind: 'authorizationpolicies', reason: 'forbidden' }],
+    },
+  ],
+  [
+    'refuses them',
+    'forbidden',
+    {
+      endpointSlices: [],
+      readErrors: [
+        { kind: 'endpointslices', reason: 'forbidden' },
+        { kind: 'authorizationpolicies', reason: 'forbidden' },
+      ],
+    },
+  ],
+])('reads EndpointSlices from an API server that %s', async (_name, endpointSlices, expected) => {
+  const first = await firstResources({ endpointSlices });
+
+  expect({ endpointSlices: first.endpointSlices, readErrors: first.readErrors }).toStrictEqual(expected);
 });

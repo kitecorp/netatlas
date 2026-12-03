@@ -57,7 +57,7 @@ ingress:
 ```
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas -f values.yaml
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas -f values.yaml
 ```
 
 What the example sets:

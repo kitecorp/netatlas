@@ -15,6 +15,11 @@ export interface PodClass {
   readonly mesh: Mesh;
   readonly istioRevision?: string;
   readonly proxyRole?: ProxyRole;
+  /**
+   * The names of its pods, in the order the cluster lists them. An EndpointSlice names pods one by one, so pods alike in
+   * everything above may still be reached by different Services.
+   */
+  readonly pods: readonly string[];
 }
 
 /** The node that stands for every address outside the cluster. */
@@ -24,14 +29,18 @@ export const OUTSIDE = 'outside';
 export const workloadIdOf = (p: PodInfo): string => `${p.namespace}/${p.workload.kind}/${p.workload.name}`;
 
 export function podClasses(pods: readonly PodInfo[]): PodClass[] {
-  const byKey = new Map<string, PodClass>();
+  const byKey = new Map<string, PodClass & { readonly pods: string[] }>();
   const perWorkload = new Map<string, number>();
   for (const p of pods) {
     const workloadId = workloadIdOf(p);
     const labels = Object.entries(p.labels).sort(([a], [b]) => compareText(a, b));
     const ports = p.ports.map((c) => [c.name ?? '', c.port, c.protocol]).sort();
     const key = JSON.stringify([workloadId, labels, p.serviceAccount, ports, p.mesh, p.istioRevision ?? '', p.proxyRole ?? '']);
-    if (byKey.has(key)) continue;
+    const seen = byKey.get(key);
+    if (seen) {
+      seen.pods.push(p.name);
+      continue;
+    }
     const n = perWorkload.get(workloadId) ?? 0;
     perWorkload.set(workloadId, n + 1);
     byKey.set(key, {
@@ -44,6 +53,7 @@ export function podClasses(pods: readonly PodInfo[]): PodClass[] {
       mesh: p.mesh,
       ...(p.istioRevision && { istioRevision: p.istioRevision }),
       ...(p.proxyRole && { proxyRole: p.proxyRole }),
+      pods: [p.name],
     });
   }
   return [...byKey.values()];

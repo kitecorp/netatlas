@@ -308,7 +308,7 @@ describe('the netatlas chart', () => {
     const { container } = pod(render());
 
     expect([container.image, container.env, container.ports, container.readinessProbe, container.livenessProbe, container.resources]).toStrictEqual([
-      'ghcr.io/kitecorp/netatlas:0.6.0',
+      'ghcr.io/kitecorp/netatlas:0.6.1',
       [
         { name: 'NETATLAS_CLUSTERS_FILE', value: '/etc/netatlas/clusters.yaml' },
         { name: 'NETATLAS_SETTINGS_FILE', value: '/etc/netatlas/settings.json' },
@@ -1731,8 +1731,8 @@ describe('the netatlas chart', () => {
       ACCESS_MODE,
       [
         "netatlas's read access is installed in netatlas-access: the ServiceAccount netatlas, the Role and RoleBinding netatlas-renew, which let that ServiceAccount make new tokens of itself and nothing else, and the ClusterRole and ClusterRoleBinding netatlas-reader, which binds the role to that ServiceAccount and to the group netatlas.dev:netatlas. This release runs no netatlas.",
-        // A netatlas in mode writer refuses to set up a cluster where its account may not update NetworkPolicies.
-        'A netatlas in mode writer sets this cluster up only once this release lets it create and update NetworkPolicies: upgrade it with --set access.writer=true.',
+        // A setup from netatlas's page makes no writer role beside an access release, so the notes say how to add it.
+        'A netatlas in mode writer may apply NetworkPolicies in this cluster with its own account once this release lets it create and update them: upgrade it with --set access.writer=true.',
         ...ACCESS_ADD,
       ],
     ],

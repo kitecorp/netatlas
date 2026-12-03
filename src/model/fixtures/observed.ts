@@ -119,6 +119,7 @@ export function podOf({ namespace, name, hash, labels, containers, serviceAccoun
     mesh: 'none',
     containers,
     initContainers: [],
+    ips: [],
   };
 }
 
@@ -249,6 +250,7 @@ export function trafficResources(hashes: Hashes = {}): ClusterResources {
     services: [],
     gateways: 'not-installed',
     gatewayClasses: 'not-installed',
+    endpointSlices: [],
   };
 }
 

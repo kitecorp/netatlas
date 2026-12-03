@@ -7,9 +7,9 @@ import { expectNetatlasMayUpdatePolicies, readWriterObjects, restoreWriterObject
 // The battery installs netatlas in mode writer, so Apply offers netatlas's own account beside the person's token:
 // netatlas writes with its own login for the cluster, never in the namespaces of apply.refusedNamespaces, and Kubernetes
 // decides with that account's rights. atlas-a is netatlas's own cluster, where the chart gives the account create and
-// update on NetworkPolicies. atlas-b's access release gives the account read access only, and global setup's setup of
-// atlas-b adds the writer role and binding netatlas-writer, so there the account may write too. Kubernetes decides at
-// the write, so the test of a read-access refusal deletes that binding for its length and puts it back after.
+// update on NetworkPolicies. atlas-b's access release, which scripts/e2e/kubescape.sh installs with access.writer=true,
+// gives the account the writer role and binding netatlas-writer, so there the account may write too. Kubernetes decides
+// at the write, so the test of a read-access refusal deletes that binding for its length and puts it back after.
 // No credential is typed here.
 
 /** cart-allow in atlas-b's shop, the same policy up.sh applies in both clusters. */

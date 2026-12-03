@@ -2,15 +2,11 @@
 // an egress NetworkPolicy to an address block, and an empty mesh config (Istio's defaults).
 import type { TrafficSnapshot } from '../traffic-status';
 import type { ClusterResources, ServiceEntryObject, ServiceEntrySpec, SidecarObject } from '../types';
-import { networkPolicy, SHOP, upsert } from './shop';
+import { networkPolicy, serviceEntryOf, SHOP, upsert } from './shop';
 import { bytes, call, closed, requests, withFigures } from './traffic';
 
-export const serviceEntry = (namespace: string, name: string, spec: ServiceEntrySpec): ServiceEntryObject => ({
-  apiVersion: 'networking.istio.io/v1',
-  kind: 'ServiceEntry',
-  metadata: { name, namespace },
-  spec,
-});
+/** A ServiceEntry with this spec as written, nothing added: the Outbound rows turn on which fields an entry leaves out. */
+export const serviceEntry = (namespace: string, name: string, spec: ServiceEntrySpec): ServiceEntryObject => serviceEntryOf(namespace, name, spec);
 
 /** A Sidecar; the creation time decides between two whose selectors match one pod. */
 export const sidecar = (namespace: string, name: string, spec: SidecarObject['spec'], creationTimestamp?: string): SidecarObject => ({

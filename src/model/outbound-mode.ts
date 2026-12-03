@@ -5,7 +5,8 @@
 import { blockAdmits, blockMayAdmit } from './cidr';
 import { compareText, type PodClass } from './classes';
 import { cannotReadDepends, forbidden, joinNames } from './format';
-import { isGatewayOrWaypoint, isIstiod } from './istio-proxies';
+import { isGatewayOrWaypoint } from './istio-proxies';
+import { PUBLIC_VISIBILITY, istiodSharedMeshConfig } from './mesh-config';
 import { cidrText, type AddressRule, type NetpolEvaluator } from './netpol';
 import { admits, formatPorts, NONE, union } from './ports';
 import { matchesSelector } from './selectors';
@@ -81,9 +82,7 @@ function meshOf(c: PodClass, r: ClusterResources): FoundMesh | string {
   // A pod of another revision reads the ConfigMap istio-<revision>, which the reader does not watch.
   if (c.istioRevision !== undefined && c.istioRevision !== 'default') return `depends: the pod runs Istio revision ${c.istioRevision}, whose mesh config netatlas does not read`;
   if (r.meshConfig.state !== 'found') return UNREAD_MESH[r.meshConfig.state];
-  // istiod applies a ConfigMap SHARED_MESH_CONFIG names under the ConfigMap istio, so it sets whatever the
-  // latter leaves out (pilot/pkg/features/pilot.go:219-220, bootstrap/mesh.go:112-114). Only istiod loads a mesh config.
-  const shared = r.pods.find((p) => isIstiod(p) && p.sharedMeshConfig)?.sharedMeshConfig;
+  const shared = istiodSharedMeshConfig(r);
   return shared ? `depends: istiod also reads the ConfigMap ${shared}, which netatlas does not read` : r.meshConfig;
 }
 
@@ -168,9 +167,6 @@ function listedHosts(c: PodClass, r: ClusterResources, imports: readonly EgressH
 }
 
 const depends = (text: string): IstioLayer => ({ kind: 'depends', text });
-
-/** The default visibilities that leave every ServiceEntry public: unspecified, or left out, resolves to PUBLIC (config.proto:1796-1797, 1823-1825). */
-const PUBLIC_VISIBILITY: ReadonlySet<string | undefined> = new Set([undefined, 'VISIBILITY_UNSPECIFIED', 'PUBLIC']);
 
 export function istioLayer(c: PodClass, r: ClusterResources): IstioLayer {
   // A pod without a proxy is not in the mesh, whatever its labels say.

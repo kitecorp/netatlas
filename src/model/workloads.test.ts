@@ -12,6 +12,7 @@ const pod = (name: string, owner?: WorkloadRef, labels: RawPod['labels'] = {}): 
   mesh: 'none',
   containers: ['app'],
   initContainers: [],
+  ips: [],
   ...(owner && { owner }),
 });
 
