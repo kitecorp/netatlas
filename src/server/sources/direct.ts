@@ -9,6 +9,7 @@ import {
   type KubernetesObject,
   type V1ConfigMap,
   type V1DaemonSet,
+  type V1EndpointSlice,
   type V1Job,
   type V1Namespace,
   type V1Pod,
@@ -19,6 +20,7 @@ import { buildResources } from '@/model/snapshot';
 import type {
   AuthorizationPolicyObject,
   ClusterResources,
+  EndpointSliceInfo,
   GatewayClassInfo,
   GatewayInfo,
   Labels,
@@ -33,7 +35,7 @@ import type {
 import type { DaemonSetInfo, OwnedObject, RawPod } from '@/model/workloads';
 import type { ClusterConfig } from '../registry';
 import type { Source, SourceSink } from './source';
-import { trimDaemonSet, trimGateway, trimGatewayClass, trimMeshConfig, trimNamespace, trimOwned, trimPod, trimPolicy, trimService } from './trim';
+import { trimDaemonSet, trimEndpointSlice, trimGateway, trimGatewayClass, trimMeshConfig, trimNamespace, trimOwned, trimPod, trimPolicy, trimService } from './trim';
 
 /**
  * Every kind the source reads, each at v1 alone, the version `no-v1` names. The chart's reader role grants read on
@@ -46,6 +48,7 @@ export const WATCHED = [
   { group: 'apps', version: 'v1', resource: 'daemonsets' },
   { group: 'apps', version: 'v1', resource: 'replicasets' },
   { group: 'batch', version: 'v1', resource: 'jobs' },
+  { group: 'discovery.k8s.io', version: 'v1', resource: 'endpointslices' },
   { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'gatewayclasses' },
   { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'gateways' },
   { group: 'networking.istio.io', version: 'v1', resource: 'serviceentries' },
@@ -79,6 +82,7 @@ interface Held {
   daemonsets: DaemonSetInfo;
   replicasets: OwnedObject;
   jobs: OwnedObject;
+  endpointslices: EndpointSliceInfo;
   gatewayclasses: GatewayClassInfo;
   gateways: GatewayInfo;
   serviceentries: ServiceEntryObject;
@@ -95,6 +99,7 @@ const TRIM: { [K in ReadKind]: (o: KubernetesObject) => Held[K] } = {
   daemonsets: (o) => trimDaemonSet(o as V1DaemonSet),
   replicasets: (o) => trimOwned(o as V1ReplicaSet),
   jobs: (o) => trimOwned(o as V1Job),
+  endpointslices: (o) => trimEndpointSlice(o as V1EndpointSlice),
   gatewayclasses: (o) => trimGatewayClass(o),
   gateways: (o) => trimGateway(o),
   serviceentries: (o) => trimPolicy(o as ServiceEntryObject, { apiVersion: 'networking.istio.io/v1', kind: 'ServiceEntry' }),
@@ -307,6 +312,7 @@ class Session {
       services: this.held('services'),
       gateways: this.gatewayApi('gateways'),
       gatewayClasses: this.gatewayApi('gatewayclasses'),
+      endpointSlices: this.held('endpointslices'),
     });
   }
 }

@@ -2,9 +2,14 @@
 # the image scripts/e2e/images.sh names. The namespace shop is in ambient mode and uses the waypoint shop/waypoint, as
 # WAYPOINT_SHOP in src/model/fixtures/shop.ts labels it. recommender, frontend and cart run fortio's server on 8080,
 # one pod each, each as a ServiceAccount of its own name, the identity its Istio principal names; the journey
-# (e2e/ambient/01-waypoint.spec.ts) calls with fortio curl from frontend's and cart's pods. Only recommender has a
-# Service, on 8080, named http, so Istio takes its calls for HTTP and the waypoint answers a refused request with a
+# (e2e/ambient/01-waypoint.spec.ts) calls with fortio curl from frontend's and cart's pods. In shop only recommender has
+# a Service, on 8080, named http, so Istio takes its calls for HTTP and the waypoint answers a refused request with a
 # status. No pod declares a port, as the example's recommender declares none.
+#
+# The namespace legacy has no label, so it is outside the mesh and names no waypoint. It holds recommender-legacy, a
+# Service with no selector on the same port, whose EndpointSlice the journey's last test makes, naming recommender's
+# pod in shop: Istio sends a call to such a Service to the pods its EndpointSlices name, in any namespace, and the
+# Service's own waypoint, here none, decides whether the call passes one.
 #
 # There is no NetworkPolicy and no AuthorizationPolicy here: the journey puts its own policies in place, and its pages
 # would list a NetworkPolicy's lines beside Istio's. With no NetworkPolicy, ambient's tunnel port 15008, which
@@ -118,3 +123,17 @@ spec:
     - name: mesh
       port: 15008
       protocol: HBONE
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: legacy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: recommender-legacy
+  namespace: legacy
+spec:
+  ports:
+    - { name: http, port: 8080, protocol: TCP }

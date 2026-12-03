@@ -54,10 +54,9 @@
 mode: writer
 
 # access mode only. true also installs the ClusterRole and ClusterRoleBinding netatlas-writer, so a netatlas in mode
-# writer may apply NetworkPolicies in this cluster with its own account, as it does in each cluster added on the page.
-# A netatlas in mode writer sets up a cluster with its own account only when that account may change NetworkPolicies.
-# Leave it false where a setup from a pasted kubeconfig made netatlas-writer in this cluster: Helm refuses to take over
-# that role (docs/access-mode.md, "When Helm refuses the upgrade").
+# writer may apply NetworkPolicies in this cluster with its own account. A setup from netatlas's page makes no writer
+# role beside this release: in mode writer it says to upgrade the release with access.writer=true when that account
+# may not change NetworkPolicies.
 access:
   writer: false
 

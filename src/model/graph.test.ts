@@ -4,8 +4,12 @@ import { dataOf, RECORDS, TRAFFIC_RECORDS, trafficResources } from './fixtures/o
 import {
   AMBIENT_SHOP,
   authorizationPolicy,
+  endpointSlice,
   FRONTEND_ONLY,
   gateway as gatewayObject,
+  legacyOf,
+  legacyVm,
+  legacyVmOnPaymentsWaypoint,
   MESH_DENY_ADMIN,
   networkPolicy,
   POSTGRES_THROUGH_SHOP,
@@ -15,17 +19,22 @@ import {
   RECOMMENDER_DENY_ALL,
   RECOMMENDER_FRONTEND,
   recommenderAs,
+  recommenderWithoutWaypoint,
   REQUIRE_WAYPOINT,
   service,
+  serviceEntry,
   SHOP,
   WAYPOINT_API,
+  WAYPOINT_DENY_FRONTEND,
   WAYPOINT_FOR_ALL,
   WAYPOINT_FRONTEND,
   WAYPOINT_SHOP,
   WAYPOINT_UNSEEN,
   WITH_ISTIOD,
+  withEndpointSlices,
   withGateways,
   withPolicies,
+  withServiceEntries,
   withServices,
 } from './fixtures/shop';
 import { clusterGraph, defaultHidden, mapPolicyLines, workloadDetail, type DetailLine } from './graph';
@@ -475,6 +484,29 @@ it.each<[string, ClusterResources, string, string | null]>([
     recommender,
     "Calls to its Service recommender from pods in ambient mode pass its waypoint shop / waypoint, which applies recommender-at-service. Calls to its Service recommender-a, calls straight to its pods, and calls from sidecars, gateways and pods outside the mesh, skip the waypoint. To make every call pass the waypoint, Istio advises an ALLOW AuthorizationPolicy with a selector that admits only the waypoint's identity, cluster.local/ns/shop/sa/waypoint.",
   ],
+  // legacy, of payments, has no selector and no waypoint, and its EndpointSlice names recommender's pod: a call to it
+  // reaches the pod with no waypoint between, so the sentence on the calls that skip the waypoint names it with its
+  // namespace.
+  [
+    'the skip sentence names a Service of another namespace with its namespace',
+    withEndpointSlices(withPolicies(withServices(WAYPOINT_SHOP, legacyOf('payments', {})), RECOMMENDER_AT_SERVICE), endpointSlice('payments', 'legacy-1', 'legacy', [['shop', 'recommender-8f6b5d4c7-z5p9k']])),
+    recommender,
+    "Calls to its Service recommender from pods in ambient mode pass its waypoint shop / waypoint, which applies recommender-at-service. Calls to its Service payments / legacy, calls straight to its pods, and calls from sidecars, gateways and pods outside the mesh, skip the waypoint. To make every call pass the waypoint, Istio advises an ALLOW AuthorizationPolicy with a selector that admits only the waypoint's identity, cluster.local/ns/shop/sa/waypoint.",
+  ],
+  // The panel speaks of the workload, so a Service that reaches any of its pods is named, here the second of two pods
+  // alike in their labels.
+  [
+    'the skip sentence names a Service of another namespace whose EndpointSlice names one of two pods alike',
+    withEndpointSlices(
+      withPolicies(
+        withServices(recommenderAs(WAYPOINT_SHOP, ['recommender-8f6b5d4c7-z5p9k', { slot: 'a' }], ['recommender-8f6b5d4c7-c4n7r', { slot: 'a' }]), legacyOf('payments', {})),
+        RECOMMENDER_AT_SERVICE,
+      ),
+      endpointSlice('payments', 'legacy-1', 'legacy', [['shop', 'recommender-8f6b5d4c7-c4n7r']]),
+    ),
+    recommender,
+    "Calls to its Service recommender from pods in ambient mode pass its waypoint shop / waypoint, which applies recommender-at-service. Calls to its Service payments / legacy, calls straight to its pods, and calls from sidecars, gateways and pods outside the mesh, skip the waypoint. To make every call pass the waypoint, Istio advises an ALLOW AuthorizationPolicy with a selector that admits only the waypoint's identity, cluster.local/ns/shop/sa/waypoint.",
+  ],
   // recommender-a selects one pod of two: a call to it still reaches that pod with no waypoint between.
   [
     'a waypoint for all traffic, and a second Service that selects one of its pods and uses no waypoint',
@@ -574,6 +606,51 @@ it.each<[string, ClusterResources, string, string | null]>([
     withPolicies(WAYPOINT_UNSEEN, RECOMMENDER_DENY_ALL),
     recommender,
     "Calls to its Service recommender from pods in ambient mode pass its waypoint shop / waypoint, which applies no AuthorizationPolicy. Its own policies then see the waypoint's identity, not the caller's, and refuse every one of those calls.",
+  ],
+  // legacy-vm, a ServiceEntry whose workloadSelector selects recommender's pods, sends its calls to them through the
+  // waypoint its namespace names, beside recommender's own Service, or straight where it uses none
+  // (pilot/pkg/serviceregistry/ambient/workloads.go:694-702 and waypoints.go:152-177 at 1.32.0).
+  [
+    'a ServiceEntry on the waypoint beside its Service',
+    withServiceEntries(AT_SERVICE, legacyVm()),
+    recommender,
+    "Calls to its Service recommender and its ServiceEntry legacy-vm from pods in ambient mode pass its waypoint shop / waypoint, which applies recommender-at-service. Calls straight to its pods, and calls from sidecars, gateways and pods outside the mesh, skip the waypoint. To make every call pass the waypoint, Istio advises an ALLOW AuthorizationPolicy with a selector that admits only the waypoint's identity, cluster.local/ns/shop/sa/waypoint.",
+  ],
+  [
+    'a ServiceEntry that uses no waypoint',
+    withServiceEntries(AT_SERVICE, legacyVm({}, NO_WAYPOINT)),
+    recommender,
+    "Calls to its Service recommender from pods in ambient mode pass its waypoint shop / waypoint, which applies recommender-at-service. Calls to its ServiceEntry legacy-vm, calls straight to its pods, and calls from sidecars, gateways and pods outside the mesh, skip the waypoint. To make every call pass the waypoint, Istio advises an ALLOW AuthorizationPolicy with a selector that admits only the waypoint's identity, cluster.local/ns/shop/sa/waypoint.",
+  ],
+  // Any entry netatlas cannot read may select recommender's pods and send calls to them past the waypoint.
+  [
+    'ServiceEntries may not be read',
+    { ...WAYPOINT_FOR_ALL, readErrors: [{ kind: 'serviceentries', reason: 'forbidden' }] },
+    recommender,
+    "Calls to its Service recommender, and calls straight to its pods, from pods in ambient mode pass its waypoint shop / waypoint, which applies no AuthorizationPolicy. Calls from sidecars, gateways and pods outside the mesh skip the waypoint. netatlas cannot tell whether a waypoint decides calls to it: netatlas's role may not read ServiceEntries.",
+  ],
+  // legacy-vm names payments/waypoint-b, which Istio skips where serviceEntryVisibility keeps the entry to its own
+  // namespace (pilot/pkg/serviceregistry/ambient/waypoints.go:182-193 at 1.32.0); a policy of that setting may do so,
+  // and netatlas does not evaluate it.
+  [
+    'a ServiceEntry on a waypoint of another namespace, where serviceEntryVisibility has a policy',
+    legacyVmOnPaymentsWaypoint(withPolicies(WAYPOINT_FOR_ALL, WAYPOINT_DENY_FRONTEND), { state: 'found', outbound: 'unset', serviceEntryVisibility: { applyToSidecars: false, policies: 1 } }),
+    recommender,
+    "Calls to its Service recommender, and calls straight to its pods, from pods in ambient mode pass its waypoint shop / waypoint, which applies waypoint-deny-frontend. Calls from sidecars, gateways and pods outside the mesh skip the waypoint. To make every call pass the waypoint, Istio advises an ALLOW AuthorizationPolicy with a selector that admits only the waypoint's identity, cluster.local/ns/shop/sa/waypoint. netatlas cannot tell whether a waypoint decides calls to its ServiceEntry legacy-vm: its ServiceEntry legacy-vm names the waypoint payments / waypoint-b of another namespace, which Istio skips where the mesh config's serviceEntryVisibility keeps the entry to its own namespace, and netatlas cannot tell what that setting does here.",
+  ],
+  // recommender's own Service and pods use no waypoint, so the waypoint takes only the calls to the ServiceEntries on
+  // it, which the subject names alone, in the singular or the plural.
+  [
+    'a ServiceEntry alone on the waypoint',
+    withServiceEntries(recommenderWithoutWaypoint(WAYPOINT_FOR_ALL), legacyVm()),
+    recommender,
+    'Calls to its ServiceEntry legacy-vm from pods in ambient mode pass its waypoint shop / waypoint, which applies no AuthorizationPolicy. Calls to its Service recommender, calls straight to its pods, and calls from sidecars, gateways and pods outside the mesh, skip the waypoint.',
+  ],
+  [
+    'two ServiceEntries alone on the waypoint',
+    withServiceEntries(recommenderWithoutWaypoint(WAYPOINT_FOR_ALL), legacyVm(), serviceEntry('shop', 'legacy-db', { workloadSelector: { labels: { app: 'recommender' } } })),
+    recommender,
+    'Calls to its ServiceEntries legacy-db and legacy-vm from pods in ambient mode pass its waypoint shop / waypoint, which applies no AuthorizationPolicy. Calls to its Service recommender, calls straight to its pods, and calls from sidecars, gateways and pods outside the mesh, skip the waypoint.',
   ],
 ])("the panel's waypoint line %#: %s", (_n, r, id, expected) => expect(workloadDetail(clusterGraph(r), id, new Set())?.waypoint).toBe(expected));
 

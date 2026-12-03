@@ -46,6 +46,7 @@ const KIND_NAMES: Readonly<Record<WatchedKind, string>> = {
   services: 'Services',
   gateways: 'Gateways',
   gatewayclasses: 'GatewayClasses',
+  endpointslices: 'EndpointSlices',
 };
 
 /** `NetworkPolicies`, `AuthorizationPolicies`: a kind as people read it. */

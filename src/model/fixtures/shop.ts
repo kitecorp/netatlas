@@ -1,19 +1,24 @@
 // The example cluster the model's tests read, and the objects the kind journeys deploy: a gateway in
 // `ingress` calls the shop's frontend, which calls cart, which calls the payments api, which calls
 // postgres. Every egress side also reaches kube-dns.
-import { refOf } from '../classes';
+import { compareText, refOf } from '../classes';
+import { evaluateAuthorizationPolicies } from '../istio';
 import type {
   AuthorizationPolicyObject,
   AuthorizationPolicySpec,
   ClusterResources,
   ContainerPort,
+  EndpointSliceInfo,
   GatewayClassInfo,
   GatewayInfo,
   GatewayListener,
   Labels,
+  MeshSettings,
   NetworkPolicyObject,
   NetworkPolicySpec,
   PodInfo,
+  ServiceEntryObject,
+  ServiceEntrySpec,
   ServiceInfo,
 } from '../types';
 import type { DaemonSetInfo, OwnedObject, RawPod } from '../workloads';
@@ -47,6 +52,7 @@ export const deployment = (namespace: string, name: string, podNames: readonly s
     containers: MESHED.has(namespace) ? ['app', 'istio-init', 'istio-proxy'] : ['app'],
     // Istio injects both of its containers as init containers: istio-proxy runs as a native sidecar.
     initContainers: MESHED.has(namespace) ? ['istio-init', 'istio-proxy'] : [],
+    ips: [],
   }));
 
 const inNamespace = (ns: string) => ({ matchLabels: { 'kubernetes.io/metadata.name': ns } });
@@ -148,6 +154,7 @@ export const SHOP: ClusterResources = {
   services: [],
   gateways: 'not-installed',
   gatewayClasses: 'not-installed',
+  endpointSlices: [],
 };
 
 /**
@@ -212,6 +219,7 @@ export const SHOP_LISTED: { readonly pods: readonly RawPod[]; readonly replicaSe
     mesh: p.mesh,
     containers: p.containers,
     initContainers: p.initContainers,
+    ips: p.ips,
   })),
   replicaSets: [...new Map(SHOP.pods.map((p) => [`${p.namespace}/${replicaSetOf(p)}`, { namespace: p.namespace, name: replicaSetOf(p), owner: p.workload }])).values()],
   daemonSets: [{ namespace: 'calico-system', name: 'calico-node', labels: { 'k8s-app': 'calico-node' }, containers: [{ name: 'calico-node', args: [] }], desired: 3, ready: 3 }],
@@ -235,6 +243,20 @@ export function withPolicies(r: ClusterResources, ...policies: readonly (Network
   }
   return { ...r, networkPolicies, authorizationPolicies };
 }
+
+/** The callers of the pairs into one callee that Istio refuses whole, sorted. */
+export const deniedInto = (r: ClusterResources, to: string): string[] =>
+  evaluateAuthorizationPolicies(r)
+    .denied.filter((d) => d.to === to)
+    .map((d) => d.from)
+    .toSorted(compareText);
+
+/** The callers of the pairs into one callee whose ways in give different answers, so a recorded call of one is not judged, sorted. */
+export const disagreeInto = (r: ClusterResources, to: string): string[] =>
+  evaluateAuthorizationPolicies(r)
+    .waysDisagree.filter((d) => d.to === to)
+    .map((d) => d.from)
+    .toSorted(compareText);
 
 // Waypoints. Istio's sentences behind these objects are quoted in the AuthorizationPolicy and waypoint pages of
 // Istio 1.32 (https://istio.io/latest/docs/ambient/usage/waypoint/, read on 2 December 2026).
@@ -271,6 +293,39 @@ export const withServices = (r: ClusterResources, ...services: readonly ServiceI
   services: services.reduce<readonly ServiceInfo[]>((list, s) => upsert(list, s, sameObject), r.services),
 });
 
+/** A Service named legacy, with no selector and these labels: the endpoints it sends calls to are those its EndpointSlices list. */
+export const legacyOf = (namespace: string, labels: Labels): ServiceInfo => service(namespace, 'legacy', {}, labels);
+
+/**
+ * An EndpointSlice as the reader keeps it: of the Service `service` in its own namespace, naming each pod in `pods` by
+ * namespace and name, and listing the addresses of the endpoints that name no pod. A pod named here comes with no
+ * address of its endpoint, so it is no other pod's way in; a row that needs one goes through the reader's trim.
+ */
+export const endpointSlice = (
+  namespace: string,
+  name: string,
+  service: string,
+  pods: readonly (readonly [namespace: string, name: string])[],
+  addresses: readonly string[] = [],
+  addressType = 'IPv4',
+): EndpointSliceInfo => ({
+  namespace,
+  name,
+  service,
+  addressType,
+  pods: pods.map(([podNamespace, podName]) => ({ namespace: podNamespace, name: podName, addresses: [] })),
+  addresses,
+});
+
+/** `r` with these EndpointSlices after its own. */
+export const withEndpointSlices = (r: ClusterResources, ...slices: readonly EndpointSliceInfo[]): ClusterResources => ({ ...r, endpointSlices: [...r.endpointSlices, ...slices] });
+
+/** `r` with the pod `pod` at these addresses. A name no pod has throws, so a row cannot pass on a pod it never changed. */
+export function withPodIps(r: ClusterResources, pod: string, ips: readonly string[]): ClusterResources {
+  if (!r.pods.some((p) => p.name === pod)) throw new Error(`no pod ${pod}`);
+  return { ...r, pods: r.pods.map((p) => (p.name === pod ? { ...p, ips } : p)) };
+}
+
 /** `r` with each Gateway given replacing the one of the same namespace and name, or added; a cluster without the Gateway API gains it. */
 export const withGateways = (r: ClusterResources, ...gateways: readonly GatewayInfo[]): ClusterResources => ({
   ...r,
@@ -289,6 +344,13 @@ export const RECOMMENDER_AT_SERVICE: AuthorizationPolicyObject = authorizationPo
 /** The same rule as RECOMMENDER_AT_SERVICE, by a selector: ztunnel or a sidecar applies it at recommender's pods. */
 export const RECOMMENDER_FRONTEND: AuthorizationPolicyObject = authorizationPolicy('shop', 'recommender-frontend', { selector: app('recommender'), rules: [FRONTEND_ONLY] });
 
+/** A DENY of frontend by a selector: ztunnel applies it at recommender's pods, to the identity a call carries there. */
+export const RECOMMENDER_DENY_FRONTEND: AuthorizationPolicyObject = authorizationPolicy('shop', 'recommender-deny-frontend', {
+  selector: app('recommender'),
+  action: 'DENY',
+  rules: [FRONTEND_ONLY],
+});
+
 /** Istio's remedy for calls that skip the waypoint: a selector policy that admits the waypoint's identity alone ("Require traffic to traverse the waypoint"). */
 export const REQUIRE_WAYPOINT: AuthorizationPolicyObject = authorizationPolicy('shop', 'require-waypoint', {
   selector: app('recommender'),
@@ -301,16 +363,28 @@ export const WAYPOINT_FRONTEND: AuthorizationPolicyObject = authorizationPolicy(
   rules: [FRONTEND_ONLY],
 });
 
+/** At the waypoint shop/waypoint, a DENY of frontend: every call from frontend that passes the waypoint is refused. */
+export const WAYPOINT_DENY_FRONTEND: AuthorizationPolicyObject = authorizationPolicy('shop', 'waypoint-deny-frontend', {
+  targetRefs: [{ group: 'gateway.networking.k8s.io', kind: 'Gateway', name: 'waypoint' }],
+  action: 'DENY',
+  rules: [FRONTEND_ONLY],
+});
+
 /**
- * The waypoint's pod as Istio deploys it: labelled with its Gateway and class, and as managed by the mesh controller,
- * its proxy run as `waypoint`. Its proxy container is named istio-proxy and it carries no ambient redirection, so the
- * reader gives it mesh `sidecar`, which the shop namespace gives here too.
+ * The pods of the waypoint `namespace/name` as Istio deploys them: labelled with their Gateway and class, and as
+ * managed by the mesh controller, their proxy run as the Gateway's name. Their proxy container is named istio-proxy and
+ * they carry no ambient redirection, so the reader gives them mesh `sidecar`, which the shop's and the payments'
+ * namespaces give here too.
  */
-const WAYPOINT_PODS: readonly PodInfo[] = deployment('shop', 'waypoint', ['waypoint-6c8f9d7b5-w2x7k'], [], {
-  'gateway.networking.k8s.io/gateway-name': 'waypoint',
-  'gateway.networking.k8s.io/gateway-class-name': 'istio-waypoint',
-  'gateway.istio.io/managed': 'istio.io-mesh-controller',
-}).map((p) => ({ ...p, proxyRole: 'waypoint' as const }));
+export const waypointPodsOf = (namespace: string, name: string, podNames: readonly string[]): PodInfo[] =>
+  deployment(namespace, name, podNames, [], {
+    'gateway.networking.k8s.io/gateway-name': name,
+    'gateway.networking.k8s.io/gateway-class-name': 'istio-waypoint',
+    'gateway.istio.io/managed': 'istio.io-mesh-controller',
+  }).map((p) => ({ ...p, proxyRole: 'waypoint' as const }));
+
+/** The pod of the waypoint shop/waypoint. */
+const WAYPOINT_PODS: readonly PodInfo[] = waypointPodsOf('shop', 'waypoint', ['waypoint-6c8f9d7b5-w2x7k']);
 
 /** The shop's and the payments' namespaces in ambient mode: their pods carry no sidecar, so injection's label is gone. */
 const ambientNamespaces = (shopLabels: Labels) =>
@@ -395,3 +469,55 @@ export const recommenderWithoutWaypoint = (r: ClusterResources): ClusterResource
   const none = { 'istio.io/use-waypoint': 'none' };
   return withServices(recommenderAs(r, ['recommender-8f6b5d4c7-z5p9k', none]), service('shop', 'recommender', { app: 'recommender' }, none));
 };
+
+/** A ServiceEntry as the reader keeps it: this spec as written, and these labels where it has any. */
+export const serviceEntryOf = (namespace: string, name: string, spec: ServiceEntrySpec, labels?: Labels): ServiceEntryObject => ({
+  apiVersion: 'networking.istio.io/v1',
+  kind: 'ServiceEntry',
+  metadata: { name, namespace, ...(labels === undefined ? {} : { labels }) },
+  spec,
+});
+
+/** A ServiceEntry for one host at static addresses, with `spec` over that. */
+export const serviceEntry = (namespace: string, name: string, spec: Partial<ServiceEntrySpec>, labels?: Labels): ServiceEntryObject =>
+  serviceEntryOf(namespace, name, { hosts: ['legacy.example'], resolution: 'STATIC', ...spec }, labels);
+
+/** `r` with each ServiceEntry given replacing the one of the same namespace and name, or added; a cluster without the CRD gains it. */
+export const withServiceEntries = (r: ClusterResources, ...entries: readonly ServiceEntryObject[]): ClusterResources => ({
+  ...r,
+  serviceEntries: entries.reduce<readonly ServiceEntryObject[]>(
+    (list, se) => upsert(list, se, (a, b) => sameObject(a.metadata, b.metadata)),
+    r.serviceEntries === 'not-installed' ? [] : r.serviceEntries,
+  ),
+});
+
+/** `r` with this mesh config. */
+export const withMeshConfig = (r: ClusterResources, meshConfig: MeshSettings): ClusterResources => ({ ...r, meshConfig });
+
+/**
+ * The ServiceEntry shop/legacy-vm, whose workloadSelector selects recommender's pods, with `spec` over that and these
+ * labels: Istio lists it among the Services of those pods, as a Service that selects them
+ * (pilot/pkg/serviceregistry/ambient/workloads.go:694-702 at 1.32.0).
+ */
+export const legacyVm = (spec: Partial<ServiceEntrySpec> = {}, labels?: Labels): ServiceEntryObject =>
+  serviceEntry('shop', 'legacy-vm', { workloadSelector: { labels: { app: 'recommender' } }, ...spec }, labels);
+
+/** recommender's ServiceEntry legacy-vm, aimed at by a policy's targetRefs, admitting frontend alone. */
+export const LEGACY_VM_FRONTEND: AuthorizationPolicyObject = authorizationPolicy('shop', 'legacy-vm-frontend', {
+  targetRefs: [{ group: 'networking.istio.io', kind: 'ServiceEntry', name: 'legacy-vm' }],
+  rules: [FRONTEND_ONLY],
+});
+
+/**
+ * `r` with legacy-vm labelled to use payments/waypoint-b, a waypoint for Services of another namespace whose HBONE
+ * listener admits every namespace, and with this mesh config, whose serviceEntryVisibility decides whether Istio takes
+ * a waypoint of another namespace for the entry (pilot/pkg/serviceregistry/ambient/waypoints.go:182-193 at 1.32.0).
+ */
+export const legacyVmOnPaymentsWaypoint = (r: ClusterResources, meshConfig: MeshSettings): ClusterResources =>
+  withMeshConfig(
+    withGateways(
+      withServiceEntries(r, legacyVm({}, { 'istio.io/use-waypoint': 'waypoint-b', 'istio.io/use-waypoint-namespace': 'payments' })),
+      gateway('payments', 'waypoint-b', { listeners: [{ port: 15008, protocol: 'HBONE', from: 'All' }] }),
+    ),
+    meshConfig,
+  );

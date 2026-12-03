@@ -10,7 +10,7 @@ const repoFile = (path: string): string => readFileSync(new URL(`../../../${path
 it('the reader role grants read on exactly the kinds netatlas reads', () => expect(grants(parse(repoFile('charts/netatlas/files/reader-rules.yaml')))).toEqual(READER_GRANTS));
 
 // The writer rules sit beside the reader rules and grant only what Apply writes. netatlas's one rule on Secrets is the
-// chart's Role, never these files, since the setup also grants them in each cluster added on the page.
+// chart's Role, never these files, since the setup also grants them in an added cluster with no access release.
 it('the writer role grants create and update on NetworkPolicies, and nothing on Secrets', () =>
   expect(grants(parse(repoFile('charts/netatlas/files/writer-rules.yaml')))).toStrictEqual(WRITES));
 

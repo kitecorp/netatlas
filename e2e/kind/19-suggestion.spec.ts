@@ -44,7 +44,7 @@ const CREATES_NEW = 'This creates a new policy.';
 /** The name of deployment-client in atlas-b's traffic as kubectl prints it; empty while there is none. */
 const createdName = () => kubectl(ATLAS_B, '--namespace', 'traffic', 'get', 'networkpolicy', 'deployment-client', '--ignore-not-found', '-o', 'jsonpath={.metadata.name}');
 
-// netatlas's account in atlas-b may create NetworkPolicies through the writer role global setup's setup of atlas-b made,
+// netatlas's account in atlas-b may create NetworkPolicies through the writer role of atlas-b's access release,
 // and may not delete one, so the cluster's admin context deletes what the journey made, pass or fail, and the traffic
 // journeys after this one find traffic / client as up.sh leaves it.
 test.afterAll(() => {

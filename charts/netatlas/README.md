@@ -9,7 +9,7 @@ Three steps get netatlas running:
 1. **Install it** in the cluster netatlas should run in.
 
    ```sh
-   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace
+   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --create-namespace
    ```
 
 2. **Open it** at http://localhost:3000 through a port-forward.
@@ -30,7 +30,7 @@ Add your other clusters with Add cluster on the Overview: paste a kubeconfig for
 
 | Mode | What netatlas's own account may do | Where you install it |
 |---|---|---|
-| `writer`, the default | Read its own cluster and each cluster added on the page, and apply NetworkPolicies there | The one cluster netatlas runs in |
+| `writer`, the default | Read its own cluster and each cluster added on the page, and apply NetworkPolicies there (in an added cluster with an access release, once that release has `access.writer=true`) | The one cluster netatlas runs in |
 | `viewer` | Read its own cluster and each cluster added on the page, and change no NetworkPolicy | The one cluster netatlas runs in |
 | `access` | Let a netatlas in another cluster read this one, and with `access.writer` apply NetworkPolicies here | Each cluster you add on the page without an admin kubeconfig |
 
@@ -45,7 +45,7 @@ The default: step 1 installed it. Whoever signs in may apply a NetworkPolicy wit
 netatlas shows the same pages, and its account changes no NetworkPolicy: Apply takes your own token.
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace --set mode=viewer
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --create-namespace --set mode=viewer
 ```
 
 ### access
@@ -53,10 +53,10 @@ helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --n
 Pick it to add a cluster on the page without pasting an admin kubeconfig into netatlas.
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
 ```
 
-`access.writer=true` lets netatlas apply NetworkPolicies there, as mode writer does in each cluster added on the page. Leave it out for mode viewer.
+`access.writer=true` lets netatlas apply NetworkPolicies there. Leave it out for mode viewer.
 
 Then:
 
@@ -77,7 +77,7 @@ Then:
 2. Upgrade netatlas with that file:
 
    ```sh
-   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <netatlas-cluster> --namespace netatlas --reset-then-reuse-values -f values.yaml
+   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --kube-context <netatlas-cluster> --namespace netatlas --reset-then-reuse-values -f values.yaml
    ```
 
 3. On the Overview, press Add it under `<name>`. Paste the cluster's kubeconfig, and in the token box the token this command prints:
@@ -97,7 +97,7 @@ Each command below is a complete install. To combine them, put their flags on on
 Is netatlas already installed? Use `helm upgrade` with the same flags and `--reset-then-reuse-values`, which keeps the values you set. To turn Kubescape on, apply its CRDs first ([Turn Kubescape on](https://netatlas.dev/docs/kubescape.html#turn-kubescape-on)), then run:
 
 ```sh
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --reset-then-reuse-values --set kubescape-operator.enabled=true
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --reset-then-reuse-values --set kubescape-operator.enabled=true
 ```
 
 ### Kubescape's findings
@@ -107,7 +107,7 @@ Adds Kubescape, so netatlas shows each workload's findings, the calls Kubescape'
 Kubescape's accounts can then read every Secret of the cluster, netatlas's password and tokens among them. Add `--set kubescape-operator.global.enableClusterWideSecretAccess=false` to take that away. [Kubescape and Secrets](https://netatlas.dev/docs/kubescape.html#kubescape-and-secrets) says what you lose.
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true
 ```
 
 A cluster that already runs a Kubescape installed with Kubescape's own chart keeps it, and leaves this flag off ([Install Kubescape](https://netatlas.dev/docs/findings.html#install-kubescape)).
@@ -130,7 +130,7 @@ clusters:
 The chart's default list holds only the cluster netatlas runs in. Your list replaces it, so it names that cluster again. Install with that file:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace -f values.yaml
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --create-namespace -f values.yaml
 ```
 
 To show the traffic of a cluster added on the page, list it with clusters[].login.type: added and its Prometheus. For a Prometheus with a login or a private CA, or one for several clusters, see [Connect netatlas to Prometheus](https://netatlas.dev/docs/traffic.html#connect-netatlas-to-prometheus).
@@ -142,16 +142,23 @@ Adds an Ingress, so you open netatlas at a host name instead of a port-forward. 
 Replace `nginx`, `netatlas.example.com` and `netatlas-tls` with your ingress class, host and Secret:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=netatlas.example.com --set ingress.tls.secretName=netatlas-tls
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --namespace netatlas --create-namespace --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=netatlas.example.com --set ingress.tls.secretName=netatlas-tls
 ```
+
+## Upgrading from 0.6.0
+
+Upgrade netatlas with the flags you installed it with and `--reset-then-reuse-values`, as Add to your install above says. Then, in this order:
+
+1. Set up each cluster added on the page again ([Set it up again](https://netatlas.dev/docs/clusters.html#set-it-up-again)). netatlas now reads EndpointSlices, and in a cluster with no access release the setup grants that. In a cluster with an access release, a setup from a pasted kubeconfig makes nothing, and deletes what an earlier setup made beside the release ([What an earlier setup left](https://netatlas.dev/docs/access-mode.html#what-an-earlier-setup-left)). Beside an access release older than 0.6.0, it then stops with `may not make its own token: upgrade the access release in <cluster>.` A setup with a token of netatlas's account changes nothing there.
+2. Upgrade each access release ([Upgrades](https://netatlas.dev/docs/access-mode.html#upgrades) gives the command). The upgrade lets netatlas read EndpointSlices there. Add `--set access.writer=true` where a netatlas in mode writer should apply NetworkPolicies there with its own account. Then set up again each cluster whose setup stopped in step 1. A cluster that netatlas reads with a role of your own making needs get, list and watch on EndpointSlices (discovery.k8s.io) added to that role by hand.
 
 ## Upgrading from 0.5
 
 Upgrade netatlas with the flags you installed it with and `--reset-then-reuse-values`, as Add to your install above says. Then, in this order:
 
-1. Upgrade each access release ([Upgrades](https://netatlas.dev/docs/access-mode.html#upgrades) gives the command). `--set access.writer=true` lets netatlas's account create and update NetworkPolicies in every namespace of that cluster, which no 0.5 access release granted, and a netatlas in mode writer sets up a cluster with a token of its account only with it. Add the flag where such a netatlas reads that cluster and no setup from a pasted kubeconfig made the writer role there; where one did, leave it out, because Helm refuses to take over that role ([When Helm refuses the upgrade](https://netatlas.dev/docs/access-mode.html#when-helm-refuses-the-upgrade)). The upgrade adds the Role and RoleBinding `netatlas-renew`, with which netatlas renews its token there. Where the release made the Secret `netatlas-token`, as 0.5 did unless `token.create` was false, the upgrade deletes it, which ends the token in it.
-2. A cluster listed with `clusters[].login.type: token` that netatlas reads with a copy of an access release's `netatlas-token` stops working when that release is upgraded, because the upgrade ends the token an earlier release made. List it with a token of your own making, or with `clusters[].login.type: added` and press Add it on the Overview ([A cluster read with a token](https://netatlas.dev/docs/clusters.html#a-cluster-read-with-a-token)). The hint netatlas gives to upgrade the access release of such a cluster says the same.
-3. Set up each cluster added on the page again: 0.6.0 does not read the tokens 0.5 kept, which had no expiry. Until then netatlas sends nothing to the cluster, and its row says `Unreachable since` with the reason, and has Set it up again. A setup from a pasted kubeconfig also deletes the Secret `netatlas-token` that 0.5's setup made there, which ends the old token ([Set it up again](https://netatlas.dev/docs/clusters.html#set-it-up-again)).
+1. Set up each cluster added on the page again: netatlas no longer reads the tokens 0.5 kept, which had no expiry. Until then netatlas sends nothing to the cluster, and its row says `Unreachable since` with the reason, and has Set it up again. A setup from a pasted kubeconfig deletes the Secret `netatlas-token` that 0.5's setup made there, which ends the old token ([Set it up again](https://netatlas.dev/docs/clusters.html#set-it-up-again)). In a cluster with an access release, it makes nothing and deletes the ClusterRole and ClusterRoleBinding `netatlas-writer` where 0.5's setup made them. It then stops with `may not make its own token: upgrade the access release in <cluster>.`, because no 0.5 access release has the Role `netatlas-renew`.
+2. Upgrade each access release ([Upgrades](https://netatlas.dev/docs/access-mode.html#upgrades) gives the command). `--set access.writer=true` lets netatlas's account create and update NetworkPolicies in every namespace of that cluster, which no 0.5 access release granted: add it where a netatlas in mode writer should apply NetworkPolicies there with its own account. The upgrade adds the Role and RoleBinding `netatlas-renew`, with which netatlas renews its token there. Where the release made the Secret `netatlas-token`, as 0.5 did unless `token.create` was false, the upgrade deletes it, which ends the token in it. Then set up again each cluster whose setup stopped in step 1. A cluster that netatlas reads with a role of your own making needs get, list and watch on EndpointSlices (discovery.k8s.io) added to that role by hand.
+3. A cluster listed with `clusters[].login.type: token` that netatlas reads with a copy of an access release's `netatlas-token` stops working when that release is upgraded, because the upgrade ends the token an earlier release made. List it with a token of your own making, or with `clusters[].login.type: added` and press Add it on the Overview ([A cluster read with a token](https://netatlas.dev/docs/clusters.html#a-cluster-read-with-a-token)). The hint netatlas gives to upgrade the access release of such a cluster says the same.
 4. `token.create` does nothing now, because no release makes a token Secret. `--reset-then-reuse-values` keeps a value you set for it, which is harmless: leave it out of your values files from now on.
 5. Sign-in through oauth2-proxy is off unless you turn it on with `login.type: proxy`, so the sign-in page stays as it was: nothing to do ([Identity proxy](https://netatlas.dev/docs/identity-proxy.html)).
 
@@ -167,7 +174,7 @@ A 0.4.0 release cannot be upgraded to 0.5.0 or later. [Upgrading](https://netatl
 - With `login.type: proxy`, oauth2-proxy runs beside netatlas in its pod and signs people in with your identity provider, and netatlas shows and logs the name of each person ([Identity proxy](https://netatlas.dev/docs/identity-proxy.html)). `login.proxy.writers` names the only people who may change things with netatlas's own account, and empty means everyone who signs in may.
 - With the ingress off, the chart's NetworkPolicy keeps other pods in the cluster off netatlas, except a pod that runs in its node's own network, so `kubectl port-forward` is the way in. A cluster with no NetworkPolicy enforcer ignores it. netatlas answers only to the host names the chart knows: its Service's names (`<release>`, `<release>.<namespace>.svc` and `<release>.<namespace>.svc.cluster.local`), `ingress.host` while the ingress is on, the host of `login.proxy.address` with `login.type: proxy`, `localhost`, IP addresses, and the names in `allowedHosts`, each a bare host name. A proxy in a pod of its own, rather than this chart's ingress, also needs `networkPolicy.enabled: false`, or a NetworkPolicy of yours that admits it.
 - netatlas never reads the Secrets of the clusters it shows. The only objects of yours it changes are NetworkPolicies: by default it applies them with its own account for whoever is signed in, or you apply them with your own token. With mode viewer its account changes no NetworkPolicy. In netatlas's own namespace its account may also patch two Secrets by name, `<release>-clusters` and, while netatlas makes the password, `<release>-login`, and a patch answers with the Secret, so it reads those two. It reads no other Secret of its own cluster.
-- netatlas watches namespaces, pods, Services, ReplicaSets, Jobs, DaemonSets, Gateways, GatewayClasses, NetworkPolicies, AuthorizationPolicies, ServiceEntries and Sidecars, and the ConfigMap istio, which is Istio's mesh config: no other ConfigMap is read. Services, Gateways and GatewayClasses tell it which Istio waypoint, if any, decides calls to a workload, and it reads the Gateways and GatewayClasses only where the cluster serves the Gateway API. Where Kubescape is installed, it lists and reads Kubescape's results, the connections it saw and the NetworkPolicies it suggests, six kinds of the API group `spdx.softwarecomposition.kubescape.io`, and never watches them.
+- netatlas watches namespaces, pods, Services, ReplicaSets, Jobs, DaemonSets, EndpointSlices, Gateways, GatewayClasses, NetworkPolicies, AuthorizationPolicies, ServiceEntries and Sidecars, and the ConfigMap istio, which is Istio's mesh config: no other ConfigMap is read. Services, EndpointSlices, ServiceEntries, Gateways and GatewayClasses tell it which Istio waypoint, if any, decides calls to a workload, and it reads the Gateways and GatewayClasses only where the cluster serves the Gateway API. Where Kubescape is installed, it lists and reads Kubescape's results, the connections it saw and the NetworkPolicies it suggests, six kinds of the API group `spdx.softwarecomposition.kubescape.io`, and never watches them.
 - For a cluster read with `login.type: inCluster`, which the default `clusters` list holds, the chart's ClusterRole grants get, list and watch on what it watches, list on Kubescape's two kinds of summaries, get and list on its images' lists of vulnerabilities and its container profiles, get on its full configuration scans and its generated network policies, and nothing else. In writer mode a second ClusterRole adds create and update on NetworkPolicies, and no delete. Neither role reads Secrets. Access mode grants the reader role, and with `access.writer` the writer role. A later release can add rules: a cluster read with a token or with the pod's AWS role needs its own access upgraded or applied again ([Grant the access again](https://netatlas.dev/docs/findings.html#grant-the-access-again)).
 - Apply and Create policy write with netatlas's own account, in every namespace but those of `apply.refusedNamespaces` and netatlas's own, or with your own token, so Kubernetes decides whether you may change or create the policy. The token is sent in that one request and is not stored, logged or shown again.
 - Clusters are added on the page: you paste a kubeconfig for a cluster once, netatlas makes its own account there and a token of it, keeps only that token in `<release>-clusters`, and forgets the paste. The token lasts at most a day, and netatlas renews it at least every hour ([Clusters](https://netatlas.dev/docs/clusters.html#add-a-cluster-on-the-page)).

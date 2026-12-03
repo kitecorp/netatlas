@@ -6,6 +6,7 @@ export const EXPECTED = [
   'apps/daemonsets',
   'apps/replicasets',
   'batch/jobs',
+  'discovery.k8s.io/endpointslices',
   'gateway.networking.k8s.io/gatewayclasses',
   'gateway.networking.k8s.io/gateways',
   'networking.istio.io/serviceentries',

@@ -26,7 +26,8 @@ export type WatchedKind =
   | 'sidecars'
   | 'services'
   | 'gateways'
-  | 'gatewayclasses';
+  | 'gatewayclasses'
+  | 'endpointslices';
 
 export interface PolicyRef {
   readonly kind: 'NetworkPolicy' | 'AuthorizationPolicy';
@@ -58,6 +59,13 @@ export interface PodInfo {
   readonly containers: readonly string[];
   /** The names of its init containers alone, so a page can tell them from the app containers `containers` lists first. */
   readonly initContainers: readonly string[];
+  /**
+   * Its addresses: each of `status.podIPs`, else `status.podIP`, else none yet, in the one form the reader keeps every
+   * address in (`canonicalAddress`). An endpoint of an EndpointSlice, or a ServiceEntry, may give a pod's address
+   * without naming the pod, and a call to that address still reaches the pod, so only the address tells which pod it
+   * is.
+   */
+  readonly ips: readonly string[];
   readonly istioRevision?: string;
   readonly proxyRole?: ProxyRole;
   /**
@@ -212,6 +220,8 @@ export interface ServiceEntrySpec {
   /** `ports` maps a port's name to the endpoint's own port for it (WorkloadEntry.ports). */
   readonly endpoints?: readonly { readonly address?: string; readonly ports?: Readonly<Record<string, number>> }[];
   readonly exportTo?: readonly string[];
+  /** The pods of its own namespace it sends calls to, by their labels; it selects none with no labels. */
+  readonly workloadSelector?: { readonly labels?: Labels };
   readonly [k: string]: unknown;
 }
 
@@ -262,13 +272,36 @@ export interface ServiceInfo {
   readonly namespace: string;
   readonly name: string;
   readonly labels: Labels;
-  /** Its `spec.selector`; empty for a Service without one, whose endpoints netatlas does not read. */
+  /** Its `spec.selector`; empty for a Service without one, whose pods only its EndpointSlices name. */
   readonly selector: Labels;
   /**
    * No cluster IP: `clusterIP: None`, whose calls go to pod addresses, or type ExternalName, whose name resolves to another
    * host. A call to it is never addressed to a Service address.
    */
   readonly headless: boolean;
+  /** Type ExternalName, which Istio builds no Service for in ambient mode, so that an EndpointSlice of it sends no call. */
+  readonly externalName?: true;
+}
+
+/**
+ * An EndpointSlice of discovery.k8s.io/v1 as far as the ways in to a pod read it: the Service it belongs to, and the pods
+ * and addresses its endpoints send that Service's calls to, in any namespace. It reaches the browser, so nothing else of
+ * it is kept: no UID of the pod an endpoint names, no ports, hostname, node or zone.
+ */
+export interface EndpointSliceInfo {
+  readonly namespace: string;
+  readonly name: string;
+  /** Its label `kubernetes.io/service-name`, or `''` when absent: an empty name matches no Service. */
+  readonly service: string;
+  /** Its `addressType` as written: `IPv4`, `IPv6` or `FQDN`. */
+  readonly addressType: string;
+  /**
+   * For each endpoint whose targetRef is a Pod, that pod, in the slice's own namespace when the targetRef names none,
+   * whatever the endpoint's conditions, with the endpoint's addresses, which another pod may have.
+   */
+  readonly pods: readonly { readonly namespace: string; readonly name: string; readonly addresses: readonly string[] }[];
+  /** The addresses, in order, of each endpoint with no Pod targetRef, whatever its conditions. */
+  readonly addresses: readonly string[];
 }
 
 /** A Gateway listener as Istio reads it to tell which namespaces may use a waypoint. */
@@ -331,6 +364,8 @@ export interface ClusterResources {
   /** Many clusters leave out the Gateway API's CRDs: a cluster without them has no Gateway and so no waypoint. */
   readonly gateways: readonly GatewayInfo[] | NotServed;
   readonly gatewayClasses: readonly GatewayClassInfo[] | NotServed;
+  /** Every cluster serves EndpointSlices, so a list is all there is to say: empty when none exist or readErrors names the kind. */
+  readonly endpointSlices: readonly EndpointSliceInfo[];
 }
 
 /** One cluster as the views read it: its status, and the last resources read from it (kept while it is unreachable). */

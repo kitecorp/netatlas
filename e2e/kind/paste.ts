@@ -97,6 +97,14 @@ export async function stepLines(page: Page): Promise<string[]> {
   return (await page.getByRole('listitem').allTextContents()).map((text) => text.trim()).filter((text) => STEP_LINE.test(text));
 }
 
+/**
+ * Every line the page lists for the setup, in order: its steps and its notes, each note in its place between the steps.
+ * The result is not among them: the page shows it below the list.
+ */
+export async function setupLines(page: Page): Promise<string[]> {
+  return (await page.getByRole('list', { name: 'Setup steps', exact: true }).getByRole('listitem').allTextContents()).map((text) => text.trim());
+}
+
 /** The user netatlas reads atlas-b with: the ServiceAccount of the access release scripts/e2e/kubescape.sh installs there. */
 export const NETATLAS_IN_ATLAS_B = 'system:serviceaccount:netatlas-access:netatlas';
 
@@ -117,9 +125,10 @@ const isKubeObject = (v: unknown): v is KubeObject =>
   typeof v === 'object' && v !== null && typeof (v as KubeObject).kind === 'string' && typeof (v as KubeObject).metadata?.name === 'string';
 
 /**
- * atlas-b's ClusterRole and ClusterRoleBinding netatlas-writer as JSON, role first. A setup from an admin paste made them
- * (global setup's add of atlas-b), and they let netatlas's account write NetworkPolicies in atlas-b. They are RBAC
- * objects, which hold no Secret and nothing secret.
+ * atlas-b's ClusterRole and ClusterRoleBinding netatlas-writer as JSON, role first. atlas-b's access release makes them
+ * (scripts/e2e/kubescape.sh installs it with access.writer=true), and they let netatlas's account write NetworkPolicies
+ * in atlas-b. They are RBAC objects, which hold no Secret and nothing secret, and they keep Helm's label and annotations,
+ * so one made again from them is still the release's.
  */
 export function readWriterObjects(): KubeObject[] {
   const list: unknown = JSON.parse(kubectl(ATLAS_B, 'get', 'clusterrole/netatlas-writer', 'clusterrolebinding/netatlas-writer', '--output', 'json'));

@@ -18,6 +18,7 @@ export interface ResourcesInput {
   readonly services: ClusterResources['services'];
   readonly gateways: ClusterResources['gateways'];
   readonly gatewayClasses: ClusterResources['gatewayClasses'];
+  readonly endpointSlices: ClusterResources['endpointSlices'];
 }
 
 const FINISHED = new Set(['Succeeded', 'Failed']);
@@ -44,5 +45,6 @@ export function buildResources(input: ResourcesInput): ClusterResources {
     services: input.services,
     gateways: input.gateways,
     gatewayClasses: input.gatewayClasses,
+    endpointSlices: input.endpointSlices,
   };
 }

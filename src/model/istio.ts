@@ -3,7 +3,7 @@ import { joinNames } from './format';
 import { isIngressGateway, isWaypoint, type ProxySigns } from './istio-proxies';
 import { matchesSelector } from './selectors';
 import type { AuthorizationPolicyObject, ClusterResources, IstioOperation, IstioRule, IstioSource, PolicyRef } from './types';
-import { ambientWaysIn, counts, targetOutcomes, targetsOf, waypointAccounts, waypointText, type WayThrough } from './waypoints';
+import { ambientWaysIn, counts, targetOutcomes, targetsOf, untoldForEveryCaller, waypointAccounts, waypointText, type WayThrough } from './waypoints';
 
 export interface IstioEdge {
   readonly from: string;
@@ -20,9 +20,9 @@ export interface IstioEdge {
   /**
    * Set on an edge from a caller that may reach the callee through a waypoint: which way in its calls take.
    * `straight to its pods`, judged by the callee's selector policies alone; `through waypoint shop / waypoint, to Service
-   * recommender` or `..., to its pods`, judged at the waypoint and then at the pods; `through waypoint shop / waypoint`
-   * where every way through that waypoint gives the same answer. An ingress gateway's way through a waypoint ends `, if
-   * istiod sends ingress calls through waypoints`.
+   * recommender`, `..., to ServiceEntry legacy-vm` or `..., to its pods`, judged at the waypoint and then at the pods;
+   * `through waypoint shop / waypoint` where every way through that waypoint gives the same answer. An ingress gateway's
+   * way through a waypoint ends `, if istiod sends ingress calls through waypoints`.
    */
   readonly way?: typeof STRAIGHT | `through waypoint ${string}`;
 }
@@ -42,10 +42,10 @@ export interface IstioResult {
    * The pairs of workloads whose every call Istio refuses, whichever pods make and serve it and whichever way in it
    * takes, sorted by caller and callee. An edge's absence does not say this: a callee with only DENY policies (or, in
    * ambient, only CUSTOM ones) has no edge and lets in every caller no DENY rule matches. A pair whose caller may reach
-   * the callee through a waypoint as well as straight to its pods is here only when every way refuses it. None from a
-   * caller that may pass a waypoint is here while a Service of the callee's namespace with no selector uses a waypoint,
-   * or one netatlas cannot tell: its calls may pass that waypoint and reach pods netatlas does not read, so netatlas
-   * cannot judge that way in.
+   * the callee through a waypoint as well as straight to its pods is here only when every way refuses it. None is here
+   * whose caller may take a way in that netatlas cannot judge (`ambientWaysIn`'s `untold`): to an address of the
+   * callee's that an EndpointSlice lists without naming the pod, through a Service that reaches the callee only by an
+   * EndpointSlice and whose waypoint netatlas cannot tell, or by any Service while netatlas may not read EndpointSlices.
    */
   readonly denied: readonly { readonly from: string; readonly to: string }[];
   /**
@@ -388,7 +388,7 @@ const letsInAny = (grants: readonly Grant[]) => grants.some((g) => g.label === A
 
 /**
  * A call addressed to a pod, as the waypoint judges it without and with the policies attached to the Services that
- * select the pod: Istio 1.32.0's code applies the narrower reading, and its documentation does not say which (WayThrough's
+ * reach the pod: Istio 1.32.0's code applies the narrower reading, and its documentation does not say which (WayThrough's
  * `wider`), so the answer is one that holds under either. Where both readings let in any request, the call gets in
  * whichever applies: it is allowed, by the policies of both, each once, and those are the wider reading's grants.
  * Neither reading then has a CUSTOM or DENY policy that may refuse, which would make every grant depend on the request,
@@ -470,7 +470,7 @@ export function evaluateAuthorizationPolicies(r: ClusterResources): IstioResult 
         }
       }
     }
-    const ways = ambientWaysIn(r, b.workloadId, b);
+    const ways = ambientWaysIn(r, b.workloadId, b), everyCaller = untoldForEveryCaller(r, b);
     // Nothing decides a call straight to pods whose proxy enforces no policy, so only a way through a waypoint is left.
     if (!(enforced && applies.length) && !ways.through.length) continue;
     const atPods = (src: Source): Judged => (enforced ? judge(applies, src, b.mesh === 'ambient') : NOTHING_DECIDES);
@@ -517,8 +517,10 @@ export function evaluateAuthorizationPolicies(r: ClusterResources): IstioResult 
       };
       // Where every way netatlas judges refuses the call, a way it cannot judge (`untold`) that the caller may take, by
       // the same rule as a way through, may still let it in: the pair is then not refused for certain, and a recorded
-      // call into it cannot be judged, as where the ways differ.
-      const untold = ways.untold.some(mayPass);
+      // call into it cannot be judged, as where the ways differ. A caller in the mesh with any proxy takes the way an
+      // entry's addresses give (`untoldForEveryCaller`); a pod outside the mesh calls the address in plain text anyway,
+      // which its way straight already judges.
+      const untold = ways.untold.some(mayPass) || (everyCaller && !outside);
       const refuse = () => {
         if (untold) disagree.set(pairKey(a.workloadId, b.workloadId), { from: a.workloadId, to: b.workloadId });
         else count(refused, a, b);
@@ -544,7 +546,8 @@ export function evaluateAuthorizationPolicies(r: ClusterResources): IstioResult 
         const merged = lead !== undefined && others.length > 0 && others.every((x) => sameJudged(x.answer, lead.answer));
         for (const { w, answer } of merged ? [lead] : group) {
           if (answer.refused) continue;
-          const note: `through waypoint ${string}` = `through waypoint ${waypointText(waypoint)}${merged ? '' : w.service === undefined ? ', to its pods' : `, to Service ${w.service}`}`;
+          const to = w.service !== undefined ? `, to Service ${w.service}` : w.serviceEntry !== undefined ? `, to ServiceEntry ${w.serviceEntry}` : ', to its pods';
+          const note: `through waypoint ${string}` = `through waypoint ${waypointText(waypoint)}${merged ? '' : to}`;
           emit(answer.grants, ingress ? `${note}, if istiod sends ingress calls through waypoints` : note, unsure);
         }
       }

@@ -6,16 +6,23 @@ import { drawnTextsOf } from '../kind/lines';
 // What Istio does with a policy at a waypoint, asked of Istio itself, beside what netatlas's Policy map says of it.
 // scripts/e2e/ambient.sh makes the cluster netatlas-ambient: the namespace shop in ambient mode and bound to the
 // waypoint shop/waypoint, which takes service traffic only (Istio's default), and fortio's servers recommender,
-// frontend and cart, each with a ServiceAccount of its own name; only recommender has a Service. Each test puts its
-// policies in place, waits until Istio answers each call as the test says, then reads the page. netatlas judges a call
-// through the waypoint as Istio does, in two steps: the waypoint's policies with the caller's identity, then
-// recommender's selector policies with the waypoint's.
+// frontend and cart, each with a ServiceAccount of its own name; only recommender has a Service in shop. The namespace
+// legacy, outside the mesh, holds recommender-legacy, a Service with no selector, whose EndpointSlice the last test
+// makes. Each test puts its policies in place, waits until Istio answers each call as the test says, then reads the
+// page. netatlas judges a call through the waypoint as Istio does, in two steps: the waypoint's policies with the
+// caller's identity, then recommender's selector policies with the waypoint's.
 
 const AMBIENT = 'kind-netatlas-ambient';
 const SHOP = 'shop';
 
 /** recommender's Service: a call to it from a pod in ambient mode passes the waypoint the Service uses. */
 const SERVICE_URL = 'http://recommender.shop:8080/';
+
+const LEGACY = 'legacy';
+/** recommender-legacy's EndpointSlice, which the last test makes and the after-hook deletes. */
+const LEGACY_SLICE = 'recommender-legacy-1';
+/** recommender-legacy, in a namespace with no waypoint: a call to it goes to the pods its EndpointSlice names. */
+const LEGACY_URL = 'http://recommender-legacy.legacy:8080/';
 
 // Istio makes the waypoint's Deployment and its ServiceAccount for the Gateway waypoint, and names both after it ("A
 // waypoint uses the service account named after its Gateway", https://istio.io/latest/docs/ambient/usage/waypoint/).
@@ -90,14 +97,20 @@ function withRemedy() {
   applyObject(AMBIENT, REQUIRE_WAYPOINT);
 }
 
-/** The address of recommender's one pod: a call to it skips the waypoint, which takes service traffic only. */
-function podUrl(): string {
-  const [address, ...more] = kubectl(AMBIENT, '--namespace', SHOP, 'get', 'pods', '--selector', 'app=recommender', '--output', 'jsonpath={.items[*].status.podIP}')
-    .split(' ')
+/** recommender's one pod: its name, its UID and its address. */
+function recommenderPod(): { name: string; uid: string; address: string } {
+  const pods = kubectl(AMBIENT, '--namespace', SHOP, 'get', 'pods', '--selector', 'app=recommender', '--output', 'jsonpath={range .items[*]}{.metadata.name} {.metadata.uid} {.status.podIP}{"\\n"}{end}')
+    .split('\n')
     .filter(Boolean);
-  if (address === undefined || more.length) throw new Error(`recommender in ${SHOP} should have one pod address, and has: ${[address, ...more].join(' ')}`);
-  return `http://${address}:8080/`;
+  const [name, uid, address, ...rest] = pods[0]?.split(' ').filter(Boolean) ?? [];
+  if (pods.length !== 1 || name === undefined || uid === undefined || address === undefined || rest.length) {
+    throw new Error(`recommender in ${SHOP} should have one pod with an address, and has: ${pods.join('; ')}`);
+  }
+  return { name, uid, address };
 }
+
+/** The address of recommender's one pod: a call to it skips the waypoint, which takes service traffic only. */
+const podUrl = (): string => `http://${recommenderPod().address}:8080/`;
 
 /**
  * What a pod of the Deployment `from` gets from `url` (fortioCurl), or what fortio printed when it gave no status at
@@ -140,6 +153,8 @@ async function recommenderPanel(page: Page, box: Locator): Promise<Locator> {
 
 test.afterAll(() => {
   kubectl(AMBIENT, '--namespace', SHOP, 'delete', 'authorizationpolicy', 'recommender-at-service', 'require-waypoint', '--ignore-not-found');
+  // A rerun starts without the slice, as the cluster was made.
+  kubectl(AMBIENT, '--namespace', LEGACY, 'delete', 'endpointslice', LEGACY_SLICE, '--ignore-not-found');
 });
 
 test("a call through the waypoint that its policy refuses: Istio refuses cart and lets frontend in, and the map draws frontend's line through the waypoint alone", async ({ page }) => {
@@ -199,4 +214,35 @@ test("with Istio's remedy only the waypoint reaches the pod: ztunnel refuses car
   await expect
     .soft(panel.getByRole('region', { name: 'May call it', exact: true }).getByRole('listitem'))
     .toHaveText([`${FRONTEND_THROUGH_WAYPOINT}any request`, `${WAYPOINT_WORKLOAD}any request`], { timeout: PAGE_WAIT });
+});
+
+test("a Service of another namespace with no selector, whose EndpointSlice names recommender's pod: Istio sends cart's calls straight past the waypoint, and the panel names that Service among the calls that skip it", async ({ page }) => {
+  atServiceAlone();
+  const pod = recommenderPod();
+  // The slice names the pod with its UID: Istio 1.32.0 lists a Service among a pod's Services through an EndpointSlice
+  // only when the endpoint's Pod targetRef carries that pod's UID (pilot/pkg/serviceregistry/ambient/workloads.go), and
+  // ztunnel sends a call to the Service only to the pods listed so.
+  applyObject(AMBIENT, {
+    apiVersion: 'discovery.k8s.io/v1',
+    kind: 'EndpointSlice',
+    metadata: { name: LEGACY_SLICE, namespace: LEGACY, labels: { 'kubernetes.io/service-name': 'recommender-legacy' } },
+    addressType: 'IPv4',
+    ports: [{ name: 'http', port: 8080, protocol: 'TCP' }],
+    endpoints: [{ addresses: [pod.address], targetRef: { kind: 'Pod', namespace: SHOP, name: pod.name, uid: pod.uid } }],
+  });
+  // Read from Istio's code at 1.32.0, not yet measured: recommender-legacy uses no waypoint, so ztunnel sends cart's
+  // call to recommender's pod, where no policy decides it. The ambient job in CI confirms it.
+  await expectAnswer('cart', LEGACY_URL, ANSWERED, 'status 200');
+  await expectAnswer('cart', SERVICE_URL, WAYPOINT_REFUSAL, "the waypoint's refusal, status 403");
+
+  const panel = await recommenderPanel(page, await recommenderBox(page));
+  await expect
+    .soft(panel.getByText(
+      `Calls to its Service recommender from pods in ambient mode pass its waypoint shop / waypoint, which applies recommender-at-service. Calls to its Service legacy / recommender-legacy, calls straight to its pods, and calls from sidecars, gateways and pods outside the mesh, skip the waypoint. To make every call pass the waypoint, Istio advises an ALLOW AuthorizationPolicy with a selector that admits only the waypoint's identity, ${WAYPOINT_IDENTITY}.`,
+      { exact: true },
+    ))
+    .toBeVisible({ timeout: PAGE_WAIT });
+  // The sentence above shows once the page has read the slice. netatlas reads the pod the slice names, so it can tell
+  // which way the calls take, and gives no reason why it cannot.
+  await expect.soft(panel.getByText(/^netatlas cannot tell/)).toHaveCount(0);
 });

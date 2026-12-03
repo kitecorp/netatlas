@@ -20,6 +20,7 @@ const pod = (namespace: string, app: string): PodInfo => ({
   mesh: 'none',
   containers: ['app'],
   initContainers: [],
+  ips: [],
 });
 
 /** `open` workloads no policy selects, and one workload `web` that `policies` NetworkPolicies select. */
@@ -41,6 +42,7 @@ function cluster(namespace: string, open: number, policies: number, enforcer: Cl
     services: [],
     gateways: 'not-installed',
     gatewayClasses: 'not-installed',
+    endpointSlices: [],
   };
 }
 

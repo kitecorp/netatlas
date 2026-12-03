@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { cannotReadLines, outboundCannotReadLines } from './cannot-read';
-import { AMBIENT_SHOP, RECOMMENDER_AT_SERVICE, SHOP, withPolicies } from './fixtures/shop';
+import { AMBIENT_SHOP, RECOMMENDER_AT_SERVICE, SHOP, WAYPOINT_SHOP, withPolicies } from './fixtures/shop';
 import type { ClusterResources, WatchedKind } from './types';
 
 /** `r` as a reader delivers it when the API server refuses these kinds: each named in readErrors. */
@@ -21,7 +21,7 @@ it.each<[string, ClusterResources, string[]]>([
     ["Cannot read ServiceEntries: netatlas's role does not allow it.", "Cannot read Sidecars: netatlas's role does not allow it."],
   ],
   [
-    'every kind refused, in another order',
+    'every kind but Services, Gateways, GatewayClasses and EndpointSlices refused, in another order',
     refusing('sidecars', 'serviceentries', 'daemonsets', 'jobs', 'replicasets', 'authorizationpolicies', 'networkpolicies', 'pods', 'namespaces'),
     [
       "Cannot read Namespaces: netatlas's role does not allow it.",
@@ -47,7 +47,7 @@ it.each<[string, ClusterResources, string[]]>([
   ['Gateways refused, with a policy attached by targetRefs and no pod in ambient mode', refusingIn(withPolicies(SHOP, RECOMMENDER_AT_SERVICE), 'gateways'), ["Cannot read Gateways: netatlas's role does not allow it."]],
   ['all three refused, with neither a pod in ambient mode nor a policy attached by targetRefs', refusing('services', 'gateways', 'gatewayclasses'), []],
   [
-    'every kind refused, with pods in ambient mode, in another order',
+    'every kind but EndpointSlices refused, with pods in ambient mode, in another order',
     refusingIn(AMBIENT_SHOP, 'gatewayclasses', 'sidecars', 'services', 'serviceentries', 'daemonsets', 'gateways', 'jobs', 'replicasets', 'authorizationpolicies', 'networkpolicies', 'pods', 'namespaces'),
     [
       "Cannot read Namespaces: netatlas's role does not allow it.",
@@ -65,6 +65,27 @@ it.each<[string, ClusterResources, string[]]>([
   ],
 ])('cannotReadLines, where a waypoint may decide calls: %s', (_name, r, expected) => {
   expect(cannotReadLines(r)).toStrictEqual(expected);
+});
+
+/** WAYPOINT_SHOP, whose pods in shop and payments run in ambient mode, refusing Services and EndpointSlices. */
+const REFUSING_SLICES_IN_AMBIENT = refusingIn(WAYPOINT_SHOP, 'services', 'endpointslices');
+
+// A Service's EndpointSlice may name a pod of any namespace, so where a waypoint may decide calls it is one more kind the
+// maps rest on, named after the three that place a waypoint. Where none may, it changes nothing they say.
+it.each<[string, ClusterResources, string[]]>([
+  [
+    'EndpointSlices refused, with a pod in ambient mode: the line follows the three waypoint kinds',
+    REFUSING_SLICES_IN_AMBIENT,
+    ["Cannot read Services: netatlas's role does not allow it.", "Cannot read EndpointSlices: netatlas's role does not allow it."],
+  ],
+  ['EndpointSlices refused, with no pod in ambient mode and no policy attached by targetRef: no line', refusing('endpointslices'), []],
+])('cannotReadLines: %s', (_name, r, expected) => {
+  expect(cannotReadLines(r)).toStrictEqual(expected);
+});
+
+// Outbound reads where a pod's calls go, never which Service sends calls into it.
+it('the Outbound part never lists EndpointSlices', () => {
+  expect(outboundCannotReadLines(REFUSING_SLICES_IN_AMBIENT)).toStrictEqual([]);
 });
 
 // Outbound rests on none of the kinds that place a waypoint, so its part names none of their lines, even with pods in

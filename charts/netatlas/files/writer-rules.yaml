@@ -1,7 +1,8 @@
-# The rules of netatlas's writer ClusterRole, granted beside the reader rules in mode writer, in netatlas's own cluster
-# and in each cluster added on the page: Apply writes NetworkPolicies, and nothing else. No delete, and no get: Apply
-# reads the policy from netatlas's cache, and the reader rules grant get. No rule on Secrets: the one netatlas holds is
-# its Role in its own namespace (templates/role.yaml), which the setup never grants in another cluster.
+# The rules of netatlas's writer ClusterRole, granted beside the reader rules in mode writer in netatlas's own cluster,
+# by the setup in a cluster added on the page that has no access release, and by an access release with access.writer:
+# Apply writes NetworkPolicies, and nothing else. No delete, and no get: Apply reads the policy from netatlas's cache,
+# and the reader rules grant get. No rule on Secrets: the one netatlas holds is its Role in its own namespace
+# (templates/role.yaml), which the setup never grants in another cluster.
 # A test compares this file with the grants Apply needs, so the two change together.
 - apiGroups: [networking.k8s.io]
   resources: [networkpolicies]

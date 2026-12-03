@@ -31,6 +31,7 @@ const lookalike: PodInfo = {
   mesh: 'none',
   containers: ['discovery'],
   initContainers: [],
+  ips: [],
 };
 
 /** Closes CoreDNS's egress, so only the rule that a target's own pods are not checked keeps it off the list. */

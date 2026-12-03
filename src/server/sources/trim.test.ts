@@ -1,9 +1,30 @@
-import type { V1DaemonSet, V1Pod, V1Service } from '@kubernetes/client-node';
-import { expect, it } from 'vitest';
-import { WAYPOINT_FOR_ALL, withServices } from '@/model/fixtures/shop';
-import type { MeshSettings } from '@/model/types';
-import { workloadWays } from '@/model/waypoints';
-import { trimDaemonSet, trimGateway, trimGatewayClass, trimMeshConfig, trimPod, trimPolicy, trimService } from './trim';
+import type { V1DaemonSet, V1Endpoint, V1EndpointSlice, V1Pod, V1PodStatus, V1Service } from '@kubernetes/client-node';
+import { describe, expect, it } from 'vitest';
+import { compareText } from '@/model/classes';
+import {
+  AMBIENT_SHOP,
+  deniedInto,
+  disagreeInto,
+  endpointSlice,
+  gateway,
+  legacyOf,
+  RECOMMENDER_DENY_FRONTEND,
+  RECOMMENDER_FRONTEND,
+  recommenderWithoutWaypoint,
+  service,
+  serviceEntry,
+  WAYPOINT_DENY_FRONTEND,
+  WAYPOINT_FOR_ALL,
+  withEndpointSlices,
+  withGateways,
+  withPodIps,
+  withPolicies,
+  withServiceEntries,
+  withServices,
+} from '@/model/fixtures/shop';
+import type { ClusterResources, MeshSettings, PodInfo } from '@/model/types';
+import { ambientWaysIn, workloadWays } from '@/model/waypoints';
+import { trimDaemonSet, trimEndpointSlice, trimGateway, trimGatewayClass, trimMeshConfig, trimPod, trimPolicy, trimService } from './trim';
 
 /** A cart pod as the API returns it, with the fields netatlas must not keep: env from a Secret, volumes, status detail. */
 const cartPod = (): V1Pod => ({
@@ -63,7 +84,28 @@ it('keeps only what the model reads from a pod', () =>
     mesh: 'sidecar',
     containers: ['cart', 'istio-init', 'istio-proxy'],
     initContainers: ['istio-init', 'istio-proxy'],
+    ips: ['10.244.1.17'],
   }));
+
+/** The cart pod with this status in place of its own. */
+const withStatus = (status: V1PodStatus): V1Pod => ({ ...cartPod(), status });
+
+// An EndpointSlice may list a pod's address without naming the pod, and a call to that address reaches the pod all
+// the same, so each pod keeps the addresses it was given: every one of a dual-stack pod's, else the one podIP, and none
+// before it has one. Each is kept in one form, the one the slice's addresses are kept in, so that one address written
+// two ways is still the same address: Istio compares the parsed address, not its text
+// (pilot/pkg/serviceregistry/ambient/workloads.go:1121-1131 at 1.32.0).
+it.each<[string, V1PodStatus, string[]]>([
+  ['an address of each family in podIPs', { phase: 'Running', podIP: '10.244.1.7', podIPs: [{ ip: '10.244.1.7' }, { ip: 'fd00::7' }] }, ['10.244.1.7', 'fd00::7']],
+  ['only a podIP', { phase: 'Running', podIP: '10.244.1.8' }, ['10.244.1.8']],
+  ['neither, as a pod not yet scheduled', { phase: 'Pending' }, []],
+  [
+    'an IPv6 address in upper case with its zeros written out, in its short lower-case form',
+    { phase: 'Running', podIP: '10.244.1.7', podIPs: [{ ip: '10.244.1.7' }, { ip: 'FD00:10:244:0:0:0:0:7' }] },
+    ['10.244.1.7', 'fd00:10:244::7'],
+  ],
+  ['an IPv4 address written as IPv4-mapped IPv6, as the IPv4 address', { phase: 'Running', podIP: '::ffff:10.244.1.8' }, ['10.244.1.8']],
+])('a pod keeps its addresses: %s', (_case, status, expected) => expect(trimPod(withStatus(status)).ips).toStrictEqual(expected));
 
 // Kubescape may hold no record of an init container that has ended (the node-agent job found none for one that ran
 // about a second; Istio's native sidecar, an init container that keeps running, has one). The model has to tell such a
@@ -286,8 +328,11 @@ it('keeps only what the model reads from a Service', () =>
 it('reads a Service whose clusterIP is None as headless', () => expect(trimService(cartService('None')).headless).toBe(true));
 
 // An ExternalName Service has no cluster IP and no selector: its name resolves to another host, so a call to it never
-// reaches a pod through it, and it is never a way straight to one. It is read as a Service with no cluster IP.
-it('reads an ExternalName Service, which has no cluster IP, as one without a cluster IP', () =>
+// reaches a pod through it, and it is never a way straight to one. It is read as a Service with no cluster IP, and
+// marked as an ExternalName one, which Istio builds no Service of its own for in ambient mode
+// (pilot/pkg/serviceregistry/ambient/services.go:253-260 at 1.32.0), so that an EndpointSlice labelled with its name
+// adds nothing, where one of a headless Service still names the pods its calls go to.
+it('reads an ExternalName Service, which has no cluster IP, as one without a cluster IP, marked as an ExternalName Service', () =>
   expect(
     trimService({
       apiVersion: 'v1',
@@ -296,7 +341,7 @@ it('reads an ExternalName Service, which has no cluster IP, as one without a clu
       spec: { type: 'ExternalName', externalName: 'legacy.shop.example', ports: [{ name: 'http', port: 80, protocol: 'TCP' }], sessionAffinity: 'None' },
       status: { loadBalancer: {} },
     }),
-  ).toStrictEqual({ namespace: 'shop', name: 'legacy', labels: {}, selector: {}, headless: true }));
+  ).toStrictEqual({ namespace: 'shop', name: 'legacy', labels: {}, selector: {}, headless: true, externalName: true }));
 
 /**
  * An ExternalName Service that carries a selector matching recommender's pods and names the waypoint of shop. Kubernetes
@@ -318,14 +363,42 @@ it('keeps no selector of an ExternalName Service, which Kubernetes ignores', () 
     labels: { 'istio.io/use-waypoint': 'waypoint' },
     selector: {},
     headless: true,
+    externalName: true,
   }));
 
 // As read, the Service selects none of recommender's pods, so it is no way in to them and leaves nothing untold: only
 // recommender's own Service and its pods use the waypoint.
 it('gives recommender no way in and no reason through an ExternalName Service whose selector would match its pods', () =>
   expect(workloadWays(withServices(WAYPOINT_FOR_ALL, trimService(EXTERNAL_NAME_WITH_SELECTOR)), 'shop/Deployment/recommender')).toStrictEqual({
-    waypoints: [{ waypoint: 'shop/waypoint', services: ['recommender'], pods: true, policies: [] }],
+    waypoints: [{ waypoint: 'shop/waypoint', services: ['recommender'], serviceEntries: [], pods: true, policies: [] }],
     notKnown: [],
+  }));
+
+/** A headless Service legacy of shop, with no selector, that names the waypoint of shop, as the API returns it. */
+const HEADLESS_LEGACY: V1Service = {
+  apiVersion: 'v1',
+  kind: 'Service',
+  metadata: { name: 'legacy', namespace: 'shop', labels: { 'istio.io/use-waypoint': 'waypoint' }, uid: '4e2a7c19-8b5d-4f03-a6e1-9c3b7d5f2e80', resourceVersion: '48307' },
+  spec: { clusterIP: 'None', ports: [{ name: 'http', port: 80, protocol: 'TCP' }], sessionAffinity: 'None' },
+  status: { loadBalancer: {} },
+};
+
+// An EndpointSlice labelled with the name of an ExternalName Service names recommender's pod. Istio has no ambient
+// Service for it, so the slice adds no way and leaves nothing to tell. A headless Service's slice still names the pod
+// its calls go to, and as it names a waypoint, the panel keeps the reason a headless Service gives.
+it.each<[string, V1Service, { service?: string; reason: string }[]]>([
+  ['an ExternalName Service: no reason', EXTERNAL_NAME_WITH_SELECTOR, []],
+  [
+    'a headless Service: its reason',
+    HEADLESS_LEGACY,
+    [{ service: 'legacy', reason: "its Service legacy has no cluster IP, so calls to it go to pod addresses, and Istio's documentation does not say which waypoint they pass" }],
+  ],
+])("what netatlas cannot tell about recommender where an EndpointSlice of legacy names recommender's pod, and legacy is %s", (_name, legacy, notKnown) =>
+  expect(
+    workloadWays(withEndpointSlices(withServices(WAYPOINT_FOR_ALL, trimService(legacy)), endpointSlice('shop', 'legacy-1', 'legacy', [['shop', 'recommender-8f6b5d4c7-z5p9k']])), 'shop/Deployment/recommender'),
+  ).toStrictEqual({
+    waypoints: [{ waypoint: 'shop/waypoint', services: ['recommender'], serviceEntries: [], pods: true, policies: [] }],
+    notKnown,
   }));
 
 /** A Gateway's status as Istio writes it: with the address of the Service it made, or still pending, with none. */
@@ -428,3 +501,324 @@ it("keeps a GatewayClass's inbound binding annotation as inboundBinding", () =>
     labels: {},
     inboundBinding: 'PROXY/15088',
   }));
+
+/**
+ * A hand-made slice of the Service payments/legacy, which has no selector, as the API returns it, with what netatlas does
+ * not keep: its ports, managedFields, and of the pod its first endpoint names, the UID, the host name, the node and the
+ * zone. That endpoint names recommender's pod in shop and is not ready; the others name no pod, and are ready, unmarked
+ * and not ready.
+ */
+const legacySlice = (): V1EndpointSlice => ({
+  apiVersion: 'discovery.k8s.io/v1',
+  kind: 'EndpointSlice',
+  metadata: {
+    name: 'legacy-x7k2p',
+    namespace: 'payments',
+    resourceVersion: '50231',
+    labels: { 'kubernetes.io/service-name': 'legacy' },
+    managedFields: [{ manager: 'kubectl-client-side-apply', operation: 'Update', apiVersion: 'discovery.k8s.io/v1' }],
+  },
+  addressType: 'IPv4',
+  endpoints: [
+    {
+      addresses: ['10.244.1.7'],
+      targetRef: { kind: 'Pod', namespace: 'shop', name: 'recommender-8f6b5d4c7-z5p9k', uid: 'u1' },
+      conditions: { ready: false },
+      hostname: 'recommender-0',
+      nodeName: 'worker-1',
+      zone: 'zone-a',
+    },
+    { addresses: ['10.244.2.9'], conditions: { ready: true } },
+    { addresses: ['10.244.2.10'] },
+    { addresses: ['10.244.2.11'], conditions: { ready: false } },
+  ],
+  ports: [{ name: 'http', port: 8080, protocol: 'TCP' }],
+});
+
+// A pod an endpoint names counts whatever the endpoint's conditions, since Istio takes a pod's health from the pod's
+// own readiness (1.32.0 pilot/pkg/serviceregistry/ambient/workloads.go:706), and it keeps that endpoint's addresses:
+// Istio's waypoints and sidecars send the Service's calls to the slice's address, not to the pod's
+// (pilot/pkg/serviceregistry/kube/controller/endpointslice.go:317 and 349, endpoint_builder.go:121 at 1.32.0), so a pod
+// that has that address may get them. An endpoint that names no pod is kept whatever its conditions too: Istio marks
+// one that is not ready unhealthy (workloads.go:1114-1117), and where its Service publishes addresses that are not
+// ready, a field netatlas does not read, Istio lets ztunnel use it all the same (services.go:668-673;
+// src/state/service.rs:321-328 at ztunnel 1.32.0). The slice reaches the browser, so nothing else is kept.
+it("a slice keeps its Service's name, its address type, each pod its endpoints name with that endpoint's addresses, and the addresses of the endpoints that name none", () =>
+  expect(trimEndpointSlice(legacySlice())).toStrictEqual({
+    namespace: 'payments',
+    name: 'legacy-x7k2p',
+    service: 'legacy',
+    addressType: 'IPv4',
+    pods: [{ namespace: 'shop', name: 'recommender-8f6b5d4c7-z5p9k', addresses: ['10.244.1.7'] }],
+    addresses: ['10.244.2.9', '10.244.2.10', '10.244.2.11'],
+  }));
+
+/** The legacy slice holding only these endpoints. */
+const sliceOf = (endpoints: V1EndpointSlice['endpoints']): V1EndpointSlice => ({ ...legacySlice(), endpoints });
+
+/** What the slice keeps of its endpoints: the pods they name, each with its endpoint's addresses, and the addresses of those that name none. */
+const endpointsOf = (s: V1EndpointSlice) => {
+  const { pods, addresses } = trimEndpointSlice(s);
+  return { pods, addresses };
+};
+
+// A targetRef may leave out the namespace, and then names an object of the slice's own namespace.
+it("a Pod targetRef with no namespace names a pod of the slice's own namespace", () =>
+  expect(endpointsOf(sliceOf([{ addresses: ['10.244.3.4'], targetRef: { kind: 'Pod', name: 'legacy-0' } }]))).toStrictEqual({
+    pods: [{ namespace: 'payments', name: 'legacy-0', addresses: ['10.244.3.4'] }],
+    addresses: [],
+  }));
+
+// The API leaves a targetRef's namespace out when it is empty, so an empty one, which only a hand-made object holds, is
+// read as one left out.
+it("a Pod targetRef with an empty namespace names a pod of the slice's own namespace too", () =>
+  expect(endpointsOf(sliceOf([{ addresses: ['10.244.3.4'], targetRef: { kind: 'Pod', namespace: '', name: 'legacy-0' } }]))).toStrictEqual({
+    pods: [{ namespace: 'payments', name: 'legacy-0', addresses: ['10.244.3.4'] }],
+    addresses: [],
+  }));
+
+// The slice's addresses are kept in the one form the pods' addresses are kept in, so that one address written two ways
+// is the same address, as Istio, which parses each one (workloads.go:1121-1131), reads it. Kubernetes 1.32 and older
+// accept an IPv6 address of a slice in other spellings (pkg/apis/discovery/validation/validation.go:104-105 at
+// v1.32.0), and a slice stored then keeps its spelling after an upgrade.
+it.each<[string, V1EndpointSlice, Pick<ReturnType<typeof trimEndpointSlice>, 'pods' | 'addresses'>]>([
+  [
+    'IPv6 addresses in upper case or with their zeros written out, of an endpoint that names no pod and one that names a pod, in their short lower-case form',
+    {
+      ...sliceOf([
+        { addresses: ['FD00:10:244:0:0:0:0:7'] },
+        { addresses: ['FD00:10:244::9'], targetRef: { kind: 'Pod', namespace: 'shop', name: 'recommender-8f6b5d4c7-z5p9k' } },
+      ]),
+      addressType: 'IPv6',
+    },
+    { pods: [{ namespace: 'shop', name: 'recommender-8f6b5d4c7-z5p9k', addresses: ['fd00:10:244::9'] }], addresses: ['fd00:10:244::7'] },
+  ],
+  ['an IPv4 address written as IPv4-mapped IPv6, as the IPv4 address', sliceOf([{ addresses: ['::ffff:10.244.1.7'] }]), { pods: [], addresses: ['10.244.1.7'] }],
+])('a slice keeps its addresses in one form: %s', (_name, slice, expected) => expect(endpointsOf(slice)).toStrictEqual(expected));
+
+// Istio indexes an endpoint by its targetRef only when that names a Pod (workloads.go:798-848); any other endpoint is a
+// workload of its own at its address (workloads.go:1028-1162).
+it('a targetRef of another kind names no pod, and its endpoint counts by address', () =>
+  expect(endpointsOf(sliceOf([{ addresses: ['10.0.0.5'], targetRef: { kind: 'Node', name: 'n1' } }]))).toStrictEqual({ pods: [], addresses: ['10.0.0.5'] }));
+
+// Istio finds a slice's Service by that label alone, and skips a slice without it (workloads.go:798-848); an empty name
+// matches no Service.
+it('a slice with no service-name label belongs to no Service', () => {
+  const s = legacySlice();
+
+  expect(trimEndpointSlice({ ...s, metadata: { ...s.metadata, labels: {} } }).service).toBe('');
+});
+
+// A ServiceEntry is kept as written, for the views that read its hosts, ports and endpoints, with its addresses and its
+// endpoints' addresses in the one form the pods' addresses are kept in: an entry whose addresses cover a pod's address
+// is a way in to that pod. A host name stays as written.
+it("keeps a ServiceEntry as written, with its addresses and its endpoints' addresses in one form", () =>
+  expect(
+    trimPolicy(
+      {
+        metadata: { name: 'internal', namespace: 'shop', resourceVersion: '9', managedFields: [{ manager: 'kubectl' }] },
+        spec: {
+          hosts: ['internal.example'],
+          addresses: ['10.244.0.0/16', 'FD00:10:244::/48', 'FD00:10:244:0:0:0:0:7', '::ffff:10.244.1.7'],
+          ports: [{ number: 8080, name: 'http', protocol: 'HTTP' }],
+          resolution: 'STATIC',
+          endpoints: [{ address: '::ffff:10.244.1.8', ports: { http: 8081 } }, { address: 'legacy-0.example' }],
+        },
+        status: { conditions: [] },
+      },
+      { apiVersion: 'networking.istio.io/v1', kind: 'ServiceEntry' },
+    ),
+  ).toStrictEqual({
+    apiVersion: 'networking.istio.io/v1',
+    kind: 'ServiceEntry',
+    metadata: { name: 'internal', namespace: 'shop', resourceVersion: '9' },
+    spec: {
+      hosts: ['internal.example'],
+      addresses: ['10.244.0.0/16', 'fd00:10:244::/48', 'fd00:10:244::7', '10.244.1.7'],
+      ports: [{ number: 8080, name: 'http', protocol: 'HTTP' }],
+      resolution: 'STATIC',
+      endpoints: [{ address: '10.244.1.8', ports: { http: 8081 } }, { address: 'legacy-0.example' }],
+    },
+  }));
+
+const RECOMMENDER = 'shop/Deployment/recommender';
+const RECOMMENDER_POD = 'recommender-8f6b5d4c7-z5p9k';
+const CART_POD = 'cart-6d5f7c9b8-4xkqz';
+const FRONTEND = 'shop/Deployment/frontend';
+/** Who is refused into recommender for certain, and whose ways into it disagree, so that a recorded call of theirs is not judged. */
+const intoRecommender = (r: ClusterResources) => ({ refused: deniedInto(r, RECOMMENDER), waysDisagree: disagreeInto(r, RECOMMENDER) });
+/** frontend into recommender neither refused for certain nor let in every way. */
+const FRONTEND_NOT_CERTAIN = { refused: [], waysDisagree: [FRONTEND] };
+/** The pod named `name` in `r`; a name no pod has throws, so a row cannot pass on a pod it never read. */
+const podNamed = (r: ClusterResources, name: string): PodInfo => {
+  const pod = r.pods.find((p) => p.name === name);
+  if (!pod) throw new Error(`no pod ${name}`);
+  return pod;
+};
+/** The legacy slice moved to the Service `service` of `namespace` and named `name`, of this address type, holding only these endpoints. */
+const sliceFor = (namespace: string, name: string, service: string, addressType: string, endpoints: V1Endpoint[]): V1EndpointSlice => {
+  const s = legacySlice();
+  return { ...s, metadata: { ...s.metadata, namespace, name, labels: { 'kubernetes.io/service-name': service } }, addressType, endpoints };
+};
+
+// The slices below reach the model through the reader's trim, as a cluster's do.
+describe('an EndpointSlice as read, judged by the model', () => {
+  /**
+   * WAYPOINT_FOR_ALL with the DENY of frontend at shop/waypoint, legacy of payments on no waypoint, recommender's pod at
+   * `address`, and legacy's slice, as read, holding only `endpoint`.
+   */
+  const legacyEndpointAt = (address: string, endpoint: V1Endpoint, addressType = 'IPv4'): ClusterResources =>
+    withEndpointSlices(
+      withPodIps(withPolicies(withServices(WAYPOINT_FOR_ALL, legacyOf('payments', {})), WAYPOINT_DENY_FRONTEND), RECOMMENDER_POD, [address]),
+      trimEndpointSlice(sliceFor('payments', 'legacy-x7k2p', 'legacy', addressType, [endpoint])),
+    );
+
+  // ztunnel sends a call to legacy to an endpoint that names no pod in plain text (src/proxy/outbound.rs:915, ztunnel
+  // 1.32.0), and a pod at that address judges it with no identity (src/proxy/inbound_passthrough.rs:156), which
+  // netatlas does not judge: frontend's refusal at the waypoint is then not certain, whatever the endpoint's
+  // conditions, and however its address is written.
+  it.each<[string, string, V1Endpoint, string, { refused: string[]; waysDisagree: string[] }]>([
+    ['that names no pod, marked ready', '10.244.1.7', { addresses: ['10.244.1.7'], conditions: { ready: true } }, 'IPv4', FRONTEND_NOT_CERTAIN],
+    ['that names no pod, unmarked', '10.244.1.7', { addresses: ['10.244.1.7'] }, 'IPv4', FRONTEND_NOT_CERTAIN],
+    ['that names no pod, marked not ready', '10.244.1.7', { addresses: ['10.244.1.7'], conditions: { ready: false } }, 'IPv4', FRONTEND_NOT_CERTAIN],
+    ['that names no pod, its IPv6 address written as the pod has it', 'fd00:10:244::7', { addresses: ['fd00:10:244::7'] }, 'IPv6', FRONTEND_NOT_CERTAIN],
+    ['that names no pod, its IPv6 address in upper case', 'fd00:10:244::7', { addresses: ['FD00:10:244::7'] }, 'IPv6', FRONTEND_NOT_CERTAIN],
+    ['that names no pod, its IPv6 address with its zeros written out', 'fd00:10:244::7', { addresses: ['fd00:10:244:0:0:0:0:7'] }, 'IPv6', FRONTEND_NOT_CERTAIN],
+    ['that names no pod, its IPv4 address written as IPv4-mapped IPv6', '10.244.1.7', { addresses: ['::ffff:10.244.1.7'] }, 'IPv4', FRONTEND_NOT_CERTAIN],
+    // The pairing: an endpoint at an address no pod has leaves every way in through the waypoint.
+    ['that names no pod, at an address no pod has', '10.244.1.7', { addresses: ['10.244.9.9'] }, 'IPv4', { refused: [FRONTEND], waysDisagree: [] }],
+  ])("into recommender, by an endpoint of legacy's slice %s", (_name, address, endpoint, addressType, expected) =>
+    expect(intoRecommender(legacyEndpointAt(address, endpoint, addressType))).toStrictEqual(expected),
+  );
+
+  // An address that does not parse is never dropped: it is kept as written, on the pod and in the slice, and the two
+  // are compared as text.
+  it("into recommender, by an endpoint of legacy's slice that names no pod, at an address that does not parse, written as recommender's pod has it", () => {
+    const [asRead = ''] = trimPod(withStatus({ phase: 'Running', podIP: '10.244.1.x' })).ips;
+
+    expect(intoRecommender(legacyEndpointAt(asRead, { addresses: ['10.244.1.x'] }))).toStrictEqual(FRONTEND_NOT_CERTAIN);
+  });
+
+  // A Pod targetRef with no namespace names the pod of that name in the slice's namespace, so legacy, on no waypoint,
+  // is a way straight to recommender's pod that its waypoint's DENY never sees, whatever address the endpoint gives.
+  it("an endpoint whose Pod targetRef names recommender's pod with no namespace, at an address no pod has: frontend into recommender is not refused for certain", () =>
+    expect(
+      intoRecommender(
+        withEndpointSlices(
+          withPolicies(withServices(WAYPOINT_FOR_ALL, legacyOf('shop', { 'istio.io/use-waypoint': 'none' })), WAYPOINT_DENY_FRONTEND),
+          trimEndpointSlice(sliceFor('shop', 'legacy-x7k2p', 'legacy', 'IPv4', [{ addresses: ['10.244.9.9'], targetRef: { kind: 'Pod', name: RECOMMENDER_POD } }])),
+        ),
+      ),
+    ).toStrictEqual(FRONTEND_NOT_CERTAIN));
+
+  /**
+   * WAYPOINT_FOR_ALL with legacy of shop on a second waypoint, shop/waypoint-b, recommender's pod and Service on no
+   * waypoint with recommender-deny-frontend, and recommender's pod at 10.244.1.7.
+   */
+  const legacyOnWaypointB = withPodIps(
+    withPolicies(recommenderWithoutWaypoint(withGateways(withServices(WAYPOINT_FOR_ALL, legacyOf('shop', { 'istio.io/use-waypoint': 'waypoint-b' })), gateway('shop', 'waypoint-b'))), RECOMMENDER_DENY_FRONTEND),
+    RECOMMENDER_POD,
+    ['10.244.1.7'],
+  );
+  /** legacyOnWaypointB with legacy's slice, as read, holding one endpoint at 10.244.1.7 whose targetRef is `targetRef`. */
+  const namingAtRecommendersAddress = (targetRef: NonNullable<V1Endpoint['targetRef']>): ClusterResources =>
+    withEndpointSlices(legacyOnWaypointB, trimEndpointSlice(sliceFor('shop', 'legacy-x7k2p', 'legacy', 'IPv4', [{ addresses: ['10.244.1.7'], targetRef }])));
+  /** A targetRef to the pod `name` of shop. */
+  const podOfShop = (name: string) => ({ kind: 'Pod', namespace: 'shop', name });
+  /** cart's ways in through a waypoint, each as the waypoint and the Service a call is addressed to, sorted. */
+  const cartThrough = (r: ClusterResources): string[] =>
+    ambientWaysIn(r, 'shop/Deployment/cart', podNamed(r, CART_POD))
+      .through.map((w) => `${w.waypoint} ${w.service ?? ''}`)
+      .toSorted(compareText);
+
+  // Istio's waypoints send a Service's calls to the slice's address, not to the address of the pod the endpoint names
+  // (pilot/pkg/serviceregistry/kube/controller/endpointslice.go:317 and 349, endpoint_builder.go:121 at 1.32.0). So
+  // waypoint-b sends legacy's calls to recommender, though the endpoint names cart, and they arrive with waypoint-b's
+  // identity, which recommender-deny-frontend does not name.
+  it("an endpoint that names cart at recommender's address: frontend into recommender is not refused for certain", () =>
+    expect(intoRecommender(namingAtRecommendersAddress(podOfShop(CART_POD)))).toStrictEqual(FRONTEND_NOT_CERTAIN));
+
+  // cart, the pod the endpoint names, keeps its way through waypoint-b to legacy, and its own address is not the one
+  // listed.
+  it("an endpoint that names cart at recommender's address leaves cart its way through waypoint-b to legacy, and nothing untold", () => {
+    const r = namingAtRecommendersAddress(podOfShop(CART_POD));
+
+    expect({ through: cartThrough(r), untold: ambientWaysIn(r, 'shop/Deployment/cart', podNamed(r, CART_POD)).untold }).toStrictEqual({
+      through: ['shop/waypoint ', 'shop/waypoint cart', 'shop/waypoint-b legacy'],
+      untold: [],
+    });
+  });
+
+  // A Pod targetRef with no namespace, or an empty one, names the pod of that name in the slice's namespace, and its
+  // endpoint's address is kept as for any endpoint that names a pod.
+  it.each<[string, NonNullable<V1Endpoint['targetRef']>]>([
+    ['with no namespace', { kind: 'Pod', name: CART_POD }],
+    ['with an empty namespace', { kind: 'Pod', namespace: '', name: CART_POD }],
+  ])(
+    "an endpoint whose Pod targetRef names cart's pod %s, at recommender's address: cart keeps its way through waypoint-b to legacy, and frontend into recommender is not refused for certain",
+    (_name, targetRef) => {
+      const r = namingAtRecommendersAddress(targetRef);
+
+      expect({ cart: cartThrough(r), intoRecommender: intoRecommender(r) }).toStrictEqual({
+        cart: ['shop/waypoint ', 'shop/waypoint cart', 'shop/waypoint-b legacy'],
+        intoRecommender: FRONTEND_NOT_CERTAIN,
+      });
+    },
+  );
+
+  // A pod named at its own address is reached as the endpoint names it, so the address adds nothing.
+  it('an endpoint that names recommender at its own address leaves recommender nothing untold', () => {
+    const r = namingAtRecommendersAddress(podOfShop(RECOMMENDER_POD));
+
+    expect(ambientWaysIn(r, RECOMMENDER, podNamed(r, RECOMMENDER_POD)).untold).toStrictEqual([]);
+  });
+});
+
+// Where netatlas reads every kind and can tell every waypoint, or the cluster serves no Gateway API, a caller that
+// every way into recommender refuses is refused for certain, beside the objects a cluster holds anyway: the slices the
+// controller of recommender's Service writes, which name its pod at its own address, ready or not and in another
+// spelling of it; the API server's own slice, at the node's address; and a ServiceEntry with resolution NONE whose
+// addresses cover no pod's.
+describe('refusals that stay certain', () => {
+  const API_SERVER = service('default', 'kubernetes', {}, { component: 'apiserver', provider: 'kubernetes' });
+  const PARTNER_API = serviceEntry('shop', 'partner-api', { hosts: ['api.partner.example'], addresses: ['203.0.113.0/24'], ports: [{ number: 443, name: 'tls', protocol: 'TLS' }], resolution: 'NONE' });
+  const NAMING_RECOMMENDER = { kind: 'Pod', namespace: 'shop', name: RECOMMENDER_POD };
+  /** `r` with those objects, recommender's pod at an address of each family, and the slices as read. */
+  const asAClusterHolds = (r: ClusterResources): ClusterResources =>
+    withEndpointSlices(
+      withServiceEntries(withServices(withPodIps(r, RECOMMENDER_POD, ['10.244.1.7', 'fd00:10:244::7']), API_SERVER), PARTNER_API),
+      trimEndpointSlice(sliceFor('shop', 'recommender-x7k2p', 'recommender', 'IPv4', [{ addresses: ['10.244.1.7'], targetRef: NAMING_RECOMMENDER, conditions: { ready: true } }])),
+      trimEndpointSlice(sliceFor('shop', 'recommender-q4m8n', 'recommender', 'IPv6', [{ addresses: ['FD00:10:244:0:0:0:0:7'], targetRef: NAMING_RECOMMENDER, conditions: { ready: false } }])),
+      trimEndpointSlice(sliceFor('default', 'kubernetes', 'kubernetes', 'IPv4', [{ addresses: ['172.18.0.3'] }])),
+    );
+
+  it.each<[string, ClusterResources, { refused: string[]; waysDisagree: string[] }]>([
+    ["recommender's Service and pods on the waypoint, whose DENY refuses frontend", asAClusterHolds(withPolicies(WAYPOINT_FOR_ALL, WAYPOINT_DENY_FRONTEND)), { refused: [FRONTEND], waysDisagree: [] }],
+    [
+      "recommender's Service and pods on the waypoint, and a selector ALLOW of frontend alone at the pods, which see the waypoint's identity",
+      asAClusterHolds(withPolicies(WAYPOINT_FOR_ALL, RECOMMENDER_FRONTEND)),
+      {
+        refused: [
+          'ingress/Deployment/gateway',
+          'kube-system/Deployment/coredns',
+          'payments/Deployment/api',
+          'payments/Deployment/postgres',
+          'shop/Deployment/cart',
+          FRONTEND,
+          'shop/Deployment/waypoint',
+        ],
+        waysDisagree: [],
+      },
+    ],
+    [
+      "recommender's Service and pods on no waypoint, and a selector DENY of frontend at the pods",
+      asAClusterHolds(withPolicies(recommenderWithoutWaypoint(WAYPOINT_FOR_ALL), RECOMMENDER_DENY_FRONTEND)),
+      { refused: [FRONTEND], waysDisagree: [] },
+    ],
+    [
+      "recommender's pods in a cluster that serves no Gateway API, and a selector DENY of frontend at the pods",
+      asAClusterHolds({ ...withPolicies(AMBIENT_SHOP, RECOMMENDER_DENY_FRONTEND), gateways: 'not-installed', gatewayClasses: 'not-installed' }),
+      { refused: [FRONTEND], waysDisagree: [] },
+    ],
+  ])('into recommender, %s: each caller refused every way is refused for certain', (_name, r, expected) => expect(intoRecommender(r)).toStrictEqual(expected));
+});

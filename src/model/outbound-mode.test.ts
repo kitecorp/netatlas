@@ -62,6 +62,7 @@ const proxyPod = (namespace: string, name: string, labels: PodInfo['labels']): P
   mesh: 'sidecar',
   containers: ['istio-proxy'],
   initContainers: [],
+  ips: [],
 });
 
 const withPods = (r: ClusterResources, ...pods: readonly PodInfo[]): ClusterResources => ({ ...r, pods: [...r.pods, ...pods] });
@@ -101,6 +102,7 @@ const SHARED_ISTIOD: PodInfo = {
   mesh: 'none',
   containers: ['discovery'],
   initContainers: [],
+  ips: [],
   sharedMeshConfig: 'istio-shared',
 };
 

@@ -12,7 +12,7 @@ Access mode installs these objects, with fixed names. The ServiceAccount, the Ro
 - The Role and RoleBinding `netatlas-renew`, which let that ServiceAccount create tokens of itself and of no other account. netatlas renews its token in this cluster with them. The binding names the ServiceAccount only.
 - The ClusterRole `netatlas-reader`, which grants get, list and watch on what netatlas watches, and only the verbs it uses on Kubescape's kinds. It cannot read Secrets and cannot change anything ([The role](traffic.md#the-role)).
 - The ClusterRoleBinding `netatlas-reader`, which binds that role to the ServiceAccount and to the group `netatlas.dev:netatlas`.
-- With `--set access.writer=true`, the ClusterRole and ClusterRoleBinding `netatlas-writer`: create and update on NetworkPolicies, in every namespace, and no delete, bound to the same two subjects. A netatlas in mode writer then applies NetworkPolicies in this cluster with its own account, as it does in each cluster added on the page.
+- With `--set access.writer=true`, the ClusterRole and ClusterRoleBinding `netatlas-writer`: create and update on NetworkPolicies, in every namespace, and no delete, bound to the same two subjects. A netatlas in mode writer then applies NetworkPolicies in this cluster with its own account.
 
 It makes no token Secret. netatlas's token in this cluster expires at most a day after netatlas made it, and netatlas makes a new one at least every hour. A copy that nobody uses stops working within a day. Whoever holds a working token can make new ones before it expires, and keeps that access until you delete netatlas's ServiceAccount here ([End every token of a cluster](clusters.md#end-every-token-of-a-cluster)).
 
@@ -27,18 +27,19 @@ The chart stops the install with one of these:
 - `access.writer must be true or false`, for example for `--set-string access.writer=false`, which would otherwise read as true.
 - `mode must be writer, viewer or access, not "<value>"`
 
-netatlas's page stops a setup with a token of netatlas's account when the release lacks what netatlas needs:
+netatlas's page stops a setup in a cluster with an access release when the release lacks what netatlas needs:
 
 - `setup failed: netatlas's account in <cluster> may not make its own token: upgrade the access release in <cluster>.`, for a release older than 0.6.0, which has no Role `netatlas-renew`.
-- In mode writer, `setup failed: netatlas's account in <cluster> may not update networkpolicies (checked cluster-wide): upgrade the access release in <cluster> with --set access.writer=true.`
 - In mode viewer, `setup failed: netatlas's account in <cluster> may still change NetworkPolicies through another binding.`, for a release with `access.writer=true`.
+
+In mode writer, the setup does not stop where netatlas's account may not update NetworkPolicies, as without `access.writer`. It goes on, says `upgrade the access release in <cluster> with --set access.writer=true, so that netatlas may apply NetworkPolicies there with its own account` beside its steps, and sets the cluster up. That upgrade needs no setup after it.
 
 ## Install it
 
 Install the chart in the cluster to read, in the namespace `netatlas-access`:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
 ```
 
 `--set access.writer=true` is for a netatlas in mode writer, the default. Leave it out for a netatlas in mode viewer. To install Kubescape in that cluster too, add `--set kubescape-operator.enabled=true`.
@@ -85,42 +86,25 @@ A 0.4.0 release, installed with the mode `reader`, cannot be upgraded: its mode 
 From 0.5.0 on, upgrade with `--reset-then-reuse-values`, which keeps the values you set and takes the new release's defaults:
 
 ```sh
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
 ```
 
-Add `--set access.writer=true` to it where a netatlas in mode writer should apply NetworkPolicies in that cluster and no setup from a pasted kubeconfig made the writer role there: a cluster you add on the page with a token of netatlas's account, or one netatlas reads with the pod's AWS role. A setup from a pasted kubeconfig in mode writer makes the ClusterRole and ClusterRoleBinding `netatlas-writer` itself when the release has none, so netatlas may already apply there: leave the flag out. The commands under [When Helm refuses the upgrade](#when-helm-refuses-the-upgrade) show whether a setup made them.
+Add `--set access.writer=true` to it where a netatlas in mode writer should apply NetworkPolicies in that cluster with its own account. A setup from netatlas's page makes nothing in a cluster with an access release. A setup in mode writer says to run this upgrade beside its steps when netatlas's account may not change NetworkPolicies there ([What it refuses](#what-it-refuses)), and the upgrade is then all that is left to do. Where a setup before 0.6.1 made objects beside the release, read [What an earlier setup left](#what-an-earlier-setup-left) first.
 
 An upgrade from 0.5 adds the Role and RoleBinding `netatlas-renew`, and deletes the Secret `netatlas-token` the release made. That ends the token in it, and every copy of it: a cluster netatlas reads with such a copy, listed with `clusters[].login.type: token`, then needs a token of your own making, or `clusters[].login.type: added` and adding it on the page.
 
 A later release can bind new rules to the same ServiceAccount, so read its release notes first.
 
-### When Helm refuses the upgrade
+### What an earlier setup left
 
-A setup from a pasted kubeconfig uses the objects an access release made, and makes the ones the release lacks, labelled `app.kubernetes.io/managed-by=netatlas-setup`: in mode writer the ClusterRole and ClusterRoleBinding `netatlas-writer` when the release has no `access.writer`, and the Role and RoleBinding `netatlas-renew` when the release is older than 0.6.0. An upgrade that would add an object of the same name to the release stops at it, because Helm refuses to take over an object that carries no mark of the release. Helm's message starts:
+Before 0.6.1, a setup from a pasted kubeconfig made what an access release lacked, labelled `app.kubernetes.io/managed-by=netatlas-setup`: in mode writer the ClusterRole and ClusterRoleBinding `netatlas-writer` when the release had no `access.writer`, and in 0.6.0 also the Role and RoleBinding `netatlas-renew` when the release was older than 0.6.0. Helm refuses to take over an object of another owner, so an upgrade that adds an object of the same name stops at it and changes nothing. These commands list them:
 
+```sh
+kubectl --context <cluster-to-read> -n netatlas-access get role,rolebinding -l app.kubernetes.io/managed-by=netatlas-setup
+kubectl --context <cluster-to-read> get clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup
 ```
-Error: UPGRADE FAILED: unable to continue with update: ClusterRole "netatlas-writer" in namespace "" exists and cannot be imported into the current release: invalid ownership metadata; label validation error: key "app.kubernetes.io/managed-by" must equal "Helm": current value is "netatlas-setup"
-```
 
-Helm checks this before it changes anything, so the release stays as it was. To upgrade it:
-
-1. List what a setup made in the cluster. The ServiceAccount `netatlas` is the release's, so it is not among them:
-
-   ```sh
-   kubectl --context <cluster-to-read> -n netatlas-access get role,rolebinding -l app.kubernetes.io/managed-by=netatlas-setup
-   kubectl --context <cluster-to-read> get clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup
-   ```
-
-2. Delete them:
-
-   ```sh
-   kubectl --context <cluster-to-read> -n netatlas-access delete role,rolebinding -l app.kubernetes.io/managed-by=netatlas-setup
-   kubectl --context <cluster-to-read> delete clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup
-   ```
-
-3. Run the upgrade again, with `--set access.writer=true` where you deleted `netatlas-writer` and a netatlas in mode writer applies NetworkPolicies in that cluster.
-
-Until the upgrade is done, netatlas's account there lacks what you deleted. Without `netatlas-writer`, netatlas cannot apply NetworkPolicies there with its own account. Without `netatlas-renew`, it cannot renew its token: a renewal in that time fails, and the cluster's pages show `netatlas could not renew its token in <cluster>: <reason>.` netatlas tries again after 1, 2, 4 and 8 minutes, then every 15 minutes, and the banner goes once a renewal succeeds after the upgrade. The token itself keeps working, because the ServiceAccount stays. Though the banner asks for it, the cluster needs no Set it up again: netatlas's record of it names the rules this release grants, which the upgrade does not change, so no note of the setup follows. Only if the token expires before a renewal succeeds does the cluster need adding again, with Add cluster and the same name ([Set it up again](clusters.md#set-it-up-again)).
+Before the upgrade, set the cluster up again with a pasted kubeconfig ([Set it up again](clusters.md#set-it-up-again)). The setup makes nothing beside the release, and deletes those objects, each binding before its role. Beside a release older than 0.6.0, it then stops with `may not make its own token: upgrade the access release in <cluster>.`: upgrade the release, then set the cluster up again. A setup with a token of netatlas's account changes nothing in the cluster, so it leaves them. Until the upgrade, netatlas's account there lacks what the setup deleted. Without `netatlas-renew`, netatlas cannot renew its token there, and the cluster's pages say so until a renewal succeeds after the upgrade.
 
 ## Uninstall
 

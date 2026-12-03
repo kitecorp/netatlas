@@ -17,9 +17,13 @@ export interface Manifest {
   spec?: Record<string, never>;
 }
 
-/** Runs helm in the repository root; `args` follow `helm <command> <release> charts/netatlas`, the release `t` unless named. */
+/**
+ * Runs helm in the repository root; `args` follow `helm <command> <release> charts/netatlas`, the release `t` unless named.
+ * Without --namespace, helm takes the namespace of the machine's current kubectl context, so the rows set the one a
+ * cluster starts with, as on a runner with no kubeconfig; a --namespace in `args` still wins.
+ */
 export function helm(command: 'template' | 'install', args: string[], release = 't') {
-  const run = spawnSync('helm', [command, release, 'charts/netatlas', ...args], { cwd: root, encoding: 'utf8' });
+  const run = spawnSync('helm', [command, release, 'charts/netatlas', ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, HELM_NAMESPACE: 'default' } });
   return { status: run.status, stdout: run.stdout, stderr: run.stderr };
 }
 
