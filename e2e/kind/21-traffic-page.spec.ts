@@ -2,8 +2,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { expectBoxKeepsItsHeight, namespaceTitles, WIDE } from './map';
 
 // Traffic and Outbound are one page, read top to bottom: a jump list, the page's notes once, the Traffic map with What
-// stands out beside it, then Outbound under it. The old Outbound addresses answer 308 to that last part:
-// e2e/standalone/outbound-redirect.spec.ts reads the server's answer, and these rows follow it in the browser.
+// stands out in a drawer over it that starts closed and is opened by the button named What stands out, then Outbound
+// under it. The old Outbound addresses answer 308 to that last part: e2e/standalone/outbound-redirect.spec.ts reads
+// the server's answer, and these rows follow it in the browser.
 
 /** The page's jump list, on its visible label. */
 const jumpList = (page: Page) => page.getByRole('navigation', { name: 'On this page', exact: true });

@@ -1,0 +1,23 @@
+/* The Grid view of the map. */
+
+/* Each view's part of the room. The shown one adds no box of its own, so the map's box, the Grid and the sentence that
+   says no namespace is shown stay the room's own flex items, as full screen sizes them; the hidden one is not drawn. */
+.view-pane { display: contents; }
+.view-pane[hidden] { display: none; }
+
+/* The namespaces' blocks in columns at least 386 px wide, so a block holds two 176 px tiles side by side (2 x 176, the
+   8 px between them, and the block's own padding and border). A block never breaks across two columns, so a short one
+   goes under another instead of leaving a hole beside it. */
+.grid-columns { columns: 386px; column-gap: 16px; }
+.grid-group { break-inside: avoid; margin: 0 0 16px; padding: 10px 12px 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card); }
+/* The namespace's title as the map writes it on its frame, with the count of its tiles after it in a quieter tone. */
+.grid-group-title { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; font-family: var(--mono); font-size: 12px; font-weight: 400; line-height: 16px; color: var(--muted); }
+.grid-group-count { color: var(--quiet); }
+.grid-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+/* A tile is the map's own box at 100%, so a name is 12 px; it is as tall as its lines, never under the map's 64 px. */
+.grid-tiles .map-node { height: auto; min-height: 64px; }
+/* A tile's lines in and out, in the colour of a NetworkPolicy line's label, since the Grid draws no line. */
+.tile-lines { display: block; margin-top: 2px; font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--link-hover); }
+
+/* In full screen the Grid scrolls inside the room, between the toolbar and the legend's row, which stay in sight. */
+.map-room[data-full] .map-grid { flex: 1 1 0; min-height: 120px; overflow-y: auto; }

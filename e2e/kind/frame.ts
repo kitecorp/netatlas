@@ -1,0 +1,67 @@
+import type { Locator, Page } from '@playwright/test';
+import { nextFrames } from './map';
+import { viewsColumn } from './views-menu';
+
+/** A phone's window, too narrow for the views column to stand beside the page. */
+export const PHONE = { width: 390, height: 844 };
+
+/** A short laptop window, about what a browser with its bars and the dock leaves of a small screen. */
+export const SHORT = { width: 1008, height: 457 };
+
+/** The button that folds the views column away and brings it back. Its name stays `Menu` in both states. */
+export const menuButton = (page: Page) => page.getByRole('button', { name: 'Menu', exact: true });
+
+/** The summary of the cluster picker: its text is only a cluster's name, or an icon on a phone, so it is found by its name. */
+export const clusterSummary = (page: Page, cluster: string) => viewsColumn(page).getByLabel(`Cluster: ${cluster}`, { exact: true });
+
+/** The cluster picker itself, the disclosure around that summary, whose `open` says whether its list shows. */
+export const clusterPicker = (page: Page, cluster: string) => clusterSummary(page, cluster).locator('xpath=ancestor::details[1]');
+
+/**
+ * A measured size or place compared with the one expected: the expected value itself when the measure is within the
+ * tolerance of it, so a poll can wait for the literal, and otherwise the measure to a tenth of a pixel, which a failure prints.
+ */
+export const near = (value: number, expected: number, tolerance: number): number => (Math.abs(value - expected) <= tolerance ? expected : Math.round(value * 10) / 10);
+
+/** The element's box, or NaN for each side while it is not drawn. */
+export async function boxOf(target: Locator): Promise<{ readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
+  return (await target.boundingBox()) ?? { x: Number.NaN, y: Number.NaN, width: Number.NaN, height: Number.NaN };
+}
+
+/**
+ * Where the element is once it stopped moving: a map fits itself and packs again after its script runs, so one read
+ * right after the load can catch it on its way. The place is read until two reads two frames apart agree.
+ */
+export async function steadyPlace(page: Page, target: Locator): Promise<{ readonly x: number; readonly y: number }> {
+  let last = await boxOf(target);
+  for (let reads = 0; reads < 50; reads += 1) {
+    await nextFrames(page);
+    const now = await boxOf(target);
+    if (now.x === last.x && now.y === last.y) return { x: now.x, y: now.y };
+    last = now;
+  }
+  throw new Error(`the element still moved after 50 reads, last at ${last.x}, ${last.y}`);
+}
+
+/**
+ * A point of the element where a press lands on the element itself, with nothing of its own content or anything
+ * else drawn over it there. With `emptyContent`, a press may also land on an element inside it that holds no text and
+ * is no control, as an empty spacer between a header's parts. It throws when no such point exists, so a row that
+ * needs one stops there.
+ */
+export async function bareSpot(target: Locator, emptyContent = false): Promise<{ readonly x: number; readonly y: number }> {
+  const spot = await target.evaluate((owner, loose) => {
+    const bare = (hit: Element | null) =>
+      hit === owner ||
+      (loose && hit !== null && owner.contains(hit) && hit.children.length === 0 && (hit.textContent ?? '') === '' && hit.closest('a, button, input, select, textarea, summary, label, [role="status"]') === null);
+    const r = owner.getBoundingClientRect();
+    for (let y = Math.ceil(r.top) + 2; y < r.bottom - 2; y += 4) {
+      for (let x = Math.ceil(r.left) + 2; x < r.right - 2; x += 4) {
+        if (bare(document.elementFromPoint(x, y))) return { x, y };
+      }
+    }
+    return null;
+  }, emptyContent);
+  if (spot === null) throw new Error('no point of the element is bare: its content or something over it covers all of it');
+  return spot;
+}

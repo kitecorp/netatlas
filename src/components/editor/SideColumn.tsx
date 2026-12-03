@@ -8,6 +8,8 @@ const NOTE = {
 
 export interface SideColumnProps {
   readonly side: Side;
+  /** The id of the side's title, which names the column for assistive technology. */
+  readonly labelledBy: string;
   readonly draft: Draft;
   readonly ns: string;
   /** What the suggestion page writes beside the rows, by row id, and under the boxes, by `<side>:<group>`. */
@@ -21,20 +23,20 @@ export interface SideColumnProps {
 }
 
 /** The heading of one side: who may call in, or what the pods may call, and whether the side is open. */
-export function SideHead({ side, open }: { side: Side; open: boolean }) {
+export function SideHead({ side, open, titleId }: { side: Side; open: boolean; titleId: string }) {
   return (
     <div className={`side-head side-head-${side}`}>
-      <div className="side-head-title">{side === 'in' ? 'Who may call in' : 'What they may call'}</div>
+      <div className="side-head-title" id={titleId}>{side === 'in' ? 'Who may call in' : 'What they may call'}</div>
       <div className={open ? 'side-note warn-text' : 'side-note muted'}>{NOTE[side][open ? 'open' : 'restricted']}</div>
     </div>
   );
 }
 
 /** One side's three boxes, joined by a line to its lock. */
-export function SideColumn({ side, draft, ns, notes, menu, onMenu, onAdd, onForm, onRemove }: SideColumnProps) {
+export function SideColumn({ side, labelledBy, draft, ns, notes, menu, onMenu, onAdd, onForm, onRemove }: SideColumnProps) {
   const open = isOpen(draft, side);
   return (
-    <div className={`side-column side-column-${side} bus-${open ? 'open' : 'restricted'}`}>
+    <div role="group" aria-labelledby={labelledBy} className={`side-column side-column-${side} bus-${open ? 'open' : 'restricted'}`}>
       {groupsOf(draft, side).map((g) => {
         const key = `${side}:${g.group}`;
         return (

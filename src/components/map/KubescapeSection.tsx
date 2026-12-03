@@ -114,8 +114,8 @@ function Record({ w, suggestion }: { w: ObservedWorkload; suggestion: WorkloadDe
         </p>
       ))}
       {w.sidecarWithoutRecord ? <p className="panel-state">{SIDECAR_WITHOUT_RECORD}</p> : null}
-      <Lines id="panel-called-it" title="Called it" lines={[...w.calledIt, ...w.calledFromOutside]} empty={emptyCallsText(w.state)} level={4} />
-      <Lines id="panel-it-called" title="It called" lines={w.itCalled} empty={emptyCallsText(w.state)} level={4} />
+      <Lines id="panel-called-it" title="Called it" lines={[...w.calledIt, ...w.calledFromOutside]} empty={emptyCallsText(w.state)} />
+      <Lines id="panel-it-called" title="It called" lines={w.itCalled} empty={emptyCallsText(w.state)} />
       {w.selectors.map((s) => (
         <p key={s} className="muted panel-state">
           {s}
@@ -124,7 +124,7 @@ function Record({ w, suggestion }: { w: ObservedWorkload; suggestion: WorkloadDe
       {w.allowedNotSeen === null ? (
         <p className="muted panel-state">{w.allowedNotSeenNote ?? ALLOWED_NOT_SEEN_ONLY_COMPLETE}</p>
       ) : (
-        <Lines id="panel-allowed-not-seen" title={ALLOWED_NOT_SEEN} lines={w.allowedNotSeen} level={4} />
+        <Lines id="panel-allowed-not-seen" title={ALLOWED_NOT_SEEN} lines={w.allowedNotSeen} />
       )}
       {w.istio.length ? <IstioPart istio={w.istio} /> : null}
       {w.earlierRecords ? <p className="muted panel-state">{earlierText(w.earlierRecords)}</p> : null}
@@ -142,35 +142,31 @@ function Record({ w, suggestion }: { w: ObservedWorkload; suggestion: WorkloadDe
 }
 
 /**
- * The panel's section on what Kubescape saw: the cluster's note in place of the records, with how to grant the read
+ * What the panel's group `Kubescape saw` holds: the cluster's note in place of the records, with how to grant the read
  * rules where it asks for them; else the line above the records and the time they were read while Kubescape does not
  * answer, then the workload's record.
  */
 export function KubescapeSection({ note, hints, unshown, observed, suggestion }: KubescapeNote & { observed: ObservedWorkload | null; suggestion: WorkloadDetail['suggestion'] }) {
+  if (note.kind === 'none') {
+    return (
+      <>
+        <p className="muted panel-state panel-note-line">
+          <NoteText note={note} />
+        </p>
+        {note.grant ? <GrantHints hints={hints} /> : null}
+      </>
+    );
+  }
   return (
-    <section className="panel-section" aria-labelledby="panel-kubescape">
-      <h3 className="section-title" id="panel-kubescape">
-        Kubescape saw
-      </h3>
-      {note.kind === 'none' ? (
-        <>
-          <p className="muted panel-state panel-note-line">
-            <NoteText note={note} />
-          </p>
-          {note.grant ? <GrantHints hints={hints} /> : null}
-        </>
-      ) : (
-        <>
-          {note.above ? <p className="warn-text panel-state">{note.above}</p> : null}
-          {unshown ? <p className="warn-text panel-state">{unshown}</p> : null}
-          {note.readAt ? (
-            <p className="muted panel-state">
-              <ReadAt iso={note.readAt} />
-            </p>
-          ) : null}
-          {observed ? <Record w={observed} suggestion={suggestion} /> : null}
-        </>
-      )}
-    </section>
+    <>
+      {note.above ? <p className="warn-text panel-state">{note.above}</p> : null}
+      {unshown ? <p className="warn-text panel-state">{unshown}</p> : null}
+      {note.readAt ? (
+        <p className="muted panel-state">
+          <ReadAt iso={note.readAt} />
+        </p>
+      ) : null}
+      {observed ? <Record w={observed} suggestion={suggestion} /> : null}
+    </>
   );
 }

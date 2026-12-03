@@ -16,13 +16,16 @@ export interface LinkPickerProps {
   readonly plain?: boolean;
   /** What a screen reader calls the closed control, where its text alone does not say what it picks. */
   readonly label?: string;
+  /** A drawing before the summary's words, which the stylesheet shows where the words have no room, as in a folded menu. */
+  readonly icon?: ReactNode;
 }
 
 /** A disclosure with one link per choice, so it works without JavaScript. */
-export function LinkPicker({ summary, menu, choices, plain = false, label }: LinkPickerProps) {
+export function LinkPicker({ summary, menu, choices, plain = false, label, icon }: LinkPickerProps) {
   return (
     <details className={plain ? 'picker picker-plain' : 'picker'}>
       <summary aria-label={label}>
+        {icon}
         {summary}
         <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" className="chevron">
           <path d="M2.5 4.5 L6 8 L9.5 4.5" />

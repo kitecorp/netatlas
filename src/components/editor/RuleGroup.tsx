@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { addRuleName, type Group, type Row, type RuleInput, type Side } from '@/editor/draft';
 import { AddRuleMenu } from './AddRuleMenu';
 
@@ -27,14 +28,16 @@ function emptyText(side: Side, open: boolean): string {
 
 /** One box of a side (outside the cluster, the namespace, across the cluster): its rows and its Add rule menu. */
 export function RuleGroup({ side, group, title, rows, notes, note, open, menuOpen, ns, onMenu, onAdd, onForm, onRemove }: RuleGroupProps) {
+  const titleId = useId();
   const line = open ? 'open' : rows.length ? 'restricted' : 'empty';
   const connector = <div className={`group-connector group-connector-${side} connector-${line}`} aria-hidden="true" />;
   return (
     <div className="group-row">
       {side === 'out' ? connector : null}
-      <div className="group-box">
+      <div className="group-box" role="group" aria-labelledby={titleId}>
         <div className="group-head">
-          <b>{title}</b>
+          {/* The title holds its words alone: it names the box, and it wraps only between its words. */}
+          <b id={titleId}>{title}</b>
           <button type="button" className="add-rule" aria-expanded={menuOpen} aria-label={addRuleName(side, group, ns)} data-add-rule={`${side}:${group}`} onClick={onMenu}>
             <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" className="icon-stroke">
               <path d="M6 1.5 V10.5 M1.5 6 H10.5" />

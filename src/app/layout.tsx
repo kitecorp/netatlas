@@ -1,7 +1,17 @@
 import type { Metadata } from 'next';
 import { Inter, JetBrains_Mono, Space_Grotesk } from 'next/font/google';
 import type { ReactNode } from 'react';
+import './styles/base.css';
+import './styles/frame.css';
+import './styles/overview.css';
+import './styles/map.css';
+import './styles/traffic.css';
+import './styles/panel.css';
+import './styles/editor.css';
 import './globals.css';
+import './styles/room.css';
+import './styles/drawer.css';
+import './styles/grid.css';
 
 // next/font downloads the fonts at build time and serves them from netatlas itself, so a browser
 // never asks Google for them.

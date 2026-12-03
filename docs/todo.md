@@ -1,6 +1,6 @@
 # What netatlas does not do yet
 
-netatlas 0.6.1 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It shows the network policies of your clusters, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
+netatlas 0.7.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It shows the network policies of your clusters, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
 
 ## Signing in and adding clusters
 
@@ -49,12 +49,19 @@ netatlas 0.6.1 signs people in with a password or through your identity provider
 
 ## The map
 
-- Moving the map with the keyboard. Zoom In, Zoom Out and Fit View are buttons, and moving is by drag only. After a zoom, a keyboard user cannot reach the part of the map that is out of view, though every workload link on the Policy map still works and opens its panel.
-- The maps on a phone. The map is fitted to a box about 325 px wide, an up or down drag scrolls the page, so a zoomed map moves up and down only by a drag that starts sideways, and the Outbound table is at least 1100 px wide inside its scroll box. At 375 px the journeys check that the page does not scroll sideways and that the map is scaled down to fit its box; the rest was read from the code, not seen on a phone.
-- The journeys' check of the scale of a map at 1440 by 900. The Traffic journey checks that the map fits its box at 60% or more, and Zoom In on both maps then waits for a scale above the one that was read. The read comes once the namespace checks pass, and those pass whether or not the browser has scaled the map, so it can come before the scaling: a read of 1.0 passes the 60% check, and Zoom In then waits for a scale above 1.0. The 375 px checks read no scale: they need every namespace box inside the map box, which holds only once the map is scaled down. Read from the code, not run.
+- A single control for the kinds of line when there are more than three. The toolbar has one button for each of the three kinds of line, `NetworkPolicy`, `Istio` and `Kubescape saw`, at every window size. A fourth kind ([kitecorp/netatlas#104](https://github.com/kitecorp/netatlas/issues/104), [kitecorp/netatlas#105](https://github.com/kitecorp/netatlas/issues/105), [kitecorp/netatlas#106](https://github.com/kitecorp/netatlas/issues/106)) is what would need one control that holds them all. It is not built, because only a fourth kind would open it.
+- Packing, and a starting size where every name can be read, on the Traffic map. The Policy map packs the namespaces that no line touches into rows and starts no smaller than 11/12 of its full size. The Traffic map is not packed, and still fits its whole width however small that makes it.
+- A policy's name on each line of the workload panel ([kitecorp/netatlas#109](https://github.com/kitecorp/netatlas/issues/109)). The panel lists who may call a workload and what it may call, but not which policy allows each line.
+- The journeys' check of the scale of a map at 1440 by 900. The Traffic journey checks that the map fits its box at 60% or more, and Zoom In on both maps then waits for a scale above the one that was read. The read comes once the namespace checks pass, and those pass whether or not the browser has scaled the map, so it can come before the scaling: a read of 1.0 passes the 60% check, and Zoom In then waits for a scale above 1.0. On the Traffic map, the 375 px checks read no scale: they need every namespace box inside the map box, which holds only once the map is scaled down. Read from the code, not run.
+- What still counts as a restriction for the green box ([Restricted workloads on the map](policy-map.md#restricted-workloads-on-the-map)):
+  - Every address written as several blocks, for example two halves, or as an IPv4 range in IPv6 form.
+  - A namespace selector that matches every namespace through its expressions.
+- A cluster where no enforcer is found still shows green boxes, while its Overview warns that the policies may do nothing.
+- Pods on the host's network are not told apart, and most network plugins do not apply policies to them.
+- A link that opens a workload's panel cannot close it with scripts off.
+- Going from Map to Grid and back puts the map at its start.
 - A workload whose pods differ: netatlas reads each layer across all the workload's pods, so a workload can read as open when one pod is open on the network and another in Istio.
 - Istio's tunnel port 15008 in the NetworkPolicy check ([kitecorp/netatlas#79](https://github.com/kitecorp/netatlas/issues/79)). In ambient mode, Istio carries a call to a pod through port 15008, so a NetworkPolicy that restricts the pod's ingress must admit that port for a caller in ambient mode to get in, and so must one on a pod with a sidecar that such a caller calls ([Istio: Ambient and Kubernetes NetworkPolicy](https://istio.io/latest/docs/ambient/usage/networkpolicy/)). netatlas does not check that port, so a policy that admits a call's port and not 15008 reads as letting such a caller in, on the Policy map and on the Traffic page.
-- Room for the map ([kitecorp/netatlas#103](https://github.com/kitecorp/netatlas/issues/103)). The map pages have no full screen, and the menu, the panel and the legend cannot be collapsed, so the map gets only the space they leave.
 
 ## Traffic
 

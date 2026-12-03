@@ -257,12 +257,21 @@ function joinFindings(r: ClusterResources, data: FindingsData): ClusterFindings 
   };
 }
 
+/** The workloads with a critical or high vulnerability in their own containers, open or not. */
+const vulnerableRows = (rows: readonly FindingsRow[]): readonly FindingsRow[] =>
+  rows.filter((row) => row.vulnerabilities.kind === 'counts' && atOrAbove(row.vulnerabilities.counts, 'high') > 0);
+
 /** The ids of the open workloads with a critical or high vulnerability in their own containers. */
-const openAndVulnerableOf = (rows: readonly FindingsRow[]): ReadonlySet<string> =>
-  new Set(rows.filter((row) => row.open && row.vulnerabilities.kind === 'counts' && atOrAbove(row.vulnerabilities.counts, 'high') > 0).map((row) => row.id));
+const openAndVulnerableOf = (rows: readonly FindingsRow[]): ReadonlySet<string> => new Set(vulnerableRows(rows).filter((row) => row.open).map((row) => row.id));
 
 /** The open workloads with a critical or high vulnerability in their own containers, by id: the maps mark them. */
 export const openAndVulnerableIds = (f: ClusterFindings): ReadonlySet<string> => openAndVulnerableOf(f.rows);
+
+/**
+ * Every workload with a critical or high vulnerability in its own containers, by id, open or not: the Policy map marks
+ * the open ones, and draws none of them as restricted both ways, whatever its policies.
+ */
+export const vulnerableIds = (f: ClusterFindings): ReadonlySet<string> => new Set(vulnerableRows(f.rows).map((row) => row.id));
 
 /** Of a workload's configuration results, the newest. */
 const newestConfig = (configs: readonly ConfigSummary[]): ConfigSummary | undefined => configs.reduce<ConfigSummary | undefined>((n, c) => (!n || c.scannedAt > n.scannedAt ? c : n), undefined);

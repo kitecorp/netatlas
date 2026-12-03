@@ -26,12 +26,13 @@ export function SignOut({ proxy }: { proxy: boolean }) {
     window.location.replace('/sign-in');
   };
   return (
-    <button type="button" className="nav-link nav-sign-out" onClick={signOut}>
+    // A folded menu shows the door alone, so its words are its tooltip too.
+    <button type="button" className="nav-link nav-sign-out" onClick={signOut} title="Sign out">
       {/* A door with an arrow leaving it. */}
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" className="icon-stroke">
         <path d="M6.5 2.25 H3.75 A1.5 1.5 0 0 0 2.25 3.75 V12.25 A1.5 1.5 0 0 0 3.75 13.75 H6.5 M10.5 5 L13.75 8 L10.5 11 M13.75 8 H6.25" />
       </svg>
-      Sign out
+      <span className="nav-text">Sign out</span>
     </button>
   );
 }

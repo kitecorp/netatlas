@@ -20,6 +20,8 @@ test("the traffic view shows the generator's edges with their figures and marks"
   }
   await expect(page.getByLabel(IDLE_EDGE, { exact: true })).toBeVisible({ timeout: FIGURES_WAIT });
 
+  // What stands out is a drawer that starts closed, so that it covers no part of the map on a first visit.
+  await page.getByRole('button', { name: 'What stands out', exact: true }).click();
   const uncovered = page
     .getByRole('region', { name: 'Traffic no policy covers' })
     .getByRole('listitem')

@@ -3,7 +3,7 @@ import { OUTSIDE } from './classes';
 import { authorizationPolicy, RECOMMENDER_DENY, SHOP, withPolicies } from './fixtures/shop';
 import { call, requests, SHOP_ROWS, SHOP_TRAFFIC, WAYPOINT, withFigures, type TrafficCase } from './fixtures/traffic';
 import { toFlow } from './flow';
-import { clusterGraph } from './graph';
+import { clusterGraph, defaultHidden } from './graph';
 import { OUTSIDE_MESH, trafficModel, type TrafficModel } from './traffic';
 import { extraFlowNodes, TRAFFIC_LEGEND, trafficEdges, trafficNodes } from './traffic-flow';
 import type { ClusterResources } from './types';
@@ -192,6 +192,15 @@ describe('trafficNodes', () => {
     const marksOf = (list: typeof nodes) => list.find((n) => n.label === label)?.marks;
     expect([marksOf(nodes), marksOf(drawn)]).toStrictEqual(expected);
   });
+});
+
+// The Traffic map keeps today's look: a box restricted both ways is drawn as any other, and says nothing of it there.
+it('draws a workload restricted both ways on the Traffic map in the plain tone, with no mark', () => {
+  const g = clusterGraph(SHOP);
+  const nodes = toFlow(g, { hidden: defaultHidden(SHOP), show: BOTH }).nodes;
+  const onMap = nodes.find((n) => n.label === 'cart'), drawn = trafficNodes(nodes, g).find((n) => n.label === 'cart');
+  // The Policy map's cart first, so the row reads a box that is restricted there. No mark at all, left out or empty.
+  expect([onMap?.tone, drawn?.tone, drawn?.marks ?? []]).toStrictEqual(['restricted', 'normal', []]);
 });
 
 it("draws the model's extra nodes as the Internet node is drawn", () => {

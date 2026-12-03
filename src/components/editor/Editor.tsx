@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { AgainstThePolicies } from '@/components/suggestion/AgainstThePolicies';
 import { NameField } from '@/components/suggestion/NameField';
 import { WhatWouldChange } from '@/components/suggestion/WhatWouldChange';
@@ -72,6 +72,8 @@ export function Editor({ cluster, policy, coverage, tokenHint, tokenGoesTo, reac
   const [s, dispatch] = useReducer(reduce, policy, create ? startCreate : startSession);
   const [sending, setSending] = useState<WriteAs | null>(null);
   const status = useRef<HTMLDivElement>(null);
+  // The heads name the sides and the coverage card for assistive technology.
+  const ids = useId();
   // The server cannot know, so it renders Apply as not offered; the browser says whether the page is a secure context.
   const secure = useSyncExternalStore(never, () => window.isSecureContext, () => false);
   const editing = create === undefined;
@@ -149,29 +151,27 @@ export function Editor({ cluster, policy, coverage, tokenHint, tokenGoesTo, reac
         <div className="editor-intro">
           <div className="editor-intro-text">
             <h2 className="editor-title">{name}</h2>
-            <div className="muted">Click a lock to open or restrict a side. Add rules to say what may pass. Nothing reaches the cluster until you review and save.</div>
+            <div className="muted">Click a lock to open or restrict a side. Nothing reaches the cluster until you review and save.</div>
           </div>
           <a className="button button-link" href={`/map/${encodeURIComponent(cluster)}?q=${encodeURIComponent(name)}`}>
             Show on the map
           </a>
         </div>
       )}
-      <div className="canvas-box">
+      {/* The parts come in the order a call takes, the order a narrow canvas stacks them in and a screen reader reads
+          them; a wider canvas places them on its grid beside each other, each head over its part. */}
+      <div className="canvas-box" data-editor-canvas="">
         <div className="canvas">
-          <div className="canvas-heads">
-            <SideHead side="in" open={isOpen(s.draft, 'in')} />
-            <div className="canvas-lock-gap" />
-            <div className="canvas-middle-title">The pods this policy covers</div>
-            <div className="canvas-lock-gap" />
-            <SideHead side="out" open={isOpen(s.draft, 'out')} />
+          <SideHead side="in" open={isOpen(s.draft, 'in')} titleId={`${ids}-in`} />
+          <SideColumn {...sideProps('in')} labelledBy={`${ids}-in`} />
+          <Lock side="in" open={isOpen(s.draft, 'in')} onToggle={() => dispatch({ type: 'toggle', side: 'in' })} />
+          <div className="canvas-middle-title" id={`${ids}-pods`}>
+            The pods this policy covers
           </div>
-          <div className="canvas-row">
-            <SideColumn {...sideProps('in')} />
-            <Lock side="in" open={isOpen(s.draft, 'in')} onToggle={() => dispatch({ type: 'toggle', side: 'in' })} />
-            <CoverageCard cluster={cluster} kind="NetworkPolicy" namespace={namespace} name={s.name} coverage={coverage} />
-            <Lock side="out" open={isOpen(s.draft, 'out')} onToggle={() => dispatch({ type: 'toggle', side: 'out' })} />
-            <SideColumn {...sideProps('out')} />
-          </div>
+          <CoverageCard cluster={cluster} kind="NetworkPolicy" namespace={namespace} name={s.name} coverage={coverage} labelledBy={`${ids}-pods`} />
+          <Lock side="out" open={isOpen(s.draft, 'out')} onToggle={() => dispatch({ type: 'toggle', side: 'out' })} />
+          <SideHead side="out" open={isOpen(s.draft, 'out')} titleId={`${ids}-out`} />
+          <SideColumn {...sideProps('out')} labelledBy={`${ids}-out`} />
         </div>
       </div>
       {create && effect ? <WhatWouldChange effect={effect} measured={create.measured !== null} /> : null}

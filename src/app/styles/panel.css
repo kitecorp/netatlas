@@ -1,0 +1,36 @@
+/* The panel of the map's Internet node. A destination wraps beside its figure, which stays on one line. */
+.internet-list li span:last-child { flex: none; white-space: nowrap; }
+.internet-link { align-self: flex-start; }
+.internet-counts { display: flex; flex-direction: column; gap: 4px; }
+/* A link of its own line, as tall as a finger needs. */
+.internet-count-link { display: flex; align-items: center; min-height: 44px; }
+
+/* The panel of one workload. */
+.panel-title, .part-title { margin: 0; font-family: var(--display); font-size: 24px; line-height: 32px; font-weight: 600; }
+.panel-section { display: flex; flex-direction: column; gap: 8px; }
+.panel-policy { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; min-height: 44px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--text); text-decoration: none; }
+.panel-policy span:last-child { font-size: 12px; }
+.panel-lines { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.panel-lines li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.panel-note { font-size: 12px; color: var(--muted); }
+.panel-summary { margin: 0; }
+.panel-state { margin: 0; }
+.panel-suggests { margin: 0; }
+/* A list inside another section of the panel, such as Called it under Kubescape saw. */
+.panel-subtitle { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.panel-note-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.panel-istio { display: flex; flex-direction: column; }
+.panel-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin: 0; padding: 4px 0; border-bottom: 1px solid var(--line); }
+
+
+/* In the drawer a line is one row: who at the left, with its note on a line under it, and at the right a short line in
+   its kind's look (solid blue, dashed orange, dotted green) beside the rule in its kind's colour. */
+.drawer .panel-lines li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; }
+.drawer .panel-lines .panel-note { display: block; }
+.line-rule { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; text-align: right; }
+.line-rule svg { flex: none; }
+/* The policies that select it, each a row of its own, two side by side where the drawer is wide. */
+.policy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+/* Its findings on each side, side by side, stacked on a phone. */
+.findings-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); column-gap: 16px; }
+.panel-needs li { display: block; color: var(--warn); }

@@ -15,6 +15,9 @@ function holds(req: LabelSelectorRequirement, labels: Labels): boolean {
   }
 }
 
+/** Whether a selector is empty, `{}` however written, which selects everything of its kind. */
+export const isEmptySelector = (sel: LabelSelector): boolean => !Object.keys(sel.matchLabels ?? {}).length && !(sel.matchExpressions ?? []).length;
+
 /** Whether a Kubernetes label selector selects these labels. `{}` selects everything; all of its parts must hold. */
 export function matchesSelector(sel: LabelSelector, labels: Labels): boolean {
   return (

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { edgeLabelsOn, expectBoxKeepsItsHeight, expectFitsPhone, expectMapFits, expectMapFitsAndZooms, labelsOffTheirLines, linesBesideFrames, linesOverBoxes, titlesUnderLines, WIDE } from './map';
+import { edgeLabelsOn, expectMapFits, expectMapFitsAndZooms, labelsOffTheirLines, leastNameSize, linesBesideFrames, linesOverBoxes, openSettled, pageWidths, titlesUnderLines, WIDE } from './map';
 
 test('opening a cluster from the overview shows its map', async ({ page }) => {
   await page.goto('/');
@@ -92,14 +92,12 @@ test('at 1440 by 900 no line of the policy map passes over a box it does not sta
   expect(await linesOverBoxes(page)).toStrictEqual([]);
 });
 
-test('on a 375 pixel screen the policy map page scrolls no wider than the screen, and its map is scaled down to fit', async ({ page }) => {
-  await expectFitsPhone(page, '/map/atlas-b');
-});
+// The map starts at a size its names can be read at, packed for the phone's width, and the person moves it from there.
+test('on a 375 pixel screen the policy map page scrolls no wider than the screen, and its names are drawn at 11 px or more', async ({ page }) => {
+  await openSettled(page, '/map/atlas-b', { width: 375, height: 800 });
 
-// The legend lies under the map: were the map's box drawn taller until the page's script fitted the map, the page
-// under it would move up once the script ran.
-test("the policy map's box is as tall before the page's script runs as after, where the map is scaled down, and no taller on a wider screen", async ({ browser, baseURL }) => {
-  await expectBoxKeepsItsHeight(browser, baseURL, '/map/atlas-b', 'Policy map of atlas-b');
+  expect(await pageWidths(page)).toStrictEqual([375, 375]);
+  expect(await leastNameSize(page)).toBeGreaterThanOrEqual(11);
 });
 
 test('the policy map has a name for assistive technology', async ({ page }) => {
@@ -123,5 +121,24 @@ test('choosing another workload moves the focus to its panel', async ({ page }) 
 test('a map with every namespace hidden says how to show one', async ({ page }) => {
   await page.goto('/map/atlas-a?ns=');
 
-  await expect(page.getByText('No namespace is shown. Open Namespaces to show one.', { exact: true })).toBeVisible();
+  // The Map and the Grid are both on the page, one of them hidden: the view that is shown says it once.
+  await expect(page.getByText('No namespace is shown. Open Namespaces to show one.', { exact: true }).filter({ visible: true })).toHaveCount(1);
+});
+
+// gateway, frontend, cart and api: policies restrict their calls in and out and leave nothing loose, so each box says
+// so in its name too; postgres may call anything, so it does not. The legend says what the new looks mean.
+test('a workload that policies restrict both ways says so, and the legend explains the restricted states', async ({ page }) => {
+  await page.goto('/map/atlas-b');
+
+  for (const name of ['gateway', 'frontend', 'cart', 'api']) {
+    await expect(page.getByRole('link', { name: new RegExp(`^${name}\\b`) })).toHaveAccessibleName(/restricted both ways/);
+  }
+  await expect(page.getByRole('link', { name: /^postgres\b/ })).not.toHaveAccessibleName(/restricted both ways/);
+  for (const entry of [
+    'restricted both ways: policies allow only the calls its panel lists, in and out',
+    'restricted in part: its amber words or its panel say what is still allowed',
+    'vulnerable: restricted, with critical or high vulnerabilities in its own containers',
+  ]) {
+    await expect(page.getByText(entry, { exact: true })).toBeVisible();
+  }
 });

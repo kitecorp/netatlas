@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { SignedInBy } from '@/server/signed-in';
 import type { FrameData } from '@/server/views';
 import { LinkPicker, type PickerChoice } from './LinkPicker';
+import { MenuToggle } from './MenuToggle';
 import { SignOut } from './SignOut';
 import { StateDot } from './StateDot';
 
@@ -20,6 +21,9 @@ export interface NavProps {
   /** Who the page is for (SignedIn.by): a session's tag, which is shown nowhere, or the name the proxy gave. */
   readonly by: SignedInBy;
 }
+
+/** The views column's id, which the Menu button names as the part it folds. */
+const NAV_ID = 'views-column';
 
 const href = (view: View, cluster?: string) => (view === 'overview' ? '/' : cluster ? `/${view}/${encodeURIComponent(cluster)}` : `/${view}`);
 
@@ -91,57 +95,82 @@ export function Logo() {
   return (
     <div className="nav-name" role="img" aria-label="netatlas">
       <Mark />
-      netatlas
-    </div>
-  );
-}
-
-/** A data source's line: a filled dot while any of its sources answers, an empty ring otherwise. */
-function Source({ live, children }: { live: boolean; children: ReactNode }) {
-  return (
-    <div className="dot-line">
-      <StateDot live={live} size={8} />
-      {children}
+      {/* A folded menu keeps the mark alone. */}
+      <span className="nav-text">netatlas</span>
     </div>
   );
 }
 
 /**
+ * A data source's line: a filled dot while any of its sources answers, an empty ring otherwise. A folded menu shows the
+ * dot alone, so the line's words are its tooltip too.
+ */
+function Source({ live, label }: { live: boolean; label: string }) {
+  return (
+    <div className="dot-line" title={label}>
+      <StateDot live={live} size={8} />
+      <span className="nav-text">{label}</span>
+    </div>
+  );
+}
+
+/** The cluster picker's drawing, a stack of layers: a folded menu shows it in place of the cluster's name. */
+const CLUSTER_ICON = (
+  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" className="icon-stroke cluster-icon">
+    <path d="M8 1.75 L14.25 5 L8 8.25 L1.75 5 Z" />
+    <path d="M1.75 8 L8 11.25 L14.25 8 M1.75 11 L8 14.25 L14.25 11" />
+  </svg>
+);
+
+/**
  * The views column: the cluster dropdown under the name, the views, where the data comes from, and Sign out. With
- * login.type proxy, the name the proxy gave stands above Sign out, as login.proxy.writers must write it.
+ * login.type proxy, the name the proxy gave stands above Sign out, as login.proxy.writers must write it. The Menu
+ * button folds it to a rail of icons, or to a bar above the page on a phone: every word stays in the DOM, hidden from
+ * the eye only, so each item keeps its name for assistive technology, and a view's name is its tooltip.
  */
 export function Nav({ view, cluster, clusters, reachable, trafficSources, findingsSources, choices, by }: NavProps) {
   const link = (to: View, label: string) => (
-    <a className="nav-link" href={href(to, cluster)} aria-current={to === view ? 'page' : undefined}>
+    <a className="nav-link" href={href(to, cluster)} aria-current={to === view ? 'page' : undefined} title={label}>
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" className="icon-stroke">
         {ICONS[to]}
       </svg>
-      {label}
+      <span className="nav-text">{label}</span>
     </a>
   );
   return (
-    <nav aria-label="Views" className="nav">
+    <nav aria-label="Views" className="nav" id={NAV_ID}>
       <div className="nav-brand">
-        <Logo />
+        <div className="nav-head">
+          <Logo />
+          <MenuToggle controls={NAV_ID} />
+        </div>
         {/* Its text is only a cluster's name, so its label says that it picks the cluster. */}
-        <LinkPicker summary={cluster ? <b className="mono">{cluster}</b> : <b>All clusters</b>} menu="Clusters" choices={choices} label={`Cluster: ${cluster ?? 'All clusters'}`} />
+        <LinkPicker
+          icon={CLUSTER_ICON}
+          summary={cluster ? <b className="mono nav-text">{cluster}</b> : <b className="nav-text">All clusters</b>}
+          menu="Clusters"
+          choices={choices}
+          label={`Cluster: ${cluster ?? 'All clusters'}`}
+        />
       </div>
       <div className="nav-links">
         {link('overview', 'Overview')}
-        <div className="nav-label nav-group">Network</div>
+        <div className="nav-label nav-group">
+          <span className="nav-text">Network</span>
+        </div>
         {link('map', 'Policy map')}
         {link('policies', 'Policies')}
         {link('traffic', 'Traffic')}
-        <div className="nav-label nav-group">Security</div>
+        <div className="nav-label nav-group">
+          <span className="nav-text">Security</span>
+        </div>
         {link('findings', 'Findings')}
       </div>
       <div className="nav-sources">
         <div className="nav-label">Data sources</div>
-        <Source live={reachable > 0}>
-          Kubernetes API, {reachable} of {clusters}
-        </Source>
-        {trafficSources ? <Source live={trafficSources.live}>{trafficSources.label}</Source> : null}
-        <Source live={findingsSources.live}>{findingsSources.label}</Source>
+        <Source live={reachable > 0} label={`Kubernetes API, ${reachable} of ${clusters}`} />
+        {trafficSources ? <Source live={trafficSources.live} label={trafficSources.label} /> : null}
+        <Source live={findingsSources.live} label={findingsSources.label} />
       </div>
       {'user' in by ? <div className="nav-user">{`Signed in as ${by.user}`}</div> : null}
       <SignOut proxy={'user' in by} />

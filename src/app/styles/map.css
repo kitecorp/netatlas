@@ -1,0 +1,126 @@
+/* The policy map. */
+/* The ground of a box that policies restrict both ways: a dark green under which its --ok border is 9.3:1, its
+   --ok-text words 11.1:1 and its name 13.7:1. */
+:root { --ok-ground: #14241f; }
+.banner { margin: 0; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); color: var(--muted); }
+.banner-open { border: 1px dashed var(--open); background: var(--open-bg); color: var(--open); }
+/* The overview's first ask, while netatlas reads only its own cluster: the sentence and Add cluster on one line where
+   they fit, the button under it on a phone. */
+.add-first { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 16px; border: 1px solid var(--link); border-radius: 12px; background: var(--button); }
+.add-first p { flex: 1 1 280px; margin: 0; }
+.plain-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.map-toolbar, .outbound-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
+.map-counts { display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); }
+.map-counts b { color: var(--text); }
+.map-counts b.open-text { color: var(--open); }
+.map-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.picker-plain summary { border-color: var(--line); background: var(--raised); }
+fieldset.picker-menu { display: flex; flex-direction: column; gap: 2px; padding: 8px; }
+.picker-check { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; cursor: pointer; }
+.toggle { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--muted); font: inherit; cursor: pointer; }
+.toggle-networkpolicy[aria-pressed='true'] { border-color: var(--link); background: var(--button); color: var(--text); }
+.toggle-istio[aria-pressed='true'] { border-color: var(--warn-line); background: var(--warn-bg); color: var(--text); }
+.line-networkpolicy, .line-istio { fill: none; stroke-width: 2; stroke-linecap: round; }
+.line-networkpolicy { stroke: var(--link); }
+.line-istio { stroke: var(--warn-line); stroke-dasharray: 5 5; }
+.legend-open { fill: none; stroke: var(--open); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.legend-vulnerable { fill: var(--open); }
+/* The legend's boxes of the restricted states: the green one, and the plain one of a box restricted in part. */
+.legend-restricted { fill: var(--ok-ground); stroke: var(--ok); stroke-width: 1.5px; }
+.legend-part { fill: var(--raised); stroke: var(--line-strong); stroke-width: 1.5px; }
+.line-text-networkpolicy { color: var(--link-hover); }
+.line-text-istio { color: var(--warn); }
+/* What Kubescape saw: a dotted line, in the status green when a policy allows the call and in its mark's colour
+   otherwise (the arrowheads' colours are PolicyMap's OBSERVED_COLOURS). */
+.toggle-observed[aria-pressed='true'] { border-color: var(--ok); background: var(--ok-bg); color: var(--text); }
+.line-observed { fill: none; stroke: var(--ok); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1 6; }
+.line-observed-uncovered { stroke: var(--open); }
+.line-observed-refused { stroke: var(--refused); }
+.line-observed-not-evaluated { stroke: var(--outside-line); }
+.line-text-observed { color: var(--ok-text); }
+.ok-text { color: var(--ok-text); }
+.warn-text { color: var(--warn); }
+/* The map's box: the canvas, then the bar under it. The canvas never scrolls; the map moves inside it. The box is a
+   size container, so the canvas's height can be worked out from its width (`100cqw`, fittedHeightCss in
+   src/model/map-height.ts) before any script has measured it. */
+.map-box { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-deep); container-type: inline-size; }
+.map-box .react-flow {
+  --xy-background-color: var(--bg-deep);
+  --xy-minimap-background-color: var(--card);
+  --xy-minimap-mask-background-color: rgb(11 17 27 / 0.6);
+  background: var(--bg-deep);
+}
+/* The zoom buttons, Minimap and the library's credit, under the canvas, where they cover no box: 47 px tall. */
+.map-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; border-top: 1px solid var(--line-soft); background: var(--bg-deep); }
+.map-bar svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.map-bar-zoom { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.map-bar-icon { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; background: var(--raised); color: var(--text); cursor: pointer; }
+.map-bar-icon + .map-bar-icon { border-left: 1px solid var(--line); }
+.map-bar-icon:hover { background: var(--selected); }
+/* The zoom buttons touch and their group clips its corners, so each draws its ring inside itself. */
+.map-bar-icon:focus-visible { outline-offset: calc(-1 * (var(--ring-width) + var(--ring-gap))); }
+.map-bar-button { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.map-bar-button:hover { border-color: var(--link); }
+.map-bar-button[aria-pressed='true'] { border-color: var(--link); background: var(--button); }
+.map-bar-credit { margin-left: auto; padding: 6px 8px; border-radius: 6px; color: var(--muted); font-size: 12px; line-height: 16px; }
+.map-bar-credit:hover { color: var(--link-hover); }
+@media (prefers-reduced-motion: no-preference) {
+  .map-bar-icon, .map-bar-button, .map-bar-credit { transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease; }
+}
+/* The minimap's holder only names it for Minimap's aria-controls; the minimap itself sits over the canvas's corner. */
+.map-minimap { display: contents; }
+.map-box .react-flow__minimap { margin: 8px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; cursor: pointer; }
+.map-box .react-flow__minimap-node.map-minimap-frame { fill: var(--raised); stroke: var(--line-strong); stroke-width: 2; }
+.map-box .react-flow__minimap-node.map-minimap-box { fill: var(--line-strong); }
+.map-box .react-flow__minimap-node.map-minimap-open { fill: var(--open); }
+.map-box .react-flow__minimap-node.map-minimap-restricted { fill: var(--ok); }
+.map-box .react-flow__minimap-node.map-minimap-title { fill: none; }
+/* React Flow's pane takes every touch (touch-action: none in @xyflow/react/dist/style.css), which would
+   stop a phone from scrolling the page over the map. Up and down scroll the page; a sideways drag or a
+   pinch moves the map. */
+.map-box .react-flow__pane { touch-action: pan-y; }
+.map-namespace { width: 100%; height: 100%; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card); }
+/* A title is a node of its own above the lines, placed and given its line height from NAMESPACE_TITLE
+   (src/model/map-text.ts); it is set on its box's background, which covers exactly its text. */
+.map-namespace-label { display: block; width: max-content; white-space: nowrap; font-family: var(--mono); font-size: 12px; color: var(--muted); background: var(--card); }
+.map-node { width: 100%; height: 100%; padding: 6px 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; border-radius: 10px; background: var(--raised); border: 1px solid var(--line-strong); color: var(--text); text-decoration: none; font-size: 14px; line-height: 18px; }
+a.map-node:hover { color: var(--text); border-color: var(--link); }
+/* A box's name, the line under it and its marks are set in the map's monospace small text, on the lines the server
+   counted to size the box (src/model/flow.ts, boxText): each line is drawn as given and never wraps. */
+.map-node b, .map-node-sub, .map-node-mark { max-width: 100%; font-family: var(--mono); font-size: 12px; line-height: 16px; }
+.map-node b { font-weight: 500; }
+.map-node-sub, .map-node-mark { color: var(--muted); }
+.map-node-line { display: block; white-space: nowrap; }
+.map-node-mark { color: var(--warn); }
+/* The open and vulnerable mark carries the dot its legend line shows, at the start of its first line. */
+.map-node-mark-vulnerable { color: var(--open); }
+.map-node-mark-vulnerable > .map-node-line:first-child::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: var(--open); }
+.map-node-open { background: var(--open-bg); border: 1px dashed var(--open); }
+.map-node-open .map-node-sub { color: var(--open); }
+.map-node-outside { background: var(--bg-deep); border: 1px dashed var(--outside-line); }
+.map-node-selected { background: #1e2d47; border: 2px solid var(--text); }
+/* A box restricted both ways: a solid green border on a dark green ground, and its words in green after a shield, so
+   the shape and the words say it as well as the colour. Chosen, it keeps its ground and takes the chosen border. */
+.map-node-restricted { background: var(--ok-ground); border: 1px solid var(--ok); }
+.map-node-restricted.map-node-selected { border: 2px solid var(--text); }
+.map-node-mark-restricted { color: var(--ok-text); }
+.map-node-mark-restricted > .map-node-line:first-child::before { content: ''; display: inline-block; width: 9px; height: 11px; margin-right: 4px; vertical-align: -1px; background: var(--ok-text); clip-path: polygon(50% 0, 100% 18%, 100% 55%, 50% 100%, 0 55%, 0 18%); }
+.map-node-match { --match-band: 3px; box-shadow: 0 0 0 var(--match-band) var(--link); }
+/* A matched node's band has the ring's colour, so its ring stands outside the band, with the ring's gap between them. */
+.map-node-match:focus-visible { outline-offset: calc(var(--match-band) + var(--ring-gap)); }
+.map-handle { opacity: 0; pointer-events: none; }
+.map-edge-networkpolicy path.react-flow__edge-path { stroke: var(--link); stroke-width: 2; }
+.map-edge-istio path.react-flow__edge-path { stroke: var(--warn-line); stroke-width: 2; stroke-dasharray: 6 6; }
+.map-edge .react-flow__edge-textbg { fill: var(--bg-deep); }
+.map-edge-networkpolicy .react-flow__edge-text { fill: var(--link-hover); font-family: var(--mono); font-size: 12px; }
+.map-edge-istio .react-flow__edge-text { fill: var(--warn); font-family: var(--mono); font-size: 12px; }
+.map-edge-observed path.react-flow__edge-path { stroke: var(--ok); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1 7; }
+.map-edge-observed-uncovered path.react-flow__edge-path { stroke: var(--open); }
+.map-edge-observed-refused path.react-flow__edge-path { stroke: var(--refused); }
+.map-edge-observed-not-evaluated path.react-flow__edge-path { stroke: var(--outside-line); }
+.map-edge-observed .react-flow__edge-text { fill: var(--ok-text); font-family: var(--mono); font-size: 12px; }
+.map-edge-observed-uncovered .react-flow__edge-text { fill: var(--open); }
+.map-edge-observed-refused .react-flow__edge-text { fill: var(--refused-text); }
+.map-edge-observed-not-evaluated .react-flow__edge-text { fill: var(--muted); }
+.map-legend { display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); font-size: 13px; }
+

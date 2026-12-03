@@ -5,6 +5,7 @@ import { dataOf, RECOMMENDER_IN_FROM_CLIENT, RECORDS, replacing, TRAFFIC_RECORDS
 import {
   app,
   authorizationPolicy,
+  deployment,
   gateway,
   networkPolicy,
   RECOMMENDER_AT_SERVICE,
@@ -18,7 +19,7 @@ import {
   withPolicies,
   withServices,
 } from './fixtures/shop';
-import { coverage, missingPolicyText, policyRows, suggestedRows } from './policies';
+import { coverage, matchingNames, missingPolicyText, morePodsWords, notCoveredSummary, podsShown, policyRows, suggestedRows } from './policies';
 import type { ClusterResources, ClusterSnapshot, NetworkPolicyObject, PolicyRef } from './types';
 
 const np = (namespace: string, name: string): PolicyRef => ({ kind: 'NetworkPolicy', namespace, name });
@@ -209,7 +210,7 @@ it.each<[string, NetworkPolicyObject, ClusterResources, ReturnType<typeof covera
     "SHOP's cart-allow",
     cartAllow,
     SHOP,
-    { chips: ['app = cart'], pods: CART_PODS, matchLine: '3 pods match now', workloadsLine: 'All of Deployment cart. Not covered: frontend, recommender.', alsoCoveredBy: [ap('shop', 'cart-callers')] },
+    { chips: ['app = cart'], pods: CART_PODS, matchLine: '3 pods match now', workloadsLine: 'All of Deployment cart.', notCovered: ['frontend', 'recommender'], alsoCoveredBy: [ap('shop', 'cart-callers')] },
   ],
   [
     'part of a workload',
@@ -219,7 +220,8 @@ it.each<[string, NetworkPolicyObject, ClusterResources, ReturnType<typeof covera
       chips: ['app = cart', 'version = 2'],
       pods: CART_PODS.slice(0, 2),
       matchLine: '2 pods match now',
-      workloadsLine: 'Part of Deployment cart (2 of 3 pods). Not covered: frontend, recommender.',
+      workloadsLine: 'Part of Deployment cart (2 of 3 pods).',
+      notCovered: ['frontend', 'recommender'],
       alsoCoveredBy: [np('shop', 'cart-allow'), ap('shop', 'cart-callers')],
     },
   ],
@@ -227,7 +229,7 @@ it.each<[string, NetworkPolicyObject, ClusterResources, ReturnType<typeof covera
     'one pod',
     networkPolicy('shop', 'recommender-x', { podSelector: { matchLabels: { app: 'recommender' } } }),
     SHOP,
-    { chips: ['app = recommender'], pods: ['recommender-8f6b5d4c7-z5p9k'], matchLine: '1 pod matches now', workloadsLine: 'All of Deployment recommender. Not covered: cart, frontend.', alsoCoveredBy: [] },
+    { chips: ['app = recommender'], pods: ['recommender-8f6b5d4c7-z5p9k'], matchLine: '1 pod matches now', workloadsLine: 'All of Deployment recommender.', notCovered: ['cart', 'frontend'], alsoCoveredBy: [] },
   ],
   [
     'expressions as chips',
@@ -246,12 +248,91 @@ it.each<[string, NetworkPolicyObject, ClusterResources, ReturnType<typeof covera
       chips: ['app in (web, mobile)', 'tier exists', 'zone not in (a)', 'legacy does not exist'],
       pods: [],
       matchLine: '0 pods match now',
-      workloadsLine: 'Not covered: cart, frontend, recommender.',
+      workloadsLine: '',
+      notCovered: ['cart', 'frontend', 'recommender'],
       alsoCoveredBy: [],
     },
   ],
 ])('coverage %#: %s', (_name, p, r, expected) => {
   expect(coverage(p, r)).toStrictEqual(expected);
+});
+
+// A namespace of 30 workloads, as a cluster with one namespace per team has: the workloads a policy does not cover are
+// a count that unfolds into the list, not a sentence of 30 names.
+describe('what a policy does not cover', () => {
+  const MANY: ClusterResources = {
+    ...SHOP,
+    pods: [
+      ...SHOP.pods,
+      ...Array.from({ length: 30 }, (_, i) => {
+        const name = `app-${String(i + 1).padStart(2, '0')}`;
+        return deployment('many', name, [`${name}-5d8c7b9f6-q4w2x`], []);
+      }).flat(),
+    ],
+  };
+
+  it('lists every workload of the namespace a policy matching none of them leaves out, and counts them', () => {
+    const none = networkPolicy('many', 'nothing-allow', { podSelector: { matchLabels: { app: 'nothing' } } });
+    expect([coverage(none, MANY).notCovered, notCoveredSummary(30)]).toStrictEqual([
+      [
+        'app-01',
+        'app-02',
+        'app-03',
+        'app-04',
+        'app-05',
+        'app-06',
+        'app-07',
+        'app-08',
+        'app-09',
+        'app-10',
+        'app-11',
+        'app-12',
+        'app-13',
+        'app-14',
+        'app-15',
+        'app-16',
+        'app-17',
+        'app-18',
+        'app-19',
+        'app-20',
+        'app-21',
+        'app-22',
+        'app-23',
+        'app-24',
+        'app-25',
+        'app-26',
+        'app-27',
+        'app-28',
+        'app-29',
+        'app-30',
+      ],
+      'Not covered: 30 workloads',
+    ]);
+  });
+
+  it('counts one workload in the singular, and says nothing when every workload is covered', () => {
+    expect([notCoveredSummary(1), notCoveredSummary(0)]).toStrictEqual(['Not covered: 1 workload', undefined]);
+  });
+
+  // The filter matches part of a name in any case, and ignores the spaces around what is typed.
+  it.each<[string, string, readonly string[]]>([
+    ['any case', 'LOKI', ['loki-prod-gateway', 'loki-prod-read']],
+    ['spaces around it', '  read ', ['loki-prod-read']],
+    ['no match', 'zzz', []],
+    ['nothing typed', '', ['loki-prod-gateway', 'loki-prod-read', 'grafana']],
+  ])('matchingNames %#: %s', (_name, filter, expected) => {
+    expect(matchingNames(['loki-prod-gateway', 'loki-prod-read', 'grafana'], filter)).toStrictEqual(expected);
+  });
+
+  it('shows the first five pods and folds the rest under a count', () => {
+    const eight = ['p-1', 'p-2', 'p-3', 'p-4', 'p-5', 'p-6', 'p-7', 'p-8'];
+    expect([podsShown(eight), podsShown(['p-1', 'p-2', 'p-3']), morePodsWords(3), morePodsWords(1)]).toStrictEqual([
+      { shown: ['p-1', 'p-2', 'p-3', 'p-4', 'p-5'], more: 3 },
+      { shown: ['p-1', 'p-2', 'p-3'], more: 0 },
+      'and 3 more pods',
+      'and 1 more pod',
+    ]);
+  });
 });
 
 // The section of the Policies view that lists the NetworkPolicy Kubescape suggests for each workload it has a record of.

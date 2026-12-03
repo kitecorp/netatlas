@@ -1,25 +1,15 @@
 import ELK, { type ElkExtendedEdge, type ElkNode } from 'elkjs/lib/elk.bundled.js';
 import { boxLines, type Flow, type FlowEdge, type FlowNode } from '@/model/flow';
+import { byOrder } from '@/model/graph';
 import { placedOnMap, type Point } from '@/model/label-spots';
-import { NAMESPACE_TITLE, NODE_HEIGHT, NODE_WIDTH, textWidth } from '@/model/map-text';
+import { NODE_HEIGHT, NODE_WIDTH } from '@/model/map-text';
+import { FRAME_SIDE, FRAME_TOP, GAP, MAP_PADDING, titledWidth, type GroupedFlow, type LaidGroup, type LooseNamespace, type PositionedFlow, type PositionedNode } from '@/model/pack';
 import { keptPromises } from './kept-promises';
 
-export type PositionedNode = FlowNode & { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+export type { GroupedFlow, LaidGroup, LooseNamespace, PositionedFlow, PositionedNode } from '@/model/pack';
 
 /** A call the Traffic page draws, which the layout routes from its caller to its callee. */
 export type Call = Pick<FlowEdge, 'source' | 'target'>;
-
-export interface PositionedFlow extends Omit<Flow, 'nodes'> {
-  readonly nodes: readonly PositionedNode[];
-  readonly width: number;
-  readonly height: number;
-  /**
-   * Each routed call's line on the whole map, keyed `JSON.stringify([source, target])`; `{}` when no call was given.
-   * The flow's own edges carry their routes on themselves (`FlowEdge.route`), each by its id, since two of them can
-   * join the same two boxes.
-   */
-  readonly routes: Readonly<Record<string, readonly Point[]>>;
-}
 
 /** The key of a call's route in `PositionedFlow.routes`. */
 const routeKey = (c: Call): string => JSON.stringify([c.source, c.target]);
@@ -59,12 +49,12 @@ const BETWEEN_LAYERS = 96;
  * passing kubescape's box moved from 10 to 16 px beside it, and on the Policy map a turn under shop's box from 15 to
  * 21 px below it).
  */
-const SIDE_ROOM = 16;
+const SIDE_ROOM = FRAME_SIDE;
 
 /** ELK reads spacing from the box that holds the nodes, so the map and each namespace box carry it. */
 const SPACING = {
   // Boxes of one layer sit side by side; ELK keeps them this far apart whatever their width.
-  'elk.spacing.nodeNode': '32',
+  'elk.spacing.nodeNode': String(GAP),
   'elk.layered.spacing.nodeNodeBetweenLayers': String(BETWEEN_LAYERS),
   'elk.spacing.edgeNode': String(SIDE_ROOM),
   'elk.layered.spacing.edgeNodeBetweenLayers': String(SIDE_ROOM),
@@ -76,11 +66,11 @@ const ROOT_OPTIONS = {
   'elk.direction': 'DOWN',
   // Edges cross namespace boxes, so the layers are worked out across the whole map at once.
   'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
-  'elk.padding': '[top=24,left=24,bottom=24,right=24]',
+  'elk.padding': `[top=${MAP_PADDING},left=${MAP_PADDING},bottom=${MAP_PADDING},right=${MAP_PADDING}]`,
 };
 
 /** Room above a namespace box's workloads for its `namespace <name>` label, and SIDE_ROOM on its other sides. */
-const NAMESPACE_OPTIONS = { ...SPACING, 'elk.padding': `[top=44,left=${SIDE_ROOM},bottom=${SIDE_ROOM},right=${SIDE_ROOM}]` };
+const NAMESPACE_OPTIONS = { ...SPACING, 'elk.padding': `[top=${FRAME_TOP},left=${SIDE_ROOM},bottom=${SIDE_ROOM},right=${SIDE_ROOM}]` };
 
 /**
  * A namespace box's options: at least as wide as its title with the same room each side, so a long name
@@ -93,7 +83,7 @@ const NAMESPACE_OPTIONS = { ...SPACING, 'elk.padding': `[top=44,left=${SIDE_ROOM
 const namespaceOptions = (n: FlowNode) => ({
   ...NAMESPACE_OPTIONS,
   'elk.nodeSize.constraints': 'MINIMUM_SIZE',
-  'elk.nodeSize.minimum': `(0,${Math.ceil(textWidth(n.label) + 2 * NAMESPACE_TITLE.left)})`,
+  'elk.nodeSize.minimum': `(0,${Math.ceil(titledWidth(n.label))})`,
 });
 
 /** The last layouts, by their flow and calls: a map renders again on every probe and traffic poll, and the same flow and calls give the same layout. */
@@ -118,6 +108,66 @@ export function layoutFlow(f: Flow, calls: readonly Call[] = []): Promise<Positi
   // two ends are kept, so the figures in a call's label never start a new layout.
   const pairs = [...new Map(calls.filter((c) => ids.has(c.source) && ids.has(c.target)).map((c): [string, Call] => [routeKey(c), { source: c.source, target: c.target }])).values()];
   return laidOut.get(JSON.stringify([f, pairs]), () => place(f, pairs));
+}
+
+const grouped = keptPromises<GroupedFlow>(KEPT_LAYOUTS);
+
+/**
+ * The Policy map in the parts the packer moves (`packFlow`): each set of roots that edges join, a namespace frame or the
+ * Internet, laid out together as `layoutFlow` lays out a whole map, so a group's lines keep their routes; each namespace
+ * no edge touches, its boxes by label; and each box with no frame and no edge, such as the Internet with no line. The
+ * layout of a map with no line at all was one long row of frames, mostly empty space; packing fills the width instead.
+ */
+export function layoutGroups(f: Flow): Promise<GroupedFlow> {
+  return grouped.get(JSON.stringify(f), () => groupAndPlace(f));
+}
+
+async function groupAndPlace(f: Flow): Promise<GroupedFlow> {
+  const rootOf = new Map(f.nodes.map((n) => [n.id, n.parent ?? n.id]));
+  const root = (id: string): string => rootOf.get(id) ?? id;
+  // Union-find over the roots: each edge joins its two ends' roots.
+  const leader = new Map<string, string>();
+  const find = (r: string): string => {
+    const up = leader.get(r);
+    if (up === undefined || up === r) return r;
+    const top = find(up);
+    leader.set(r, top);
+    return top;
+  };
+  for (const e of f.edges) {
+    const a = find(root(e.source)), b = find(root(e.target));
+    leader.set(a, a);
+    if (a !== b) leader.set(b, a);
+  }
+  const roots = f.nodes.filter((n) => n.parent === undefined);
+  const joined = Map.groupBy(
+    roots.filter((n) => leader.has(n.id)),
+    (n) => find(n.id),
+  );
+  const laid = await Promise.all(
+    [...joined.values()].map(async (members) => {
+      const ids = new Set(members.map((n) => n.id));
+      const edges = f.edges.filter((e) => ids.has(root(e.source)));
+      const p = await place({ ...f, nodes: f.nodes.filter((n) => ids.has(root(n.id))), edges }, []);
+      return { group: { roots: [...ids], nodes: p.nodes, edgeIds: edges.map((e) => e.id) } satisfies LaidGroup, edges: p.edges };
+    }),
+  );
+  // Every edge is in one group, the one its two ends' roots are in, and comes back with that group's route.
+  const routed = new Map(laid.flatMap((l) => l.edges).map((e) => [e.id, e]));
+  const loose = roots
+    .filter((n) => n.type === 'namespace' && !leader.has(n.id))
+    .map(
+      (frame): LooseNamespace => ({
+        frame,
+        boxes: f.nodes
+          .filter((n) => n.parent === frame.id)
+          .map((n) => ({ ...n, height: heightOf(n) }))
+          // Sorted on the server once, by code unit, so the browser packs the boxes in the same order whatever its locale.
+          .toSorted(byOrder((n) => n.label, (n) => n.id)),
+      }),
+    );
+  const lonely = roots.filter((n) => n.type !== 'namespace' && !leader.has(n.id)).map((n): PositionedNode => ({ ...n, x: 0, y: 0, width: NODE_WIDTH, height: heightOf(n) }));
+  return { edges: f.edges.map((e) => routed.get(e.id) ?? e), counts: f.counts, order: f.nodes.map((n) => n.id), groups: laid.map((l) => l.group), loose, lonely };
 }
 
 /** Each edge, with its route from the layout when the layout routed its pair. */

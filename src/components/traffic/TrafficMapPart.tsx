@@ -2,10 +2,10 @@ import type { ReactNode } from 'react';
 import { TRAFFIC_MAP_PART } from '@/model/traffic-page';
 
 /**
- * The Traffic map part of the Traffic page, the first under its jump list: a column under the part's heading, and
- * beside it, when there is one, the side panel (What stands out). Without it the column takes the width.
+ * The Traffic map part of the Traffic page, the first under its jump list: a column under the part's heading. What
+ * stands out is a drawer whose control ends the map's toolbar, so the column takes the width.
  */
-export function TrafficMapPart({ side, children }: { side?: ReactNode; children: ReactNode }) {
+export function TrafficMapPart({ children }: { children: ReactNode }) {
   const title = `${TRAFFIC_MAP_PART}-title`;
   return (
     <section id={TRAFFIC_MAP_PART} className="part-map" aria-labelledby={title}>
@@ -15,7 +15,6 @@ export function TrafficMapPart({ side, children }: { side?: ReactNode; children:
         </h2>
         {children}
       </div>
-      {side}
     </section>
   );
 }

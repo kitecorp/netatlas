@@ -107,6 +107,12 @@ export function rangeOf(text: string): AddressRange | null {
   return { bits: parsed.bits, first, last: first + (1n << hostBits) - 1n };
 }
 
+/** Whether a CIDR has prefix length 0 (`0.0.0.0/0`, `::/0`): every address of its family, whatever address it is written with. */
+export function isEveryAddress(cidr: string): boolean {
+  const range = rangeOf(cidr);
+  return range !== null && range.first === 0n && range.last === (1n << BigInt(range.bits)) - 1n;
+}
+
 /** Whether the whole range of `address` (an address or a CIDR) lies inside the block's cidr and outside every one of its excepts. */
 export function blockAdmits(b: IPBlock, address: string): boolean {
   const range = rangeOf(address), cidr = rangeOf(b.cidr);

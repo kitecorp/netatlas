@@ -1,0 +1,51 @@
+/* The overview. */
+.cards { display: flex; flex-wrap: wrap; gap: 12px; }
+.card { flex: 1 1 150px; display: flex; flex-direction: column; gap: 2px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.card-label, .card-note { font-size: 12px; color: var(--muted); }
+.card-value { font-family: var(--display); font-size: 24px; line-height: 32px; font-weight: 600; }
+.card-open { border: 1px dashed var(--open); background: var(--open-bg); }
+.card-open .card-label, .card-open .card-note, .card-note.open-text { color: var(--open); }
+.section { display: flex; flex-direction: column; gap: 8px; }
+.section-title { margin: 0; font-size: 13px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.table-box { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 14px; }
+.table th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 600; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+/* A column name with a line under it, such as `critical · high`, keeps the one-line names level with its last
+   line; the line itself stays whole, because broken at its dot it reads as two column names. */
+.table thead th { vertical-align: bottom; }
+.table th .th-line { display: block; font-weight: 400; white-space: nowrap; }
+.table td { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.table tbody { font-variant-numeric: tabular-nums; }
+/* Only the body's last row loses its line: the head is a last row too, and keeps the line under the column names. */
+.table tr:last-child td, .table tbody tr:last-child th { border-bottom: none; }
+/* A row's header, the cell that names it, reads as the row's other cells do. */
+.table th[scope='row'] { color: inherit; font-size: inherit; font-weight: inherit; }
+.table th:first-child, .table td:first-child { padding-left: 16px; }
+.table th:last-child, .table td:last-child { padding-right: 16px; }
+.table .num { text-align: right; }
+.table td.name, .table th.name { padding-top: 0; padding-bottom: 0; }
+/* A cluster's name stays on one line: broken at its hyphen, atlas-b reads as two words. A long name widens
+   the table, which then scrolls sideways in its box. The link has room either side of the name for its focus ring,
+   drawn inside it; the negative margin keeps the name where the cell's padding puts it. Only the cell's own link is
+   the name: the overview's actions under it are links and buttons with a button's look. */
+.table td.name > a, .table th.name > a { display: flex; align-items: center; min-height: 44px; padding-inline: 8px; margin-inline: -8px; font-family: var(--mono); font-size: 13px; white-space: nowrap; }
+/* An age stays on one line too: `10 s ago` broken after its number reads as two cells. */
+.table td.age { white-space: nowrap; }
+/* `0 · 9` broken at its dot reads as two figures. */
+.table td.figures { white-space: nowrap; }
+.table tr.row-down { background: var(--open-bg); }
+/* A cluster that does not answer reads in the open colour, its name too; the actions under the name keep the look they
+   have on every row, so Set it up again reads as the same button as the Remove under it. */
+.table tr.row-down td, .table tr.row-down .name > a { color: var(--open); }
+.side-title { margin: 0; font-family: var(--display); font-size: 20px; line-height: 28px; font-weight: 600; }
+.notice { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); }
+.notice h3, .notice h4 { margin: 0; font-size: 13px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.notice ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+/* A linked item is as tall as the views' links, so a finger finds it. */
+.notice li a { display: flex; align-items: center; min-height: 44px; }
+.notice-warn { border-color: var(--warn-line); background: var(--warn-bg); }
+.notice-warn h3, .notice-warn h4 { color: var(--warn); }
+.notice-open { border: 1px dashed var(--open); background: var(--open-bg); }
+.notice-open h3, .notice-open h4 { color: var(--open); }
+.empty { color: var(--muted); }
+

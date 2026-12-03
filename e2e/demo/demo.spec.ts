@@ -215,8 +215,8 @@ test('the demo: Overview, Policy map and editor, Traffic, Outbound and Findings'
   await recommender.click();
   const findings = page.getByRole('region', { name: 'Findings' });
   await expect(findings).toContainText('Vulnerabilities: 0 critical, 9 high');
-  // Choosing a workload takes the page back to its top, so the pointer moves to the panel the click opened, beside its
-  // heading rather than over its text, since this frame is the poster of the whole walk.
+  // Choosing a workload opens its panel as a drawer over the right of the page, so the pointer moves to the drawer the
+  // click opened, beside its heading rather than over its text, since this frame is the poster of the whole walk.
   const box = await findings.boundingBox();
   await findings.hover({ position: { x: (box?.width ?? 8) - 8, y: 8 } });
   recording.poster();
@@ -259,7 +259,16 @@ test('the demo: Overview, Policy map and editor, Traffic, Outbound and Findings'
   await expect(page).toHaveURL(/\/traffic\/atlas-b$/);
   await expect(page.getByLabel(IDLE_EDGE, { exact: true })).toBeVisible({ timeout: FIGURES_WAIT });
   await recording.view(view('traffic'));
-  await recording.step("atlas-b's Traffic map, with what stands out", 2200);
+  // What stands out is a drawer that starts closed: the button opens it, so the list is on the recorded page.
+  await page.getByRole('button', { name: 'What stands out', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Traffic no policy covers' })).toBeVisible();
+  await recording.step("atlas-b's Traffic map, with what stands out opened", 2200);
+  // The drawer lies over the right of the page and stays open until it is closed, so a person closes it before they
+  // go on: the jump list's Outbound link sits under it, and the walk would wait for a click that can never reach it.
+  const standsOut = page.locator('[data-drawer]');
+  await standsOut.getByRole('button', { name: 'Close panel', exact: true }).click();
+  await expect(standsOut).not.toHaveAttribute('data-drawer', 'open');
+  await recording.step('what stands out closed, the Traffic map in the whole width', 1200);
   await bringIntoView(page, page.getByRole('application', { name: 'Traffic map of atlas-b', exact: true }).getByText('recommender', { exact: true }));
   await recording.step("the shop and payments: recommender's mark, and the allowed calls nobody made", 2500);
 

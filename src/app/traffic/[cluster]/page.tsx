@@ -1,7 +1,10 @@
 import { notFound } from 'next/navigation';
 import { ClusterNote, ClusterNotRead } from '@/components/frame/ClusterNote';
 import { Frame } from '@/components/frame/Frame';
+import { LegendFold } from '@/components/map/LegendFold';
+import { Drawer } from '@/components/map/Drawer';
 import { PolicyMap } from '@/components/map/PolicyMap';
+import { MapRoom } from '@/components/map/room';
 import { OutboundPart } from '@/components/outbound/OutboundPart';
 import { StandsOut } from '@/components/traffic/StandsOut';
 import { TrafficJump } from '@/components/traffic/TrafficJump';
@@ -18,6 +21,7 @@ import { trafficModel } from '@/model/traffic';
 import { extraFlowNodes, trafficEdges, trafficLayout, trafficNodes } from '@/model/traffic-flow';
 import { trafficNote } from '@/model/traffic-status';
 import { layoutFlow, withRoutes } from '@/server/layout';
+import { readLayoutChoices } from '@/server/layout-choices';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { snapshotOf } from '@/server/views';
@@ -33,7 +37,7 @@ const BOTH_KINDS = { networkpolicy: true, istio: true, observed: false } as cons
  * The Traffic page of one cluster, read top to bottom: the jump list and what the page says about the cluster, once;
  * the Traffic map, the Policy map's boxes laid out with the calls of the last 24 hours as well as those measured now,
  * so that each line goes around the boxes in its way and a call that comes or goes moves no box, with What stands out
- * beside it; then Outbound, what leaves the cluster. The map's namespaces and whether it compares with the policies,
+ * in a drawer over it; then Outbound, what leaves the cluster. The map's namespaces and whether it compares with the policies,
  * and Outbound's search, live in the URL; each traffic poll and each change of the connections Kubescape saw renders
  * it again.
  */
@@ -78,6 +82,7 @@ export default async function ClusterTraffic({ params, searchParams }: { params:
   const drawn = new Set(shown.nodes.map((n) => n.id));
   const nodes = trafficNodes(placed.nodes.filter((n) => drawn.has(n.id)), g);
   const edges = m ? withRoutes(placed, trafficEdges(m, { compare, visible, names })) : [];
+  const choices = await readLayoutChoices();
   return (
     <Frame signedIn={signedIn} {...frame} findings connections>
       <main className="parts">
@@ -93,10 +98,25 @@ export default async function ClusterTraffic({ params, searchParams }: { params:
           ))}
           <TrafficNote note={trafficNote(cluster, c.traffic)} renderedAt={renderedAt} />
         </div>
-        <TrafficMapPart side={m ? <StandsOut groups={m.standsOut} notes={m.notes} /> : null}>
-          <TrafficToolbar namespaces={all.map((name) => ({ name, shown: !state.hidden.has(name) }))} compare={compare} />
-          <PolicyMap name={`Traffic map of ${cluster}`} flow={{ ...placed, nodes, edges }} hrefs={{}} highlighted={[]} />
-          <TrafficLegend compare={compare} findings={legendFindings(c)} />
+        <TrafficMapPart>
+          <MapRoom>
+            <TrafficToolbar
+              namespaces={all.map((name) => ({ name, shown: !state.hidden.has(name) }))}
+              compare={compare}
+              end={
+                m ? (
+                  // Closed at the start, so it covers no part of the map on a first visit.
+                  <Drawer control="What stands out" openAtStart={false}>
+                    <StandsOut groups={m.standsOut} notes={m.notes} />
+                  </Drawer>
+                ) : undefined
+              }
+            />
+            <PolicyMap name={`Traffic map of ${cluster}`} flow={{ ...placed, nodes, edges }} fit="width" hrefs={{}} highlighted={[]} />
+            <LegendFold choices={choices}>
+              <TrafficLegend compare={compare} findings={legendFindings(c)} />
+            </LegendFold>
+          </MapRoom>
         </TrafficMapPart>
         {/* The namespaces picked filter the map only: Outbound lists what every namespace calls outside the cluster. */}
         <OutboundPart signedIn={signedIn} cluster={cluster} query={firstValue(query.q) ?? ''} renderedAt={renderedAt} />
