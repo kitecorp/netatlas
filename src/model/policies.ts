@@ -24,8 +24,38 @@ export interface Coverage {
   readonly chips: readonly string[];
   readonly pods: readonly string[];
   readonly matchLine: string;
+  /** How much of each workload the policy covers: `All of Deployment cart.`; empty when it covers none. */
   readonly workloadsLine: string;
+  /** The names of the namespace's workloads the policy covers none of, sorted. */
+  readonly notCovered: readonly string[];
   readonly alsoCoveredBy: readonly PolicyRef[];
+}
+
+/** Above this many names, the list of workloads not covered gets a filter: twelve rows show before it scrolls. */
+export const FILTER_FROM = 12;
+
+/** The pods the coverage card lists before the rest fold under a count. */
+export const PODS_SHOWN = 5;
+
+/** The summary of the fold that lists the workloads a policy does not cover; undefined when it covers them all. */
+export function notCoveredSummary(n: number): string | undefined {
+  return n === 0 ? undefined : `Not covered: ${count(n, 'workload', 'workloads')}`;
+}
+
+/** The names that hold what was typed, in any case and without the spaces around it; every name when nothing was typed. */
+export function matchingNames(names: readonly string[], filter: string): readonly string[] {
+  const typed = filter.trim().toLowerCase();
+  return names.filter((name) => name.toLowerCase().includes(typed));
+}
+
+/** The pods the card lists, and how many fold under them. */
+export function podsShown(pods: readonly string[]): { readonly shown: readonly string[]; readonly more: number } {
+  return { shown: pods.slice(0, PODS_SHOWN), more: Math.max(0, pods.length - PODS_SHOWN) };
+}
+
+/** The summary of the fold that holds the pods past the first five. */
+export function morePodsWords(n: number): string {
+  return `and ${count(n, 'more pod', 'more pods')}`;
 }
 
 const NOT_ENFORCED = 'Istio not enforced';
@@ -217,7 +247,8 @@ export function coverage(p: NetworkPolicyObject, r: ClusterResources): Coverage 
     chips: chipsOf(p.spec.podSelector),
     pods: matched.map((pod) => pod.name).sort(compareText),
     matchLine: matched.length === 1 ? '1 pod matches now' : `${matched.length} pods match now`,
-    workloadsLine: [...parts, ...(notCovered.length ? [`Not covered: ${notCovered.sort(compareText).join(', ')}.`] : [])].join(' '),
+    workloadsLine: parts.join(' '),
+    notCovered: notCovered.sort(compareText),
     alsoCoveredBy: uniqueRefs(others.map(refOf)),
   };
 }

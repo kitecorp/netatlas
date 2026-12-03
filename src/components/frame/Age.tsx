@@ -4,19 +4,23 @@ import { useEffect, useState } from 'react';
 import { formatAge } from '@/model/format';
 
 /**
- * How long ago `at` was, kept current in the browser. The server renders the age at `renderedAt`, and
- * the browser adds the time since it showed the page, never its own clock, which may differ from the
- * server's. Both renders start from the same text, so hydration agrees. The time counted belongs to
- * one render, so a new render from the server starts again from its own age.
+ * The server's time now, in milliseconds, kept current in the browser. It is the time the server rendered the page
+ * plus the time since the browser showed it, never the browser's own clock, which may differ from the server's. Both
+ * renders start from `renderedAt`, so hydration agrees. The time counted belongs to one render, so a new render from
+ * the server starts again from its own time.
  */
-export function Age({ at, renderedAt, style }: { at: string; renderedAt: string; style: 'short' | 'long' }) {
-  const base = new Date(renderedAt).getTime() - new Date(at).getTime();
+export function useServerNow(renderedAt: string): number {
   const [tick, setTick] = useState({ from: renderedAt, elapsed: 0 });
   useEffect(() => {
     const shown = performance.now();
     const timer = setInterval(() => setTick({ from: renderedAt, elapsed: performance.now() - shown }), 1000);
     return () => clearInterval(timer);
-  }, [at, renderedAt]);
-  const elapsed = tick.from === renderedAt ? tick.elapsed : 0;
-  return <time dateTime={at}>{formatAge(base + elapsed, style)}</time>;
+  }, [renderedAt]);
+  return new Date(renderedAt).getTime() + (tick.from === renderedAt ? tick.elapsed : 0);
+}
+
+/** How long ago `at` was, counted on the server's time (useServerNow). */
+export function Age({ at, renderedAt, style }: { at: string; renderedAt: string; style: 'short' | 'long' }) {
+  const now = useServerNow(renderedAt);
+  return <time dateTime={at}>{formatAge(now - new Date(at).getTime(), style)}</time>;
 }

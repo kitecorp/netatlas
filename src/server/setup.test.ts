@@ -274,7 +274,7 @@ const relabelled = (obj: unknown, labels: Record<string, string>): unknown => {
   return { ...o, metadata: { ...o.metadata, labels } };
 };
 /** The label an access release of the chart gives its objects, as Helm writes it. */
-const CHART_LABEL = { 'helm.sh/chart': 'netatlas-0.6.1' };
+const CHART_LABEL = { 'helm.sh/chart': 'netatlas-0.7.0' };
 
 // The account is bound by name only: netatlas reads an added cluster with that ServiceAccount's token, so the group of
 // an access release is never bound here. No token Secret: netatlas asks the cluster for a token that expires. viewer
@@ -363,7 +363,7 @@ it.each<[string, SetupObject, KubeAnswer, 'setup' | 'release', ReturnType<typeof
     {
       type: 'ok',
       status: 200,
-      body: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRole', metadata: { name: 'netatlas-writer', labels: { 'helm.sh/chart': 'netatlas-0.6.1' } }, rules: RULES.writer },
+      body: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRole', metadata: { name: 'netatlas-writer', labels: { 'helm.sh/chart': 'netatlas-0.7.0' } }, rules: RULES.writer },
     },
     'release',
     { action: 'use' },

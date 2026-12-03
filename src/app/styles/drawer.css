@@ -1,0 +1,55 @@
+/* The drawer and its groups. */
+
+/* A panel over the right of the page: the whole window under 640 px wide, else half of it, kept between 480 px, which
+   holds the longest line of a panel on one row, and 640 px, past which the rows only get emptier. It leaves the page
+   where it is, so the map keeps its width under it and stays usable beside it. Closed, it waits outside the window,
+   hidden from the eye, the keyboard and assistive technology. */
+.drawer { position: fixed; z-index: 41; top: 0; right: 0; bottom: 0; width: 100%; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line-strong); box-shadow: -16px 0 40px rgb(5 8 14 / 0.55); transform: translateX(100%); visibility: hidden; }
+@media (min-width: 640px) {
+  .drawer { width: clamp(480px, 50vw, 640px); }
+}
+.drawer[data-drawer='open'] { transform: none; visibility: visible; }
+
+/* Close panel, at the drawer's top right, over the head, which keeps the room for it. */
+.drawer-close { position: absolute; z-index: 1; top: 8px; right: 8px; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.drawer-close:hover { background: var(--raised); color: var(--text); }
+.drawer-close svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+
+/* The head stays at the top while the body under it scrolls. */
+.drawer-head { flex: none; display: flex; flex-direction: column; gap: 4px; min-height: 60px; padding: 16px 64px 16px 24px; border-bottom: 1px solid var(--line); }
+.drawer-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 20px; padding: 20px 24px 32px; }
+.drawer-body > p { margin: 0; }
+/* A panel that is a region of its own, the Internet's, fills the drawer as the head and body would. */
+.drawer-fill { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.drawer-lead { color: var(--text); }
+/* Why the workload is open, in the open workload's dashed look. */
+.drawer-open { padding: 10px 12px; border: 1px dashed var(--open); border-radius: 10px; background: var(--open-bg); }
+
+/* The drawer's control ends the toolbar: its icon, and from 640 px wide its words while the drawer is closed. Open, the
+   drawer covers it, and Close panel stands in for it. In full screen it is its icon alone; its name keeps the words. */
+.drawer-control { max-width: 220px; }
+.drawer-control-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drawer-control[aria-expanded='true'] { visibility: hidden; }
+.map-room[data-full] .drawer-control-name { display: none; }
+@media (max-width: 639.98px) {
+  .drawer-control-name { display: none; }
+}
+
+/* A group of the panel: its heading is the button that folds it, its count beside its title, its arrow at the end. */
+.fold { gap: 10px; }
+.fold-head { margin: 0; }
+.fold-button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin-block: -10px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; text-align: left; cursor: pointer; }
+.fold-button:hover { color: var(--text); }
+.fold-button .chevron { margin-left: auto; stroke: currentColor; }
+.fold-button[aria-expanded='false'] .chevron { transform: rotate(-90deg); }
+.fold-count { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--text); font-size: 12px; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.fold-body { display: flex; flex-direction: column; gap: 8px; }
+.fold-body[hidden] { display: none; }
+
+/* The slide, and the arrows' turns, only for a person who has not asked for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .drawer { transition: transform 200ms ease-out, visibility 0s linear 200ms; }
+  .drawer[data-drawer='open'] { transition: transform 200ms ease-out; }
+  .drawer-close, .fold-button { transition: background-color 150ms ease, color 150ms ease; }
+  .fold-button .chevron { transition: transform 150ms ease-out; }
+}

@@ -48,7 +48,7 @@ test("the Internet node's panel counts the destinations only Kubescape saw and l
   await page.goto('/map/atlas-b');
   await page.getByRole('link', { name: /^Internet/ }).click();
 
-  const panel = page.getByRole('region', { name: 'Outside the cluster', exact: true });
+  const panel = page.getByRole('complementary', { name: 'Outside the cluster', exact: true });
   await expect(panel.getByRole('link', { name: '1 destination only Kubescape saw', exact: true })).toHaveAttribute('href', '/traffic/atlas-b#outbound', { timeout: RECORDS_WAIT });
 });
 

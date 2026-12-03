@@ -1,25 +1,23 @@
-import { expect, type Browser, type Locator, type Page, type ViewportSize } from '@playwright/test';
+import { expect, type Browser, type BrowserContext, type Locator, type Page, type ViewportSize } from '@playwright/test';
 
 /**
- * A laptop screen. The map's box is 865 px wide here, a little narrower than atlas-b's maps at 100% with their room,
- * so the browser draws them slightly scaled down, the Traffic map at 0.98 and the Policy map at 0.89 (measured on the
- * kind battery at c77abe0). `SCALED` and `FULL_SIZE` below are the sizes that tell a map well scaled down from one at 100%, as
+ * A laptop screen. `SCALED` and `FULL_SIZE` below are the sizes that tell a map well scaled down from one at 100%, as
  * the 375 pixel rows do (`expectFitsPhone`).
  */
 export const WIDE = { width: 1440, height: 900 };
 
 /**
- * A screen where atlas-b's maps are drawn well below 100%: the map's box is 705 px wide at 1280 by 900, and at 100%
- * the Traffic map is 834 px wide and the Policy map 922 px, each with 24 px of room on either side (PADDING of
- * src/components/map/PolicyMap.tsx), so the browser draws them at about 0.79 and 0.71 (measured on the kind battery
- * at c77abe0).
+ * A screen where atlas-b's Traffic map is drawn well below 100%. The list of what stands out is a drawer that starts
+ * closed, so it takes no width beside the map, and the map is at 100% from about 1280 px wide. At 1008 by 900, where
+ * the menu still shows (it folds only under 784 px), the browser draws the map at about 0.82: its box is about 1244 px
+ * tall against 1502 px at `FULL_SIZE`. Measured on the local clusters with the menu open.
  */
-const SCALED = { width: 1280, height: 900 };
+const SCALED = { width: 1008, height: 900 };
 
-/** A screen where both of atlas-b's maps fit their box at 100%: the box is 1344 px wide at 1920 by 900 (measured at c77abe0). */
+/** A screen where atlas-b's Traffic map fits its box at 100%: the box is 1645 px wide and 1502 px tall at 1920 by 900. */
 const FULL_SIZE = { width: 1920, height: 900 };
 
-/** A wider screen, where the map's box is wider again and both maps still fit it at 100%. */
+/** A wider screen, where the map's box is wider again and the map still fits it at 100%. */
 const WIDER = { width: 2560, height: 900 };
 
 /**
@@ -248,7 +246,7 @@ export async function expectFitsPhone(page: Page, path: string): Promise<void> {
   await page.goto(path);
   await expectAtlasBNamespaces(page);
 
-  expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth])).toStrictEqual([375, 375]);
+  expect(await pageWidths(page)).toStrictEqual([375, 375]);
   await expectNamespacesInMapBox(page);
 }
 
@@ -282,7 +280,7 @@ async function mapBox(browser: Browser, baseURL: string | undefined, path: strin
       await expect
         .poll(async () => {
           const before = await boxHeight(map);
-          await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+          await nextFrames(page);
           return (await boxHeight(map)) - before;
         })
         .toBe(0);
@@ -306,13 +304,13 @@ async function mapBox(browser: Browser, baseURL: string | undefined, path: strin
 export async function expectBoxKeepsItsHeight(browser: Browser, baseURL: string | undefined, path: string, name: string): Promise<void> {
   const fullSize = await mapBoxHeight(browser, baseURL, path, name, FULL_SIZE, true);
   const withScript = await mapBoxHeight(browser, baseURL, path, name, SCALED, true);
-  expect(withScript, `scaled down at 1280 by 900: lower than the ${fullSize} px at 1920 by 900`).toBeLessThan(fullSize);
+  expect(withScript, `scaled down at ${SCALED.width} by ${SCALED.height}: lower than the ${fullSize} px at ${FULL_SIZE.width} by ${FULL_SIZE.height}`).toBeLessThan(fullSize);
   const withoutScript = await mapBoxHeight(browser, baseURL, path, name, SCALED, false);
   expect(Math.abs(withoutScript - withScript), `the box is ${withoutScript} px tall without the page's script and ${withScript} px with it`).toBeLessThanOrEqual(1);
   const atFullSize = await mapBox(browser, baseURL, path, name, FULL_SIZE, false);
   const wider = await mapBox(browser, baseURL, path, name, WIDER, false);
-  expect(wider.width, `wider at 2560 by 900 than the ${atFullSize.width} px at 1920 by 900`).toBeGreaterThan(atFullSize.width);
-  expect(wider.height, `without the page's script, as tall at 2560 by 900 as at 1920 by 900, where the map is drawn at 100% either way`).toBe(atFullSize.height);
+  expect(wider.width, `wider at ${WIDER.width} by ${WIDER.height} than the ${atFullSize.width} px at ${FULL_SIZE.width} by ${FULL_SIZE.height}`).toBeGreaterThan(atFullSize.width);
+  expect(wider.height, `without the page's script, as tall at ${WIDER.width} by ${WIDER.height} as at ${FULL_SIZE.width} by ${FULL_SIZE.height}, where the map is drawn at 100% either way`).toBe(atFullSize.height);
 }
 
 /**
@@ -557,3 +555,190 @@ export async function linesBesideFrames(page: Page): Promise<readonly string[]> 
     })
     .sort();
 }
+
+/** The cookie the server reads for the menu, the legend, the views, the groups and the width the map was packed for. */
+export const LAYOUT_COOKIE = 'netatlas-layout';
+
+/** Sets the layout cookie of a context to `value`, before its pages open. */
+export async function setLayoutCookie(context: BrowserContext, baseURL: string | undefined, value: string): Promise<void> {
+  if (baseURL === undefined) throw new Error('the journeys run with a baseURL');
+  await context.addCookies([{ name: LAYOUT_COOKIE, value, url: baseURL }]);
+}
+
+/** The layout cookie's value in the context, undefined when it has none. */
+export async function layoutCookie(context: BrowserContext): Promise<string | undefined> {
+  return (await context.cookies()).find((c) => c.name === LAYOUT_COOKIE)?.value;
+}
+
+/** Two of the browser's frames: what a change of size or a fit draws is on the page after them. */
+export const nextFrames = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+
+/**
+ * Waits until what the page draws holds still: each map's box and the place and scale React Flow draws it at
+ * (`.react-flow__viewport`), the same over two frames. The browser packs the map again for its own width and fits it
+ * once its script has measured the box, so a read made before then reads the server's drawing.
+ */
+export async function settled(page: Page): Promise<void> {
+  const read = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('[role="application"], .react-flow__viewport')]
+        .map((e) => `${e instanceof HTMLElement ? e.style.transform : ''} ${JSON.stringify(e.getBoundingClientRect())}`)
+        .join('|'),
+    );
+  await expect
+    .poll(async () => {
+      const before = await read();
+      await nextFrames(page);
+      return (await read()) === before;
+    })
+    .toBe(true);
+}
+
+/**
+ * Opens `path` in a window of `size` and waits until the page's script runs, told by the change stream it asks for
+ * (/api/events, src/components/frame/LiveStatus.tsx), and what it draws holds still (`settled`).
+ */
+export async function openSettled(page: Page, path: string, size: ViewportSize): Promise<void> {
+  await page.setViewportSize(size);
+  const started = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/events');
+  await page.goto(path);
+  await started;
+  await settled(page);
+}
+
+/** How wide the page scrolls against how wide the window shows it: the two are equal when nothing scrolls sideways. */
+export const pageWidths = (page: Page): Promise<readonly [number, number]> => page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth] as const);
+
+/** Turns full screen on from the keyboard, as a person who tabs to its button does, and waits until the room holds still. */
+export async function enterFullScreen(page: Page): Promise<void> {
+  const button = page.getByRole('button', { name: 'Full screen', exact: true });
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await settled(page);
+}
+
+/**
+ * How far the map's box of the workload `id` reaches under the open drawer, in CSS pixels: the box's right edge less
+ * the drawer's left edge, 0 when the box ends at or left of it, and NaN while no drawer is open. Read once the drawer
+ * has stopped sliding in: a drawer on its way in starts further right, so it would read a box under its last place as
+ * beside it.
+ */
+export async function underDrawer(page: Page, id: string): Promise<number> {
+  return page.getByTestId(`rf__node-${id}`).evaluate(async (box) => {
+    const drawer = document.querySelector('[data-drawer="open"]');
+    if (drawer === null) return Number.NaN;
+    await Promise.all(drawer.getAnimations().map((a) => a.finished.catch(() => undefined)));
+    return Math.max(0, box.getBoundingClientRect().right - drawer.getBoundingClientRect().left);
+  });
+}
+
+/**
+ * The size a workload's name is drawn at on the map, in CSS pixels: a box's name is 12 px in a box 176 px wide at 100%,
+ * so 12 times the narrowest workload box drawn over 176. A workload's node id is `<namespace>/<kind>/<name>`; the
+ * namespace boxes, their titles and the Internet hold no slash or a colon. Fails when the map draws no workload box.
+ */
+export async function leastNameSize(page: Page): Promise<number> {
+  const widths = await page
+    .getByRole('application')
+    .locator('[data-testid^="rf__node-"]')
+    .evaluateAll((els) =>
+      els.flatMap((e) => {
+        const id = (e.getAttribute('data-testid') ?? '').slice('rf__node-'.length);
+        return id.includes('/') && !id.includes(':') && e.getClientRects().length ? [e.getBoundingClientRect().width] : [];
+      }),
+    );
+  expect(widths.length, 'the map draws workload boxes to measure').toBeGreaterThan(0);
+  return (12 * Math.min(...widths)) / WORKLOAD_WIDTH;
+}
+
+/**
+ * What floats over a map and meets what a person reads on it, as `<what floats> over <what it covers>`: each of React
+ * Flow's panels (`.react-flow__panel`) and its minimap (`.react-flow__minimap`) inside a map's application, against each
+ * workload's link (named by its node id, or by its `data-workload` in the Grid), each namespace's title and each line's
+ * label (`.react-flow__edge-textwrapper`), each clipped to its map and to the window, as the person sees them. A floating
+ * part is `the minimap` or `a panel holding <its words>`. Fails when it finds no workload link to read, so an empty
+ * answer is never an empty read.
+ */
+export async function coveredAtStart(page: Page): Promise<readonly string[]> {
+  const read = await page.evaluate(() => {
+    const drawn = (e: Element) => e.getClientRects().length > 0;
+    const maps = [...document.querySelectorAll('[role="application"]')].filter(drawn);
+    const floating = maps.flatMap((m) => [...m.querySelectorAll('.react-flow__panel, .react-flow__minimap')]).filter(drawn);
+    const nodeId = (e: Element) => e.closest('[data-testid^="rf__node-"]')?.getAttribute('data-testid')?.slice('rf__node-'.length);
+    const content = [
+      ...[...document.querySelectorAll('.react-flow__node a[href], a[data-workload]')].map((e) => ({ e, name: e.getAttribute('data-workload') ?? nodeId(e) ?? '' })),
+      ...[...document.querySelectorAll('[data-testid^="rf__node-title:"]')].map((e) => ({ e, name: (e.textContent ?? '').trim() })),
+      ...[...document.querySelectorAll('.react-flow__edge-textwrapper')].map((e) => ({ e, name: (e.textContent ?? '').trim() })),
+    ].filter((c) => drawn(c.e));
+    const hits: string[] = [];
+    for (const f of floating) {
+      const a = f.getBoundingClientRect();
+      if (!a.width || !a.height) continue;
+      const what = f.classList.contains('react-flow__minimap') ? 'the minimap' : `a panel holding ${(f.textContent ?? '').trim().slice(0, 24)}`;
+      for (const c of content) {
+        const r = c.e.getBoundingClientRect();
+        const clip = c.e.closest('[role="application"]')?.getBoundingClientRect() ?? { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+        const left = Math.max(r.left, clip.left, 0), top = Math.max(r.top, clip.top, 0), right = Math.min(r.right, clip.right, innerWidth), bottom = Math.min(r.bottom, clip.bottom, innerHeight);
+        if (right <= left || bottom <= top) continue;
+        // Half a pixel allows for rounding in the scaled map, as `overlap` does.
+        if (Math.min(a.right, right) - Math.max(a.left, left) > 0.5 && Math.min(a.bottom, bottom) - Math.max(a.top, top) > 0.5) hits.push(`${what} over ${c.name}`);
+      }
+    }
+    return { workloads: content.filter((c) => c.e.matches('a')).length, hits };
+  });
+  expect(read.workloads, 'a workload link to read').toBeGreaterThan(0);
+  return read.hits;
+}
+
+/** A box's place and size on the canvas: from the map's application's top left corner, in CSS pixels. */
+export async function placeOnCanvas(page: Page, id: string): Promise<{ readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
+  return page.getByRole('application').evaluate((app, id) => {
+    const node = [...app.querySelectorAll('[data-testid]')].find((e) => e.getAttribute('data-testid') === `rf__node-${id}`);
+    if (!node) throw new Error(`no box ${id} on the map`);
+    const a = app.getBoundingClientRect(), r = node.getBoundingClientRect();
+    return { x: r.x - a.x, y: r.y - a.y, width: r.width, height: r.height };
+  }, id);
+}
+
+/**
+ * A point of the map's empty ground in the window, where the browser finds React Flow's pane (`.react-flow__pane`) and
+ * no box: where a press or a wheel reaches the map itself. With `shift`, a point that lies on the map and in the window
+ * once moved by it too, so a drag from it ends on the map.
+ */
+export async function emptyGround(page: Page, shift: { readonly x: number; readonly y: number } = { x: 0, y: 0 }): Promise<{ readonly x: number; readonly y: number }> {
+  const point = await page.getByRole('application').evaluate((app, shift) => {
+    const a = app.getBoundingClientRect();
+    const inside = (x: number, y: number) => x > a.left + 4 && x < a.right - 4 && y > a.top + 4 && y < a.bottom - 4 && x > 0 && x < innerWidth && y > 0 && y < innerHeight;
+    for (let y = a.top + 8; y < a.bottom; y += 16) {
+      for (let x = a.left + 8; x < a.right; x += 16) {
+        if (!inside(x, y) || !inside(x + shift.x, y + shift.y)) continue;
+        if (document.elementFromPoint(x, y)?.classList.contains('react-flow__pane')) return { x, y };
+      }
+    }
+    return null;
+  }, shift);
+  if (point === null) throw new Error('no empty ground of the map in the window');
+  return point;
+}
+
+/**
+ * Counts the page's live refreshes from now on: each one is Next.js's `router.refresh()`, which fetches the page's
+ * server render again (a request with the `RSC: 1` header to the page's own path). A link's prefetch sends the same
+ * header with `Next-Router-Prefetch: 1` and is not counted. A refresh is counted once its answer has arrived.
+ */
+export function countRefreshes(page: Page, pathname: string): () => number {
+  let count = 0;
+  page.on('requestfinished', (request) => {
+    const headers = request.headers();
+    if (headers.rsc === '1' && headers['next-router-prefetch'] === undefined && new URL(request.url()).pathname === pathname) count += 1;
+  });
+  return () => count;
+}
+
+/**
+ * How long a page may take to bring three live refreshes: each change of the cluster's store renders the page again,
+ * at most one render every 2 s (REFRESH_MS, src/components/frame/LiveStatus.tsx), and the probes alone change the store
+ * every 15 s (PROBE_INTERVAL_MS, src/model/status.ts).
+ */
+export const THREE_REFRESHES = 60_000;

@@ -2,7 +2,7 @@ import { DocLink } from '@/components/findings/FindingsState';
 import { LocalTime } from '@/components/frame/LocalTime';
 import type { ConnectionsNote } from '@/model/connections-note';
 import type { LegendFindings } from '@/model/findings';
-import { EXCEPT_WAYPOINT_LEGEND, OBSERVED_LEGEND, OBSERVED_LEGEND_LINK, VULNERABLE_LEGEND } from '@/model/flow';
+import { EXCEPT_WAYPOINT_LEGEND, OBSERVED_LEGEND, OBSERVED_LEGEND_LINK, PART_LEGEND, RESTRICTED_LEGEND, RESTRICTED_VULNERABLE_LEGEND, VULNERABLE_LEGEND } from '@/model/flow';
 import { CONNECTIONS_PAGE } from '@/model/help-links';
 import { NoteText, ReadAt } from './KubescapeSection';
 
@@ -47,6 +47,36 @@ export function VulnerableLegend({ findings }: { findings: LegendFindings }) {
           </span>
         </span>
       ) : null}
+    </>
+  );
+}
+
+/**
+ * The Policy map's restricted states, after the open ones: the green box of a workload restricted both ways, the plain
+ * box of one restricted in part, whose amber words or panel say the rest (some such boxes have no amber words), and
+ * the red dot of one restricted but vulnerable. The Traffic map draws none of them, so only this legend has them.
+ */
+function RestrictedLegend() {
+  return (
+    <>
+      <span className="dot-line">
+        <svg aria-hidden="true" width="20" height="14" viewBox="0 0 20 14" className="legend-restricted">
+          <rect x="1" y="1" width="18" height="12" rx="3" />
+        </svg>
+        {RESTRICTED_LEGEND}
+      </span>
+      <span className="dot-line">
+        <svg aria-hidden="true" width="20" height="14" viewBox="0 0 20 14" className="legend-part">
+          <rect x="1" y="1" width="18" height="12" rx="3" />
+        </svg>
+        {PART_LEGEND}
+      </span>
+      <span className="dot-line">
+        <svg aria-hidden="true" width="20" height="14" viewBox="0 0 20 14" className="legend-vulnerable">
+          <circle cx="10" cy="7" r="4" />
+        </svg>
+        {RESTRICTED_VULNERABLE_LEGEND}
+      </span>
     </>
   );
 }
@@ -108,6 +138,7 @@ export function Legend({ findings, observed }: { findings: LegendFindings; obser
         {EXCEPT_WAYPOINT_LEGEND}
       </span>
       <VulnerableLegend findings={findings} />
+      <RestrictedLegend />
       {observed ? <ObservedLegend note={observed} /> : null}
     </div>
   );

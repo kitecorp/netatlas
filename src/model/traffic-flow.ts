@@ -14,13 +14,14 @@ export interface TrafficEdgeOptions {
 /**
  * The policy map's nodes as the traffic view draws them: each workload says whether it is in the mesh,
  * and loses the marks of what its policies leave open, which speak about the policies, not the traffic.
- * The open and vulnerable mark is about the workload, so it stays.
+ * The vulnerable marks are about the workload, so they stay. A box restricted both ways is drawn plain: the traffic
+ * view says nothing of what the policies restrict, so a green border there would be colour with no words.
  */
 export function trafficNodes<N extends FlowNode>(nodes: readonly N[], g: ClusterGraph): N[] {
   const workloads = new Map(g.namespaces.flatMap((n) => n.workloads).map((w) => [w.id, w]));
   return nodes.map((n) => {
     const w = n.type === 'workload' ? workloads.get(n.id) : undefined;
-    return w ? { ...n, sub: meshSub(w), marks: trafficMarks(n.marks) } : n;
+    return w ? { ...n, sub: meshSub(w), marks: trafficMarks(n.marks), tone: n.tone === 'restricted' ? 'normal' : n.tone } : n;
   });
 }
 

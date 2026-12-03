@@ -63,7 +63,7 @@ When there are records to draw, the legend can add a line above its four:
 
 ## The panel's section Kubescape saw
 
-Choose a workload and its panel has a section `Kubescape saw`, after `It may call`, whatever the button says. In a cluster with no Kubescape, the section says `Kubescape is not installed in this cluster`, with the link `How to install Kubescape for netatlas`. Each sentence of the table above takes the section's place in the same way. When the sentence is about what netatlas's role may not read, the section also gives the commands that grant the access again for the cluster's login, as [Grant the access again](findings.md#grant-the-access-again) says. When there are records, the section starts with the lines the legend adds above its four, if any.
+Choose a workload and its panel has a section `Kubescape saw`, its last group, whatever the button says. The section starts open while the map draws the lines Kubescape saw, and folded while it does not; once you fold or open it, the browser remembers your choice. In a cluster with no Kubescape, the section says `Kubescape is not installed in this cluster`, with the link `How to install Kubescape for netatlas`. Each sentence of the table above takes the section's place in the same way. When the sentence is about what netatlas's role may not read, the section also gives the commands that grant the access again for the cluster's login, as [Grant the access again](findings.md#grant-the-access-again) says. When there are records, the section starts with the lines the legend adds above its four, if any.
 
 ### The state of the record
 

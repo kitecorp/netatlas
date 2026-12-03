@@ -142,7 +142,7 @@ Calls to the cluster's own services, hosts ending in `.svc.<cluster domain>`, ar
 
 ## The Internet node's short list
 
-Choose the Internet node on the Policy map and its side panel, `Outside the cluster`, shows the short form of Outbound:
+Choose the Internet node on the Policy map and its panel, `Outside the cluster`, shows the short form of Outbound:
 
 - `Most called, last 5 minutes`: the ten destinations with the most calls, each once with the figures of all its callers added, as Outbound reads them. A destination with the same text on several rows, such as `Unregistered TLS or TCP traffic` (a row for each caller), is one entry. The entries are in order of requests plus closed connections per second, highest first, and then of bytes. A destination that only moves bytes is listed too, with its bytes, so a long TCP or TLS connection is not left out. The list says `None.` when nothing was called, and is absent while the cluster has no figures.
 - `<n> destinations named by the policies`: the ServiceEntry hosts and the address ranges the policies name.

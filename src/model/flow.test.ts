@@ -4,6 +4,7 @@ import { CLIENT_TO_SERVER_ON_8078, dataOf, RECORDS, SERVER_CANARY, TRAFFIC_RECOR
 import {
   authorizationPolicy,
   deployment,
+  networkPolicy,
   RECOMMENDER_ANY_CALLER,
   RECOMMENDER_AT_SERVICE,
   RECOMMENDER_DENY,
@@ -16,10 +17,10 @@ import {
   WAYPOINT_SHOP,
   withPolicies,
 } from './fixtures/shop';
-import { boxLines, boxText, EXCEPT_WAYPOINT_LEGEND, mapState, toFlow, VULNERABLE_MARK, type Flow, type FlowNode } from './flow';
+import { boxLines, boxText, EXCEPT_WAYPOINT_LEGEND, mapState, spokenMark, toFlow, VULNERABLE_MARK, type Flow, type FlowNode, type FlowOptions } from './flow';
 import { clusterGraph, defaultHidden } from './graph';
 import { observedModel } from './observed';
-import type { ClusterResources } from './types';
+import type { ClusterResources, NetworkPolicySpec } from './types';
 
 const BOTH = { networkpolicy: true, istio: true, observed: false };
 const shop = (show = BOTH, hidden = defaultHidden(SHOP)) => toFlow(clusterGraph(SHOP), { hidden, show });
@@ -38,14 +39,15 @@ describe('toFlow', () => {
   it('puts each shown namespace before its workloads, and the Internet as one node', () => {
     expect(shop().nodes).toStrictEqual([
       { id: 'namespace:ingress', type: 'namespace', label: 'namespace ingress', sub: '', tone: 'normal' },
-      // gateway is not in the mesh: the traffic view's `2 pods · not in the mesh` takes two lines, so its box holds three.
-      { id: 'ingress/Deployment/gateway', type: 'workload', parent: 'namespace:ingress', label: 'gateway', sub: '2 pods · 1 policy', tone: 'normal', lines: 3 },
+      // A workload policies restrict both ways, with nothing loose, says so on its box: its name, the line under it and
+      // that mark take three lines. gateway's traffic view takes three too: `2 pods · not in the mesh` wraps onto two.
+      { id: 'ingress/Deployment/gateway', type: 'workload', parent: 'namespace:ingress', label: 'gateway', sub: '2 pods · 1 policy', tone: 'restricted', marks: ['restricted both ways'], lines: 3 },
       { id: 'namespace:payments', type: 'namespace', label: 'namespace payments', sub: '', tone: 'normal' },
-      { id: 'payments/Deployment/api', type: 'workload', parent: 'namespace:payments', label: 'api', sub: '2 pods · 2 policies', tone: 'normal', lines: 2 },
+      { id: 'payments/Deployment/api', type: 'workload', parent: 'namespace:payments', label: 'api', sub: '2 pods · 2 policies', tone: 'restricted', marks: ['restricted both ways'], lines: 3 },
       { id: 'payments/Deployment/postgres', type: 'workload', parent: 'namespace:payments', label: 'postgres', sub: '1 pod · 1 policy', tone: 'normal', marks: ['may call anything'], lines: 3 },
       { id: 'namespace:shop', type: 'namespace', label: 'namespace shop', sub: '', tone: 'normal' },
-      { id: 'shop/Deployment/cart', type: 'workload', parent: 'namespace:shop', label: 'cart', sub: '3 pods · 2 policies', tone: 'normal', lines: 2 },
-      { id: 'shop/Deployment/frontend', type: 'workload', parent: 'namespace:shop', label: 'frontend', sub: '2 pods · 1 policy', tone: 'normal', lines: 2 },
+      { id: 'shop/Deployment/cart', type: 'workload', parent: 'namespace:shop', label: 'cart', sub: '3 pods · 2 policies', tone: 'restricted', marks: ['restricted both ways'], lines: 3 },
+      { id: 'shop/Deployment/frontend', type: 'workload', parent: 'namespace:shop', label: 'frontend', sub: '2 pods · 1 policy', tone: 'restricted', marks: ['restricted both ways'], lines: 3 },
       { id: 'shop/Deployment/recommender', type: 'workload', parent: 'namespace:shop', label: 'recommender', sub: '1 pod · no policy', tone: 'open', lines: 2 },
       { id: 'outside', type: 'outside', label: 'Internet', sub: 'outside the cluster', tone: 'normal' },
     ]);
@@ -225,6 +227,137 @@ describe('toFlow open marks', () => {
     const f = toFlow(clusterGraph(r), { hidden: new Set(), show: BOTH, vulnerable: new Set(['shop/Deployment/recommender']) });
     const node = f.nodes.find((n) => n.id === 'shop/Deployment/recommender');
     expect({ tone: node?.tone, marks: node?.marks }).toStrictEqual(expected);
+  });
+});
+
+describe('the restricted state on the map', () => {
+  const ORDER = ['gateway', 'frontend', 'cart', 'api', 'postgres', 'recommender'];
+  const boxOf = (f: Flow, label: string) => f.nodes.find((n) => n.label === label);
+
+  // gateway, frontend, cart and api: policies restrict calls in and out and leave nothing loose. postgres may call
+  // anything, so it keeps its amber words, and recommender is open. gateway lets in every address, but on TCP 443
+  // only: the map draws that as the Internet's line, so a port limit keeps it restricted.
+  it('draws a workload restricted both ways in its own tone, with the words that say so', () => {
+    const f = shop();
+    expect([ORDER.map((label) => boxOf(f, label)?.tone), boxOf(f, 'cart')?.marks]).toStrictEqual([['restricted', 'restricted', 'restricted', 'restricted', 'normal', 'open'], ['restricted both ways']]);
+  });
+
+  // A known critical or high vulnerability takes the green away; the box keeps the red dot and its name says both.
+  it('draws a vulnerable workload restricted both ways with the red dot and the word vulnerable, spoken in full', () => {
+    const f = toFlow(clusterGraph(SHOP), { hidden: defaultHidden(SHOP), show: BOTH, vulnerable: new Set(['shop/Deployment/cart']) });
+    expect([boxOf(f, 'cart')?.tone, boxOf(f, 'cart')?.marks, spokenMark('vulnerable')]).toStrictEqual(['normal', ['vulnerable'], 'restricted both ways, vulnerable']);
+  });
+
+  const CART = 'shop/Deployment/cart';
+  const cartBoxOf = (r: ClusterResources, o: Pick<FlowOptions, 'hidden' | 'show'> = { hidden: defaultHidden(r), show: BOTH }) => {
+    const node = toFlow(clusterGraph(r), o).nodes.find((n) => n.id === CART);
+    return { tone: node?.tone, marks: node?.marks };
+  };
+  /** The box of a workload restricted both ways. */
+  const RESTRICTED = { tone: 'restricted', marks: ['restricted both ways'] } as const;
+  /** The plain box: no green and no words, as a workload whose policies leave nothing named loose shows. */
+  const PLAIN = { tone: 'normal', marks: undefined } as const;
+
+  const cartAllowSpec = (): NetworkPolicySpec => {
+    const p = SHOP.networkPolicies.find((x) => x.metadata.name === 'cart-allow');
+    if (!p) throw new Error('SHOP has no NetworkPolicy cart-allow');
+    return p.spec;
+  };
+  /** The shop with cart-allow's rules of one side, or both, replaced; a side not given keeps the shop's rules. */
+  const cartAllowWith = (rules: Pick<NetworkPolicySpec, 'ingress' | 'egress'>): ClusterResources =>
+    withPolicies(SHOP, networkPolicy('shop', 'cart-allow', { ...cartAllowSpec(), ...rules }));
+  const TCP_8080 = [{ protocol: 'TCP' as const, port: 8080 }];
+  const EVERY_IPV4 = { ipBlock: { cidr: '0.0.0.0/0' } };
+  const EVERY_IPV6 = { ipBlock: { cidr: '::/0' } };
+  const EVERY_ADDRESS = [EVERY_IPV4, EVERY_IPV6];
+  /** Every pod of every namespace: an empty namespaceSelector selects every namespace, and no podSelector every pod in it. */
+  const EVERY_POD = { namespaceSelector: {} };
+
+  // A rule that lets in, or out to, every address on every port, or every pod of every namespace, restricts nothing,
+  // whatever else the policies say: the workload is not restricted both ways, and its box is the plain one.
+  it.each<[string, ClusterResources, ReturnType<typeof cartBoxOf>]>([
+    ['calls in from and out to every address of both families, on every port', cartAllowWith({ ingress: [{ from: EVERY_ADDRESS }], egress: [{ to: EVERY_ADDRESS }] }), PLAIN],
+    ['calls out to every IPv4 address on every port, calls in as the shop has them', cartAllowWith({ egress: [{ to: [EVERY_IPV4] }] }), PLAIN],
+    ['calls in from every IPv6 address on every port, calls out as the shop has them', cartAllowWith({ ingress: [{ from: [EVERY_IPV6] }] }), PLAIN],
+    // An empty list of ports is no port limit, as no list is.
+    ['calls out to every IPv4 address with an empty list of ports', cartAllowWith({ egress: [{ to: [EVERY_IPV4], ports: [] }] }), PLAIN],
+    [
+      'calls in from and out to every IPv4 address but one block, on every port',
+      cartAllowWith({ ingress: [{ from: [{ ipBlock: { cidr: '0.0.0.0/0', except: ['10.0.0.0/8'] } }] }], egress: [{ to: [{ ipBlock: { cidr: '0.0.0.0/0', except: ['10.0.0.0/8'] } }] }] }),
+      PLAIN,
+    ],
+    // Every pod is allow-all on whatever ports the rule names.
+    ['calls in from every pod of every namespace on TCP 8080', cartAllowWith({ ingress: [{ from: [EVERY_POD], ports: TCP_8080 }] }), PLAIN],
+    ['calls out to every pod of every namespace', cartAllowWith({ egress: [{ to: [EVERY_POD] }] }), PLAIN],
+    ['calls in from every pod of every namespace on TCP 8080, written with an empty podSelector too', cartAllowWith({ ingress: [{ from: [{ namespaceSelector: {}, podSelector: {} }], ports: TCP_8080 }] }), PLAIN],
+    ['calls out to every pod of every namespace, written with an empty podSelector too', cartAllowWith({ egress: [{ to: [{ namespaceSelector: {}, podSelector: {} }] }] }), PLAIN],
+    // These still restrict: every pod of the policy's own namespace only, and an address block narrower than every address.
+    ['calls in from every pod of its own namespace, on every port', cartAllowWith({ ingress: [{ from: [{ podSelector: {} }] }] }), RESTRICTED],
+    ['calls in from and out to address blocks of half the addresses, on every port', cartAllowWith({ ingress: [{ from: [{ ipBlock: { cidr: '0.0.0.0/1' } }] }], egress: [{ to: [{ ipBlock: { cidr: '::/1' } }] }] }), RESTRICTED],
+  ])("cart's box when cart-allow allows %s", (_name, r, expected) => {
+    expect(cartBoxOf(r)).toStrictEqual(expected);
+  });
+
+  // One policy that allows everything, written with peers that name every pod and every address, or with no peers: the
+  // map gives both spellings the same tone.
+  it('gives a policy that allows everything the same tone whether its rules name every peer or name none', () => {
+    const everyPeer = [EVERY_POD, ...EVERY_ADDRESS];
+    const spelled = cartAllowWith({ ingress: [{ from: everyPeer }], egress: [{ to: everyPeer }] });
+    const peerless = cartAllowWith({ ingress: [{}], egress: [{}] });
+    expect([cartBoxOf(spelled).tone, cartBoxOf(peerless).tone]).toStrictEqual(['normal', 'normal']);
+  });
+
+  const HTTP = [{ name: 'http', port: 8080, protocol: 'TCP' as const }];
+  const withoutCartPods = SHOP.pods.filter((p) => p.workload.name !== 'cart');
+
+  // A side is restricted for the workload only when it is restricted for every one of its pods.
+  it.each<[string, ClusterResources]>([
+    // A pod of a later rollout whose template changed the label cart-allow selects.
+    ['one more pod of cart that no policy selects', { ...SHOP, pods: [...SHOP.pods, ...deployment('shop', 'cart', ['cart-7c9d8b6f5-q2w8e'], HTTP, { app: 'cart-next' })] }],
+    [
+      "cart's pods in two groups, one restricted only on calls in and the other only on calls out",
+      withPolicies(
+        { ...SHOP, pods: [...withoutCartPods, ...deployment('shop', 'cart', ['cart-6d5f7c9b8-4xkqz', 'cart-6d5f7c9b8-9wjm2'], HTTP, { half: 'a' }), ...deployment('shop', 'cart', ['cart-6d5f7c9b8-tn7hc'], HTTP, { half: 'b' })] },
+        networkPolicy('shop', 'cart-allow', { podSelector: { matchLabels: { app: 'cart', half: 'a' } }, policyTypes: ['Ingress'], ingress: cartAllowSpec().ingress }),
+        networkPolicy('shop', 'cart-out', { podSelector: { matchLabels: { app: 'cart', half: 'b' } }, policyTypes: ['Egress'], egress: cartAllowSpec().egress }),
+      ),
+    ],
+  ])("draws cart's plain box with %s", (_name, r) => {
+    expect(cartBoxOf(r)).toStrictEqual(PLAIN);
+  });
+
+  /** The shop as netatlas sees it when its role may not read one kind: the reader gives none of that kind. */
+  const forbiddenIn = (r: ClusterResources, kind: 'namespaces' | 'networkpolicies'): ClusterResources => ({
+    ...r,
+    ...(kind === 'namespaces' ? { namespaces: [] } : { networkPolicies: [] }),
+    readErrors: [...r.readErrors, { kind, reason: 'forbidden' }],
+  });
+
+  // What the green rests on must be read: the NetworkPolicies, and the Namespaces their namespaceSelectors match by label.
+  it.each<[string, ClusterResources, readonly string[]]>([
+    ['Namespaces', forbiddenIn(SHOP, 'namespaces'), ['normal', 'normal', 'normal', 'normal', 'normal', 'open']],
+    // Unread NetworkPolicies restrict nothing netatlas knows of, and nothing is open while they may restrict it.
+    ['NetworkPolicies', forbiddenIn(SHOP, 'networkpolicies'), ['normal', 'normal', 'normal', 'normal', 'normal', 'normal']],
+  ])('draws no workload restricted both ways while netatlas may not read %s', (_kind, r, tones) => {
+    const f = toFlow(clusterGraph(r), { hidden: defaultHidden(r), show: BOTH });
+    expect([ORDER.map((label) => boxOf(f, label)?.tone), boxOf(f, 'cart')?.marks]).toStrictEqual([tones, undefined]);
+  });
+
+  // Unread, a namespaceSelector on any label but the name selects no namespace, so the panel would list fewer callers
+  // than the policy lets in: payments carries the label, and its postgres may call out to anything.
+  it('draws the plain box for cart, let in from the namespaces labelled team web, while netatlas may not read Namespaces', () => {
+    const labelled = { ...SHOP, namespaces: SHOP.namespaces.map((n) => (n.name === 'payments' ? { ...n, labels: { ...n.labels, team: 'web' } } : n)) };
+    const r = withPolicies(labelled, networkPolicy('shop', 'cart-allow', { ...cartAllowSpec(), ingress: [{ from: [{ namespaceSelector: { matchLabels: { team: 'web' } } }] }] }));
+    expect(cartBoxOf(forbiddenIn(r, 'namespaces'))).toStrictEqual(PLAIN);
+  });
+
+  // The verdict is about the cluster, not about what the map shows of it.
+  it.each<[string, Pick<FlowOptions, 'hidden' | 'show'>]>([
+    ['payments, where cart calls api, hidden', { hidden: new Set([...defaultHidden(SHOP), 'payments']), show: BOTH }],
+    ["the NetworkPolicies' lines switched off", { hidden: defaultHidden(SHOP), show: { ...BOTH, networkpolicy: false } }],
+    ['every namespace but shop hidden and every kind of line switched off', { hidden: new Set(['ingress', 'payments', 'kube-system']), show: { networkpolicy: false, istio: false, observed: false } }],
+  ])('keeps cart restricted both ways with %s', (_name, o) => {
+    expect(cartBoxOf(SHOP, o)).toStrictEqual(RESTRICTED);
   });
 });
 
@@ -443,7 +576,8 @@ it('gives the lines of a box: its name, the line under it and each mark', () =>
 it.each<[string, ClusterResources, string, number]>([
   // The map: the name, `1 pod · 1 policy`, the DENY mark on three lines, `may call anything` and the open and vulnerable mark.
   ['the map shows more: recommender with recommender-deny', withPolicies(SHOP, RECOMMENDER_DENY), 'shop/Deployment/recommender', 7],
-  // The traffic view: the name, `2 pods · not in the mesh` on two lines and the open and vulnerable mark.
+  // The traffic view: the name, `2 pods · not in the mesh` on two lines and the `vulnerable` mark, which a workload the
+  // policies restrict both ways gets for a critical or high vulnerability.
   ['the traffic view shows more: gateway, outside the mesh', SHOP, 'ingress/Deployment/gateway', 4],
 ])("a workload box's lines on both views %#: %s", (_n, r, id, expected) => {
   const f = toFlow(clusterGraph(r), { hidden: new Set(), show: BOTH, vulnerable: new Set([id]) });

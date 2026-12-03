@@ -1,6 +1,7 @@
+import { isEveryAddress } from './cidr';
 import { compareText, OUTSIDE, podClasses, refOf, uniqueRefs, type PodClass } from './classes';
 import { ALL, EACH_DESTINATION, intersect, isEmpty, NONE, portsOfRule, union, type PortSet } from './ports';
-import { matchesSelector } from './selectors';
+import { isEmptySelector, matchesSelector } from './selectors';
 import type { ClusterResources, IPBlock, NetworkPolicyObject, NetworkPolicySpec, Peer, PolicyRef, PolicyRule } from './types';
 
 export interface NetpolEdge {
@@ -30,6 +31,13 @@ export interface NetpolResult {
    * (`anyCallerPolicies`).
    */
   readonly anyCaller: ReadonlyMap<string, readonly PolicyRef[]>;
+  /**
+   * The workloads that a rule with peers lets in from, or out to, everything: every address of a family on every port, or
+   * every pod of every namespace on any port (`allowsEverything`). Such a rule restricts nothing, though it names peers.
+   */
+  readonly allowAll: ReadonlySet<string>;
+  /** The workloads with a side that policies restrict for some of their pods and not for others (`partlyRestricted`). */
+  readonly partlyRestricted: ReadonlySet<string>;
 }
 
 /** What one side of a call lets through. `restrictedBy` empty: no policy restricts the side, so `ports` is ALL. */
@@ -162,6 +170,30 @@ export function netpolEvaluator(r: ClusterResources): NetpolEvaluator {
 /** `203.0.113.0/24 except 203.0.113.128/25`: an address block as the map and Outbound name it. */
 export const cidrText = (b: IPBlock): string => (b.except?.length ? `${b.cidr} except ${b.except.join(', ')}` : b.cidr);
 
+/**
+ * Whether a peer of a rule that opens these ports admits everything: every pod of every namespace, on any ports, since
+ * that opens the ports to every caller in the cluster; or every address of a family (prefix 0, an except or not) on
+ * every port. On some ports only, an address block of every address is drawn as the Internet's line with those ports,
+ * so the panel lists it and it still restricts.
+ */
+function allowsEverything(peer: Peer, ports: PortSet): boolean {
+  if (peer.ipBlock) return ports === ALL && isEveryAddress(peer.ipBlock.cidr);
+  // An empty namespaceSelector alone is every namespace; an empty podSelector alone is only the policy's own namespace.
+  return !!peer.namespaceSelector && isEmptySelector(peer.namespaceSelector) && (!peer.podSelector || isEmptySelector(peer.podSelector));
+}
+
+/**
+ * The workloads whose pods are not restricted alike: a side that policies restrict for some of its pods (a pod group
+ * whose labels match) is left unrestricted for others, as when a rollout changed the label a policy selects.
+ */
+function partlyRestricted({ classes, of }: PolicyIndex): ReadonlySet<string> {
+  const partly = new Set<string>();
+  for (const [workload, own] of Map.groupBy(classes, (c) => c.workloadId)) {
+    if (SIDES.some((dir) => own.some((c) => of[dir].has(c.id)) && own.some((c) => !of[dir].has(c.id)))) partly.add(workload);
+  }
+  return partly;
+}
+
 /** Ordered pairs of classes, each once. */
 class PairSet<T extends { readonly id: string }> implements Iterable<readonly [T, T]> {
   private readonly pairs = new Map<string, readonly [T, T]>();
@@ -186,7 +218,7 @@ export function policyTypesOf(spec: NetworkPolicySpec): readonly ('Ingress' | 'E
 /** NetworkPolicy as Kubernetes defines it: a call is allowed when the caller may call out to the callee and the callee may be called by the caller. */
 export function evaluateNetworkPolicies(r: ClusterResources): NetpolResult {
   const index = indexPolicies(r), { classes, of, selects } = index, e = evaluatorOf(index);
-  const edges: NetpolEdge[] = [], anyPeer: AnyPeerRule[] = [], pairs = new PairSet<PodClass>();
+  const edges: NetpolEdge[] = [], anyPeer: AnyPeerRule[] = [], pairs = new PairSet<PodClass>(), allowAll = new Set<string>();
   // Candidate pairs come from the rules' peers, so the cost is rules x classes, not classes squared.
   for (const dir of SIDES) for (const { self, policies } of of[dir].values()) for (const p of policies) for (const rule of p.spec[dir] ?? []) {
     const peers = peersOf(dir, rule);
@@ -195,10 +227,12 @@ export function evaluateNetworkPolicies(r: ClusterResources): NetpolResult {
       anyPeer.push({ workload: self.workloadId, side: dir, ports: portsOfRule(rule.ports, dir === 'ingress' ? self : EACH_DESTINATION), via: [refOf(p)] });
       continue;
     }
+    // The ports the rule opens to an address; on a call out a port name has no pod to resolve on.
+    const ports = portsOfRule(rule.ports, dir === 'ingress' ? self : undefined);
+    if (peers.some((peer) => allowsEverything(peer, ports))) allowAll.add(self.workloadId);
     for (const peer of peers) {
       if (peer.ipBlock) {
         // A port name resolves only on a pod, so a rule left with no port allows nothing and draws no edge.
-        const ports = portsOfRule(rule.ports, dir === 'ingress' ? self : undefined);
         if (isEmpty(ports)) continue;
         const outside = { peer: cidrText(peer.ipBlock), via: [refOf(p)], ports };
         edges.push(dir === 'ingress' ? { from: OUTSIDE, to: self.workloadId, ...outside } : { from: self.workloadId, to: OUTSIDE, ...outside });
@@ -214,7 +248,7 @@ export function evaluateNetworkPolicies(r: ClusterResources): NetpolResult {
     const ports = intersect(out.ports, inn.ports);
     if (!isEmpty(ports)) edges.push({ from: a.workloadId, to: b.workloadId, ports, via: [...out.via, ...inn.via] });
   }
-  return { covered: coveredMap(of), edges: mergeEdges(edges), anyPeer: mergeAnyPeer(anyPeer), anyCaller: anyCallerPolicies(anyPeer) };
+  return { covered: coveredMap(of), edges: mergeEdges(edges), anyPeer: mergeAnyPeer(anyPeer), anyCaller: anyCallerPolicies(anyPeer), allowAll, partlyRestricted: partlyRestricted(index) };
 }
 
 /**

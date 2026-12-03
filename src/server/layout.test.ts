@@ -10,9 +10,25 @@ import { trafficModel } from '@/model/traffic';
 import { trafficLayout } from '@/model/traffic-flow';
 import type { TrafficSnapshot } from '@/model/traffic-status';
 import type { ClusterResources } from '@/model/types';
-import { layoutFlow, type PositionedFlow, type PositionedNode } from './layout';
+import { layoutFlow, layoutGroups, type PositionedFlow, type PositionedNode } from './layout';
 
-const shop = () => layoutFlow(toFlow(clusterGraph(SHOP), { hidden: defaultHidden(SHOP), show: { networkpolicy: true, istio: true, observed: false } }));
+const shopFlow = () => toFlow(clusterGraph(SHOP), { hidden: defaultHidden(SHOP), show: { networkpolicy: true, istio: true, observed: false } });
+const shop = () => layoutFlow(shopFlow());
+
+/** Where the shop's boxes are laid out, rounded, in toFlow's order: [id, x, y, width, height] (measured at c77abe0). */
+const SHOP_PLACES = [
+  ['namespace:ingress', 24, 189, 208, 124],
+  ['ingress/Deployment/gateway', 16, 44, 176, 64],
+  ['namespace:payments', 24, 809, 237, 284],
+  ['payments/Deployment/api', 16, 44, 176, 64],
+  ['payments/Deployment/postgres', 45, 204, 176, 64],
+  ['namespace:shop', 24, 419, 416, 284],
+  ['shop/Deployment/cart', 16, 204, 176, 64],
+  ['shop/Deployment/frontend', 16, 44, 176, 64],
+  ['shop/Deployment/recommender', 224, 204, 176, 64],
+  ['outside', 40, 24, 176, 64],
+];
+const rounded = (n: PositionedNode) => [n.id, Math.round(n.x), Math.round(n.y), Math.round(n.width), Math.round(n.height)];
 
 /** A child's position is relative to its namespace box, as React Flow reads it. */
 const inside = (child: PositionedNode, parent: PositionedNode) => child.x >= 0 && child.y >= 0 && child.x + child.width <= parent.width && child.y + child.height <= parent.height;
@@ -84,22 +100,68 @@ describe('layoutFlow', () => {
   it('lays out a flow with no call where it did before calls were laid out', async () => {
     const f = await shop();
 
-    expect([f.nodes.map((n) => [n.id, Math.round(n.x), Math.round(n.y), Math.round(n.width), Math.round(n.height)]), Math.round(f.width), Math.round(f.height)]).toStrictEqual([
-      [
-        ['namespace:ingress', 24, 189, 208, 124],
-        ['ingress/Deployment/gateway', 16, 44, 176, 64],
-        ['namespace:payments', 24, 809, 237, 284],
-        ['payments/Deployment/api', 16, 44, 176, 64],
-        ['payments/Deployment/postgres', 45, 204, 176, 64],
-        ['namespace:shop', 24, 419, 416, 284],
-        ['shop/Deployment/cart', 16, 204, 176, 64],
-        ['shop/Deployment/frontend', 16, 44, 176, 64],
-        ['shop/Deployment/recommender', 224, 204, 176, 64],
-        ['outside', 40, 24, 176, 64],
+    expect([f.nodes.map(rounded), Math.round(f.width), Math.round(f.height)]).toStrictEqual([SHOP_PLACES, 464, 1117]);
+  });
+});
+
+/** A namespace's frame and its workloads `<namespace>/<name>`, as toFlow gives them. */
+const namespaceWith = (name: string, workloads: readonly string[]): FlowNode[] => [
+  { id: `namespace:${name}`, type: 'namespace', label: `namespace ${name}`, sub: '', tone: 'normal' },
+  ...workloads.map((w): FlowNode => ({ id: `${name}/${w}`, type: 'workload', parent: `namespace:${name}`, label: w, sub: '1 pod · 1 policy', tone: 'normal', lines: 3 })),
+];
+const INTERNET: FlowNode = { id: 'outside', type: 'outside', label: 'Internet', sub: 'outside the cluster', tone: 'normal' };
+
+describe('layoutGroups', () => {
+  // a and b are joined by a line, so they are laid out together; c has no line and the Internet none either.
+  it('groups the namespaces a line joins, and keeps a namespace with no line and an Internet with no line apart', async () => {
+    const f: Flow = {
+      nodes: [...namespaceWith('a', ['x', 'y']), ...namespaceWith('b', ['z']), ...namespaceWith('c', ['q']), INTERNET],
+      edges: [{ id: 'edge-0', source: 'a/x', target: 'b/z', kind: 'networkpolicy', label: 'TCP 8080', ariaLabel: 'From x to z, TCP 8080, allowed by a NetworkPolicy' }],
+      counts: { workloads: 4, policies: 1, open: 0 },
+    };
+    const g = await layoutGroups(f);
+
+    expect({
+      order: g.order,
+      groups: g.groups.map((x) => [x.roots, x.edgeIds]),
+      loose: g.loose.map((l) => [l.frame.id, l.boxes.map((b) => [b.id, b.height])]),
+      lonely: g.lonely.map((n) => [n.id, n.width, n.height]),
+    }).toStrictEqual({
+      order: ['namespace:a', 'a/x', 'a/y', 'namespace:b', 'b/z', 'namespace:c', 'c/q', 'outside'],
+      groups: [[['namespace:a', 'namespace:b'], ['edge-0']]],
+      loose: [['namespace:c', [['c/q', 64]]]],
+      lonely: [['outside', 176, 64]],
+    });
+  });
+
+  // Every namespace of the shop and the Internet are joined by lines, so the one group is laid out as the whole map is.
+  it("lays the shop out as one group, each box where the whole map's layout puts it", async () => {
+    const g = await layoutGroups(shopFlow());
+
+    expect({
+      groups: g.groups.map((x) => ({ roots: x.roots, nodes: x.nodes.map(rounded), edgeIds: x.edgeIds })),
+      loose: g.loose,
+      lonely: g.lonely,
+      routed: g.edges.map((e) => [e.id, (e.route?.length ?? 0) > 1]),
+    }).toStrictEqual({
+      groups: [
+        {
+          roots: ['namespace:ingress', 'namespace:payments', 'namespace:shop', 'outside'],
+          nodes: SHOP_PLACES,
+          edgeIds: ['edge-0', 'edge-1', 'edge-2', 'edge-3', 'edge-4', 'edge-5', 'edge-6', 'edge-7'],
+        },
       ],
-      464,
-      1117,
-    ]);
+      loose: [],
+      lonely: [],
+      routed: ['edge-0', 'edge-1', 'edge-2', 'edge-3', 'edge-4', 'edge-5', 'edge-6', 'edge-7'].map((id) => [id, true]),
+    });
+  });
+
+  // Each probe renders an open map again; the same flow is grouped and laid out once.
+  it('groups the same flow once', async () => {
+    const f = shopFlow();
+    const [a, b] = [await layoutGroups(f), await layoutGroups(f)];
+    expect(a === b).toBe(true);
   });
 });
 

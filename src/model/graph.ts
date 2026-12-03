@@ -51,6 +51,13 @@ export interface WorkloadNode {
   /** The AuthorizationPolicies that apply to it and that its sidecar enforces. */
   readonly istioEnforced: readonly PolicyRef[];
   readonly anyPeer: readonly { readonly side: 'ingress' | 'egress'; readonly ports: string }[];
+  /**
+   * A NetworkPolicy rule that applies to it names peers that are everything: every address on every port, or every pod
+   * of every namespace (NetpolResult `allowAll`). Absent otherwise.
+   */
+  readonly allowAll?: true;
+  /** A side that policies restrict for some of its pods is left unrestricted for others (NetpolResult `partlyRestricted`). Absent otherwise. */
+  readonly partlyRestricted?: true;
   /** The pods the mesh needs that its egress policies keep it from. */
   readonly meshEgress: readonly MeshEgressGap[];
   /** `sidecar` if any of its pods is, else `ambient` if any is, else `none`. */
@@ -211,6 +218,8 @@ export function clusterGraph(r: ClusterResources): ClusterGraph {
       istioNotEnforced: istio.notEnforced.has(id),
       istioEnforced: enforced,
       anyPeer: netpol.anyPeer.filter((m) => m.workload === id).map((m) => ({ side: m.side, ports: formatPorts(m.ports) })),
+      ...(netpol.allowAll.has(id) ? { allowAll: true as const } : {}),
+      ...(netpol.partlyRestricted.has(id) ? { partlyRestricted: true as const } : {}),
       meshEgress: meshEgress.get(id) ?? [],
       mesh,
     };

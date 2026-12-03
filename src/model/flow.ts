@@ -1,11 +1,12 @@
 import { OUTSIDE, uniqueRefs } from './classes';
 import { count, joinNames, workloadText } from './format';
-import { MARK_DOT_WIDTH, NODE_INNER_WIDTH, wrappedLines } from './map-text';
+import { MARK_DOT_WIDTH, MARK_SHIELD_WIDTH, NODE_INNER_WIDTH, wrappedLines } from './map-text';
 import type { ClusterGraph, GraphEdge, WorkloadNode } from './graph';
 import { noAllowPolicyText, refusersPhrase } from './istio';
 import type { Point } from './label-spots';
 import { addressText, OBSERVED_WORDS, oneOfWorkloads, type ObservedLine, type ObservedMark, type OutsideDestination } from './observed-common';
 import { readableNames } from './readable-names';
+import { restrictedState } from './restricted';
 import type { TrafficMark } from './traffic';
 
 export interface FlowNode {
@@ -14,7 +15,8 @@ export interface FlowNode {
   readonly parent?: string;
   readonly label: string;
   readonly sub: string;
-  readonly tone: 'normal' | 'open';
+  /** `restricted`: policies restrict it both ways with nothing loose (`restrictedState`); only the Policy map draws it. */
+  readonly tone: 'normal' | 'open' | 'restricted';
   readonly marks?: readonly string[];
   /** A workload's box only: the lines it shows on the policy map or on the traffic view, whichever shows more (`boxLines`). */
   readonly lines?: number;
@@ -57,7 +59,11 @@ export interface FlowOptions {
   readonly show: { readonly networkpolicy: boolean; readonly istio: boolean; readonly observed: boolean };
   /** Draws the Internet node even when no edge reaches it: a cluster with a traffic source always has it. */
   readonly outside?: boolean;
-  /** The ids of the open workloads with a critical or high vulnerability in their own containers (`openAndVulnerableIds`). */
+  /**
+   * The ids of the workloads with a critical or high vulnerability in their own containers: an open one is marked open
+   * and vulnerable, and one restricted both ways is marked vulnerable instead of restricted. The Policy map passes every
+   * such workload (`vulnerableIds`), the Traffic map only the open ones (`openAndVulnerableIds`).
+   */
   readonly vulnerable?: ReadonlySet<string>;
 }
 
@@ -71,6 +77,24 @@ export const VULNERABLE_MARK = 'open and vulnerable';
 export const VULNERABLE_TITLE = 'open, with critical or high vulnerabilities';
 /** What the legends of both maps say about that mark. */
 export const VULNERABLE_LEGEND = 'open and vulnerable: open, with critical or high vulnerabilities in its own containers';
+
+/** The mark of a workload that policies restrict both ways with nothing loose, drawn in green with a shield (`restrictedState`). */
+export const RESTRICTED_MARK = 'restricted both ways';
+/** The mark of a workload restricted both ways that has a known critical or high vulnerability: no green, the red dot. */
+export const RESTRICTED_VULNERABLE_MARK = 'vulnerable';
+/** What the Policy map's legend says about each restricted state, after its other box lines. */
+export const RESTRICTED_LEGEND = 'restricted both ways: policies allow only the calls its panel lists, in and out';
+export const PART_LEGEND = 'restricted in part: its amber words or its panel say what is still allowed';
+export const RESTRICTED_VULNERABLE_LEGEND = 'vulnerable: restricted, with critical or high vulnerabilities in its own containers';
+
+/**
+ * A mark as assistive technology hears it. The box has room for `vulnerable` alone beside its dot, so its name says
+ * in full what the eye gets from the box having no green.
+ */
+export const spokenMark = (mark: string): string => (mark === RESTRICTED_VULNERABLE_MARK ? `${RESTRICTED_MARK}, ${RESTRICTED_VULNERABLE_MARK}` : mark);
+
+/** The room a mark's sign takes before its first line: the red dot of either vulnerable mark, or the shield. */
+const markIndent = (mark: string): number => (mark === VULNERABLE_MARK || mark === RESTRICTED_VULNERABLE_MARK ? MARK_DOT_WIDTH : mark === RESTRICTED_MARK ? MARK_SHIELD_WIDTH : 0);
 
 /** The Policy map's legend line, after the open one, for a workload open except through its waypoint (WorkloadNode `exceptWaypoint`). */
 export const EXCEPT_WAYPOINT_LEGEND = 'open except through its waypoint: a policy at its waypoint decides calls to its Service, and nothing restricts calls that skip the waypoint';
@@ -91,12 +115,12 @@ export type BoxText = { readonly name: readonly string[]; readonly sub: readonly
 
 /**
  * The lines of a box's name, the line under it and each mark at the box's inner width: the server counts them
- * (boxLines) and the box draws them (WorkloadNode). The open and vulnerable mark's dot shortens that mark's first line.
+ * (boxLines) and the box draws them (WorkloadBox). A mark's dot or shield shortens that mark's first line.
  */
 export const boxText = (n: Pick<FlowNode, 'label' | 'sub' | 'marks'>): BoxText => ({
   name: wrappedLines(n.label, NODE_INNER_WIDTH),
   sub: wrappedLines(n.sub, NODE_INNER_WIDTH),
-  marks: (n.marks ?? []).map((m) => wrappedLines(m, NODE_INNER_WIDTH, m === VULNERABLE_MARK ? MARK_DOT_WIDTH : 0)),
+  marks: (n.marks ?? []).map((m) => wrappedLines(m, NODE_INNER_WIDTH, markIndent(m))),
 });
 
 /** The lines a box shows, which the layout makes it tall enough for. */
@@ -105,9 +129,12 @@ export const boxLines = (n: Pick<FlowNode, 'label' | 'sub' | 'marks'>): number =
   return t.name.length + t.sub.length + t.marks.reduce((lines, m) => lines + m.length, 0);
 };
 
-/** The marks a workload keeps on the traffic view: the open and vulnerable one, which is about the workload; the others speak about its policies. */
+/**
+ * The marks a workload keeps on the traffic view: the vulnerable ones, which are about the workload; the others speak
+ * about its policies, which the traffic view does not draw.
+ */
 export const trafficMarks = (marks: readonly string[] | undefined): readonly string[] | undefined => {
-  const kept = marks?.filter((m) => m === VULNERABLE_MARK);
+  const kept = marks?.filter((m) => m === VULNERABLE_MARK || m === RESTRICTED_VULNERABLE_MARK);
   return kept?.length ? kept : undefined;
 };
 
@@ -194,11 +221,16 @@ export function toFlow(g: ClusterGraph, o: FlowOptions, observed?: ObservedLines
   const nodes: FlowNode[] = shown.flatMap((n) => [
     { id: namespaceNodeId(n.name), type: 'namespace' as const, label: `namespace ${n.name}`, sub: '', tone: 'normal' as const },
     ...n.workloads.map((w): FlowNode => {
-      const marks = [...marksOf(w), ...(o.vulnerable?.has(w.id) ? [VULNERABLE_MARK] : [])];
+      const vulnerable = o.vulnerable?.has(w.id) ?? false;
+      const state = restrictedState(w, vulnerable, g.unreadable);
+      // A workload restricted both ways has nothing loose to mark, so its one mark says how it is restricted.
+      const marks =
+        state === 'restricted' ? [RESTRICTED_MARK] : state === 'vulnerable' ? [RESTRICTED_VULNERABLE_MARK] : [...marksOf(w), ...(w.open && vulnerable ? [VULNERABLE_MARK] : [])];
       const sub = subOf(w);
       // The Traffic page lays out these boxes too and writes its own lines in them, so a box holds the lines of whichever view shows more.
       const lines = Math.max(boxLines({ label: w.name, sub, marks }), boxLines({ label: w.name, sub: meshSub(w), marks: trafficMarks(marks) }));
-      return { id: w.id, type: 'workload', parent: namespaceNodeId(n.name), label: w.name, sub, tone: w.open ? 'open' : 'normal', ...(marks.length ? { marks } : {}), lines };
+      const tone = state === 'restricted' ? 'restricted' : w.open ? 'open' : 'normal';
+      return { id: w.id, type: 'workload', parent: namespaceNodeId(n.name), label: w.name, sub, tone, ...(marks.length ? { marks } : {}), lines };
     }),
   ]);
   const seen = o.show.observed && observed ? observed.lines.filter((l) => visible(l.from) && visible(l.to)) : [];

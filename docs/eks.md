@@ -23,7 +23,7 @@ The role needs no AWS permission of its own: EKS trusts the token because the ro
 Each cluster gives the role an access entry of type `STANDARD` that maps it to the Kubernetes group `netatlas.dev:netatlas`, with no access policy, and netatlas's chart in access mode, installed in that cluster, binds the group to its ClusterRole `netatlas-reader`, and with `access.writer` to `netatlas-writer` too, so a netatlas in mode writer applies NetworkPolicies there through the same role. The cluster uses no token, so the release's Role `netatlas-renew` goes unused. Leave out `--set access.writer=true` for a netatlas in mode viewer:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.7.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
 ```
 
 Whoever may call `eks:CreateAccessEntry` or `eks:UpdateAccessEntry` on the cluster can map any IAM identity to the group `netatlas.dev:netatlas`, and that identity then reads what netatlas reads: hold those rights to other groups with the condition key `eks:kubernetesGroups`. To run Kubescape in such a cluster too, add `--set kubescape-operator.enabled=true` to the command ([Kubescape](kubescape.md)). [Access mode](access-mode.md) says what the release installs, and how to upgrade and uninstall it.
@@ -44,7 +44,7 @@ The AWS provider takes its region and credentials from the environment, as the A
 Use the example at the tag of the netatlas version you run, because the example of 0.3.1 or earlier also makes a ClusterRole `netatlas-reader`, which the chart's access mode cannot install over. Clone it into a folder named after the cluster:
 
 ```sh
-git clone --branch v0.6.1 --depth 1 https://github.com/kitecorp/netatlas.git netatlas-prod-eu-1
+git clone --branch v0.7.0 --depth 1 https://github.com/kitecorp/netatlas.git netatlas-prod-eu-1
 cd netatlas-prod-eu-1/examples/terraform/eks-access
 terraform init
 terraform apply -var 'cluster_name=prod-eu-1' -var 'netatlas_role_arn=arn:aws:iam::111122223333:role/netatlas'
@@ -65,7 +65,7 @@ The Terraform example of 0.3.1 or earlier made, besides the access entry, a Clus
    Then install access mode with the command of [Access in each cluster](#access-in-each-cluster). Then check this version's tag out there and apply it, with the same inputs:
 
    ```sh
-   git fetch https://github.com/kitecorp/netatlas.git tag v0.6.1 && git checkout v0.6.1 && terraform init && terraform apply -var 'cluster_name=prod-eu-1' -var 'netatlas_role_arn=arn:aws:iam::111122223333:role/netatlas'
+   git fetch https://github.com/kitecorp/netatlas.git tag v0.7.0 && git checkout v0.7.0 && terraform init && terraform apply -var 'cluster_name=prod-eu-1' -var 'netatlas_role_arn=arn:aws:iam::111122223333:role/netatlas'
    ```
 
 2. Without that checkout, delete the access entry, and with kubectl the ClusterRoleBinding and the ClusterRole. The second command lists the bindings with the role each binds: delete the one whose role is `ClusterRole/netatlas-reader`:

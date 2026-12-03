@@ -5,9 +5,12 @@
  * script on the repository's Chart.yaml. Written once here, so the next release changes one list.
  */
 export const CHANGES = [
-  'netatlas reads EndpointSlices, so a Service with a cluster IP and no selector counts as a way in to the pods its EndpointSlices name, in any namespace',
-  'A ServiceEntry with a workloadSelector and a resolution other than NONE counts as a way in to the pods it selects, through its waypoint or straight to them',
-  'Where netatlas cannot tell which waypoint decides the calls into a workload, it no longer shows a call that may pass that waypoint as refused by an Istio policy for certain',
-  'A setup from a pasted kubeconfig makes nothing in a cluster with an access release, so the upgrade with access.writer=true needs no step by hand',
-  'Upgrading from 0.6.0: upgrade netatlas, set up each cluster added on the page again, then upgrade each access release',
+  'The Policy map and Traffic have a Full screen button, and Escape leaves full screen',
+  "The menu, the legend and the groups of a workload's panel fold away, and the browser remembers each choice in a cookie",
+  "A workload's panel opens as a drawer over the map, so the map keeps its width and stays usable beside it",
+  'The Policy map packs namespaces with no line between them in rows, and starts large enough to read every name',
+  'A Grid view lists the workloads by namespace as tiles, and a cluster whose map has no line starts in it',
+  'A workload that NetworkPolicies restrict both ways, with no rule that leaves it open and no critical or high vulnerability known, has a green box that says restricted both ways',
+  'The policy editor fits a laptop or a phone window, and what a policy does not cover is a count that unfolds into a list with a filter',
+  'The header shows a green dot while every cluster answers, and words only when one does not',
 ];

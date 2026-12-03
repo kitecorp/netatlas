@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ago } from './fixtures/clusters';
-import { allClustersLabel, clusterLabel, freshness, reduceSync, type SyncEvent } from './freshness';
+import { allClustersLabel, clusterLabel, freshness, reduceSync, statusTitle, type LiveLabel, type SyncEvent } from './freshness';
 import type { ClusterSnapshot } from './types';
 
 const REACHABLE = { state: 'reachable', since: ago(3_600_000), lastSeen: ago(1_000), kubernetesVersion: 'v1.37.0' } as const;
@@ -29,8 +29,37 @@ it.each<[string, Pick<ClusterSnapshot, 'status' | 'syncedAt' | 'synced'>, Return
   expect(clusterLabel(c)).toStrictEqual(expected);
 });
 
-it('counts the clusters that answer on pages of every cluster', () => {
-  expect([allClustersLabel(2, 3), allClustersLabel(1, 1)]).toStrictEqual([{ state: 'Live · 2 of 3 clusters' }, { state: 'Live · 1 of 1 cluster' }]);
+// On pages of every cluster the header says Live while every cluster answers, and otherwise how many do not.
+it('says Live on pages of every cluster while each cluster answers, and otherwise how many do not answer', () => {
+  expect([allClustersLabel(4, 4), allClustersLabel(2, 3), allClustersLabel(0, 2), allClustersLabel(0, 0), allClustersLabel(1, 1), allClustersLabel(0, 1)]).toStrictEqual([
+    { state: 'Live' },
+    { state: '1 of 3 clusters not answering' },
+    { state: 'No cluster answers' },
+    { state: 'Live' },
+    { state: 'Live' },
+    { state: 'No cluster answers' },
+  ]);
+});
+
+// The tooltip of the header's status: while all is well the page shows only a dot, so the tooltip says the age.
+describe('statusTitle', () => {
+  const t = new Date('2026-12-03T10:00:00Z');
+  it.each<[string, LiveLabel, Date, string | undefined, string]>([
+    ['live, with the age of the data', { state: 'Live', age: { lead: 'updated', at: t } }, new Date('2026-12-03T10:00:02Z'), undefined, 'Live, updated 2 s ago'],
+    ['live, with no age', { state: 'Live' }, t, undefined, 'Live'],
+    [
+      'a cluster that does not answer, with old data',
+      { state: 'Not live', age: { lead: 'data from', at: t } },
+      new Date('2026-12-03T10:03:00Z'),
+      'atlas-b',
+      'Not live: atlas-b does not answer. The page shows data from 3 min ago.',
+    ],
+    ['a cluster that does not answer, never read', { state: 'Not live' }, t, 'atlas-b', 'Not live'],
+    ['reading again, with old data', { state: 'Reading again', age: { lead: 'data from', at: t } }, new Date('2026-12-03T10:00:40Z'), undefined, 'Reading again · data from 40 s ago'],
+    ['connecting', { state: 'Connecting' }, t, undefined, 'Connecting'],
+  ])('statusTitle %#: %s', (_name, label, now, cluster, expected) => {
+    expect(statusTitle(label, now, cluster)).toBe(expected);
+  });
 });
 
 describe('reduceSync', () => {

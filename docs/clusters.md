@@ -183,7 +183,7 @@ When an access release made it:
 
 ```sh
 helm uninstall netatlas --kube-context <cluster-to-read> --namespace netatlas-access
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.7.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
 kubectl --context <cluster-to-read> -n netatlas-access create token netatlas --duration 10m
 ```
 
@@ -266,7 +266,7 @@ The token is one of the ServiceAccount `netatlas`, which netatlas's chart instal
 1. Install netatlas's chart in access mode in the cluster to read. The chart binds the role to the ServiceAccount and to the group `netatlas.dev:netatlas` ([What to know before you install it](access-mode.md#what-to-know-before-you-install-it)):
 
    ```sh
-   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
+   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.7.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
    ```
 
 2. Make a token of that ServiceAccount and keep it in a Secret beside netatlas, in the cluster where netatlas runs, under the key `token`. `--duration` says how long it lasts, and the cluster may give it less. The token goes through a file, which the last command deletes, and is never printed:
@@ -303,7 +303,7 @@ A token of netatlas's account reads its cluster from wherever that cluster's API
 7. The chart is not signed, so whoever can push to `oci://ghcr.io/kitecorp/charts` decides the access that access mode installs. `--version` names a tag, which keeps a later release out but not the same version pushed again, and `helm template` and `helm install` each download the chart, so the copy you read and the copy you install can differ. Download it once, into an empty folder, read the roles and bindings it renders, and install that copy:
 
    ```sh
-   helm pull oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.1 --untar
+   helm pull oci://ghcr.io/kitecorp/charts/netatlas --version 0.7.0 --untar
    helm template netatlas ./netatlas --namespace netatlas-access --set mode=access
    helm install netatlas ./netatlas --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
    ```

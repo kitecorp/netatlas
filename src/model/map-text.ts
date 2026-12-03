@@ -1,6 +1,6 @@
 /**
  * The width of one character of the map's small texts: an edge label, a namespace box's title, and the line
- * under a box's name and its marks. All are set at 12 px in JetBrains Mono (globals.css), whose every
+ * under a box's name and its marks. All are set at 12 px in JetBrains Mono (src/app/styles/map.css), whose every
  * character is 0.6 em wide, so a text's width follows from the count of its characters.
  */
 const CHAR_WIDTH = 7.2;
@@ -15,11 +15,13 @@ export const textWidth = (text: string): number => text.length * CHAR_WIDTH;
 export const NODE_WIDTH = 176;
 export const NODE_HEIGHT = 64;
 
-/** The width a box's lines wrap at: its width less its 1 px border and 8 px padding each side (globals.css `.map-node`). */
+/** The width a box's lines wrap at: its width less its 1 px border and 8 px padding each side (src/app/styles/map.css `.map-node`). */
 export const NODE_INNER_WIDTH = NODE_WIDTH - 2 * (1 + 8);
 
-/** The dot before the open and vulnerable mark, 8 px with 4 px after it (globals.css, before the mark's first line). */
+/** The dot before the open and vulnerable mark, 8 px with 4 px after it (src/app/styles/map.css, before the mark's first line). */
 export const MARK_DOT_WIDTH = 12;
+/** The shield before the restricted mark, 9 px with 4 px after it (src/app/styles/map.css, before the mark's first line). */
+export const MARK_SHIELD_WIDTH = 13;
 
 /**
  * The lines a small text is drawn on at `width`: the server counts them to size a box, and the box draws them as

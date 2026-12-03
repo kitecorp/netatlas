@@ -1,0 +1,50 @@
+/* The traffic view. A traffic edge's colour and dashes come from its mark (components/traffic/look.ts). */
+.toolbar-lead { margin: 0; }
+.toolbar-text { display: flex; align-items: center; height: 44px; padding: 0 6px; color: var(--muted); }
+.toggle-compare[aria-pressed='true'] { border-color: var(--text); background: #1e2d47; color: var(--text); }
+.line-traffic { fill: none; stroke-width: 2; stroke-linecap: round; }
+.map-edge-traffic path.react-flow__edge-path { stroke-width: 2; }
+.map-edge-traffic .react-flow__edge-text { font-family: var(--mono); font-size: 12px; }
+.stands-out-item { display: flex; flex-direction: column; gap: 2px; }
+.stands-out-reason, .stands-out-note { font-size: 13px; color: var(--muted); }
+.stands-out-note { margin: 0; }
+
+/* The Traffic page, read top to bottom: the jump list with the page's notes, the Traffic map with What stands out in
+   a drawer over it, then Outbound. The parts' headings are larger than What stands out's, so they read above it. */
+.parts { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.parts-top { display: flex; flex-direction: column; gap: 12px; padding: 12px 24px; border-bottom: 1px solid var(--line); }
+.jump-list { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; }
+/* Each link as tall as a finger needs. */
+.jump-list a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+.jump-list svg { flex: none; }
+.jump-list b { font-weight: 600; }
+.part-map { display: flex; flex-wrap: wrap; }
+.part { display: flex; flex-direction: column; gap: 16px; padding: 24px; }
+.part-outbound { border-top: 1px solid var(--line); }
+/* With All clusters, each cluster's Outbound is a section of its own, set further apart. */
+.part-outbound:has(> .section) { gap: 24px; }
+
+/* Outbound, the last part of the Traffic page: its lead sentence beside its search, then the table, where a cell lists
+   its workloads one under another, each with its verdicts or its figure. */
+.outbound-lead { margin: 0; flex: 1 1 420px; min-width: 0; }
+.outbound-head .search { flex: 0 1 380px; }
+.outbound-table td, .outbound-table th[scope='row'] { vertical-align: top; }
+/* May call takes what the others leave: its verdicts are the longest lines. Five columns need more than a laptop's
+   width, and the box scrolls sideways below it. */
+.outbound-table { min-width: 1100px; }
+.outbound-table .col-destination { width: 20%; }
+.outbound-table .col-ports { width: 9%; }
+.outbound-table .col-do, .outbound-table .col-seen { width: 18%; }
+.th-note { display: block; font-weight: 400; }
+.destination { min-width: 0; overflow-wrap: anywhere; }
+/* The names and addresses Kubescape saw at a destination, each on its own line under it. */
+.destination-also { display: block; margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--muted); overflow-wrap: anywhere; }
+/* A cell that holds only a note, as Do call does for a destination Istio has no record of, starts at its top. */
+.outbound-table td > .cell-note:first-child { margin-top: 0; }
+.cell-lines { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.cell-may { display: flex; flex-direction: column; gap: 2px; }
+.cell-more { font-size: 13px; line-height: 18px; color: var(--muted); }
+.cell-verdicts { display: flex; flex-direction: column; margin-top: 2px; font-size: 13px; line-height: 18px; }
+.cell-call { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; }
+.cell-note { display: block; margin: 6px 0 0; font-size: 13px; line-height: 18px; color: var(--muted); }
+

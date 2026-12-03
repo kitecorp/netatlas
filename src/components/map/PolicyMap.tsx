@@ -1,17 +1,24 @@
 'use client';
 
-import { Controls, MarkerType, Position, ReactFlow, useReactFlow, useStore, type Edge, type EdgeTypes, type FitViewOptions, type NodeTypes } from '@xyflow/react';
+import { MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type Edge, type EdgeTypes, type Node, type NodeTypes } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { updateChoices } from '@/components/frame/choices-cookie';
 import { TRAFFIC_LOOK } from '@/components/traffic/look';
 import type { FlowEdge } from '@/model/flow';
+import { moveIntoSight } from '@/model/keep-in-sight';
 import type { Point, Rect } from '@/model/label-spots';
+import { canvasHeight, type Fit, fittedHeightCss, MIN_ZOOM, packWidth, READABLE, startZoom } from '@/model/map-height';
 import { namespaceTitleBox } from '@/model/map-text';
+import { NO_NAMESPACE } from '@/model/map-view';
 import type { ObservedMark } from '@/model/observed';
-import type { PositionedFlow } from '@/server/layout';
+import { type GroupedFlow, MAP_PADDING, packFlow, type PositionedFlow } from '@/model/pack';
 import { edgeLabelBoxes } from './edge-labels';
+import { MapBar } from './MapBar';
 import { MapEdge, type MapFlowEdge } from './MapEdge';
 import { NamespaceGroup, NamespaceTitle, type NamespaceFlowNode, type NamespaceTitleFlowNode } from './NamespaceGroup';
+import { useRoom } from './room';
+import { coveredFrom, useDrawer } from './Drawer';
 import { EDGE_KINDS, HANDLE_OFFSET, WorkloadNode, type WorkloadFlowNode } from './WorkloadNode';
 
 // The Internet and the traffic view's extra nodes (callers outside the mesh, workloads not running now) share one look.
@@ -38,38 +45,18 @@ const LAYER = { namespace: 0, box: 1, edge: 2, title: 3 } as const;
 /** The id of a namespace box's title node; it starts with neither a workload id nor `namespace:`, so it is never taken for either. */
 const titleId = (namespaceId: string): string => `title:${namespaceId}`;
 
-/** What a map with no namespace drawn says, so that it is not an empty box. */
-const NO_NAMESPACE = 'No namespace is shown. Open Namespaces to show one.';
-
-/** Room around the map inside its box, as the layout leaves around its nodes. */
-const PADDING = 24;
-/** Room under the map for the zoom buttons (32 px, 15 px from the edge), so a fitted map never lies under them. */
-const BUTTONS_ROOM = 56;
-/** So low that any cluster's whole map fits its box when first drawn, however small that makes it; the person zooms in from there. */
-const MIN_ZOOM = 0.001;
 const MAX_ZOOM = 2;
 
-/** The scale at which the whole map fits the box's width with its padding, never above 100%. */
-const fitZoomOf = (boxWidth: number, mapWidth: number): number => Math.max(MIN_ZOOM, Math.min(1, (boxWidth - 2 * PADDING) / mapWidth));
-
-/** The box's height at that scale: the scaled map with its room above and below it. */
-const fittedHeight = (zoom: number, mapHeight: number): number => mapHeight * zoom + PADDING + BUTTONS_ROOM;
-
 /**
- * The same height as CSS works it out from the box's own width, so that the server writes it before any script has
- * measured the box and the page under the map never moves when the browser fits the map. The map box is a size
- * container (globals.css), so `100cqw` is its width, the one `useWidth` measures: the map's height times fitZoomOf,
- * written as the width less its padding times the map's height over its width, kept between MIN_ZOOM and 100% of
- * the map's height. A map with no width is drawn at 100%, as fitZoomOf has it.
+ * A box's name is 12 px at 100%, so at READABLE it is 11 px; but the browser places a scaled box in single-precision
+ * pixels, and at exactly READABLE a name can measure a hair under 11 px. The floor is drawn this much above it.
  */
-function fittedHeightCss(map: { readonly width: number; readonly height: number }): string {
-  if (map.width <= 0) return `${fittedHeight(1, map.height)}px`;
-  const scaled = `(100cqw - ${2 * PADDING}px) * ${map.height / map.width}`;
-  return `calc(clamp(${map.height * MIN_ZOOM}px, ${scaled}, ${map.height}px) + ${PADDING + BUTTONS_ROOM}px)`;
-}
+const READABLE_SLACK = 1e-4;
 
-/** React Flow's fit at that scale: it centres the map across the box, which is as tall as the scaled map with its room. */
-const fitAt = (zoom: number): FitViewOptions => ({ padding: { top: `${PADDING}px`, right: `${PADDING}px`, bottom: `${BUTTONS_ROOM}px`, left: `${PADDING}px` }, minZoom: zoom, maxZoom: zoom });
+/** What the map moves by while a box has the focus, for each arrow: the arrow shows more of the map on its side. */
+const ARROWS: Readonly<Record<string, readonly [number, number]>> = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] };
+/** A wheel's lines in pixels, as React Flow counts them for a browser that scrolls by lines. */
+const LINE_PIXELS = 20;
 
 /**
  * A policy edge's look is its kind's, in the stylesheet, and a call Kubescape saw has its mark's there; a traffic
@@ -91,48 +78,184 @@ function edgeLook(e: FlowEdge): Pick<Edge, 'className' | 'markerEnd' | 'style' |
 const labelAt = (box: Rect | undefined): { labelAt?: Point } => (box ? { labelAt: { x: box.x + box.width / 2, y: box.y + box.height / 2 } } : {});
 
 /** The rectangle the map's boxes cover: a namespace box holds its workloads, so the boxes without a parent are enough. */
-function boundsOf(flow: PositionedFlow) {
+function boundsOf(flow: PositionedFlow): Rect {
   const roots = flow.nodes.filter((n) => n.parent === undefined);
-  if (!roots.length) return { width: flow.width, height: flow.height };
+  if (!roots.length) return { x: 0, y: 0, width: flow.width, height: flow.height };
   const left = Math.min(...roots.map((n) => n.x)), top = Math.min(...roots.map((n) => n.y));
-  return { width: Math.max(...roots.map((n) => n.x + n.width)) - left, height: Math.max(...roots.map((n) => n.y + n.height)) - top };
+  return { x: left, y: top, width: Math.max(...roots.map((n) => n.x + n.width)) - left, height: Math.max(...roots.map((n) => n.y + n.height)) - top };
 }
 
-/** The width of the element's content, kept current; undefined until the browser has measured it (on the server). */
+/** The width of the element's content, kept current; undefined until the browser has measured it (on the server), and while it is not shown. */
 function useWidth(ref: RefObject<HTMLElement | null>): number | undefined {
   const [width, setWidth] = useState<number | undefined>(undefined);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry?.contentRect.width));
+    const observer = new ResizeObserver(([entry]) => setWidth(entry && entry.contentRect.width > 0 ? entry.contentRect.width : undefined));
     observer.observe(el);
     return () => observer.disconnect();
   }, [ref]);
   return width;
 }
 
+interface StartViewProps {
+  readonly moved: RefObject<boolean>;
+  readonly fit: Fit;
+  readonly full: boolean;
+  /** The canvas's width as the browser measures it, fractions included, as `100cqw` gives it to the canvas's height. */
+  readonly boxWidth: number | undefined;
+  readonly bounds: Rect;
+  /** Told after each placement, which takes the place of any move made before it. */
+  readonly onPlaced: () => void;
+}
+
 /**
- * Fits the map to its box whenever the box changes size (a panel opens or closes, the window is
- * resized) or the map changes, until the person zooms or pans; Fit View hands the fitting back.
- * The box's height follows its width in CSS, React Flow measures it a frame later (in whole pixels),
- * and its fit centres the map in the height it measured last; so the fit waits until React Flow has
- * the height the fit's zoom gives, else the map is drawn off centre, up or down, for a frame on every
+ * Puts the map at its starting place whenever the canvas changes size (the window is resized, the page's parts fold) or
+ * the map changes, until the person moves it: the map at its starting zoom, centred across the canvas where it is
+ * narrower, from its left edge where it is wider, and from its top. On the page the canvas's height follows the zoom in
+ * CSS and React Flow measures it a frame later, in whole pixels; the map waits for that height, to within the pixel the
+ * CSS height's fraction rounds to, or it would be centred in the height React Flow measured last for a frame on every
  * change of width.
  */
-function FitToBox({ moved, zoom, map, boxHeight }: { moved: RefObject<boolean>; zoom: number; map: string; boxHeight: number }) {
-  const { fitView } = useReactFlow();
+function StartView({ moved, fit, full, boxWidth, bounds, onPlaced }: StartViewProps) {
+  const { setViewport } = useReactFlow();
   const width = useStore((s) => s.width), height = useStore((s) => s.height);
+  const { x: left, y: top, width: mapWidth, height: mapHeight } = bounds;
   useEffect(() => {
-    if (width > 0 && Math.abs(height - boxHeight) < 1 && !moved.current) void fitView(fitAt(zoom));
-  }, [width, height, boxHeight, zoom, map, fitView, moved]);
+    if (boxWidth === undefined || width <= 0 || moved.current) return;
+    const zoom = startZoom(fit, boxWidth, mapWidth, full ? { boxHeight: height, mapHeight } : undefined);
+    if (!full && Math.abs(height - canvasHeight(zoom, mapHeight)) > 1) return;
+    void setViewport({
+      x: MAP_PADDING + Math.max(0, (boxWidth - 2 * MAP_PADDING - mapWidth * zoom) / 2) - left * zoom,
+      y: MAP_PADDING + Math.max(0, (height - 2 * MAP_PADDING - mapHeight * zoom) / 2) - top * zoom,
+      zoom: fit === 'readable' && zoom === READABLE ? zoom + READABLE_SLACK : zoom,
+    }).then(onPlaced);
+  }, [moved, fit, full, boxWidth, width, height, left, top, mapWidth, mapHeight, setViewport, onPlaced]);
   return null;
+}
+
+/** The box link an event came from, if it came from one: the Policy map's boxes are links, the Traffic map's are not. */
+const boxLinkOf = (target: EventTarget | null): HTMLElement | null => (target instanceof Element ? target.closest<HTMLElement>('.react-flow__node a[href]') : null);
+
+/**
+ * The ways the map moves besides a drag and a pinch. On the page a sideways wheel moves it, and an upright wheel is left
+ * to scroll the page; in full screen React Flow's own scroll pan moves it both ways. While a box has the focus the arrow
+ * keys move it. A box the keyboard reaches is brought into sight by moving the map: the browser would scroll the boxes
+ * that clip the map instead, which shifts the whole drawing under the bar and the canvas's edges. While the drawer is
+ * open, the sight ends at its left edge: the chosen box, and a box the keyboard reaches, come out from under it. A box
+ * the pointer presses is in sight already, and moving it between the press and the release would lose the click, so
+ * only the scroll the browser gave its clipping boxes is undone.
+ */
+function MapMoves({ onMoved, full, selected, placed }: { readonly onMoved: () => void; readonly full: boolean; readonly selected: string | undefined; readonly placed: number }) {
+  const domNode = useStore((s) => s.domNode);
+  const { getViewport, setViewport } = useReactFlow();
+  const drawerOpen = useDrawer()?.isOpen ?? false;
+  const panBy = useCallback(
+    (dx: number, dy: number) => {
+      onMoved();
+      const v = getViewport();
+      void setViewport({ x: v.x + dx, y: v.y + dy, zoom: v.zoom });
+    },
+    [onMoved, getViewport, setViewport],
+  );
+  // The drawer opens before the chosen workload comes with the page, so the box moves when either changes, and again
+  // after each placement of the start view (`placed` counts them), which puts the map back where the box may be under
+  // the drawer: a page opened with a workload chosen, or the Map shown again after the Grid.
+  useEffect(() => {
+    if (!domNode || !drawerOpen || selected === undefined) return;
+    const frame = requestAnimationFrame(() => {
+      const node = [...domNode.querySelectorAll<HTMLElement>('.react-flow__node')].find((n) => n.dataset['id'] === selected);
+      const left = coveredFrom();
+      if (!node || left === undefined) return;
+      const move = moveIntoSight(node.getBoundingClientRect(), domNode.getBoundingClientRect(), left);
+      if (move) panBy(move.dx, move.dy);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [domNode, drawerOpen, selected, panBy, placed]);
+  useEffect(() => {
+    if (!domNode) return;
+    const onWheel = (event: WheelEvent) => {
+      if (full || event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+      event.preventDefault();
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? LINE_PIXELS : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? domNode.clientWidth : 1;
+      panBy(-event.deltaX * unit, 0);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      const step = ARROWS[event.key];
+      if (!step || event.altKey || event.ctrlKey || event.metaKey || !boxLinkOf(event.target)) return;
+      event.preventDefault();
+      panBy(...step);
+    };
+    // The browser scrolls the clipping boxes to the focused link after the focus event, so the map is moved a frame later.
+    let frame = 0;
+    const onFocus = (event: FocusEvent) => {
+      const link = boxLinkOf(event.target);
+      if (!link) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const last = domNode.closest('.map-box') ?? domNode;
+        for (let e = link.parentElement; e; e = e.parentElement) {
+          e.scrollTop = 0;
+          e.scrollLeft = 0;
+          if (e === last) break;
+        }
+        // A box the pointer pressed is in sight already: moved between the press and the release, it loses the click.
+        if (!link.matches(':focus-visible')) return;
+        const box = (link.closest('.react-flow__node') ?? link).getBoundingClientRect();
+        const move = moveIntoSight(box, domNode.getBoundingClientRect(), coveredFrom());
+        if (!move) return;
+        panBy(move.dx, move.dy);
+        // On the page the canvas can reach past the window; the window follows the box it moved.
+        const above = box.top + move.dy, below = box.bottom + move.dy - window.innerHeight;
+        if (above < 0 || below > 0) window.scrollBy(0, above < 0 ? above : below);
+      });
+    };
+    domNode.addEventListener('wheel', onWheel, { passive: false });
+    domNode.addEventListener('keydown', onKey);
+    domNode.addEventListener('focusin', onFocus);
+    return () => {
+      cancelAnimationFrame(frame);
+      domNode.removeEventListener('wheel', onWheel);
+      domNode.removeEventListener('keydown', onKey);
+      domNode.removeEventListener('focusin', onFocus);
+    };
+  }, [domNode, full, panBy]);
+  return null;
+}
+
+/** A box on the minimap as on the map: frames as frames, an open or a restricted workload in its colour, and no titles. */
+function minimapClass(n: Node): string {
+  if (n.type === 'namespace') return 'map-minimap-frame';
+  if (n.type === 'namespaceTitle') return 'map-minimap-title';
+  return n.data['tone'] === 'open' ? 'map-minimap-open' : n.data['tone'] === 'restricted' ? 'map-minimap-restricted' : 'map-minimap-box';
+}
+
+/**
+ * React Flow's minimap over the canvas's lower right corner, shown only while `Minimap` is pressed: shown from the
+ * start it covered boxes. A press on it moves the view there, and a drag on it moves the view along. Its holder is
+ * always there, so the button's `aria-controls` always names an element.
+ */
+function MinimapPart({ id, open, onMoved }: { readonly id: string; readonly open: boolean; readonly onMoved: () => void }) {
+  const { setCenter, getZoom } = useReactFlow();
+  return (
+    <div id={id} className="map-minimap" onPointerDown={onMoved}>
+      {open ? <MiniMap pannable nodeClassName={minimapClass} onClick={(_, at) => void setCenter(at.x, at.y, { zoom: getZoom() })} /> : null}
+    </div>
+  );
 }
 
 export interface PolicyMapProps {
   /** The map's name for assistive technology: `Policy map of atlas-b`. */
   readonly name: string;
   readonly flow: PositionedFlow;
-  /** Each node's link, a workload's or the Internet's, which opens the side panel on it. */
+  /**
+   * The map split into what packing moves, when the map is packed (the Policy map): the browser packs it again for the
+   * canvas's own width when that is not `packedFor`, the width the server packed `flow` for.
+   */
+  readonly grouped?: GroupedFlow;
+  readonly packedFor?: number;
+  readonly fit: Fit;
+  /** Each node's link, a workload's or the Internet's, which opens the drawer on it. */
   readonly hrefs: Readonly<Record<string, string>>;
   readonly selected?: string;
   readonly highlighted: readonly string[];
@@ -155,23 +278,37 @@ export function PolicyMap(props: PolicyMapProps) {
 }
 
 /**
- * The map, drawn by React Flow from nodes the server already positioned. Every node and handle has
- * its size and place, so React Flow renders the whole map, edges included, on the server too. In the
- * browser the map is scaled to fit its box, and the box is as tall as the scaled map; the person can
- * zoom with the buttons, or with a pinch or Ctrl and scroll, and pan by dragging, while plain scrolling
- * still scrolls the page. Nothing is dragged, connected or selected.
+ * The map, drawn by React Flow from nodes the server already positioned. Every node and handle has its size and place,
+ * so React Flow renders the whole map, edges included, on the server too. In the browser the map starts at its starting
+ * zoom (`startZoom`), and on the page the canvas is as tall as the map is drawn then; the person can zoom with the bar's
+ * buttons, or with a pinch or Ctrl and the wheel, and move it by dragging or with a sideways wheel, while an upright
+ * wheel still scrolls the page. Nothing is dragged, connected or selected.
  */
-function DrawnMap({ name, flow, hrefs, selected, highlighted }: PolicyMapProps) {
+function DrawnMap({ name, flow, grouped, packedFor, fit, hrefs, selected, highlighted }: PolicyMapProps) {
+  // In full screen the map fills the room: it is packed and fitted to the room, and the wheel moves it.
+  const { full } = useRoom();
   const box = useRef<HTMLDivElement>(null);
   const boxWidth = useWidth(box);
   const moved = useRef(false);
-  const bounds = boundsOf(flow);
-  // On the server the box is not measured yet, so the map is drawn at 100% until the browser fits it; the box is
-  // already as tall as the fit makes it (fittedHeightCss), so the fit changes the map's scale and not the box.
-  const fitZoom = boxWidth === undefined ? 1 : fitZoomOf(boxWidth, bounds.width);
-  const height = fittedHeight(fitZoom, bounds.height);
+  const [minimap, setMinimap] = useState(false);
+  const minimapId = useId();
+  // The server packed the map for the width the browser wrote last; the browser packs it again only for another width,
+  // and the same width gives the same map, so a page seen at this width before is drawn once.
+  const packFor = grouped && boxWidth !== undefined ? packWidth(boxWidth, full) : undefined;
+  const drawn = useMemo(() => (grouped && packFor !== undefined && packFor !== packedFor ? packFlow(grouped, packFor) : flow), [grouped, packFor, packedFor, flow]);
+  // A new packing moves every box, so the place the person moved the map to is gone and the map starts again. A layout
+  // effect, so the start view's own effect, run after it, already sees the map as not moved.
+  useLayoutEffect(() => {
+    moved.current = false;
+  }, [packFor]);
+  // The next page's server packs for this width. Full screen's width is the room's, not the page's.
+  useEffect(() => {
+    if (packFor === undefined || full) return;
+    updateChoices((c) => (c.mapWidth === packFor ? c : { ...c, mapWidth: packFor }));
+  }, [packFor, full]);
+  const bounds = boundsOf(drawn);
   const matches = new Set(highlighted);
-  const nodes: (WorkloadFlowNode | NamespaceFlowNode | NamespaceTitleFlowNode)[] = flow.nodes.map((n) => {
+  const nodes: (WorkloadFlowNode | NamespaceFlowNode | NamespaceTitleFlowNode)[] = drawn.nodes.map((n) => {
     // The size is known, so React Flow counts each node measured from the start: a fit asked for after
     // the page renders again then runs at once, rather than waiting for a measurement that never comes.
     const size = { width: n.width, height: n.height };
@@ -195,15 +332,17 @@ function DrawnMap({ name, flow, hrefs, selected, highlighted }: PolicyMapProps) 
   });
   // Each title after every box, since React Flow needs a parent before its children. Its place and size in the
   // box are the ones the label spots keep the labels off.
-  for (const n of flow.nodes) {
+  for (const n of drawn.nodes) {
     if (n.type !== 'namespace') continue;
     const t = namespaceTitleBox(n.label), size = { width: t.width, height: t.height };
     nodes.push({ id: titleId(n.id), type: 'namespaceTitle', parentId: n.id, position: { x: t.x, y: t.y }, ...size, measured: size, data: { label: n.label }, zIndex: LAYER.title });
   }
-  // The placement tries every spot of every label against every box, and depends on the layout alone, so it is worked
-  // out once per layout rather than again on each render a width measure or a poll brings.
-  const labels = useMemo(() => edgeLabelBoxes(flow), [flow]);
-  const edges: MapFlowEdge[] = flow.edges.map((e) => ({
+  // The placement tries every spot of every label against every box, and depends on the drawn map alone, so a render
+  // that keeps the map (the minimap's button, a width the packing already has) does not work it out again. Each poll
+  // brings a new map, so it is worked out again then: a key for "the same map" would have to name everything the
+  // placement reads, and would go stale the day the placement reads one thing more.
+  const labels = useMemo(() => edgeLabelBoxes(drawn), [drawn]);
+  const edges: MapFlowEdge[] = drawn.edges.map((e) => ({
     id: e.id,
     source: e.source,
     target: e.target,
@@ -216,47 +355,55 @@ function DrawnMap({ name, flow, hrefs, selected, highlighted }: PolicyMapProps) 
     data: { ...labelAt(labels.get(e.id)), ...(e.route ? { route: e.route } : {}) },
     zIndex: LAYER.edge,
   }));
+  const onMoved = useCallback(() => {
+    moved.current = true;
+  }, []);
+  const [placed, setPlaced] = useState(0);
+  const onPlaced = useCallback(() => setPlaced((n) => n + 1), []);
   return (
     <div className="map-box" ref={box}>
-      <div style={{ height: fittedHeightCss(bounds) }}>
-        <ReactFlow
-          aria-label={name}
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-          zIndexMode="manual"
-          defaultViewport={{ x: 0, y: 0, zoom: 1 }}
-          minZoom={MIN_ZOOM}
-          maxZoom={MAX_ZOOM}
-          colorMode="dark"
-          nodesDraggable={false}
-          nodesConnectable={false}
-          nodesFocusable={false}
-          edgesFocusable={false}
-          elementsSelectable={false}
-          panOnDrag
-          panOnScroll={false}
-          zoomOnScroll={false}
-          zoomOnPinch
-          zoomOnDoubleClick={false}
-          preventScrolling={false}
-          // Only the person's own moves carry an event; a fit or a button's zoom carries none.
-          onMove={(event) => {
-            if (event) moved.current = true;
-          }}
-        >
-          <Controls
-            orientation="horizontal"
-            showInteractive={false}
-            fitViewOptions={fitAt(fitZoom)}
-            onZoomIn={() => (moved.current = true)}
-            onZoomOut={() => (moved.current = true)}
-            onFitView={() => (moved.current = false)}
-          />
-          <FitToBox moved={moved} zoom={fitZoom} map={`${bounds.width}x${bounds.height}`} boxHeight={height} />
-        </ReactFlow>
-      </div>
+      {/* The bar under the canvas reaches the map through this provider. It starts with the nodes, as React Flow's own
+          does, so the server draws them too. */}
+      <ReactFlowProvider initialNodes={nodes} initialEdges={edges} initialMinZoom={MIN_ZOOM} initialMaxZoom={MAX_ZOOM} zIndexMode="manual">
+        {/* On the page the server writes the canvas's height (fittedHeightCss); in full screen the room gives it. */}
+        <div className="map-canvas" style={full ? undefined : { height: fittedHeightCss(fit, bounds) }}>
+          <ReactFlow
+            aria-label={name}
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            zIndexMode="manual"
+            defaultViewport={{ x: 0, y: 0, zoom: 1 }}
+            minZoom={MIN_ZOOM}
+            maxZoom={MAX_ZOOM}
+            colorMode="dark"
+            nodesDraggable={false}
+            nodesConnectable={false}
+            nodesFocusable={false}
+            edgesFocusable={false}
+            elementsSelectable={false}
+            panOnDrag
+            panOnScroll={full}
+            panOnScrollSpeed={1}
+            zoomOnScroll={false}
+            zoomOnPinch
+            zoomOnDoubleClick={false}
+            preventScrolling={full}
+            // The credit is a link in the bar under the canvas, where it covers no box.
+            proOptions={{ hideAttribution: true }}
+            // Only the person's own moves carry an event; a fit or a button's zoom carries none.
+            onMove={(event) => {
+              if (event) moved.current = true;
+            }}
+          >
+            <StartView moved={moved} fit={fit} full={full} boxWidth={boxWidth} bounds={bounds} onPlaced={onPlaced} />
+            <MapMoves onMoved={onMoved} full={full} selected={selected} placed={placed} />
+            <MinimapPart id={minimapId} open={minimap} onMoved={onMoved} />
+          </ReactFlow>
+        </div>
+        <MapBar minimap={minimap} minimapId={minimapId} onMinimap={() => setMinimap((open) => !open)} onMoved={onMoved} />
+      </ReactFlowProvider>
     </div>
   );
 }

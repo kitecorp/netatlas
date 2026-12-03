@@ -160,7 +160,10 @@ test("the map's Internet node opens the short list", async ({ page }) => {
   await page.goto('/map/atlas-b');
   await page.getByRole('link', { name: /^Internet/ }).click();
 
-  const panel = page.getByRole('region', { name: 'Outside the cluster', exact: true });
+  // The drawer is the panel's one landmark: the panel inside it names no region of its own, so a screen reader meets the
+  // name once.
+  const panel = page.getByRole('complementary', { name: 'Outside the cluster', exact: true });
+  await expect(panel.or(page.getByRole('region', { name: 'Outside the cluster', exact: true }))).toHaveCount(1);
   const mostCalled = panel.getByRole('region', { name: 'Most called, last 5 minutes', exact: true }).getByRole('listitem');
   await expect(mostCalled.filter({ hasText: /^\s*outside-http\.example/ })).toHaveText(/^\s*outside-http\.example\s*\d+(\.\d)? req\/s\s*$/, { timeout: FIGURES_WAIT });
   await expect(panel).toContainText('1 destination named by the policies');

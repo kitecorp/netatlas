@@ -2,8 +2,10 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import { formatAge } from '@/model/format';
+import { type LiveLabel, statusTitle } from '@/model/freshness';
 import { afterStreamClosed } from '@/model/sign-in';
-import { Age } from './Age';
+import { useServerNow } from './Age';
 import { eventsAddress, type EventsQuery } from './events-address';
 import { StateDot } from './StateDot';
 
@@ -25,7 +27,8 @@ export interface LiveProps extends EventsQuery {
  * page follows, made between the render and the stream's opening, is sent at once instead of waiting for
  * the next one. Changes that arrive within 2 s of a refresh are gathered into one refresh at the end of
  * that window. Only the state is a live region: the age after it changes every second, and a screen
- * reader would read each one out. A stream closed for good is opened again unless GET /api/clusters, asked once for
+ * reader would read each one out. While the page is live, the dot alone shows: the state and the age are hidden from the
+ * eye only, and the tooltip says them. Anything else shows an amber ring and the words. A stream closed for good is opened again unless GET /api/clusters, asked once for
  * each closed stream, answers 401 (afterStreamClosed); then the page goes to the sign-in page.
  */
 export function LiveStatus({ cluster, traffic, findings, connections, since, state, age, renderedAt }: LiveProps) {
@@ -98,18 +101,23 @@ export function LiveStatus({ cluster, traffic, findings, connections, since, sta
       clearTimeout(reopen);
     };
   }, [cluster, traffic, findings, connections, router]);
+  // One clock for the age shown and the tooltip's, so the two never differ by a second.
+  const now = useServerNow(renderedAt);
+  const label: LiveLabel = connected ? { state, ...(age ? { age: { lead: age.lead, at: new Date(age.at) } } : {}) } : { state: 'Not live: reconnecting' };
+  const quiet = connected && state === 'Live';
+  const words = quiet ? 'visually-hidden' : 'live-words';
   return (
-    <div className="dot-line">
-      <span role="status" className="dot-line">
-        <StateDot live={connected} size={10} />
-        {connected ? state : 'Not live: reconnecting'}
+    <span className="live-status" title={statusTitle(label, new Date(now), cluster)}>
+      {quiet ? <StateDot live size={10} /> : <span aria-hidden="true" className="live-ring" />}
+      <span role="status" className={words}>
+        {label.state}
       </span>
-      {connected && age ? (
-        <span>
+      {label.age ? (
+        <span className={words}>
           {' · '}
-          {age.lead} <Age at={age.at} renderedAt={renderedAt} style="short" />
+          {label.age.lead} <time dateTime={age?.at}>{formatAge(now - label.age.at.getTime(), 'short')}</time>
         </span>
       ) : null}
-    </div>
+    </span>
   );
 }

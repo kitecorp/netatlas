@@ -138,12 +138,13 @@ test('on a 790 px window with classic scrollbars, the column stands beside the p
 });
 
 // A guard: the narrow layout is as it was, its values measured at 48a0db1. A column that stayed in view here would
-// cover the top of the page, and would read top 0 once the page is scrolled.
+// cover the top of the page, and would read top 0 once the page is scrolled. A phone starts with the menu folded to a
+// 61 px bar, so the page may be too short to scroll far: the row scrolls by 40.
 test('on a phone, the column stays above the page and scrolls away with it', async ({ page }) => {
   await page.setViewportSize(PHONE);
   await page.goto('/traffic/atlas-b');
   expect(await columnPlace(page)).toStrictEqual({ top: 0, left: 0, main: 'below the column' });
 
-  await page.evaluate(() => window.scrollTo(0, 600));
-  await expect.poll(() => columnPlace(page)).toStrictEqual({ top: -600, left: 0, main: 'below the column' });
+  await page.evaluate(() => window.scrollTo(0, 40));
+  await expect.poll(() => columnPlace(page)).toStrictEqual({ top: -40, left: 0, main: 'below the column' });
 });
