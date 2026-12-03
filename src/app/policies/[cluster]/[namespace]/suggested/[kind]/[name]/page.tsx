@@ -7,6 +7,7 @@ import { SuggestedYaml } from '@/components/suggestion/SuggestedYaml';
 import { connectionsNote, shownRecords } from '@/model/connections-note';
 import { notReadYet, workloadText } from '@/model/format';
 import { clusterGraph } from '@/model/graph';
+import { offersNetatlasAccount } from '@/model/netatlas-account';
 import { observedModel, workloadProfiles } from '@/model/observed';
 import { coverage } from '@/model/policies';
 import { sourceSentence, suggestionKey, suggestionName, suggestionOf, type GeneratedRead } from '@/model/suggestion';
@@ -80,7 +81,7 @@ export default async function SuggestionPage({ params }: { params: Promise<Route
             <p className="banner banner-warn">
               <NoteText note={note} />
             </p>
-            {note.grant ? <GrantHints hints={grantHint(entry.config)} /> : null}
+            {note.grant ? <GrantHints hints={grantHint(entry.config, serverSettings().mode)} /> : null}
           </>
         ) : null}
       </PolicyFrame>
@@ -126,7 +127,7 @@ export default async function SuggestionPage({ params }: { params: Promise<Route
         // The store's entry, which the create's write reads its cluster from (applyDepsFor), so the line names the server the token is sent to.
         tokenGoesTo={tokenDestination(entry.config)}
         reachable={c.status.state === 'reachable'}
-        installMode={serverSettings().mode}
+        offersNetatlas={offersNetatlasAccount(serverSettings().mode, signedIn.writes)}
         create={{
           workload: { id: node.id, namespace, name: node.name },
           resources: r,

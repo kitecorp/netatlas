@@ -19,6 +19,9 @@ it.each<[number, 'short' | 'long', string]>([
 it.each<[WatchedKind, string]>([
   ['sidecars', "Cannot read Sidecars: netatlas's role does not allow it."],
   ['serviceentries', "Cannot read ServiceEntries: netatlas's role does not allow it."],
+  ['services', "Cannot read Services: netatlas's role does not allow it."],
+  ['gateways', "Cannot read Gateways: netatlas's role does not allow it."],
+  ['gatewayclasses', "Cannot read GatewayClasses: netatlas's role does not allow it."],
 ])('cannotReadLine(%s) names the kind as people read it', (kind, expected) => {
   expect(cannotReadLine(kind)).toBe(expected);
 });

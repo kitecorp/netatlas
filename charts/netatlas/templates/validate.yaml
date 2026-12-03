@@ -20,9 +20,21 @@ deletes the key) has no value, of kind "invalid", which toString prints as <nil>
 {{- fail "access mode installs the ServiceAccount netatlas in the namespace netatlas-access: install it there" -}}
 {{- end -}}
 
-{{- /* The string "false" is true to a template's if, so it would render the token it means to leave out. writer and viewer do not read the value. */ -}}
-{{- if and (eq $mode "access") (not (kindIs "bool" .Values.token.create)) -}}
-{{- fail "token.create must be true or false" -}}
+{{- /* The string "false" is true to a template's if, so it would render the role it means to leave out. writer and viewer do not read the value. */ -}}
+{{- if and (eq $mode "access") (not (kindIs "bool" .Values.access.writer)) -}}
+{{- fail "access.writer must be true or false" -}}
+{{- end -}}
+
+{{- /*
+A token lasts at least 10 minutes, the least Kubernetes makes, and at most a day. A values file and --set-json hand the
+value over as a float, --set as an integer, and --set with a fraction or --set-string as a string, so a whole number of
+either number kind passes and a string does not. Checked in every mode, so a wrong value is refused where it is
+written, not only once the mode changes.
+*/ -}}
+{{- $tokenMinutes := .Values.addedClusters.tokenMinutes -}}
+{{- $wholeMinutes := or (kindIs "int64" $tokenMinutes) (and (kindIs "float64" $tokenMinutes) (eq (floor $tokenMinutes) (float64 $tokenMinutes))) -}}
+{{- if not (and $wholeMinutes (ge (float64 $tokenMinutes) 10.0) (le (float64 $tokenMinutes) 1440.0)) -}}
+{{- fail "addedClusters.tokenMinutes must be a whole number from 10 to 1440" -}}
 {{- end -}}
 
 {{- /* The string "false" is true to a template's if, so it would render the ingress it means to leave out. */ -}}
@@ -31,16 +43,38 @@ deletes the key) has no value, of kind "invalid", which toString prints as <nil>
 {{- end -}}
 
 {{- /*
+The sign-in takes two forms, and any other value would install a netatlas nobody signs in to. Written as mode is, for
+the same reasons. Every later check and template compares login.type as a string, so this one comes first.
+*/ -}}
+{{- $loginType := .Values.login.type -}}
+{{- if not (and (kindIs "string" $loginType) (has $loginType (list "password" "proxy"))) -}}
+{{- fail (printf "login.type must be password or proxy, not %q" (ternary "" (toString $loginType) (kindIs "invalid" $loginType))) -}}
+{{- end -}}
+{{- $proxyLogin := eq $loginType "proxy" -}}
+{{- $proxy := .Values.login.proxy | default dict -}}
+
+{{- /*
 access mode reads none of these values, so one that differs from the chart's default was meant for a netatlas. The
 clusters default is values.yaml's, written again here because a template cannot read the chart's own defaults; a test
 renders access mode with that default, so the two cannot drift apart unseen. An empty list is what the message asks for.
 */ -}}
 {{- $defaultClusters := list (dict "name" "local" "login" (dict "type" "inCluster")) -}}
 {{- $ownClusters := and .Values.clusters (ne (toJson .Values.clusters) (toJson $defaultClusters)) -}}
-{{- $ownLogin := or .Values.login.password .Values.login.existingSecret -}}
+{{- $ownLogin := or .Values.login.password .Values.login.existingSecret $proxyLogin -}}
 {{- if and (eq $mode "access") (or $ownClusters .Values.ingress.enabled $ownLogin) -}}
 {{- fail "access mode installs no netatlas, so it takes no clusters, no ingress and no login: remove them, or set mode: writer" -}}
 {{- end -}}
+
+{{- /*
+The chart reads login.proxy only with login.type proxy, so a value set beside the password sign-in was meant for a
+sign-in that would not happen.
+*/ -}}
+{{- if and (not $proxyLogin) (or $proxy.address $proxy.existingSecret $proxy.args $proxy.writers) -}}
+{{- fail "login.proxy takes effect only with login.type: proxy: remove it, or set login.type: proxy" -}}
+{{- end -}}
+
+{{- /* login.username and the password name the password sign-in's one user, so login.type proxy reads neither. */ -}}
+{{- if not $proxyLogin -}}
 
 {{- if not .Values.login.username -}}
 {{- fail "login.username must not be empty" -}}
@@ -61,6 +95,123 @@ off, so the count leaves out that mark and that line end too. The mark is writte
 {{- $password = ternary (trimSuffix "\r\n" $password) (trimSuffix "\n" $password) (hasSuffix "\r\n" $password) -}}
 {{- if and .Values.login.password (not (regexMatch "(?s)^.{15}" $password)) -}}
 {{- fail "login.password must have at least 15 characters" -}}
+{{- end -}}
+
+{{- end -}}
+
+{{- /*
+With login.type proxy, netatlas believes the name oauth2-proxy sends only because nothing else in the pod can reach it
+and oauth2-proxy runs with the chart's flags. So these checks refuse every value that would leave netatlas open to
+another way in, or start a proxy that cannot sign anyone in.
+*/ -}}
+{{- if $proxyLogin -}}
+
+{{- /* The proxy names the person, so a password beside it would be a second way in that names nobody. */ -}}
+{{- if or .Values.login.password .Values.login.existingSecret -}}
+{{- fail "login.type proxy takes no password: remove login.password and login.existingSecret, or set login.type: password" -}}
+{{- end -}}
+
+{{- /* The chart only names the Secret: a client or cookie secret in values would be kept in Helm's release record. */ -}}
+{{- if not $proxy.existingSecret -}}
+{{- fail "login.type proxy needs login.proxy.existingSecret: a Secret in this namespace with client-id, client-secret and cookie-secret" -}}
+{{- end -}}
+
+{{- if and (not $proxy.address) (not .Values.ingress.enabled) -}}
+{{- fail "login.type proxy needs login.proxy.address, the https address people open netatlas on, or ingress.enabled with ingress.host" -}}
+{{- end -}}
+
+{{- /*
+The proxy's cookie is Secure, which a browser keeps over https and, for kubectl port-forward, on http://localhost. A
+path, even the slash an address copied from the browser ends in, would put // or more into the callback, which the
+identity provider refuses only after the person has typed their password. A user and password in the address are not
+repeated in the message.
+*/ -}}
+{{- $address := toString ($proxy.address | default "") -}}
+{{- $label := "[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?" -}}
+{{- $opened := printf "^(https://%s(\\.%s)*(:[0-9]{1,5})?|http://(localhost|127\\.0\\.0\\.1):[0-9]{1,5})$" $label $label -}}
+{{- if and $address (not (regexMatch $opened $address)) -}}
+{{- fail (printf "login.proxy.address must be https://<host>, or http://localhost:<port> for kubectl port-forward, with no path: %s" (regexReplaceAll "^([^:/?#]+://)[^/?#]*@" $address "${1}<user>@")) -}}
+{{- end -}}
+
+{{- /*
+oauth2-proxy names every person to netatlas, so its image is named by its digest: a tag can be moved to another image,
+upstream or in a mirror, with no change to the chart and nothing in a diff of the release.
+*/ -}}
+{{- $proxyImage := toString ($proxy.image | default "") -}}
+{{- if not (regexMatch "@sha256:[0-9a-f]{64}$" $proxyImage) -}}
+{{- fail (printf "login.proxy.image must name the image by its digest, as the default does: %s" $proxyImage) -}}
+{{- end -}}
+
+{{- /*
+The checks below read each entry as one flag, by its name before the first =. oauth2-proxy would read an entry that is
+no flag as the value of the flag before it, or not at all.
+*/ -}}
+{{- $flags := include "netatlas.isListOfStrings" $proxy.args -}}
+{{- if $flags -}}
+{{- range $proxy.args -}}
+{{- if not (hasPrefix "--" .) }}{{ $flags = "" }}{{ end -}}
+{{- end -}}
+{{- end -}}
+{{- if not $flags -}}
+{{- fail "login.proxy.args must be a list of oauth2-proxy flags, each one entry starting with --" -}}
+{{- end -}}
+
+{{- /*
+A flag is the entry's text before its first =. The chart's own flags (netatlas.proxyFlags) decide whom netatlas trusts,
+so none may be set again, and neither may these, each of which would undo one: --https-address opens a second port,
+--basic-auth-password is what oauth2-proxy would send in an Authorization header, --skip-auth-regex is the older form
+of --skip-auth-route, --cookie-domain and --cookie-path break the rules a __Host- cookie must keep (no domain, the path
+/), and --config and --alpha-config can set any flag. The client and cookie secrets, and every other secret a flag
+carries (netatlas.proxySecretKeys), belong in the Secret, never in values, and netatlas takes no token from the proxy.
+A message names the flag and never repeats its value, which may be a secret.
+*/ -}}
+{{- $chartSets := list "--https-address" "--basic-auth-password" "--skip-auth-regex" "--cookie-domain" "--cookie-path" "--config" "--alpha-config" -}}
+{{- range include "netatlas.proxyFlags" . | fromJsonArray -}}
+{{- $chartSets = append $chartSets (first (splitList "=" .)) -}}
+{{- end -}}
+{{- $inTheSecret := list "--client-id" "--client-secret" "--client-secret-file" "--cookie-secret" "--cookie-secret-file" -}}
+{{- range include "netatlas.proxySecretKeys" . | fromJsonArray -}}
+{{- $inTheSecret = append $inTheSecret (printf "--%s" .) -}}
+{{- end -}}
+{{- range $proxy.args -}}
+{{- $flag := first (splitList "=" .) -}}
+{{- if has $flag $chartSets -}}
+{{- fail (printf "login.proxy.args may not set %s: the chart sets it" $flag) -}}
+{{- else if has $flag $inTheSecret -}}
+{{- fail (printf "login.proxy.args may not set %s: keep it in the Secret login.proxy.existingSecret" $flag) -}}
+{{- else if has $flag (list "--pass-access-token" "--pass-authorization-header") -}}
+{{- fail (printf "login.proxy.args may not set %s: netatlas takes no token from the proxy" $flag) -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+A URL's user and password sit between its :// and an @ before the next /, and oauth2-proxy's Redis client reads both
+from it (go-redis ParseURL), so a URL that holds them would keep the password in Helm's release record as surely as
+--redis-password would. A flag that takes a list joins its URLs with commas, so each item is checked. The rule is on the
+URL, not on a list of flags, so it holds for any flag that takes one. A URL with no user part renders.
+*/ -}}
+{{- range $proxy.args -}}
+{{- $flag := first (splitList "=" .) -}}
+{{- range splitList "," (trimPrefix $flag .) -}}
+{{- if regexMatch "://[^/]*@" . -}}
+{{- fail (printf "login.proxy.args may not hold a URL with a user or a password (%s): keep the password in the Secret login.proxy.existingSecret" $flag) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+netatlas takes a name from the proxy's header only by this rule (src/server/forwarded-user.ts), so a name it refuses
+could never match anyone: 1 to 256 characters from ! to ~, without the comma that joins several values of a header.
+*/ -}}
+{{- if not (include "netatlas.isListOfStrings" $proxy.writers) -}}
+{{- fail "login.proxy.writers must be a list of user names" -}}
+{{- end -}}
+{{- range $proxy.writers -}}
+{{- if not (regexMatch `^[!-+\--~]{1,256}$` .) -}}
+{{- fail (printf "login.proxy.writers must hold names as the proxy sends them, 1 to 256 visible ASCII characters with no space or comma: %s" .) -}}
+{{- end -}}
+{{- end -}}
+
 {{- end -}}
 
 {{- /*

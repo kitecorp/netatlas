@@ -1,0 +1,16 @@
+# netatlas's chart in access mode with Kubescape on, for the measurement's cluster netatlas-secrets
+# (scripts/e2e/kubescape-secrets.sh, run by .github/workflows/kubescape-secrets.yml). Every scan stays at netatlas's
+# chart defaults, as a person installs it, because what the measurement compares is what those scans find with and
+# without cluster-wide Secret access. The script sets kubescape-operator.enabled, the value measured and
+# capabilities.nodeSbomGeneration on the command line.
+kubescape-operator:
+  clusterName: netatlas-secrets
+  nodeAgent:
+    config:
+      # Short, so each profile ends within the job's 25 minutes of polling, as in e2e/node-agent/values.yaml: the chart
+      # passes these to the node agent as they are. learningPeriod is its initialDelay, the first save of a profile;
+      # updatePeriod its updateDataPeriod, each save after that; maxLearningPeriod its maxSniffingTimePerContainer,
+      # when the profile is completed.
+      learningPeriod: 1m
+      updatePeriod: 1m
+      maxLearningPeriod: 5m

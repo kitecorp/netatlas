@@ -1,0 +1,11 @@
+{
+  "kubescape": "1.42.0",
+  "run": "https://github.com/kitecorp/netatlas/actions/runs/46860699399",
+  "outcome": "differs",
+  "differs": [
+    "l2 secret=false: private/deployment-app failed=C-0004,C-0009,C-0013,C-0016,C-0017,C-0018,C-0030,C-0034,C-0050,C-0055,C-0056,C-0076,C-0077,C-0190,C-0210,C-0211,C-0234,C-0236,C-0237,C-0260,C-0261,C-0268,C-0269,C-0270,C-0271 not-evaluated= incomplete=C-0212,C-0255",
+    "l2 secret=true: private/deployment-app failed=C-0004,C-0009,C-0013,C-0016,C-0017,C-0018,C-0030,C-0034,C-0050,C-0055,C-0056,C-0076,C-0077,C-0190,C-0210,C-0211,C-0234,C-0236,C-0237,C-0260,C-0261,C-0268,C-0269,C-0270,C-0271 not-evaluated= incomplete=",
+    "l2 secret=true: private/secret-regcred failed= not-evaluated= incomplete="
+  ],
+  "sbomDisablePrivateManifest": "lost"
+}

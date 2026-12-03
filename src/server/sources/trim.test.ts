@@ -1,7 +1,9 @@
-import type { V1DaemonSet, V1Pod } from '@kubernetes/client-node';
+import type { V1DaemonSet, V1Pod, V1Service } from '@kubernetes/client-node';
 import { expect, it } from 'vitest';
+import { WAYPOINT_FOR_ALL, withServices } from '@/model/fixtures/shop';
 import type { MeshSettings } from '@/model/types';
-import { trimDaemonSet, trimMeshConfig, trimPod, trimPolicy } from './trim';
+import { workloadWays } from '@/model/waypoints';
+import { trimDaemonSet, trimGateway, trimGatewayClass, trimMeshConfig, trimPod, trimPolicy, trimService } from './trim';
 
 /** A cart pod as the API returns it, with the fields netatlas must not keep: env from a Secret, volumes, status detail. */
 const cartPod = (): V1Pod => ({
@@ -245,4 +247,184 @@ it("keeps a DaemonSet's labels and how many of its pods are scheduled and ready"
     containers: [{ name: 'node-agent', args: [] }],
     desired: 3,
     ready: 2,
+  }));
+
+/** The cart Service as the API returns it, with what netatlas does not keep: its ports, addresses, annotations and status. */
+const cartService = (clusterIP = '10.96.0.12'): V1Service => ({
+  apiVersion: 'v1',
+  kind: 'Service',
+  metadata: {
+    name: 'cart',
+    namespace: 'shop',
+    uid: '7c2e9a14-3b5d-4f81-9e6a-0d4b8c1f2a93',
+    resourceVersion: '48190',
+    labels: { app: 'cart', 'istio.io/use-waypoint': 'waypoint' },
+    annotations: { 'kubectl.kubernetes.io/last-applied-configuration': '{"apiVersion":"v1","kind":"Service"}' },
+    managedFields: [{ manager: 'kubectl-client-side-apply', operation: 'Update', apiVersion: 'v1' }],
+  },
+  spec: {
+    type: 'ClusterIP',
+    selector: { app: 'cart' },
+    clusterIP,
+    clusterIPs: [clusterIP],
+    ports: [{ name: 'http', port: 8080, targetPort: 8080, protocol: 'TCP' }],
+    sessionAffinity: 'None',
+  },
+  status: { loadBalancer: {} },
+});
+
+it('keeps only what the model reads from a Service', () =>
+  expect(trimService(cartService())).toStrictEqual({
+    namespace: 'shop',
+    name: 'cart',
+    labels: { app: 'cart', 'istio.io/use-waypoint': 'waypoint' },
+    selector: { app: 'cart' },
+    headless: false,
+  }));
+
+// Calls to a Service with no cluster IP go to pod addresses, so which waypoint they pass is not known.
+it('reads a Service whose clusterIP is None as headless', () => expect(trimService(cartService('None')).headless).toBe(true));
+
+// An ExternalName Service has no cluster IP and no selector: its name resolves to another host, so a call to it never
+// reaches a pod through it, and it is never a way straight to one. It is read as a Service with no cluster IP.
+it('reads an ExternalName Service, which has no cluster IP, as one without a cluster IP', () =>
+  expect(
+    trimService({
+      apiVersion: 'v1',
+      kind: 'Service',
+      metadata: { name: 'legacy', namespace: 'shop', uid: '2b8f4c61-7d3e-4a95-8c0b-5e1f9a7d3c42', resourceVersion: '48211' },
+      spec: { type: 'ExternalName', externalName: 'legacy.shop.example', ports: [{ name: 'http', port: 80, protocol: 'TCP' }], sessionAffinity: 'None' },
+      status: { loadBalancer: {} },
+    }),
+  ).toStrictEqual({ namespace: 'shop', name: 'legacy', labels: {}, selector: {}, headless: true }));
+
+/**
+ * An ExternalName Service that carries a selector matching recommender's pods and names the waypoint of shop. Kubernetes
+ * ignores the selector ("Only applies to types ClusterIP, NodePort, and LoadBalancer. Ignored if type is ExternalName.",
+ * ServiceSpec in the API reference): the Service selects no pod.
+ */
+const EXTERNAL_NAME_WITH_SELECTOR: V1Service = {
+  apiVersion: 'v1',
+  kind: 'Service',
+  metadata: { name: 'legacy', namespace: 'shop', labels: { 'istio.io/use-waypoint': 'waypoint' }, uid: '7c3e9a15-4b2d-4f86-9e0a-1d5b8c6f2a47', resourceVersion: '48305' },
+  spec: { type: 'ExternalName', externalName: 'legacy.shop.example', selector: { app: 'recommender' }, ports: [{ name: 'http', port: 80, protocol: 'TCP' }], sessionAffinity: 'None' },
+  status: { loadBalancer: {} },
+};
+
+it('keeps no selector of an ExternalName Service, which Kubernetes ignores', () =>
+  expect(trimService(EXTERNAL_NAME_WITH_SELECTOR)).toStrictEqual({
+    namespace: 'shop',
+    name: 'legacy',
+    labels: { 'istio.io/use-waypoint': 'waypoint' },
+    selector: {},
+    headless: true,
+  }));
+
+// As read, the Service selects none of recommender's pods, so it is no way in to them and leaves nothing untold: only
+// recommender's own Service and its pods use the waypoint.
+it('gives recommender no way in and no reason through an ExternalName Service whose selector would match its pods', () =>
+  expect(workloadWays(withServices(WAYPOINT_FOR_ALL, trimService(EXTERNAL_NAME_WITH_SELECTOR)), 'shop/Deployment/recommender')).toStrictEqual({
+    waypoints: [{ waypoint: 'shop/waypoint', services: ['recommender'], pods: true, policies: [] }],
+    notKnown: [],
+  }));
+
+/** A Gateway's status as Istio writes it: with the address of the Service it made, or still pending, with none. */
+interface GatewayStatus {
+  addresses?: { type: string; value: string }[];
+  conditions: { type: string; status: string; reason: string }[];
+}
+
+const PROGRAMMED: GatewayStatus = { addresses: [{ type: 'IPAddress', value: '10.96.15.23' }], conditions: [{ type: 'Programmed', status: 'True', reason: 'Programmed' }] };
+const PENDING: GatewayStatus = { conditions: [{ type: 'Programmed', status: 'Unknown', reason: 'Pending' }] };
+
+/** Istio's annotation that sends calls into a waypoint another way, which netatlas does not read. */
+const INBOUND_BINDING = 'ambient.istio.io/waypoint-inbound-binding';
+
+/** What a row changes of the waypoint: its status, annotations added, and its listener's `allowedRoutes.namespaces`. */
+interface GatewayChanges {
+  status?: GatewayStatus;
+  annotations?: Record<string, string>;
+  namespaces?: { from: string; selector?: { matchLabels: Record<string, string> } };
+}
+
+/**
+ * The waypoint shop/waypoint as the API returns it: as istioctl waypoint generate writes it, with the listener's
+ * allowedRoutes that the CRD's default fills in, its status, and what netatlas does not keep.
+ */
+const waypointGateway = ({ status = PROGRAMMED, annotations = {}, namespaces = { from: 'Same' } }: GatewayChanges = {}) => ({
+  apiVersion: 'gateway.networking.k8s.io/v1',
+  kind: 'Gateway',
+  metadata: {
+    name: 'waypoint',
+    namespace: 'shop',
+    uid: '2f8d6b31-9a47-4c0e-b5d2-61e3a7c94f08',
+    resourceVersion: '50117',
+    generation: 1,
+    labels: { 'istio.io/waypoint-for': 'service' },
+    annotations: { 'kubectl.kubernetes.io/last-applied-configuration': '{"apiVersion":"gateway.networking.k8s.io/v1","kind":"Gateway"}', ...annotations },
+    managedFields: [{ manager: 'kubectl-client-side-apply', operation: 'Update', apiVersion: 'gateway.networking.k8s.io/v1' }],
+  },
+  spec: {
+    gatewayClassName: 'istio-waypoint',
+    listeners: [{ name: 'mesh', port: 15008, protocol: 'HBONE', allowedRoutes: { namespaces } }],
+  },
+  status,
+});
+
+it('keeps only what the model reads from a Gateway', () =>
+  expect(trimGateway(waypointGateway())).toStrictEqual({
+    namespace: 'shop',
+    name: 'waypoint',
+    labels: { 'istio.io/waypoint-for': 'service' },
+    className: 'istio-waypoint',
+    listeners: [{ port: 15008, protocol: 'HBONE', from: 'Same' }],
+    addressed: true,
+  }));
+
+// A Gateway with no address takes no calls, so a Service that names it has no waypoint.
+it('reads a Gateway with no address in its status as not addressed', () => expect(trimGateway(waypointGateway({ status: PENDING })).addressed).toBe(false));
+
+// Calls that reach a waypoint through an inbound binding take a way netatlas does not read, so the model has to know.
+it("keeps a Gateway's inbound binding annotation as inboundBinding", () =>
+  expect(trimGateway(waypointGateway({ annotations: { [INBOUND_BINDING]: 'PROXY/15088' } }))).toStrictEqual({
+    namespace: 'shop',
+    name: 'waypoint',
+    labels: { 'istio.io/waypoint-for': 'service' },
+    className: 'istio-waypoint',
+    listeners: [{ port: 15008, protocol: 'HBONE', from: 'Same' }],
+    addressed: true,
+    inboundBinding: 'PROXY/15088',
+  }));
+
+// A listener that admits namespaces by selector admits those whose labels the selector matches.
+it("keeps a listener's namespace selector when it admits namespaces by selector", () =>
+  expect(trimGateway(waypointGateway({ namespaces: { from: 'Selector', selector: { matchLabels: { 'kubernetes.io/metadata.name': 'payments' } } } })).listeners).toStrictEqual([
+    { port: 15008, protocol: 'HBONE', from: 'Selector', selector: { matchLabels: { 'kubernetes.io/metadata.name': 'payments' } } },
+  ]));
+
+/** Istio's waypoint class as the API returns it, here with no labels, with its status and what netatlas does not keep. */
+const istioWaypointClass = (annotations?: Record<string, string>) => ({
+  apiVersion: 'gateway.networking.k8s.io/v1',
+  kind: 'GatewayClass',
+  metadata: {
+    name: 'istio-waypoint',
+    uid: '9b04e6d2-5c18-47a3-8f9e-3a7d2c61b0e5',
+    resourceVersion: '1203',
+    generation: 1,
+    ...(annotations && { annotations }),
+    managedFields: [{ manager: 'pilot-discovery', operation: 'Update', apiVersion: 'gateway.networking.k8s.io/v1' }],
+  },
+  spec: { controllerName: 'istio.io/mesh-controller', description: 'The default Istio waypoint GatewayClass' },
+  status: { conditions: [{ type: 'Accepted', status: 'True', reason: 'Accepted' }] },
+});
+
+it('keeps only what the model reads from a GatewayClass', () =>
+  expect(trimGatewayClass(istioWaypointClass())).toStrictEqual({ name: 'istio-waypoint', controllerName: 'istio.io/mesh-controller', labels: {} }));
+
+it("keeps a GatewayClass's inbound binding annotation as inboundBinding", () =>
+  expect(trimGatewayClass(istioWaypointClass({ [INBOUND_BINDING]: 'PROXY/15088' }))).toStrictEqual({
+    name: 'istio-waypoint',
+    controllerName: 'istio.io/mesh-controller',
+    labels: {},
+    inboundBinding: 'PROXY/15088',
   }));

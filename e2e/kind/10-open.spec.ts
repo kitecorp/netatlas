@@ -25,17 +25,10 @@ test('a workload only a DENY policy selects stays open on the map, its panel and
 
   await page.goto('/');
   // atlas-b's 9 policies and this one; its 12 open workloads of 01-overview.spec.ts, recommender among them, where
-  // counting the workloads no policy selects would give 11.
-  await expect(page.getByRole('row', { name: /^atlas-b/ }).getByRole('cell')).toHaveText([
-    'atlas-b',
-    '1.37',
-    '19',
-    '10',
-    '12',
-    'none found: policies may not be enforced',
-    'sidecars',
-    '0 · 9',
-    '0 · 25',
-    /^\d+ s ago$/,
-  ]);
+  // counting the workloads no policy selects would give 11. The first cell holds atlas-b's name and, under it, Remove,
+  // read as drawn, as journey 01 reads it.
+  await expect(page.getByRole('row', { name: /^atlas-b/ }).getByRole('cell')).toHaveText(
+    ['atlas-b Remove', '1.37', '19', '10', '12', 'none found: policies may not be enforced', 'sidecars', '0 · 9', '0 · 25', /^\d+ s ago$/],
+    { useInnerText: true },
+  );
 });

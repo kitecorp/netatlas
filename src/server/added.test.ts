@@ -3,19 +3,21 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { POST as signInPOST } from '@/app/api/session/route';
-import { readAddedRecords, setupNote } from './added';
+import { addedConfig, readAddedRecords, setupNote } from './added';
 import type { ClusterConfig } from './registry';
 import { cookieOf, serverSettingsFile, signInRequest, withSession } from './session.fixture';
-import type { AddedRecord, SetupDeps, SetupMode } from './setup';
+import { recordOf, type AddedRecord, type SetupDeps, type SetupMode } from './setup';
 import { setupDepsFor } from './setup-deps';
 import {
   fakeCluster,
   mountedSecret,
   PATHS,
   RECORD,
+  RECORD_OF_0_5_1,
   reviewsIn,
   RULES_HASH,
   SETUP_CA,
+  storedTextOf,
   writeRulesFiles,
   type FakeCall,
   type FakeCluster,
@@ -93,8 +95,8 @@ const NOT_RECORDS: Readonly<Record<string, string>> = {
   'atlas-b.dotted': JSON.stringify(at('https://dotted.example:6443')),
 };
 
-/** The placeholders of a record's token and of a file's text, which no line and no page may hold. */
-const MARKERS = /token-under-test|secret-under-test/;
+/** The placeholders of a record's token, of a file's text and of a version written by hand, which no line and no page may hold. */
+const MARKERS = /token-under-test|secret-under-test|version-under-test/;
 
 /** The question of the viewer check. */
 const UPDATE = 'update networking.k8s.io/networkpolicies';
@@ -139,6 +141,10 @@ let signedIn: SignedIn;
 let store: Store;
 
 beforeAll(async () => {
+  // Every record here was received at 12:00 on 30 November 2026 and expires a day later: the file runs half an hour
+  // after, so each one is current and none is due for renewal. Only the date is fake: every timer runs as it does.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-11-30T12:30:00.000Z'));
   for (const method of ['log', 'info', 'warn', 'error', 'debug'] as const) {
     vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
       printed.push(args.map(String).join(' '));
@@ -181,6 +187,7 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 /** Resolves after one macrotask: once a fake has answered, netatlas has then done all it was going to do with the answer. */
@@ -232,16 +239,60 @@ async function heardWhile(cluster: string, act: () => Promise<void>): Promise<[s
   return heard.filter(([name]) => name === cluster);
 }
 
-// The pod mounts <release>-clusters as a folder with one file per cluster, beside the kubelet's own two entries.
-it.each<[string, () => string, Record<string, AddedRecord>]>([
+/** RECORD without `key`, as JSON. */
+const recordWithout = (key: keyof AddedRecord): string => JSON.stringify(Object.fromEntries(Object.entries(RECORD).filter(([k]) => k !== key)));
+
+/** Records of this release without both times, each a time, by the file that holds each: no record, as any damaged key. */
+const WITHOUT_TIMES: readonly [name: string, file: string, json: string][] = [
+  ['a record with expiresAt and no issuedAt', 'atlas-b-no-issued', recordWithout('issuedAt')],
+  ['a record with issuedAt and no expiresAt', 'atlas-b-no-expiry', recordWithout('expiresAt')],
+  ['a record whose expiresAt is no time', 'atlas-b-expiry-no-time', JSON.stringify({ ...RECORD, expiresAt: 'tomorrow' })],
+  ['a record whose issuedAt is no time', 'atlas-b-issued-no-time', JSON.stringify({ ...RECORD, issuedAt: '' })],
+];
+
+/**
+ * Records with neither time whose version is no version, by the file that holds each: an earlier release's record names
+ * the release that wrote it, three numbers joined by dots, and that text reaches a page and a log line.
+ */
+const NO_VERSION: readonly [name: string, file: string, json: string][] = [
+  ['a record with neither time whose version is a sentence', 'atlas-b-version-sentence', JSON.stringify({ ...RECORD_OF_0_5_1, version: 'version-under-test, set by hand' })],
+  ['a record with neither time whose version holds a line break', 'atlas-b-version-break', JSON.stringify({ ...RECORD_OF_0_5_1, version: '0.5.1\nversion-under-test' })],
+  ['a record with neither time whose version is empty', 'atlas-b-version-empty', JSON.stringify({ ...RECORD_OF_0_5_1, version: '' })],
+  ['a record with neither time whose version is two numbers', 'atlas-b-version-two', JSON.stringify({ ...RECORD_OF_0_5_1, version: '0.5' })],
+];
+
+/**
+ * Records of this release, with both times and each a time, whose version is no version, by the file that holds each: the
+ * record names the release that set the cluster up, and the page's note shows that text when the rules differ.
+ */
+const CURRENT_NO_VERSION: readonly [name: string, file: string, json: string][] = [
+  ['a record with both times whose version is a sentence', 'atlas-b-current-version-sentence', JSON.stringify({ ...RECORD, version: 'version-under-test, set by hand' })],
+  ['a record with both times whose version holds a line break', 'atlas-b-current-version-break', JSON.stringify({ ...RECORD, version: '0.6.0\nversion-under-test' })],
+  ['a record with both times whose version is empty', 'atlas-b-current-version-empty', JSON.stringify({ ...RECORD, version: '' })],
+  ['a record with both times whose version is two numbers', 'atlas-b-current-version-two', JSON.stringify({ ...RECORD, version: '0.6' })],
+];
+
+/** Every file the folder rows read that holds no record netatlas reads. */
+const NOT_READ = [...WITHOUT_TIMES, ...NO_VERSION, ...CURRENT_NO_VERSION];
+
+/** A viewer record as a person may have written it, spread over lines: its stored text is these bytes, not the JSON again. */
+const VIEWER_SPREAD = JSON.stringify({ ...RECORD, mode: 'viewer' }, null, 2);
+
+// The pod mounts <release>-clusters as a folder with one file per cluster, beside the kubelet's own two entries. Each
+// record comes with its stored text: the file's bytes in base64, as the Secret holds them, which a renewal's patch
+// tests the key against.
+it.each<[string, () => string, Record<string, { record: AddedRecord; stored: string }>]>([
   [
     'a folder mounted with two records: both, by name',
     () => {
       const folder = join(root, 'two-records');
-      mountedSecret(folder, { 'atlas-b-added': JSON.stringify(RECORD), 'atlas-b-viewer': JSON.stringify({ ...RECORD, mode: 'viewer' }) });
+      mountedSecret(folder, { 'atlas-b-added': JSON.stringify(RECORD), 'atlas-b-viewer': VIEWER_SPREAD });
       return folder;
     },
-    { 'atlas-b-added': RECORD, 'atlas-b-viewer': { ...RECORD, mode: 'viewer' } },
+    {
+      'atlas-b-added': { record: RECORD, stored: storedTextOf(JSON.stringify(RECORD)) },
+      'atlas-b-viewer': { record: { ...RECORD, mode: 'viewer' }, stored: storedTextOf(VIEWER_SPREAD) },
+    },
   ],
   [
     'a folder holding a file that is no record: the record alone',
@@ -250,7 +301,7 @@ it.each<[string, () => string, Record<string, AddedRecord>]>([
       mountedSecret(folder, { 'atlas-b-added': JSON.stringify(RECORD), 'atlas-b-damaged': 'not a record: secret-under-test' });
       return folder;
     },
-    { 'atlas-b-added': RECORD },
+    { 'atlas-b-added': { record: RECORD, stored: storedTextOf(JSON.stringify(RECORD)) } },
   ],
   [
     'a folder holding a whole record under a name no cluster may have: none',
@@ -268,8 +319,80 @@ it.each<[string, () => string, Record<string, AddedRecord>]>([
   expect({ records, withText: printed.filter((line) => MARKERS.test(line)) }).toStrictEqual({ records: expected, withText: [] });
 });
 
-/** The files the table above reads, whose lines, if readAddedRecords prints them, are the table's own. */
-const TABLE_FILES = ['atlas-b-damaged', 'atlas-b.misnamed'];
+// A file holding a record without both times, or with a version that is no version, is skipped as any file that is no
+// record, with the same one line.
+it.each(NOT_READ)('readAddedRecords of a folder holding %s: none, and one line names it and nothing of its text', (_name, file, json) => {
+  const folder = join(root, file);
+  mountedSecret(folder, { [file]: json });
+
+  const records = Object.fromEntries(readAddedRecords(folder));
+
+  expect({ records, lines: printed.filter((line) => line.includes(`"cluster":"${file}"`)), withText: printed.filter((line) => MARKERS.test(line)) }).toStrictEqual({
+    records: {},
+    lines: [`cluster {"event":"record-unreadable","cluster":"${file}"}`],
+    withText: [],
+  });
+});
+
+/** The files the tables above read, whose lines, if readAddedRecords prints them, are the tables' own. */
+const TABLE_FILES = ['atlas-b-damaged', 'atlas-b.misnamed', ...NOT_READ.map(([, file]) => file)];
+
+// A kept record as <release>-clusters holds it, read back: anything that is not a whole record is no record, so a
+// damaged key never becomes a cluster netatlas reads with half a login. A whole record has both times, each a time: one
+// with only one of them, or with one that is no time, is no record either, nor is a whole record whose version is not
+// three numbers joined by dots; only a record with neither time and such a version is the old form below.
+it.each<[string, string, AddedRecord | undefined]>([
+  ['a whole record', JSON.stringify(RECORD), RECORD],
+  ['a whole record in viewer', JSON.stringify({ ...RECORD, mode: 'viewer' }), { ...RECORD, mode: 'viewer' }],
+  ['text that is not JSON', '{"server":', undefined],
+  ...(['server', 'caData', 'token', 'mode', 'rules', 'version', 'at'] as const).map((key): [string, string, undefined] => [`a record without ${key}`, recordWithout(key), undefined]),
+  ['a record whose mode is access', JSON.stringify({ ...RECORD, mode: 'access' }), undefined],
+  ...NOT_READ.map(([name, , json]): [string, string, undefined] => [name, json, undefined]),
+  ['a record with neither time whose version is a number', JSON.stringify({ ...RECORD_OF_0_5_1, version: 5 }), undefined],
+])('recordOf reads %s', (_name, json, expected) => {
+  expect(recordOf(json)).toStrictEqual(expected);
+});
+
+// The renewal counts from when the token was received and when it expires, so a record keeps both.
+it('recordOf reads the expiry of a record with every field', () => {
+  const json = JSON.stringify({ ...RECORD, issuedAt: '2026-12-02T00:00:00.000Z', expiresAt: '2026-12-03T00:00:00.000Z' });
+
+  expect(recordOf(json)?.expiresAt).toBe('2026-12-03T00:00:00.000Z');
+});
+
+// netatlas 0.5.x kept records with no times: their token has no expiry, which this release does not read. Such a record
+// is no current record, and keeps only its version, so the pages can say which netatlas set it up.
+it('recordOf reads a record netatlas 0.5.1 kept as an old record of that version', () => {
+  expect(recordOf(JSON.stringify(RECORD_OF_0_5_1))).toStrictEqual({ old: true, version: '0.5.1' });
+});
+
+const ISTIO_DEFAULT = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
+
+// The config netatlas reads a cluster added on the page with holds its server and CA, and no token: each request asks
+// for the token netatlas holds at that moment, so a renewed token takes over with no new config.
+it("a cluster added on the page reads with its record's server and CA, and a login that holds no token", () => {
+  expect(addedConfig('atlas-b', RECORD)).toStrictEqual({ name: 'atlas-b', server: 'https://h:6443', ca: { data: SETUP_CA }, login: { type: 'added' }, istio: ISTIO_DEFAULT });
+});
+
+// A values entry with login type added names a cluster added on the page: the record gives the server, CA and token,
+// and the values give the rest.
+it("a record joined to its values entry reads with the record's server and CA and the entry's Prometheus and Istio settings", () => {
+  const listedLab: ClusterConfig = {
+    name: 'lab',
+    login: { type: 'added' },
+    istio: ISTIO_DEFAULT,
+    prometheus: { url: 'http://prometheus.lab.example.com:9090', auth: { type: 'none' } },
+  };
+
+  expect(addedConfig('lab', { ...RECORD, server: 'https://10.0.0.5:6443', caData: 'Q0E=' }, listedLab)).toStrictEqual({
+    name: 'lab',
+    server: 'https://10.0.0.5:6443',
+    ca: { data: 'Q0E=' },
+    login: { type: 'added' },
+    istio: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' },
+    prometheus: { url: 'http://prometheus.lab.example.com:9090', auth: { type: 'none' } },
+  });
+});
 
 const WRITER_NOW = { rules: RULES_HASH, mode: 'writer' } as const;
 const VIEWER_NOW = { rules: RULES_HASH, mode: 'viewer' } as const;

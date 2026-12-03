@@ -46,6 +46,8 @@ type Reason = (who: string, err: unknown) => string;
 const API_SERVER = 'the API server';
 const refused: Reason = (who) => `${who} refused the connection`;
 const stopped: Reason = (who) => `${who} stopped answering`;
+/** Why a request to a cluster's API server got no answer: also what a request that threw, rather than answer, gets. */
+export const API_SERVER_STOPPED = stopped(API_SERVER, undefined);
 const notAccepted: Reason = (who) => `${who}'s certificate was not accepted`;
 // The cluster's sentence follows the cluster's name ("Unreachable since 10:00: its address ..."), so
 // "its" is the cluster. After "Traffic unavailable since 10:00:" it would read as the traffic, so any

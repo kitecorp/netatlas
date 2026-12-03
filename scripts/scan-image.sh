@@ -4,7 +4,7 @@
 # files. It fails when either image holds a HIGH or CRITICAL vulnerability that has a fixed version in one of them;
 # findings with no fix yet are left out, since no change here can remove them. It also fails when Trivy reads no Alpine
 # packages, because a scan that cannot see them passes whatever they hold, and when they include Alpine's package
-# manager.
+# manager or busybox, the shell.
 # node itself is in neither list, and Trivy's documentation reads versions only from Go and Rust programs, so
 # node-security-release.sh beside this script checks node's version against Node.js's own list of releases.
 # The scanner is Trivy, the one Artifact Hub runs for the security report on the chart's listing, so this check and
@@ -31,6 +31,14 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/images" "$work/cache" "$work/reports"
+
+# The names of the Alpine packages in report $1 built from Alpine's source $2. Alpine builds more than one package from
+# one source, so each package is read by its source's name as well as its own. A report jq cannot read has failed the
+# check that Alpine packages were read already.
+built_from() {
+  jq -r --arg source "$2" '[.Results[]? | select(.Class == "os-pkgs") | .Packages[]? |
+    select(.Name == $source or .SrcName == $source) | .Name] | unique | join(", ")' "$1" || true
+}
 
 # The platforms release.yml publishes. Given an archive, Trivy ignores --platform and reads the first image in it, so
 # each platform is built into an archive of its own.
@@ -64,13 +72,20 @@ for platform in linux/amd64 linux/arm64; do
   fi
   # The server never runs Alpine's package manager, and it and the libraries only it needs held every finding of
   # Artifact Hub's report on the image of 0.5.0: the Dockerfile takes it out, and apk takes those libraries with it. A
-  # node image or a change that brings it back fails here, whether or not its libraries have a finding yet. Alpine
-  # builds more than one package from apk-tools' source, and its library is the one that needs those libraries, so each
-  # package is read by its source's name as well as its own. A report jq cannot read has failed the check above already.
-  manager=$(jq -r '[.Results[]? | select(.Class == "os-pkgs") | .Packages[]? |
-    select(.Name == "apk-tools" or .SrcName == "apk-tools") | .Name] | unique | join(", ")' "$report") || manager=''
+  # node image or a change that brings it back fails here, whether or not its libraries have a finding yet. Its library,
+  # libapk, is the package that needs those libraries, and only its source's name finds it.
+  manager=$(built_from "$report" apk-tools)
   if [[ -n $manager ]]; then
     echo "::error::the $platform image holds Alpine's package manager (packages built from apk-tools: $manager), which the server never runs; the Dockerfile's files stage removes it" >&2
+    status=1
+  fi
+  # The server starts no program but node, and busybox, the shell, held the finding of the image's scan on 3 December
+  # 2026, whose fix was in no published node or Alpine image: the Dockerfile takes it out. apk keeps busybox, with no
+  # error, while a package that stays needs it, so a node image or a change that brings it back fails here, whether or
+  # not it has a finding yet.
+  shell=$(built_from "$report" busybox)
+  if [[ -n $shell ]]; then
+    echo "::error::the $platform image holds a shell (packages built from busybox: $shell), which the server never runs; the Dockerfile's files stage removes it" >&2
     status=1
   fi
   if ((scan == 2)); then
@@ -78,8 +93,8 @@ for platform in linux/amd64 linux/arm64; do
       "\(.Severity) \(.VulnerabilityID) in \(.PkgName) \(.InstalledVersion), fixed in \(.FixedVersion) (\(.PkgPath // $target))"' "$report"
     echo "::error::the $platform image holds a HIGH or CRITICAL vulnerability that has a fixed version; the lines above name each" >&2
     status=1
-  # After the package manager's error the platform's image has failed, so no line says it passed.
-  elif [[ $read_os == yes && -z $manager ]]; then
+  # After the package manager's or the shell's error the platform's image has failed, so no line says it passed.
+  elif [[ $read_os == yes && -z $manager && -z $shell ]]; then
     echo "The $platform image's Alpine and npm packages hold no HIGH or CRITICAL vulnerability that has a fixed version"
   fi
 done

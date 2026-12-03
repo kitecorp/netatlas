@@ -7,6 +7,7 @@ import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { canI, kubectl } from '../../e2e/kind/kube';
+import { fortioCurl } from '../fortio-curl';
 import { fetchKubescapeChartFirst } from '../kubescape-chart';
 
 // The battery installs netatlas with a password it sets, so it never walks the path a person walks: the chart's defaults
@@ -70,20 +71,6 @@ const podName = () => kubectl(ATLAS_A, '--namespace', NAMESPACE, 'get', 'pods', 
 /** The Secrets that may hold fresh's password or its added clusters, as `secret/<name>` lines, those absent left out. */
 const freshSecrets = () =>
   kubectl(ATLAS_A, '--namespace', NAMESPACE, 'get', 'secret', `${RELEASE}-clusters`, `${RELEASE}-login`, `${RELEASE}-login-values`, '--ignore-not-found', '--output', 'name');
-
-/**
- * What the pod in default gets from `url`, as [HTTP status, why there was none]: fortio curl with a 5 s connection and
- * read timeout (-timeout, from fortio 1.76.0's own help). Measured with that fortio: a 2xx prints its status line on
- * stderr and exits 0; any other answer exits 1 with the log line "Error status <n>", and no connection made gives
- * "Error status -1" after an "Unable to connect" line whose err ends with the reason, "i/o timeout" when nothing
- * answered in time.
- */
-function fromDefault(url: string): [number, string] {
-  const run = spawnSync('kubectl', ['--context', ATLAS_A, '--namespace', 'default', 'exec', CALLER, '--', 'fortio', 'curl', '-timeout', '5s', url], { encoding: 'utf8' });
-  const status = /^HTTP\/1\.1 (\d{3})/m.exec(run.stderr)?.[1] ?? /"msg":"Error status (-?\d+)"/.exec(run.stderr)?.[1];
-  if (status === undefined) throw new Error(`fortio curl gave no status: ${run.stderr}`);
-  return [Number(status), /"msg":"Unable to connect".*"err":"[^"]*: ([^"]+)"/.exec(run.stderr)?.[1] ?? ''];
-}
 
 /** FORTIO_IMAGE, read from scripts/e2e/images.sh, the one place it is written, which the battery's pods run. */
 const fortioImage = () => execFileSync('bash', ['-c', 'source scripts/e2e/images.sh && printf %s "$FORTIO_IMAGE"'], { cwd: root, encoding: 'utf8' });
@@ -227,7 +214,7 @@ describe('a fresh install in atlas-a, with no password given', () => {
   // The known hit of the NetworkPolicy rows: with the policy off, a pod of another namespace reaches the sign-in page.
   // Polled, because kube-proxy programs a new Service's address after the pod is ready.
   it('answers a pod in another namespace while the NetworkPolicy is off', async () => {
-    await expect.poll(() => fromDefault(SIGN_IN_FROM_DEFAULT), { timeout: 60_000, interval: 1_000 }).toStrictEqual([200, '']);
+    await expect.poll(() => fortioCurl(ATLAS_A, 'default', CALLER, SIGN_IN_FROM_DEFAULT), { timeout: 60_000, interval: 1_000 }).toStrictEqual([200, '']);
   });
 
   it("keeps the made password across helm upgrade, which turns the chart's NetworkPolicy on and starts a new pod", async () => {
@@ -248,7 +235,7 @@ describe('a fresh install in atlas-a, with no password given', () => {
   // Polled, because the cluster's NetworkPolicy enforcer (kindnet's kube-network-policies in atlas-a) acts on a new
   // policy after the API server holds it; each try that gets no answer takes the 5 s of fortio's timeout.
   it('answers no pod in another namespace once the NetworkPolicy is on', async () => {
-    await expect.poll(() => fromDefault(SIGN_IN_FROM_DEFAULT), { timeout: 60_000, interval: 1_000 }).toStrictEqual([-1, 'i/o timeout']);
+    await expect.poll(() => fortioCurl(ATLAS_A, 'default', CALLER, SIGN_IN_FROM_DEFAULT), { timeout: 60_000, interval: 1_000 }).toStrictEqual([-1, 'i/o timeout']);
   });
 
   it('still answers through a port-forward with the NetworkPolicy on', async () => {

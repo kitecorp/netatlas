@@ -63,6 +63,31 @@ for (const [file, path] of PAGES) {
   });
 }
 
+// With login.type proxy the person's name reaches netatlas in X-Forwarded-User, set by the proxy in its pod. This server
+// signs in with a password, the default, so the two headers that name a person, which any client can send, sign nobody
+// in without a session cookie: every page still sends the request to /sign-in, and every route answers 401.
+const NAMED = { 'X-Forwarded-User': 'e2e-visitor', 'X-Auth-Request-User': 'e2e-visitor' };
+
+test('a request with no cookie and the two headers that name a person is sent from each page to /sign-in', async ({ request }) => {
+  const answers = [];
+  for (const [, path] of PAGES) {
+    const answer = await request.get(path, { maxRedirects: 0, headers: NAMED });
+    const location = answer.headers().location;
+    answers.push([path, answer.status(), location === undefined ? null : new URL(location, 'http://netatlas.test').pathname]);
+  }
+  expect(answers).toStrictEqual(PAGES.map(([, path]) => [path, 307, '/sign-in']));
+});
+
+test('a request with no cookie and the two headers that name a person gets 401 from each route but the sign-in', async ({ request }) => {
+  const asked = ROUTES.filter(([path]) => path !== '/api/session');
+  const answers = [];
+  for (const [path, method] of asked) {
+    const answer = await request.fetch(path, { method, maxRedirects: 0, headers: NAMED });
+    answers.push([method, path, answer.status(), await answer.text()]);
+  }
+  expect(answers).toStrictEqual(asked.map(([path, method]) => [method, path, 401, '{"message":"Sign in first."}']));
+});
+
 // A preflight from another site's page, as a browser sends it before a cross-site PUT or a JSON POST: no route
 // answers it with an Access-Control-Allow-Origin, so the browser never sends the request itself.
 test('a preflight from another site gets no Access-Control-Allow-Origin from any route', async ({ request }) => {

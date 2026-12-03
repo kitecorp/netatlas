@@ -11,17 +11,20 @@ import type { AddedRecord, SetupDeps } from './setup';
 // What the setup's tests share, and the later tests that read what a setup leaves: a fake API server for the pasted
 // cluster, netatlas's own account in the cluster it runs in, a fake clock, and the setup's deps built around them.
 // Nothing here opens a connection. Every credential is a placeholder that nothing accepts: `paste-under-test` is the
-// pasted login, `token-under-test` the token Kubernetes fills into netatlas-token, and the CA is base64 of a short
-// text that no TLS library reads as a certificate.
+// pasted login, `token-under-test` the token a TokenRequest answers, and the CA is base64 of a short text that no TLS
+// library reads as a certificate.
 
 /** The pasted cluster's CA, as its kubeconfig carries it. */
 export const SETUP_CA = Buffer.from('ca-under-test').toString('base64');
 
-/** The token Kubernetes fills into netatlas-token: the one credential the setup may keep. */
+/** The token a TokenRequest for netatlas's account answers unless a row gives another: the one credential the setup may keep. */
 const NETATLAS_TOKEN = 'token-under-test';
 
+/** The user netatlas's own account is in Kubernetes, which a SelfSubjectReview answers for its token. */
+export const NETATLAS_USER = 'system:serviceaccount:netatlas-access:netatlas';
+
 /**
- * The rules the setup is given, as parsed from the two rules files. They are written here and never read from the
+ * The rules the setup is given, as parsed from the three rules files. They are written here and never read from the
  * chart's files: a test that read the file it checks could not fail when the file is wrong.
  */
 export const RULES = {
@@ -30,13 +33,14 @@ export const RULES = {
     { apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], verbs: ['get', 'list', 'watch'] },
   ],
   writer: [{ apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], verbs: ['create', 'update'] }],
+  renew: [{ apiGroups: [''], resources: ['serviceaccounts/token'], verbs: ['create'], resourceNames: ['netatlas'] }],
 };
 
-/** The SHA-256, in hex, of `JSON.stringify([RULES.reader, RULES.writer])`, measured once with node:crypto. */
-export const RULES_HASH = '22b5c4b92adadb9bb42bc3a3688076905f95dbf4326c5db343642a4b82d70cb0';
+/** The SHA-256, in hex, of `JSON.stringify([RULES.reader, RULES.writer, RULES.renew])`, measured once with node:crypto. */
+export const RULES_HASH = '88d8eabfe4951a1527d61be4316f88b46c33cc393207807fe54d0fd02dc7f7f9';
 
 /**
- * Writes the chart's two rules files into `folder`, as netatlas's ConfigMap mounts them beside settings.json, holding
+ * Writes the chart's three rules files into `folder`, as netatlas's ConfigMap mounts them beside settings.json, holding
  * RULES in YAML. The reader rules open with a comment, which changes no rule.
  */
 export function writeRulesFiles(folder: string): void {
@@ -54,9 +58,13 @@ export function writeRulesFiles(folder: string): void {
     ].join('\n'),
   );
   writeFileSync(join(folder, 'writer-rules.yaml'), ['- apiGroups: [networking.k8s.io]', '  resources: [networkpolicies]', '  verbs: [create, update]', ''].join('\n'));
+  writeFileSync(join(folder, 'renew-rules.yaml'), ['- apiGroups: [""]', '  resources: [serviceaccounts/token]', '  verbs: [create]', '  resourceNames: [netatlas]', ''].join('\n'));
 }
 
-/** What a writer setup of atlas-b-added at https://h:6443 keeps: netatlas's own token, never the paste. */
+/**
+ * What a writer setup of atlas-b-added at https://h:6443 keeps, at 12:00 UTC on 30 November 2026 with SETTINGS'
+ * tokenMinutes of 1440: netatlas's own token, never the paste, and when the cluster issued it and when it expires.
+ */
 export const RECORD: AddedRecord = {
   server: 'https://h:6443',
   caData: SETUP_CA,
@@ -64,9 +72,25 @@ export const RECORD: AddedRecord = {
   mode: 'writer',
   rules: RULES_HASH,
   // package.json's version, which the record names: moves with the release.
-  version: '0.5.1',
+  version: '0.6.0',
   at: '2026-11-30T12:00:00.000Z',
+  issuedAt: '2026-11-30T12:00:00.000Z',
+  expiresAt: '2026-12-01T12:00:00.000Z',
 };
+
+/** What netatlas 0.5.1 kept for a cluster added on the page: its token has no expiry, so the record has no times. */
+export const RECORD_OF_0_5_1 = {
+  server: 'https://h:6443',
+  caData: SETUP_CA,
+  token: NETATLAS_TOKEN,
+  mode: 'writer',
+  rules: 'rules-of-0-5-1',
+  version: '0.5.1',
+  at: '2026-11-01T12:00:00.000Z',
+} as const;
+
+/** A record's text as `<release>-clusters` holds it: base64 of the JSON the file or the patch holds. */
+export const storedTextOf = (json: string): string => Buffer.from(json, 'utf8').toString('base64');
 
 /**
  * Writes `files` into `dir` as the kubelet mounts a Secret's keys (measured in a pod of the kind battery): the files in a
@@ -92,7 +116,12 @@ export const PATHS = {
   namespaces: '/api/v1/namespaces',
   namespace: '/api/v1/namespaces/netatlas-access',
   serviceAccount: '/api/v1/namespaces/netatlas-access/serviceaccounts/netatlas',
-  token: '/api/v1/namespaces/netatlas-access/secrets/netatlas-token',
+  /** Where netatlas's account asks for a token of itself. */
+  tokenRequest: '/api/v1/namespaces/netatlas-access/serviceaccounts/netatlas/token',
+  /** The token Secret an earlier release made, which a setup looks at and never makes. */
+  oldTokenSecret: '/api/v1/namespaces/netatlas-access/secrets/netatlas-token',
+  renewRole: `${RBAC}/namespaces/netatlas-access/roles/netatlas-renew`,
+  renewBinding: `${RBAC}/namespaces/netatlas-access/rolebindings/netatlas-renew`,
   readerRole: `${RBAC}/clusterroles/netatlas-reader`,
   readerBinding: `${RBAC}/clusterrolebindings/netatlas-reader`,
   writerRole: `${RBAC}/clusterroles/netatlas-writer`,
@@ -149,7 +178,12 @@ export interface FakeCall {
   path: string;
   body?: unknown;
   contentType?: string;
+  /** The Accept header, when the request names one. */
+  accept?: string;
 }
+
+/** The Accept header of a read that gets an object's metadata alone, never its data. */
+export const METADATA_ONLY = 'application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1';
 
 export interface FakeClusterOptions {
   /** The UID of the cluster's kube-system Namespace. */
@@ -158,10 +192,17 @@ export interface FakeClusterOptions {
   objects?: Readonly<Record<string, unknown>>;
   /** Answers to the pasted login, by `<METHOD> <path>`, given in place of the cluster's own. */
   answers?: Readonly<Record<string, KubeAnswer>>;
-  /** Whether Kubernetes fills netatlas-token's token as soon as the Secret is written; false until fillTokens(). */
-  fillsToken?: boolean;
-  /** The token Kubernetes fills in, `token-under-test` unless given: the API server chooses it, so a row may too. */
-  filledToken?: string;
+  /** Answers to any login, decided as each request arrives; undefined leaves the request to the cluster. */
+  answer?: (call: FakeCall) => KubeAnswer | undefined;
+  /**
+   * What a TokenRequest for netatlas's account answers: `token-under-test` unless given, and an expiry the asked
+   * seconds after `clock()` unless given. The API server chooses both, so a row may too.
+   */
+  issued?: { token?: string; expirationTimestamp?: string };
+  /** The cluster's own clock, which a TokenRequest's expiry counts from: 12:00 UTC on 30 November 2026 unless given. */
+  clock?: () => Date;
+  /** The user a SelfSubjectReview with the pasted login answers: `kubernetes-admin` unless given. */
+  pastedUser?: string;
   /** The user a SelfSubjectReview with netatlas's token answers. */
   reviewedUser?: string;
   /** What netatlas's token may do beyond its bindings in this cluster, as `<verb> [<group>/]<resource>`. */
@@ -183,41 +224,58 @@ export interface FakeClusterOptions {
 const ok = (status: number, body: unknown): KubeAnswer => ({ type: 'ok', status, body });
 const status = (s: number): KubeAnswer => ({ type: 'status', status: s });
 const record = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {});
-const SERVICE_ACCOUNT_TOKEN = 'kubernetes.io/service-account-token';
+const words = (v: unknown, prefix: string): string => (typeof v === 'string' && v !== '' ? `${prefix}${v}` : '');
 
-/** A SelfSubjectAccessReview's question as one key: `<verb> [<group>/]<resource>[ in <namespace>]`. */
+/**
+ * A SelfSubjectAccessReview's question as one key: `<verb> [<group>/]<resource>[/<subresource>][ <name>][ in <namespace>]`.
+ * A resource written with a slash is no resource the API server knows, so its key matches no grant.
+ */
 function reviewKey(body: unknown): string {
   const a = record(record(record(body).spec).resourceAttributes);
-  const group = typeof a.group === 'string' && a.group !== '' ? `${a.group}/` : '';
-  const namespace = typeof a.namespace === 'string' && a.namespace !== '' ? ` in ${a.namespace}` : '';
-  return `${String(a.verb)} ${group}${String(a.resource)}${namespace}`;
+  const resource = String(a.resource);
+  const question = `${String(a.verb)} ${words(a.group, '')}${a.group ? '/' : ''}${resource}${words(a.subresource, '/')}${words(a.name, ' ')}${words(a.namespace, ' in ')}`;
+  return resource.includes('/') ? `no such resource: ${question}` : question;
 }
+
+/** The question netatlas's account asks to know it may make its own token, and nothing more. */
+const RENEWS_ITSELF = 'create serviceaccounts/token netatlas in netatlas-access';
 
 export type FakeCluster = ReturnType<typeof fakeCluster>;
 
 /**
  * The pasted cluster's API server, holding objects by path. The pasted login may do anything there (cluster-admin),
- * unless `answers` says otherwise for a request. netatlas's new token may only ask its two reviews: a
- * SelfSubjectReview answers `reviewedUser`, and a SelfSubjectAccessReview allows `list pods` while the binding
- * netatlas-reader is there, `update networking.k8s.io/networkpolicies` while netatlas-writer is, and what `allows`
- * names, but never what `refuses` names; everything else it asks is refused with 403, as its rules refuse it. A PATCH
- * answers 405: the setup changes an object with a PUT, which needs the `update` the docs list, never `patch`.
+ * unless `answers` says otherwise for a request, or `pastedUser` makes it netatlas's own account, which may only make
+ * its own token while the RoleBinding netatlas-renew is there. A TokenRequest answers a token of netatlas's account
+ * (`issued`) while the ServiceAccount is there, and every token it issued is netatlas's from then on. netatlas's token
+ * may only ask its two reviews and make its own token: a SelfSubjectReview answers `reviewedUser`, and a
+ * SelfSubjectAccessReview allows `list pods` while the binding netatlas-reader is there, `update
+ * networking.k8s.io/networkpolicies` while netatlas-writer is, its own token while netatlas-renew is, and what
+ * `allows` names, but never what `refuses` names; everything else it asks is refused with 403, as its rules refuse it.
+ * A read with METADATA_ONLY gets an object's metadata alone; a DELETE with a precondition's UID that is not the
+ * object's answers 409. A PATCH answers 405: the setup changes an object with a PUT, which needs the `update` the docs
+ * list, never `patch`.
  */
 export function fakeCluster(o: FakeClusterOptions = {}) {
   const objects = new Map<string, unknown>(Object.entries(o.objects ?? {}).map(([path, obj]) => [path, structuredClone(obj)]));
   const calls: FakeCall[] = [];
-  let fills = o.fillsToken ?? true;
+  const issuedTokens = new Set<string>([o.issued?.token ?? NETATLAS_TOKEN]);
   let connects = 0;
+  const clock = o.clock ?? (() => new Date('2026-11-30T12:00:00.000Z'));
 
-  /** The object as stored: a token Secret gets its token once Kubernetes fills them. */
-  const stored = (obj: unknown): unknown => {
-    const copy = structuredClone(record(obj));
-    return copy.type === SERVICE_ACCOUNT_TOKEN && fills ? { ...copy, data: { token: Buffer.from(o.filledToken ?? NETATLAS_TOKEN).toString('base64') } } : copy;
-  };
+  /** A TokenRequest's answer: a token of netatlas's account for the seconds asked, or refused while the account is gone. */
+  function tokenAnswer(call: FakeCall): KubeAnswer {
+    if (!objects.has(PATHS.serviceAccount)) return status(404);
+    const spec = record(record(call.body).spec);
+    const seconds = typeof spec.expirationSeconds === 'number' ? spec.expirationSeconds : 3600;
+    const token = o.issued?.token ?? NETATLAS_TOKEN;
+    issuedTokens.add(token);
+    const expirationTimestamp = o.issued?.expirationTimestamp ?? new Date(clock().getTime() + seconds * 1000).toISOString().replace('.000Z', 'Z');
+    return ok(201, { apiVersion: 'authentication.k8s.io/v1', kind: 'TokenRequest', spec, status: { token, expirationTimestamp } });
+  }
 
   function netatlasAnswer(call: FakeCall): KubeAnswer {
     if (call.method === 'POST' && call.path === PATHS.selfSubjectReviews) {
-      const username = o.reviewedUser ?? 'system:serviceaccount:netatlas-access:netatlas';
+      const username = o.reviewedUser ?? NETATLAS_USER;
       return ok(201, { apiVersion: 'authentication.k8s.io/v1', kind: 'SelfSubjectReview', status: { userInfo: { username } } });
     }
     if (call.method === 'POST' && call.path === PATHS.selfSubjectAccessReviews) {
@@ -226,9 +284,11 @@ export function fakeCluster(o: FakeClusterOptions = {}) {
         !(o.refuses ?? []).includes(key) &&
         ((key === 'list pods' && objects.has(PATHS.readerBinding)) ||
           (key === 'update networking.k8s.io/networkpolicies' && objects.has(PATHS.writerBinding)) ||
+          (key === RENEWS_ITSELF && objects.has(PATHS.renewBinding)) ||
           (o.allows ?? []).includes(key));
       return ok(201, { apiVersion: 'authorization.k8s.io/v1', kind: 'SelfSubjectAccessReview', spec: record(call.body).spec, status: { allowed } });
     }
+    if (call.method === 'POST' && call.path === PATHS.tokenRequest) return objects.has(PATHS.renewBinding) ? tokenAnswer(call) : status(403);
     return status(403);
   }
 
@@ -238,28 +298,39 @@ export function fakeCluster(o: FakeClusterOptions = {}) {
     if (call.method === 'GET' && call.path === PATHS.kubeSystem) {
       return ok(200, { apiVersion: 'v1', kind: 'Namespace', metadata: { name: 'kube-system', uid: o.uid ?? 'uid-of-atlas-b' } });
     }
-    // The pasted login is cluster-admin, so both reviews answer for an admin.
     if (call.method === 'POST' && call.path === PATHS.selfSubjectReviews) {
-      return ok(201, { apiVersion: 'authentication.k8s.io/v1', kind: 'SelfSubjectReview', status: { userInfo: { username: 'kubernetes-admin' } } });
+      return ok(201, { apiVersion: 'authentication.k8s.io/v1', kind: 'SelfSubjectReview', status: { userInfo: { username: o.pastedUser ?? 'kubernetes-admin' } } });
     }
+    // A paste of netatlas's own token may do what that account may: make its own token, through netatlas-renew.
+    if (o.pastedUser === NETATLAS_USER) return netatlasAnswer(call);
+    // Otherwise the pasted login is cluster-admin, so both reviews answer for an admin.
     if (call.method === 'POST' && call.path === PATHS.selfSubjectAccessReviews) {
       return ok(201, { apiVersion: 'authorization.k8s.io/v1', kind: 'SelfSubjectAccessReview', spec: record(call.body).spec, status: { allowed: true } });
     }
+    if (call.method === 'POST' && call.path === PATHS.tokenRequest) return tokenAnswer(call);
     switch (call.method) {
-      case 'GET':
-        return objects.has(call.path) ? ok(200, structuredClone(objects.get(call.path))) : status(404);
+      case 'GET': {
+        if (!objects.has(call.path)) return status(404);
+        const found = structuredClone(objects.get(call.path));
+        return call.accept === METADATA_ONLY ? ok(200, { apiVersion: 'meta.k8s.io/v1', kind: 'PartialObjectMetadata', metadata: record(found).metadata }) : ok(200, found);
+      }
       case 'POST': {
         const path = `${call.path}/${String(record(record(call.body).metadata).name)}`;
         if (objects.has(path)) return status(409);
-        objects.set(path, stored(call.body));
+        objects.set(path, structuredClone(call.body));
         return ok(201, structuredClone(objects.get(path)));
       }
       case 'PUT':
         if (!objects.has(call.path)) return status(404);
-        objects.set(call.path, stored(call.body));
+        objects.set(call.path, structuredClone(call.body));
         return ok(200, structuredClone(objects.get(call.path)));
-      case 'DELETE':
-        return objects.delete(call.path) ? ok(200, { kind: 'Status', status: 'Success' }) : status(404);
+      case 'DELETE': {
+        if (!objects.has(call.path)) return status(404);
+        const uid = record(record(call.body).preconditions).uid;
+        if (uid !== undefined && uid !== record(record(objects.get(call.path)).metadata).uid) return status(409);
+        objects.delete(call.path);
+        return ok(200, { kind: 'Status', status: 'Success' });
+      }
       case 'PATCH':
         return status(405);
     }
@@ -271,29 +342,24 @@ export function fakeCluster(o: FakeClusterOptions = {}) {
     calls,
     /** How many times a setup built a requester: it builds none before the paste and its server pass. */
     connects: () => connects,
-    /** Kubernetes fills netatlas-token from now on, and the one already there at once. */
-    fillTokens() {
-      fills = true;
-      const token = objects.get(PATHS.token);
-      if (token !== undefined) objects.set(PATHS.token, stored(token));
-    },
     /** A requester for the paste `p`; the calls are also kept in `own`, a list of one setup's calls. */
     connect(p: Paste, own: FakeCall[] = []): KubeRequester {
       connects += 1;
-      const as = 'token' in p.user && p.user.token === NETATLAS_TOKEN ? 'netatlas' : 'paste';
       return {
         request(method, path, opts = {}) {
+          const as = 'token' in p.user && issuedTokens.has(p.user.token) ? 'netatlas' : 'paste';
           const call: FakeCall = {
             as,
             method,
             path,
             ...(opts.body === undefined ? {} : { body: structuredClone(opts.body) }),
             ...(opts.contentType === undefined ? {} : { contentType: opts.contentType }),
+            ...(opts.accept === undefined ? {} : { accept: opts.accept }),
           };
           calls.push(call);
           own.push(call);
           o.before?.(call);
-          const answer = as === 'netatlas' ? netatlasAnswer(call) : pasteAnswer(call);
+          const answer = o.answer?.(call) ?? (as === 'netatlas' ? netatlasAnswer(call) : pasteAnswer(call));
           const held = o.hold?.(call);
           return held === undefined ? Promise.resolve(answer) : held.then(() => answer);
         },
@@ -351,41 +417,38 @@ export function fakeOwn(uid: string, name = 'local', kubeSystem: KubeAnswer = ok
 
 export type FakeClock = ReturnType<typeof fakeClock>;
 
-/**
- * The setup's clock, at 12:00 UTC on 30 November 2026 unless given. sleep() records its milliseconds and moves the clock
- * by them, then resolves after a macrotask, so a loop that only waits never keeps the test's own timers from running.
- */
+/** The setup's clock, at 12:00 UTC on 30 November 2026 unless given; only a row moves it. */
 export function fakeClock(start = '2026-11-30T12:00:00.000Z') {
   let t = Date.parse(start);
-  const sleeps: number[] = [];
   return {
-    sleeps,
     now: () => new Date(t),
     advance(ms: number) {
       t += ms;
     },
-    async sleep(ms: number) {
-      sleeps.push(ms);
-      t += ms;
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    },
   };
+}
+
+/** Whether the values list a name: the names given, `local` unless given, or what the function given says. */
+function listedBy(listed: readonly string[] | ((name: string) => boolean) | undefined): (name: string) => boolean {
+  if (typeof listed === 'function') return listed;
+  const names = listed ?? ['local'];
+  return (name) => names.includes(name);
 }
 
 /**
  * The setup's deps for one request, around `cluster`: the pod's own account reads kube-system with the UID
  * `uid-of-atlas-a` (another cluster than the fake's default) unless `own` is given, or null for no inCluster entry; the
- * values list `local` unless `listed` says otherwise; `added` holds the records of clusters already added; the record's
- * patch, answered `patchAnswer` (a 200 unless given), and the start are recorded, and so is each log line.
+ * values list `local` unless `listed` names others or says which; `added` holds the records of clusters already added,
+ * a record of 0.5.x in the form recordOf answers for it; the record's patch, answered `patchAnswer` (a 200 unless given), and the
+ * start are recorded, and so is each log line.
  */
 export function fakeSetupDeps(o: {
   cluster: FakeCluster;
   own?: ReturnType<typeof fakeOwn> | null;
   settings?: Settings;
-  added?: Readonly<Record<string, AddedRecord>>;
-  listed?: readonly string[];
+  added?: Readonly<Record<string, AddedRecord | { old: true; version: string }>>;
+  listed?: readonly string[] | ((name: string) => boolean);
   clock?: FakeClock;
-  sleep?: (ms: number) => Promise<void>;
   patchAnswer?: KubeAnswer;
 }) {
   const clock = o.clock ?? fakeClock();
@@ -406,7 +469,7 @@ export function fakeSetupDeps(o: {
       return Promise.resolve(o.patchAnswer ?? ok(200, { kind: 'Secret' }));
     },
     added: (name: string) => o.added?.[name],
-    listed: (name: string) => (o.listed ?? ['local']).includes(name),
+    listed: listedBy(o.listed),
     start(name: string, r: AddedRecord) {
       starts.push([name, r]);
     },
@@ -414,7 +477,6 @@ export function fakeSetupDeps(o: {
       logs.push(line);
     },
     now: () => clock.now(),
-    sleep: o.sleep ?? ((ms: number) => clock.sleep(ms)),
   };
   return { deps, clock, records, starts, logs, calls: (): FakeCall[] => [...(own?.calls ?? []), ...pasted] };
 }

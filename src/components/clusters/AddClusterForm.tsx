@@ -151,7 +151,7 @@ export function AddClusterForm({ name }: { name: string }) {
         </form>
         <div className="field">
           <label htmlFor="add-token">
-            <b>Token (only when the kubeconfig runs a program to sign in)</b>
+            <b>Token (used instead of the kubeconfig&apos;s own login)</b>
           </label>
           <input ref={tokenField} id="add-token" type="password" autoComplete="off" spellCheck={false} data-1p-ignore data-bwignore aria-describedby="add-token-hint" />
           <div id="add-token-hint" className="grant-hint field-hint muted">
@@ -162,6 +162,10 @@ export function AddClusterForm({ name }: { name: string }) {
             <p>On GKE, this one:</p>
             <pre className="command">
               <code>gcloud auth print-access-token</code>
+            </pre>
+            <p>For a cluster with netatlas&apos;s access mode, this one, good for 10 minutes:</p>
+            <pre className="command">
+              <code>kubectl --context &lt;cluster-to-read&gt; -n netatlas-access create token netatlas --duration 10m</code>
             </pre>
           </div>
         </div>

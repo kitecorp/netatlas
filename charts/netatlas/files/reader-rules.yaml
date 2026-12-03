@@ -1,5 +1,5 @@
-# The rules of netatlas's read-only ClusterRole: read access to the kinds the direct source
-# watches, and to Kubescape's results, which netatlas lists and reads but never watches, because a
+# The rules of netatlas's reader ClusterRole: get, list and watch on the kinds the direct source
+# watches, and get or list on Kubescape's results, which netatlas never watches, because a
 # watch of them carries emptied bodies. Nothing else: no Secrets, and no verb that changes anything.
 # A test compares this file with the list the source watches, so the two change together.
 #
@@ -11,13 +11,16 @@
   resourceNames: [istio]
   verbs: [get, list, watch]
 - apiGroups: [""]
-  resources: [namespaces, pods]
+  resources: [namespaces, pods, services]
   verbs: [get, list, watch]
 - apiGroups: [apps]
   resources: [daemonsets, replicasets]
   verbs: [get, list, watch]
 - apiGroups: [batch]
   resources: [jobs]
+  verbs: [get, list, watch]
+- apiGroups: [gateway.networking.k8s.io]
+  resources: [gatewayclasses, gateways]
   verbs: [get, list, watch]
 - apiGroups: [networking.istio.io]
   resources: [serviceentries, sidecars]

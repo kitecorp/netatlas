@@ -7,7 +7,7 @@ import { Header } from './Header';
 import { clusterChoices, Nav, type View } from './Nav';
 
 export interface FrameProps {
-  /** The page's session, which the frame reads the store with. */
+  /** The page's session, which the frame reads the store with, and whose person the views column names. */
   readonly signedIn: SignedIn;
   readonly view: View;
   readonly title: string;
@@ -55,6 +55,7 @@ export function Frame({ signedIn, view, title, cluster, traffic, findings, conne
         trafficSources={trafficSources}
         findingsSources={findingsSources}
         choices={clusterChoices(view, names, cluster)}
+        by={signedIn.by}
       />
       <div className="frame-main">
         <Header title={title} {...(search ? { search } : {})} live={live}>

@@ -1,16 +1,14 @@
-import type { FullConfig } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { chromium, type FullConfig } from '@playwright/test';
+import { signIn } from '../sign-in';
 import { restoreCartAllow } from './editor';
-import { kubectl } from './kube';
+import { ATLAS_A, ATLAS_B, kubectl } from './kube';
+import { adminKubeconfig, atlasBServer, STEP_LINE } from './paste';
 import { deleteUnreadable } from './unreadable';
 
-export const ATLAS_A = 'kind-atlas-a';
-export const ATLAS_B = 'kind-atlas-b';
-
-/**
- * The RoleBinding journey 19 makes in atlas-b's traffic for its length, which gives netatlas's account there the
- * battery's policy-creator Role.
- */
-export const NETATLAS_MAY_CREATE = 'netatlas-e2e-create';
+// The journeys import the contexts from here, beside the clean-up they share.
+export { ATLAS_A, ATLAS_B };
 
 /** The four kinds of Kubescape's results, and how many of them scripts/e2e/kubescape.sh writes into atlas-b. */
 const KUBESCAPE_KINDS = 'vulnerabilitymanifestsummaries,workloadconfigurationscansummaries,vulnerabilitymanifests,workloadconfigurationscans';
@@ -36,29 +34,60 @@ const JOURNEY_NAMESPACES = ['outbound-block', 'mesh-egress', 'target-ref'];
 export const SETUP_LABEL = 'app.kubernetes.io/managed-by=netatlas-setup';
 
 /** The clusters journey 25 adds on the page, each a key of atlas-a's netatlas-clusters while netatlas keeps its record. */
-const ADDED_CLUSTERS = ['atlas-b-added', 'atlas-b-none'];
+const ADDED_CLUSTERS = ['atlas-b-added', 'atlas-b-none', 'atlas-b-own'];
 
-/**
- * The key names of atlas-a's netatlas-clusters: the template prints each name and never a value, which holds a token
- * netatlas reads a cluster with.
- */
+/** atlas-a's netatlas-clusters, which holds one record per cluster added on the page, each with the token netatlas reads it with. */
+const clustersSecret = (...args: string[]): string => kubectl(ATLAS_A, '--namespace', 'netatlas', 'get', 'secret', 'netatlas-clusters', ...args);
+
+/** The key names of atlas-a's netatlas-clusters: the template prints each name and never a value. */
 const recordNames = (): string[] =>
-  kubectl(ATLAS_A, '--namespace', 'netatlas', 'get', 'secret', 'netatlas-clusters', '--output', 'go-template={{range $name, $value := .data}}{{$name}}{{"\\n"}}{{end}}')
+  clustersSecret('--output', 'go-template={{range $name, $value := .data}}{{$name}}{{"\\n"}}{{end}}')
     .split('\n')
     .filter(Boolean);
 
+/** The three times a record of a cluster added on the page keeps, in ms since the epoch. */
+export interface RecordTimes {
+  /** When the setup that wrote the record ran: a renewal keeps it. */
+  readonly at: number;
+  /** When netatlas received the token the record holds: a setup writes it just before `at`, a renewal later. */
+  readonly issuedAt: number;
+  /** When that token expires, as the API server that made it said, in whole seconds. */
+  readonly expiresAt: number;
+}
+
 /**
- * Removes what journey 25 leaves when it stops before its end: the records of atlas-b-added and atlas-b-none in
- * netatlas-clusters, which netatlas's next start would read again; what the setup made in atlas-b, of which only
- * netatlas-writer would be left (it binds the ServiceAccount whose token atlas-b's entry in values reads with, so that
- * entry could then write); and the ServiceAccount netatlas-e2e-none. Never a Namespace: the setup uses atlas-b's
- * netatlas-access, which the access release of scripts/e2e/kubescape.sh made, as it is, and deleting it would take that
- * release with it. The journey calls it too as it ends, pass or fail.
+ * The times of atlas-b's record in atlas-a's netatlas-clusters, or undefined when the key holds no record with all three.
+ * The record also holds the token netatlas reads atlas-b with: it is read into this process, decoded here, and only the
+ * three times leave this function, so nothing prints, returns or logs the token.
+ */
+export function atlasBRecordTimes(): RecordTimes | undefined {
+  try {
+    const record: unknown = JSON.parse(Buffer.from(clustersSecret('--output', 'go-template={{index .data "atlas-b"}}'), 'base64').toString('utf8'));
+    const time = (key: string): number => {
+      const value = typeof record === 'object' && record !== null ? (record as Record<string, unknown>)[key] : undefined;
+      return typeof value === 'string' ? Date.parse(value) : Number.NaN;
+    };
+    const times = { at: time('at'), issuedAt: time('issuedAt'), expiresAt: time('expiresAt') };
+    return Object.values(times).every(Number.isFinite) ? times : undefined;
+  } catch {
+    // A key that is missing prints <no value>, which is no base64 of JSON; the error would name nothing of the record.
+    return undefined;
+  }
+}
+
+/**
+ * Removes what journey 25 leaves when it stops before its end: the records of atlas-b-added, atlas-b-none and atlas-b-own
+ * in netatlas-clusters, which netatlas's next start would read again; what the setup made in atlas-b, of which only
+ * netatlas-writer is there (atlas-b's access release owns the rest); and the ServiceAccount netatlas-e2e-none. The
+ * writer role and binding it deletes are the ones atlas-b's own record writes with: in global setup the add of atlas-b
+ * that follows makes them again, and journey 25, which calls this too as it ends, pass or fail, puts them back itself.
+ * atlas-b's own record is kept. Never a Namespace: the setup uses atlas-b's netatlas-access, which the access release of
+ * scripts/e2e/kubescape.sh made, as it is, and deleting it would take that release with it.
  */
 export function forgetAddedClusters(): void {
   const records = { data: Object.fromEntries(ADDED_CLUSTERS.map((name) => [name, null])) };
   kubectl(ATLAS_A, '--namespace', 'netatlas', 'patch', 'secret', 'netatlas-clusters', '--type', 'merge', '--patch', JSON.stringify(records));
-  kubectl(ATLAS_B, '--namespace', 'netatlas-access', 'delete', 'serviceaccount,secret', '--selector', SETUP_LABEL, '--ignore-not-found');
+  kubectl(ATLAS_B, '--namespace', 'netatlas-access', 'delete', 'serviceaccount,role,rolebinding,secret', '--selector', SETUP_LABEL, '--ignore-not-found');
   kubectl(ATLAS_B, 'delete', 'clusterrolebinding,clusterrole', '--selector', SETUP_LABEL, '--ignore-not-found');
   kubectl(ATLAS_B, '--namespace', 'default', 'delete', 'serviceaccount', 'netatlas-e2e-none', '--ignore-not-found');
 }
@@ -74,8 +103,9 @@ const HEALTH_ASK_MS = 10_000;
 /**
  * Restarts netatlas in atlas-a, so the running server forgets a cluster whose record a killed run left (netatlas reads
  * the records only as it starts), and waits until its probe answers 200 at `healthUrl`, the web server's address: the
- * restart ends the port-forward, which scripts/e2e/port-forward.sh starts again. A restart ends every session: after
- * global setup the sign-in project comes next, and journey 25's clean-up, which restarts netatlas too, signs in itself.
+ * restart ends the port-forward, which scripts/e2e/port-forward.sh starts again. A restart ends every session: global
+ * setup signs in again after it to add atlas-b, the sign-in project comes next, and journey 25's clean-up, which restarts
+ * netatlas too, signs in itself.
  */
 export async function restartNetatlas(healthUrl: string): Promise<void> {
   kubectl(ATLAS_A, '--namespace', 'netatlas', 'rollout', 'restart', 'deployment/netatlas');
@@ -92,18 +122,91 @@ export async function restartNetatlas(healthUrl: string): Promise<void> {
   }
 }
 
+// Playwright loads this file as CommonJS, so __dirname is this folder; git ignores e2e/.generated.
+/** Where global setup writes the step lines of its setup of atlas-b, which journey 25 reads. */
+export const ATLAS_B_SETUP_LINES = join(__dirname, '../.generated/atlas-b-setup-lines.json');
+
+/** How long signing in may take before the add: one page and one form. */
+const SIGN_IN_MS = 30_000;
+/** How long the add may take: a setup ends within its own 60 s, and its last line arrives right after. */
+const ADD_MS = 90_000;
+
+/** The fields a line of the setup's answer may have. */
+interface AnswerLine {
+  readonly result?: unknown;
+  readonly note?: unknown;
+  readonly message?: unknown;
+  readonly step?: unknown;
+  readonly status?: unknown;
+  readonly reason?: unknown;
+}
+
+/**
+ * One line of POST /api/clusters's answer as the page shows it: a step as `<step>: <status>` (or its reason when no status
+ * came back), a note or the result as its text. A refusal before the setup starts answers one object with a message
+ * instead. Any other line is named, never repeated.
+ */
+function shownText(line: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return 'a line that is not JSON';
+  }
+  const v: AnswerLine = typeof parsed === 'object' && parsed !== null ? parsed : {};
+  for (const text of [v.result, v.note, v.message]) if (typeof text === 'string') return text;
+  const outcome = typeof v.status === 'number' ? String(v.status) : v.reason;
+  return typeof v.step === 'string' && typeof outcome === 'string' ? `${v.step}: ${outcome}` : 'a line global setup cannot read';
+}
+
+/**
+ * Adds atlas-b on the page from kind's admin kubeconfig of atlas-b, as a person signed in would, and writes the step lines
+ * of the answer to ATLAS_B_SETUP_LINES. atlas-b's values entry has login type added, so netatlas reads atlas-b only once
+ * this setup has kept its record; a record already there is set up again on the same server, so each run starts with a
+ * fresh record and a token netatlas renews within the run. The paste is built in memory and sent once, in the request's
+ * body, by a browser that records nothing. A step line names an object and an HTTP status, so the file holds no
+ * credential; notes and the result are not step lines.
+ */
+async function addAtlasB(config: FullConfig): Promise<void> {
+  // Global setup runs outside any test, so the sign-in project's own settings are read from the config.
+  const project = config.projects.find((p) => p.name === 'sign-in');
+  const passwordFile: unknown = project?.metadata.passwordFile;
+  const baseURL = project?.use.baseURL;
+  if (typeof passwordFile !== 'string' || baseURL === undefined) throw new Error("this Playwright config's sign-in project names no metadata.passwordFile or no use.baseURL");
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ baseURL });
+    await signIn(page, passwordFile);
+    await page.getByRole('heading', { name: 'Overview', level: 1, exact: true }).waitFor({ timeout: SIGN_IN_MS });
+    const answer = await page.request.post('/api/clusters', { data: { name: 'atlas-b', kubeconfig: adminKubeconfig(atlasBServer()) }, timeout: ADD_MS }).catch((err: unknown) => {
+      // Only the first line: the rest of Playwright's message lists the request's headers, the session's cookie among them.
+      throw new Error(`global setup could not add atlas-b on the page: ${(err instanceof Error ? err.message : String(err)).split('\n')[0]}`);
+    });
+    const shown = (await answer.text())
+      .split('\n')
+      .filter((line) => line !== '')
+      .map(shownText);
+    const last = shown.at(-1) ?? `an empty answer with HTTP status ${answer.status()}`;
+    if (last !== 'set up') throw new Error(`global setup could not add atlas-b on the page: ${last}`);
+    mkdirSync(dirname(ATLAS_B_SETUP_LINES), { recursive: true });
+    writeFileSync(ATLAS_B_SETUP_LINES, `${JSON.stringify(shown.filter((line) => STEP_LINE.test(line)), null, 2)}\n`);
+  } finally {
+    await browser.close();
+  }
+}
+
 /**
  * Puts back, before the first journey, what a run stopped inside a journey leaves behind, so that a rerun
  * starts from the clusters as scripts/e2e/up.sh leaves them: the namespaces journeys 07, 08 and 16 make in
- * atlas-b, which journey 01 would count, journeys 05's and 23's change to cart-allow in atlas-a, journey 09's
- * Prometheus at zero replicas, journey 10's DENY policy in atlas-b's shop, which journey 01 would count
+ * atlas-b, which journey 01 would count, journeys 05's and 23's change to cart-allow in atlas-a and 23's in atlas-b,
+ * journey 09's Prometheus at zero replicas, journey 10's DENY policy in atlas-b's shop, which journey 01 would count
  * too, journey 15's Kubescape record netatlas cannot read, which journey 11 would see as recommender's
  * vulnerabilities, the NetworkPolicy journey 19 creates in atlas-b's traffic, which would refuse that
- * journey's next create and close traffic / client to the journeys after it, and the RoleBinding that lets netatlas's
- * account create it, which would leave that account a right in atlas-b, and what journey 25 sets up from a
+ * journey's next create and close traffic / client to the journeys after it, and what journey 25 sets up from a
  * paste (forgetAddedClusters), restarting netatlas when a record of journey 25 was left, so the running server forgets
  * that cluster too. Each journey puts back its own when it ends; a run killed inside one cannot.
- * Each step is a no-op on clusters that are already as up.sh leaves them.
+ * Each of those steps is a no-op on clusters that are already as up.sh leaves them. Then it adds atlas-b on the page
+ * (addAtlasB), every run: the journeys read atlas-b through that record, and journey 98 watches netatlas renew its token.
  */
 export default async function globalSetup(config: FullConfig): Promise<void> {
   try {
@@ -123,18 +226,21 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   for (const ns of JOURNEY_NAMESPACES) kubectl(ATLAS_B, 'delete', 'namespace', ns, '--ignore-not-found', '--wait=true', '--timeout=120s');
   kubectl(ATLAS_B, '--namespace', 'shop', 'delete', 'authorizationpolicy', 'recommender-deny', '--ignore-not-found');
   kubectl(ATLAS_B, '--namespace', 'traffic', 'delete', 'networkpolicy', 'deployment-client', '--ignore-not-found');
-  kubectl(ATLAS_B, '--namespace', 'traffic', 'delete', 'rolebinding', NETATLAS_MAY_CREATE, '--ignore-not-found');
   deleteUnreadable();
   // Read before forgetAddedClusters removes the records: with none of journey 25's left, nothing restarts.
   const leftByJourney25 = recordNames().some((name) => ADDED_CLUSTERS.includes(name));
   forgetAddedClusters();
   restoreCartAllow(ATLAS_A);
+  restoreCartAllow(ATLAS_B);
   kubectl(ATLAS_B, '--namespace', 'istio-system', 'scale', 'deployment/prometheus', '--replicas=1');
   kubectl(ATLAS_B, '--namespace', 'istio-system', 'rollout', 'status', 'deployment/prometheus', '--timeout=120s');
-  // Last, so the probe answers right before the sign-in project runs.
   if (leftByJourney25) {
     const healthUrl = config.webServer?.url;
     if (healthUrl === undefined) throw new Error('this Playwright config starts no web server whose probe the restart could wait for');
     await restartNetatlas(healthUrl);
   }
+  // Last, after forgetAddedClusters deleted the writer role and binding, so the setup makes them again on every run and
+  // its step lines are the same each time; and after any restart, so the server that keeps the record is the one the
+  // journeys reach.
+  await addAtlasB(config);
 }

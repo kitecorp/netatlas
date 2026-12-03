@@ -7,10 +7,11 @@ import { codeOf } from '@/model/status';
 import { logLine } from './log-line';
 import { ISTIO_DEFAULTS, type ClusterConfig } from './registry';
 import { settingsFile } from './settings';
-import { recordOf, type AddedRecord, type SetupMode } from './setup';
+import { recordOf, type AddedRecord, type OldRecord, type ReleaseRules, type SetupMode } from './setup';
+import { setUpAgain, utcMinute } from './token-renewal';
 
 // The clusters added on the page, as `<release>-clusters` keeps them: one record per cluster, holding netatlas's own
-// token there, from which netatlas reads the cluster at once and again at every start.
+// token there and when it expires, from which netatlas reads the cluster at once and again at every start.
 
 /**
  * One of the chart's rules files, which its ConfigMap mounts beside settings.json, as parsed: a comment changes
@@ -24,9 +25,9 @@ function rulesFile(file: string): unknown[] {
   return rules;
 }
 
-/** The rules this release grants netatlas's account in a cluster it sets up, from the chart's two rules files. */
-export function releaseRules(): { reader: unknown[]; writer: unknown[] } {
-  return { reader: rulesFile('reader-rules.yaml'), writer: rulesFile('writer-rules.yaml') };
+/** The rules this release grants netatlas's account in a cluster it sets up, from the chart's three rules files. */
+export function releaseRules(): ReleaseRules {
+  return { reader: rulesFile('reader-rules.yaml'), writer: rulesFile('writer-rules.yaml'), renew: rulesFile('renew-rules.yaml') };
 }
 
 /** What this release gives a cluster it sets up: the rulesHash of its rules, and the mode it runs in. */
@@ -41,13 +42,30 @@ export interface ReleaseAccess {
  */
 const KUBELET_ENTRY = '..';
 
-/** The record a file holds, or undefined when it holds none or cannot be read. */
-function recordIn(file: string): AddedRecord | undefined {
+/**
+ * A record with its text as `<release>-clusters` holds it, base64 of its bytes: what a renewal's patch tests the key
+ * against, so it must be the very text the Secret holds, the mounted file's bytes or what the setup wrote, never the
+ * record written out again in another form.
+ */
+export interface StoredRecord {
+  record: AddedRecord;
+  stored: string;
+}
+
+/** A key of `<release>-clusters` as start reads it: a record with its text, or a record of netatlas 0.5.x, whose text is not kept. */
+export type ReadRecord = StoredRecord | OldRecord;
+
+/** What a file holds, or undefined when it holds no record or cannot be read. */
+function recordIn(file: string): ReadRecord | undefined {
+  let bytes: Buffer;
   try {
-    return recordOf(readFileSync(/* turbopackIgnore: true */ file, 'utf8'));
+    bytes = readFileSync(/* turbopackIgnore: true */ file);
   } catch {
     return undefined;
   }
+  const record = recordOf(bytes.toString('utf8'));
+  if (record === undefined || 'old' in record) return record;
+  return { record, stored: bytes.toString('base64') };
 }
 
 /**
@@ -57,7 +75,7 @@ function recordIn(file: string): AddedRecord | undefined {
  * written by hand may hold anything, a token included. In the order of the names, so the pages list them alike at every
  * start.
  */
-export function readAddedRecords(dir: string): ReadonlyMap<string, AddedRecord> {
+export function readAddedRecords(dir: string): ReadonlyMap<string, ReadRecord> {
   let names: string[];
   try {
     names = readdirSync(/* turbopackIgnore: true */ dir);
@@ -65,19 +83,54 @@ export function readAddedRecords(dir: string): ReadonlyMap<string, AddedRecord> 
     if (codeOf(err) === 'ENOENT') return new Map();
     throw err;
   }
-  const records = new Map<string, AddedRecord>();
+  const records = new Map<string, ReadRecord>();
   for (const name of names.filter((n) => !n.startsWith(KUBELET_ENTRY)).sort()) {
-    const record = isNamespaceName(name) ? recordIn(join(/* turbopackIgnore: true */ dir, name)) : undefined;
-    if (record === undefined) console.log(logLine('cluster', { event: 'record-unreadable', cluster: name }));
-    else records.set(name, record);
+    const read = isNamespaceName(name) ? recordIn(join(/* turbopackIgnore: true */ dir, name)) : undefined;
+    if (read === undefined) console.log(logLine('cluster', { event: 'record-unreadable', cluster: name }));
+    else records.set(name, read);
   }
   return records;
 }
 
-/** The config netatlas reads a cluster added on the page with: its record's server and CA, and netatlas's own token there. */
-export function addedConfig(name: string, r: AddedRecord): ClusterConfig {
-  return { name, server: r.server, ca: { data: r.caData }, login: { type: 'added', token: r.token }, istio: { ...ISTIO_DEFAULTS } };
+/**
+ * The config of a cluster added on the page that netatlas does not read: its values entry when the values list it with
+ * login type added, which gives its Istio settings, Prometheus and cluster domain, else Istio's defaults.
+ */
+export function shownConfig(name: string, listed?: ClusterConfig): ClusterConfig {
+  return { ...(listed ?? { istio: { ...ISTIO_DEFAULTS } }), name, login: { type: 'added' } };
 }
+
+/**
+ * The config netatlas reads a cluster added on the page with: its record's server and CA, and the rest from its values
+ * entry, if any. It holds no token: each request asks for the token netatlas holds then, which a renewal replaces.
+ */
+export function addedConfig(name: string, r: AddedRecord, listed?: ClusterConfig): ClusterConfig {
+  return { ...shownConfig(name, listed), server: r.server, ca: { data: r.caData } };
+}
+
+/** Why the pages show a cluster netatlas does not read, and what they tell a person to do about it. */
+export interface NotRead {
+  reason: string;
+  note: string;
+}
+
+/** A record whose token expired while netatlas was stopped: the token is not sent, so the cluster is not read. */
+export const expiredWhileStopped = (cluster: string, expiresAt: string): NotRead => ({
+  reason: `netatlas's token in ${cluster} expired at ${utcMinute(new Date(expiresAt))} UTC, while netatlas was stopped`,
+  note: `netatlas's token in ${cluster} expired while netatlas was stopped. ${setUpAgain(cluster)}`,
+});
+
+/** A record of netatlas 0.5.x, whose token has no expiry: shown, never read, until it is set up again or removed. */
+export const keptByEarlierVersion = (cluster: string, version: string): NotRead => ({
+  reason: `netatlas ${version} set up ${cluster} with a token that has no expiry, which this release does not use`,
+  note: `${setUpAgain(cluster)} Until then netatlas does not read ${cluster}.`,
+});
+
+/** A values entry with login type added and no record: the page gives netatlas its access there. */
+export const notAddedYet = (cluster: string): NotRead => ({
+  reason: `${cluster} has not been added on the page yet`,
+  note: `Add ${cluster} on the page: paste a kubeconfig for it. Its values give its Prometheus and Istio settings; the paste gives netatlas its access there.`,
+});
 
 /**
  * What the pages say of a cluster added on the page, from its record, what this release gives a cluster it sets up
@@ -90,7 +143,7 @@ export function setupNote(cluster: string, r: AddedRecord, now: ReleaseAccess, w
     return `netatlas's account in ${cluster} may still change NetworkPolicies, from an earlier writer setup. ${ownContextSentence(cluster)} Set it up again with a pasted kubeconfig, or run: kubectl --context ${CONTEXT_PLACEHOLDER} delete clusterrolebinding,clusterrole netatlas-writer`;
   }
   if (r.rules !== now.rules) {
-    return `netatlas's access in ${cluster} was set up by netatlas ${r.version}, and this release needs other rules. Set it up again: paste a kubeconfig for ${cluster}.`;
+    return `netatlas's access in ${cluster} was set up by netatlas ${r.version}, and this release needs other rules. ${setUpAgain(cluster)}`;
   }
   return undefined;
 }

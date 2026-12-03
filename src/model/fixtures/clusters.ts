@@ -38,6 +38,9 @@ function cluster(namespace: string, open: number, policies: number, enforcer: Cl
     sidecars: [],
     meshConfig: { state: 'found', outbound: 'unset' },
     nodeAgent: null,
+    services: [],
+    gateways: 'not-installed',
+    gatewayClasses: 'not-installed',
   };
 }
 

@@ -1,8 +1,8 @@
 // What Kubescape's node agent saw each workload do, from the container profiles of one poll (profiles.ts): the state of
 // each workload's record, who called it, what it called and the addresses outside the cluster it called, each call
-// judged per protocol and port against the NetworkPolicies and Istio's policies (design section 6). Kubescape records a
-// call only while it learns a container, so every list here is what it saw while it learned, and an empty one is "none
-// seen while Kubescape learned", with the window.
+// judged per protocol and port against the NetworkPolicies and Istio's policies, with the marks docs/connections.md
+// gives a line on the map ("Its four looks"). Kubescape records a call only while it learns a container, so every list
+// here is what it saw while it learned, and an empty one is "none seen while Kubescape learned", with the window.
 import { blockAdmits } from './cidr';
 import { compareText, OUTSIDE, workloadIdOf, type PodClass } from './classes';
 import { count, forbidden, joinNames, workloadText } from './format';
@@ -30,7 +30,10 @@ export { OBSERVED_WORDS, UNTIL, type ObservedLine, type ObservedMark, type Outsi
  */
 export type NotRecorded = { readonly container: string; readonly word: string | null; readonly unreadable?: string };
 
-/** Where a workload's record stands, from its own containers' and its sidecar's current profiles (design section 6). */
+/**
+ * Where a workload's record stands, from its own containers' and its sidecar's current profiles: the states the panel's
+ * section Kubescape saw names (docs/connections.md, "The state of the record").
+ */
 export type RecordState =
   | { readonly kind: 'still-learning'; readonly until: string }
   | { readonly kind: 'started-late' }
@@ -199,9 +202,12 @@ function istioBetween(r: ClusterResources, istio: IstioResult, from: string, to:
   if (forbidden(r, 'authorizationpolicies')) return CANNOT;
   const refuses = istio.denied.some((p) => p.from === from && p.to === to);
   const edges = istio.edges.filter((x) => x.from === from && x.to === to);
-  // An edge whose rule names a method, path, host or port, or that depends on the request, lets in only some calls, and
+  // Kubescape does not say which address a call used, so a call whose ways in, through a waypoint and straight to the
+  // pods, give different answers cannot be judged; where they agree, the answer holds whichever way it took. Elsewhere,
+  // an edge whose rule names a method, path, host or port, or that depends on the request, lets in only some calls, and
   // netatlas does not say which; only a rule that lets in every request of the caller decides this call.
-  const cannot = !refuses && edges.length > 0 && !edges.some((x) => x.label === ANY_REQUEST && !x.depends);
+  const disagree = istio.waysDisagree.some((p) => p.from === from && p.to === to);
+  const cannot = disagree || (!refuses && edges.length > 0 && !edges.some((x) => x.label === ANY_REQUEST && !x.depends));
   return { covers: enforcedPolicies(istio, to).length > 0, refuses, cannot };
 }
 
@@ -220,7 +226,9 @@ function towardAddress(r: ClusterResources, e: NetpolEvaluator, from: string, ad
 
 /**
  * One call Kubescape saw, judged against the policies now: `refused` when either layer refuses it; else `not-evaluated`
- * when a layer cannot be evaluated; else `allowed` when a layer covers it; else `uncovered` (design section 6).
+ * when a layer cannot be evaluated; else `allowed` when a layer covers it; else `uncovered`. The line on the map and the
+ * panel name the marks in this order (docs/connections.md, "Its four looks"), so a call never reads better than its
+ * worst layer.
  */
 export function judgeObserved(r: ClusterResources, e: NetpolEvaluator, istio: IstioResult, call: { from: string; to: string | { address: string }; protocol: string; port: number }): ObservedMark {
   const { from, to, protocol, port } = call;
@@ -340,8 +348,8 @@ function windowOf(profiles: readonly ProfileRecord[]): string {
 }
 
 /**
- * The state of a workload's record (design section 6, rulings 4, 27 and 28). Its own containers count, and so does
- * istio-proxy, which holds a meshed workload's calls; istio-init and istio-validation never do. An app container with
+ * The state of a workload's record. Its own containers count, and so does istio-proxy, which holds a meshed workload's
+ * calls; istio-init and istio-validation never do. An app container with
  * no record makes it not recorded, while an init container or the sidecar with none counts as recorded late: Kubescape
  * profiles the containers running when its agent starts, so an init container that finished before can never get one.
  * During a rollout an app container needs a record of each running version: what a new version calls is in no record of
@@ -380,7 +388,10 @@ function stateOf(pods: readonly PodInfo[], rec: Records): Pick<ObservedWorkload,
   return { state, window: windowOf(all), initWithoutRecord, sidecarWithoutRecord };
 }
 
-/** The words of a record's state, for a workload's record (board J) and for each of Istio's containers in the panel. */
+/**
+ * The words of a record's state, for a workload's row under `Suggested by Kubescape` and for each of Istio's containers
+ * in the panel.
+ */
 const STATE_WORDS = { 'still-learning': STILL_LEARNING, 'started-late': 'started late', complete: 'complete', 'not-recorded': 'not recorded' } as const;
 
 /** A workload's record in a word, as the Policies view lists it; null with no record, which has no row there. */
@@ -460,7 +471,8 @@ function selectorSentence(x: Index, n: Neighbour, own: string, ids: readonly str
 }
 
 /**
- * Whether an entry of one container is left out of the workload's calls and listed in its Istio part (ruling 27):
+ * Whether an entry of one container is left out of the workload's calls and listed in its Istio part, as the panel's
+ * section Istio's containers shows them (docs/connections.md, "Istio's sidecar"):
  * istio-init's and istio-validation's entries, all of istio-proxy's calls in, and its calls out to its own pods, to
  * istiod for its configuration, or to a loopback address. A meshed caller's app containers hold only their name lookups,
  * and its istio-proxy the peers; a meshed callee's own container holds its callers.

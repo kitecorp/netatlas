@@ -2,8 +2,8 @@ apiVersion: v2
 name: netatlas
 description: "Open-source security UI for all your Kubernetes clusters: NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings."
 type: application
-version: 0.5.1
-appVersion: "0.5.1"
+version: 0.6.0
+appVersion: "0.6.0"
 # Off by default (values.yaml). Helm drops a dependency whose condition is false before it renders anything, with its
 # CRDs and its own subcharts, and passes the values section named after the chart to it, so Kubescape's value names
 # stay as its docs give them.
@@ -15,7 +15,7 @@ dependencies:
 home: https://github.com/kitecorp/netatlas
 # Artifact Hub downloads the icon when it indexes a version and never reads that version again, so the address names the
 # release's tag, as the screenshots do; scripts/release-versions.sh holds it there.
-icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/logo/netatlas-icon.svg
+icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/logo/netatlas-icon.svg
 sources:
   - https://github.com/kitecorp/netatlas
 keywords:
@@ -55,12 +55,16 @@ annotations:
   # netatlas's image, then the images Kubescape's chart installs when kubescape-operator.enabled is true, each named
   # after the last part of its path. The chart test holds Kubescape's to the render with Kubescape on, so a new version
   # of Kubescape's chart that moves an image fails it until this list follows.
+  # Last, oauth2-proxy, which runs beside netatlas with login.type proxy, as values.yaml's login.proxy.image names it.
+  # Dependabot moves that tag and digest in values.yaml only, so this copy follows by hand in the same pull request: the
+  # chart test holds it to the render, and scripts/release-versions.sh to a tag and a digest.
   # Artifact Hub scans every image listed here for its security report, except one marked whitelisted. A default install
   # runs netatlas's image alone, so only that one is scanned: Kubescape's images run only with
-  # kubescape-operator.enabled=true, and Kubescape's own listing reports on them.
+  # kubescape-operator.enabled=true, and Kubescape's own listing reports on them; oauth2-proxy's runs only with
+  # login.type proxy.
   artifacthub.io/images: |
     - name: netatlas
-      image: ghcr.io/kitecorp/netatlas:0.5.1
+      image: ghcr.io/kitecorp/netatlas:0.6.0
       platforms:
         - linux/amd64
         - linux/arm64
@@ -82,24 +86,35 @@ annotations:
     - name: storage
       image: quay.io/kubescape/storage:v0.0.382
       whitelisted: true
+    - name: oauth2-proxy
+      image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+      whitelisted: true
   artifacthub.io/screenshots: |
     - title: "Traffic: the calls Istio measured in the last 5 minutes, each marked against the policies"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/traffic.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/traffic.png
     - title: "Overview: every cluster in one table, and what needs attention in each"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/overview.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/overview.png
     - title: "Policy map: which workload may call which, by NetworkPolicy and by Istio"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/map.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/map.png
     - title: "Connections: the calls Kubescape saw, beside what the policies allow"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/connections.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/connections.png
     - title: "Suggested NetworkPolicy: Kubescape's policy for one workload, what it would change, and creating it with netatlas's account or your own token"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/suggestion.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/suggestion.png
     - title: "Outbound, on the Traffic page: each destination outside the cluster, who may call it and who does"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/outbound.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/outbound.png
     - title: "Findings: each workload's vulnerabilities and failed controls from Kubescape, the most severe first in each namespace"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.5.1/docs/screenshots/findings.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.6.0/docs/screenshots/findings.png
   artifacthub.io/changes: |
-    - "netatlas's image holds no package manager and none of the libraries only it needed"
-    - "Artifact Hub's security report covers netatlas's image; Kubescape's images, installed only with kubescape-operator.enabled=true, are listed and not scanned"
-    - "Both READMEs open with three steps and show one install command for each mode"
+    - "login.type proxy signs each person in through oauth2-proxy, which the chart runs beside netatlas in its pod, and the log names who did what"
+    - "login.proxy.writers names the people who may apply with netatlas's account and add, set up again or remove a cluster; everyone else applies with their own token"
+    - "The token netatlas keeps for each cluster added on the page lasts at most a day, and netatlas renews it at least every hour"
+    - "Access mode makes no token Secret: add the cluster on the page with a 10-minute token of netatlas's account, and access.writer=true lets netatlas apply there"
+    - "A clusters entry with clusters[].login.type added takes its token from the page, so a cluster netatlas renews can still show its traffic"
+    - "With Kubescape on, its two accounts still read every Secret by default: a measurement found that turning this off ends the configuration scan of Secrets and leaves two controls with incomplete coverage, and docs/kubescape.md gives the switch"
+    - "A workload restricted only by its waypoint's policies shows as open except through its waypoint, and netatlas now reads Services, Gateways and GatewayClasses"
+    - "Calls through a waypoint are judged in two steps, the waypoint's policies and then the callee's, as Istio enforces them"
+    - "Upgrading from 0.5: upgrade each access release, then set up each cluster added on the page again"
+  # Kubescape's chart alone: netatlas reads its findings. oauth2-proxy's own chart runs the proxy in a pod of its own,
+  # and netatlas takes a person's name only from the oauth2-proxy this chart runs in netatlas's pod.
   artifacthub.io/recommendations: |
     - url: https://artifacthub.io/packages/helm/kubescape/kubescape-operator

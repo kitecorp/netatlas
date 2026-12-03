@@ -5,7 +5,7 @@
 import type { PromSample } from '../prometheus-answer';
 import type { TrafficFigures, TrafficSnapshot } from '../traffic-status';
 import type { ClusterResources, Labels } from '../types';
-import { deployment, SHOP } from './shop';
+import { deployment, SHOP, WAYPOINT_SHOP } from './shop';
 
 const AT = new Date('2026-11-28T10:00:00Z');
 
@@ -112,21 +112,11 @@ export const AMBIENT: TrafficCase = {
 const throughWaypoint = bytes(call('source', 'shop/frontend', 'shop/waypoint', { destination_service: 'cart.shop.svc.cluster.local', destination_service_name: 'cart.shop.svc.cluster.local' }), 1000);
 
 /**
- * AMBIENT plus a waypoint in `shop`, its pods labelled as Istio labels every waypoint's
- * (waypoint.yaml:69-70). Its proxy container is named istio-proxy and it carries no ambient redirection,
- * so the reader gives it mesh `sidecar`, which the helper's `shop` namespace also gives.
+ * The shop in ambient mode with its waypoint in `shop` (WAYPOINT_SHOP), the waypoint's pods labelled as Istio labels
+ * every waypoint's (waypoint.yaml:69-70).
  */
 export const WAYPOINT: TrafficCase = {
-  resources: {
-    ...AMBIENT_RESOURCES,
-    pods: [
-      ...AMBIENT_RESOURCES.pods,
-      ...deployment('shop', 'waypoint', ['waypoint-6c8f9d7b5-w2x7k'], [], {
-        'gateway.networking.k8s.io/gateway-name': 'waypoint',
-        'gateway.networking.k8s.io/gateway-class-name': 'istio-waypoint',
-      }),
-    ],
-  },
+  resources: WAYPOINT_SHOP,
   traffic: withFigures({
     requestBytes: [throughWaypoint, bytes(call('waypoint', 'shop/frontend', 'shop/cart'), 1000)],
     responseBytes: [throughWaypoint],

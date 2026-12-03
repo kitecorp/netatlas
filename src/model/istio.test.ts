@@ -1,7 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { authorizationPolicy, MESH_DENY_ADMIN, RECOMMENDER_DENY_ALL, SHOP, withPolicies } from './fixtures/shop';
+import { compareText } from './classes';
+import {
+  AMBIENT_SHOP,
+  authorizationPolicy,
+  FRONTEND_ONLY,
+  gateway as gatewayObject,
+  ISTIO_WAYPOINT_CLASS,
+  MESH_DENY_ADMIN,
+  POSTGRES_THROUGH_SHOP,
+  RECOMMENDER_AT_SERVICE,
+  RECOMMENDER_DENY_ALL,
+  RECOMMENDER_FRONTEND,
+  recommenderAs,
+  recommenderWithoutWaypoint,
+  REQUIRE_WAYPOINT,
+  service,
+  SHOP,
+  WAYPOINT_API,
+  WAYPOINT_FOR_ALL,
+  WAYPOINT_FRONTEND,
+  WAYPOINT_SHOP,
+  WAYPOINT_UNSEEN,
+  withGateways,
+  withPolicies,
+  withServices,
+} from './fixtures/shop';
 import { evaluateAuthorizationPolicies, istioMatch, type IstioEdge } from './istio';
-import type { AuthorizationPolicyObject, AuthorizationPolicySpec, ClusterResources, Mesh, PolicyRef } from './types';
+import { workloadWays } from './waypoints';
+import type { AuthorizationPolicyObject, AuthorizationPolicySpec, ClusterResources, Labels, Mesh, PolicyRef, ServiceInfo } from './types';
 
 const gateway = 'ingress/Deployment/gateway';
 const frontend = 'shop/Deployment/frontend';
@@ -10,6 +36,7 @@ const recommender = 'shop/Deployment/recommender';
 const api = 'payments/Deployment/api';
 const postgres = 'payments/Deployment/postgres';
 const coredns = 'kube-system/Deployment/coredns';
+const waypointId = 'shop/Deployment/waypoint';
 
 const ref = (namespace: string, name: string): PolicyRef => ({ kind: 'AuthorizationPolicy', namespace, name });
 const onCart = { matchLabels: { app: 'cart' } };
@@ -121,10 +148,36 @@ describe('a policy in dry-run mode', () => {
     ['an ALLOW policy allows no call by name: no edge into cart', withPolicies(SHOP, dryRun(policy('cart-callers'))), [[cart, api, 'POST /pay', 'api-callers', '', '']]],
   ])('edges %#: %s', (_name, r, expected) => expect(rows(r)).toEqual(expected));
 
-  it('a DENY policy with an empty rule closes nothing and refuses no pair', () => {
-    const result = evaluateAuthorizationPolicies(withPolicies(SHOP, dryRun(RECOMMENDER_DENY_ALL)));
+  // Istio reads the annotation with Go's strconv.ParseBool: for sidecars and waypoints in isDryRun
+  // (pilot/pkg/security/authz/builder/builder.go), for ztunnel in convertAuthorizationPolicy
+  // (pilot/pkg/serviceregistry/ambient/authorization.go), both at 1.32.0. ParseBool reads 1, t, T, TRUE, true and True
+  // as true, and 0, f, F, FALSE, false and False as false; any other value it cannot read, and Istio then enforces the
+  // policy, as it does for false. An empty value is enforced too: ztunnel's reader skips it, and ParseBool cannot read it.
+  const annotated = (p: AuthorizationPolicyObject, value: string): AuthorizationPolicyObject => ({ ...p, metadata: { ...p.metadata, annotations: { 'istio.io/dry-run': value } } });
+  const DRY_RUN_VALUES = ['1', 't', 'T', 'TRUE', 'True', 'true'];
+  const ENFORCED_VALUES = ['false', '0', 'yes', ''];
 
-    expect({ closed: [...result.denyEvery.keys()], denied: result.denied.filter((d) => d.to === recommender) }).toStrictEqual({ closed: [], denied: [] });
+  // Enforced, the empty rule refuses every caller of recommender, outside the mesh too, and closes it.
+  it.each<[string, { closed: string[]; denied: string[] }]>([
+    ...DRY_RUN_VALUES.map((value): [string, { closed: string[]; denied: string[] }] => [value, { closed: [], denied: [] }]),
+    ...ENFORCED_VALUES.map((value): [string, { closed: string[]; denied: string[] }] => [value, { closed: [recommender], denied: [gateway, coredns, api, postgres, cart, frontend] }]),
+  ])('a DENY policy by selector with an empty rule, annotated istio.io/dry-run "%s", closes and refuses these', (value, expected) => {
+    const result = evaluateAuthorizationPolicies(withPolicies(SHOP, annotated(RECOMMENDER_DENY_ALL, value)));
+
+    expect({ closed: [...result.denyEvery.keys()], denied: result.denied.filter((d) => d.to === recommender).map((d) => d.from) }).toStrictEqual(expected);
+  });
+
+  // A policy attached to the waypoint is applied by the waypoint, which reads the annotation as a sidecar does. Enforced,
+  // the empty rule refuses every call through the waypoint, which the callers in ambient mode alone take: those outside
+  // the mesh and the waypoint itself, which runs a proxy of its own, call recommender's pods straight.
+  const waypointDenyAll = authorizationPolicy('shop', 'waypoint-deny-all', { targetRefs: [{ group: 'gateway.networking.k8s.io', kind: 'Gateway', name: 'waypoint' }], action: 'DENY', rules: [{}] });
+  it.each<[string, string[]]>([
+    ...DRY_RUN_VALUES.map((value): [string, string[]] => [value, []]),
+    ...ENFORCED_VALUES.map((value): [string, string[]] => [value, [api, postgres, cart, frontend]]),
+  ])('a DENY policy at the waypoint with an empty rule, annotated istio.io/dry-run "%s", refuses these callers of recommender', (value, expected) => {
+    const result = evaluateAuthorizationPolicies(withPolicies(WAYPOINT_FOR_ALL, annotated(waypointDenyAll, value)));
+
+    expect(result.denied.filter((d) => d.to === recommender).map((d) => d.from)).toStrictEqual(expected);
   });
 });
 
@@ -422,4 +475,650 @@ it('lists a pair as refused only when Istio refuses it on every pod of the calle
     { from: postgres, to: cart },
     { from: recommender, to: cart },
   ]);
+});
+
+// Calls into a workload whose Service or pods use a waypoint. A caller in ambient mode may reach it through the
+// waypoint, where Istio judges a call in two steps: the policies attached at the waypoint, with the caller's identity,
+// then the workload's selector policies, as ztunnel applies them, with the waypoint's identity ("Waypoint proxies do not
+// impersonate the identity of the source workload", https://istio.io/latest/docs/ambient/usage/l4-policy/). A pair is
+// refused only when every way in its caller may take refuses it, and each edge says which way in it is about. A caller
+// with a sidecar or outside the mesh skips the waypoint ("Inbound",
+// https://istio.io/latest/docs/ambient/architecture/data-plane/), so its calls are judged as before. The waypoint is such
+// a caller: its pods run a proxy of their own, and the callee sees the waypoint's own identity, so a selector policy
+// that does not admit it refuses it like any other caller.
+describe('calls into a workload behind a waypoint', () => {
+  /** The edges into one callee: from, to, label, policies, depends, plain text, and the way in they say. */
+  const throughRows = (r: ClusterResources, to: string) =>
+    evaluateAuthorizationPolicies(r)
+      .edges.filter((e) => e.to === to)
+      .map((e) => [e.from, e.to, e.label, policiesOf(e), e.depends ?? '', e.plainText ?? '', e.way ?? '']);
+  /** The callers of the pairs into one callee that Istio refuses whole, sorted. */
+  const deniedInto = (r: ClusterResources, to: string) =>
+    evaluateAuthorizationPolicies(r)
+      .denied.filter((d) => d.to === to)
+      .map((d) => d.from)
+      .toSorted(compareText);
+  /** The callers of the pairs into one callee whose ways in give different answers, so a recorded call of one is not judged, sorted. */
+  const disagreeInto = (r: ClusterResources, to: string) =>
+    evaluateAuthorizationPolicies(r)
+      .waysDisagree.filter((d) => d.to === to)
+      .map((d) => d.from)
+      .toSorted(compareText);
+  /** A waypoint for all traffic, with waypoint-frontend: a caller in ambient mode passes it whichever address it calls. */
+  const allTraffic = withPolicies(WAYPOINT_FOR_ALL, WAYPOINT_FRONTEND);
+  /** The way in of a call through the waypoint to recommender's Service. */
+  const THROUGH_SERVICE = 'through waypoint shop / waypoint, to Service recommender';
+  /** `r` with the pods of one workload in this mesh mode. */
+  const withMeshOf = (r: ClusterResources, workload: string, mesh: Mesh): ClusterResources => ({ ...r, pods: r.pods.map((p) => (p.workload.name === workload ? { ...p, mesh } : p)) });
+  const getRecommend = { ...FRONTEND_ONLY, to: [{ operation: { methods: ['GET'], paths: ['/recommend'] } }] };
+  const recommenderGetAtService = authorizationPolicy('shop', 'recommender-get-at-service', { targetRefs: [{ group: '', kind: 'Service', name: 'recommender' }], rules: [getRecommend] });
+  const recommenderGetBySelector = authorizationPolicy('shop', 'recommender-get-by-selector', { selector: { matchLabels: { app: 'recommender' } }, rules: [getRecommend] });
+  const postgresApi = authorizationPolicy('payments', 'postgres-api', { selector: { matchLabels: { app: 'postgres' } }, rules: [{ from: [{ source: { principals: ['cluster.local/ns/payments/sa/api'] } }] }] });
+  const recommenderForIngress = authorizationPolicy('shop', 'recommender-for-ingress', {
+    targetRefs: [{ group: '', kind: 'Service', name: 'recommender' }],
+    rules: [{ from: [{ source: { principals: ['cluster.local/ns/ingress/sa/gateway'] } }] }],
+  });
+  /**
+   * WAYPOINT_SHOP with recommender's Service carrying `labels`, and the gateway an ingress gateway with a proxy: its pods
+   * carry the name of their Gateway, shop-ingress, as Istio labels the pods it deploys for one, and run a sidecar.
+   */
+  const ingressThrough = (labels: Labels): ClusterResources => ({
+    ...withServices(WAYPOINT_SHOP, service('shop', 'recommender', { app: 'recommender' }, labels)),
+    pods: WAYPOINT_SHOP.pods.map((p) => (p.workload.name === 'gateway' ? { ...p, mesh: 'sidecar' as const, labels: { ...p.labels, 'gateway.networking.k8s.io/gateway-name': 'shop-ingress' } } : p)),
+  });
+  /** A selector policy that admits the gateway and the waypoint, by their identities. */
+  const recommenderGatewayAndWaypoint = authorizationPolicy('shop', 'recommender-gateway-and-waypoint', {
+    selector: { matchLabels: { app: 'recommender' } },
+    rules: [{ from: [{ source: { principals: ['cluster.local/ns/ingress/sa/gateway', 'cluster.local/ns/shop/sa/waypoint'] } }] }],
+  });
+  /** A selector policy that admits the waypoint's identity alone, on port 8080, which ztunnel can read. */
+  const requireWaypointOn8080 = authorizationPolicy('shop', 'require-waypoint-on-8080', {
+    selector: { matchLabels: { app: 'recommender' } },
+    rules: [{ from: [{ source: { principals: ['cluster.local/ns/shop/sa/waypoint'] } }], to: [{ operation: { ports: ['8080'] } }] }],
+  });
+  /** WAYPOINT_SHOP with a second pod of its waypoint that runs as another service account, as while a rollout changes it. */
+  const twoWaypointAccounts: ClusterResources = {
+    ...WAYPOINT_SHOP,
+    pods: WAYPOINT_SHOP.pods.flatMap((p) => (p.workload.name === 'waypoint' ? [p, { ...p, name: 'waypoint-7d9b8c6f4-k5r2n', serviceAccount: 'waypoint-next' }] : [p])),
+  };
+  /** WAYPOINT_SHOP with a second Service of recommender, recommender-admin, which uses the same waypoint by its namespace's label. */
+  const twoServices = withServices(WAYPOINT_SHOP, service('shop', 'recommender-admin', { app: 'recommender' }));
+  const recommenderAdminAtService = authorizationPolicy('shop', 'recommender-admin-at-service', { targetRefs: [{ group: '', kind: 'Service', name: 'recommender-admin' }], rules: [FRONTEND_ONLY] });
+
+  it.each<[string, ClusterResources, string[][], string[]]>([
+    // The pairing of the rows below: the same mesh with no waypoint, where ztunnel applies recommender-frontend to every caller.
+    ['a selector policy, and no waypoint', withPolicies(AMBIENT_SHOP, RECOMMENDER_FRONTEND), [[frontend, recommender, 'any request', 'recommender-frontend', '', '', '']], [gateway, coredns, api, postgres, cart]],
+    // The policy at the Service admits frontend alone through the waypoint, and nothing decides the calls straight to the
+    // pods, so every caller still gets in that way and no pair is refused.
+    ['a policy at its Service only', withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE), [[frontend, recommender, 'any request', 'recommender-at-service', '', '', THROUGH_SERVICE]], []],
+    // Through the waypoint require-waypoint sees the waypoint's identity and admits it, so frontend gets in; straight to
+    // the pods it admits the waypoint's own calls alone. The other callers are refused both ways, as with no waypoint.
+    [
+      'a policy at its Service, and the selector policy Istio advises',
+      withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE, REQUIRE_WAYPOINT),
+      [
+        [frontend, recommender, 'any request', 'recommender-at-service,require-waypoint', '', '', THROUGH_SERVICE],
+        [waypointId, recommender, 'any request', 'require-waypoint', '', '', ''],
+      ],
+      [gateway, coredns, api, postgres, cart],
+    ],
+    // The waypoint reads the whole rule, method and path included, so frontend gets in for that request.
+    ['a policy at its Service that names a method and a path', withPolicies(WAYPOINT_SHOP, recommenderGetAtService), [[frontend, recommender, 'GET /recommend', 'recommender-get-at-service', '', '', THROUGH_SERVICE]], []],
+    // Its pairing: ztunnel drops an ALLOW rule that names a method or a path, so the same rule by a selector admits nobody.
+    ['the same rule by a selector, and no waypoint', withPolicies(AMBIENT_SHOP, recommenderGetBySelector), [], [gateway, coredns, api, postgres, cart, frontend]],
+    // Through the waypoint recommender-frontend sees the waypoint's identity and refuses every call; straight to the pods
+    // it admits frontend alone, and refuses the waypoint's own calls too.
+    [
+      'a selector policy, with calls straight to the pods beside those through the waypoint',
+      withPolicies(WAYPOINT_SHOP, RECOMMENDER_FRONTEND),
+      [[frontend, recommender, 'any request', 'recommender-frontend', '', '', 'straight to its pods']],
+      [gateway, coredns, api, postgres, cart, waypointId],
+    ],
+    // A caller with a sidecar skips the waypoint, so the policy at the Service never meets frontend's calls; with
+    // require-waypoint they are refused at the pods ("Sidecar mode workloads bypass the waypoint",
+    // https://istio.io/latest/docs/ambient/migrate/migrate-policies/).
+    ['frontend with a sidecar, and a policy at its Service', withPolicies(withMeshOf(WAYPOINT_SHOP, 'frontend', 'sidecar'), RECOMMENDER_AT_SERVICE), [], []],
+    [
+      'frontend with a sidecar, a policy at its Service, and the selector policy Istio advises',
+      withPolicies(withMeshOf(WAYPOINT_SHOP, 'frontend', 'sidecar'), RECOMMENDER_AT_SERVICE, REQUIRE_WAYPOINT),
+      [[waypointId, recommender, 'any request', 'require-waypoint', '', '', '']],
+      [gateway, coredns, api, postgres, cart, frontend],
+    ],
+    // A caller in ambient mode passes the waypoint whichever address it calls, so the two ways in through it are one
+    // edge; the callers outside the mesh and with a sidecar skip it, and nothing refuses them at the pods.
+    ['a policy at a waypoint for all traffic', allTraffic, [[frontend, recommender, 'any request', 'waypoint-frontend', '', '', 'through waypoint shop / waypoint']], [api, postgres, cart]],
+    // Through the waypoint the gateway gets in, and straight to the pods require-waypoint refuses it. Which way it takes
+    // is istiod's ENABLE_INGRESS_WAYPOINT_ROUTING, which netatlas does not read, so the pair is not refused and its edge
+    // depends on the request.
+    [
+      'an ingress gateway that may pass the waypoint, a policy at its Service for it, and the selector policy Istio advises',
+      withPolicies(ingressThrough({ 'istio.io/ingress-use-waypoint': 'true' }), recommenderForIngress, REQUIRE_WAYPOINT),
+      [
+        [gateway, recommender, 'any request', 'recommender-for-ingress,require-waypoint', DEPENDS, '', `${THROUGH_SERVICE}, if istiod sends ingress calls through waypoints`],
+        [waypointId, recommender, 'any request', 'require-waypoint', '', '', ''],
+      ],
+      [coredns, api, postgres, cart, frontend],
+    ],
+    // The gateway gets in both ways: straight to the pods, and through the waypoint, where nothing is attached and the pods
+    // admit the waypoint's identity. Both ways give the same answer, so it holds whichever way istiod sends the call, and
+    // neither line depends on the request. The callers in ambient mode get in through the waypoint alone.
+    [
+      'an ingress gateway that may pass the waypoint, and a selector policy that admits it and the waypoint: its ways agree',
+      withPolicies(ingressThrough({ 'istio.io/ingress-use-waypoint': 'true' }), recommenderGatewayAndWaypoint),
+      [
+        [gateway, recommender, 'any request', 'recommender-gateway-and-waypoint', '', '', 'straight to its pods'],
+        [gateway, recommender, 'any request', 'recommender-gateway-and-waypoint', '', '', `${THROUGH_SERVICE}, if istiod sends ingress calls through waypoints`],
+        [api, recommender, 'any request', 'recommender-gateway-and-waypoint', '', '', THROUGH_SERVICE],
+        [postgres, recommender, 'any request', 'recommender-gateway-and-waypoint', '', '', THROUGH_SERVICE],
+        [cart, recommender, 'any request', 'recommender-gateway-and-waypoint', '', '', THROUGH_SERVICE],
+        [frontend, recommender, 'any request', 'recommender-gateway-and-waypoint', '', '', THROUGH_SERVICE],
+        [waypointId, recommender, 'any request', 'recommender-gateway-and-waypoint', '', '', ''],
+      ],
+      [coredns],
+    ],
+    // Through the waypoint the policy at the Service and the selector policy let the gateway in; straight to the pods the
+    // selector policy alone does. The ways name different policies, and which one the gateway takes is istiod's setting,
+    // so every line from it depends on the request, the one straight to the pods too.
+    [
+      'an ingress gateway that may pass the waypoint, a policy at its Service for it, and a selector policy that admits it and the waypoint: its ways differ',
+      withPolicies(ingressThrough({ 'istio.io/ingress-use-waypoint': 'true' }), recommenderForIngress, recommenderGatewayAndWaypoint),
+      [
+        [gateway, recommender, 'any request', 'recommender-gateway-and-waypoint', DEPENDS, '', 'straight to its pods'],
+        [gateway, recommender, 'any request', 'recommender-for-ingress,recommender-gateway-and-waypoint', DEPENDS, '', `${THROUGH_SERVICE}, if istiod sends ingress calls through waypoints`],
+        [waypointId, recommender, 'any request', 'recommender-gateway-and-waypoint', '', '', ''],
+      ],
+      [coredns, api, postgres, cart, frontend],
+    ],
+    // require-waypoint admits one of the two identities the waypoint's pods run as, and netatlas cannot tell which pod a
+    // call passes. So frontend's call through the waypoint, which the policy at the Service lets in, depends on the
+    // request: neither allowed nor refused. Straight to the pods, the waypoint's pods that run as the account
+    // require-waypoint names get in, so the waypoint's pair is not refused.
+    [
+      'a waypoint whose pods run as two service accounts, a policy at its Service, and the selector policy Istio advises for one of them',
+      withPolicies(twoWaypointAccounts, RECOMMENDER_AT_SERVICE, REQUIRE_WAYPOINT),
+      [
+        [frontend, recommender, 'any request', 'recommender-at-service,require-waypoint', DEPENDS, '', THROUGH_SERVICE],
+        [waypointId, recommender, 'any request', 'require-waypoint', '', '', ''],
+      ],
+      [gateway, coredns, api, postgres, cart],
+    ],
+    // netatlas sees no pod of the waypoint, so it does not know the identity require-waypoint asks for: frontend's call
+    // through the waypoint depends on the request, and is never allowed on a guessed identity.
+    [
+      'a waypoint with no pod netatlas sees, a policy at its Service, and the selector policy Istio advises',
+      withPolicies(WAYPOINT_UNSEEN, RECOMMENDER_AT_SERVICE, REQUIRE_WAYPOINT),
+      [[frontend, recommender, 'any request', 'recommender-at-service,require-waypoint', DEPENDS, '', THROUGH_SERVICE]],
+      [gateway, coredns, api, postgres, cart],
+    ],
+    // recommender's pods run outside the mesh, so no proxy of them applies recommender-frontend: through the waypoint the
+    // policy at its Service alone decides, and nothing decides the calls straight to the pods.
+    [
+      'recommender outside the mesh, a policy at its Service, and a selector policy no proxy of it enforces',
+      withPolicies(withMeshOf(WAYPOINT_SHOP, 'recommender', 'none'), RECOMMENDER_AT_SERVICE, RECOMMENDER_FRONTEND),
+      [[frontend, recommender, 'any request', 'recommender-at-service', '', '', THROUGH_SERVICE]],
+      [],
+    ],
+    // The policy at the Service lets frontend in for any request, and the selector policy then admits the waypoint's
+    // identity on port 8080 alone, so the line says what the second step lets in.
+    [
+      'a policy at its Service for any request, and a selector policy that admits the waypoint on one port',
+      withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE, requireWaypointOn8080),
+      [
+        [frontend, recommender, 'port 8080', 'recommender-at-service,require-waypoint-on-8080', '', '', THROUGH_SERVICE],
+        [waypointId, recommender, 'port 8080', 'require-waypoint-on-8080', '', '', ''],
+      ],
+      [gateway, coredns, api, postgres, cart],
+    ],
+    // Both steps name some requests, and only those both name get in, which no one label says: the line keeps what the
+    // policy at the Service names, and depends on the request.
+    [
+      'a policy at its Service that names a method and a path, and a selector policy that admits the waypoint on one port',
+      withPolicies(WAYPOINT_SHOP, recommenderGetAtService, requireWaypointOn8080),
+      [
+        [frontend, recommender, 'GET /recommend', 'recommender-get-at-service,require-waypoint-on-8080', DEPENDS, '', THROUGH_SERVICE],
+        [waypointId, recommender, 'port 8080', 'require-waypoint-on-8080', '', '', ''],
+      ],
+      [gateway, coredns, api, postgres, cart],
+    ],
+    // Each of recommender's two Services has its own policy for frontend at the same waypoint. The two ways through the
+    // waypoint let frontend in by different policies, so each keeps its own line.
+    [
+      'two Services that use the waypoint, each with its own policy for frontend',
+      withPolicies(twoServices, RECOMMENDER_AT_SERVICE, recommenderAdminAtService),
+      [
+        [frontend, recommender, 'any request', 'recommender-at-service', '', '', THROUGH_SERVICE],
+        [frontend, recommender, 'any request', 'recommender-admin-at-service', '', '', 'through waypoint shop / waypoint, to Service recommender-admin'],
+      ],
+      [],
+    ],
+    // One policy at the waypoint decides both ways alike, so they are one line.
+    ['two Services that use the waypoint, and one policy at the waypoint for frontend', withPolicies(twoServices, WAYPOINT_FRONTEND), [[frontend, recommender, 'any request', 'waypoint-frontend', '', '', 'through waypoint shop / waypoint']], []],
+  ])('into recommender: %s', (_name, r, edges, denied) => {
+    expect([throughRows(r, recommender), deniedInto(r, recommender)]).toStrictEqual([edges, denied]);
+  });
+
+  // A waypoint of another namespace: payments/postgres's Service uses the waypoint of shop.
+  it.each<[string, ClusterResources, string[][], string[]]>([
+    [
+      'a policy at the waypoint of another namespace',
+      withPolicies(POSTGRES_THROUGH_SHOP, WAYPOINT_API),
+      [[api, postgres, 'any request', 'waypoint-api', '', '', 'through waypoint shop / waypoint, to Service postgres']],
+      [],
+    ],
+    // Its pairing: the same rule by a selector, and no waypoint.
+    ['the same rule by a selector, and no waypoint', withPolicies(AMBIENT_SHOP, postgresApi), [[api, postgres, 'any request', 'postgres-api', '', '', '']], [gateway, coredns, cart, frontend, recommender]],
+  ])('into postgres: %s', (_name, r, edges, denied) => {
+    expect([throughRows(r, postgres), deniedInto(r, postgres)]).toStrictEqual([edges, denied]);
+  });
+
+  // ztunnel sends a call addressed to a Service through that Service's waypoint, and through the pod's waypoint only a
+  // call addressed to the pod itself (src/proxy/outbound.rs, ztunnel 1.32.0). So a Service with a cluster IP and no
+  // waypoint is a way straight to every pod it selects, whatever other pods it selects or leaves out, and a pair is
+  // refused for certain only where every pod of the callee refuses it every way in. A Service with no selector may send
+  // calls to any pod of its namespace, so netatlas cannot tell that it is no way straight, and never refuses for certain
+  // on that account. A Service with no cluster IP (headless, or an ExternalName) is no way straight: a call to it is
+  // addressed to a pod, and passes the pod's waypoint.
+  describe('the ways straight to some of its pods, by Services that use no waypoint', () => {
+    /** At the waypoint shop/waypoint, a DENY of frontend: every call from frontend that passes the waypoint is refused. */
+    const waypointDenyFrontend = authorizationPolicy('shop', 'waypoint-deny-frontend', {
+      targetRefs: [{ group: 'gateway.networking.k8s.io', kind: 'Gateway', name: 'waypoint' }],
+      action: 'DENY',
+      rules: [FRONTEND_ONLY],
+    });
+    /** WAYPOINT_FOR_ALL with recommender's two pods, slot a and slot b, these Services, and the DENY at the waypoint. */
+    const twoSlots = (...services: readonly ServiceInfo[]): ClusterResources =>
+      withPolicies(
+        withServices(recommenderAs(WAYPOINT_FOR_ALL, ['recommender-8f6b5d4c7-z5p9k', { slot: 'a' }], ['recommender-8f6b5d4c7-c4n7r', { slot: 'b' }]), ...services),
+        waypointDenyFrontend,
+      );
+    /**
+     * WAYPOINT_SHOP with a waypoint for calls to pods alone, so no Service of shop uses it and recommender's pods do, and
+     * recommender's two ReplicaSets each with its own Service, as a progressive rollout makes them: no Service selects
+     * every pod of recommender.
+     */
+    const twoReplicaSets: ClusterResources = withPolicies(
+      withServices(
+        {
+          ...recommenderAs(
+            withGateways(WAYPOINT_SHOP, gatewayObject('shop', 'waypoint', { labels: { 'istio.io/waypoint-for': 'workload' } })),
+            ['recommender-8f6b5d4c7-z5p9k', { 'pod-template-hash': '8f6b5d4c7' }],
+            ['recommender-6d9c7b8f5-q8w3n', { 'pod-template-hash': '6d9c7b8f5' }],
+          ),
+          services: WAYPOINT_SHOP.services.filter((s) => s.name !== 'recommender'),
+        },
+        service('shop', 'recommender-stable', { app: 'recommender', 'pod-template-hash': '8f6b5d4c7' }),
+        service('shop', 'recommender-canary', { app: 'recommender', 'pod-template-hash': '6d9c7b8f5' }),
+      ),
+      waypointDenyFrontend,
+    );
+    const noWaypoint = { 'istio.io/use-waypoint': 'none' };
+
+    it.each<[string, ClusterResources, string[]]>([
+      // frontend's call to recommender-a passes no waypoint and reaches slot a straight, where nothing refuses it.
+      ['a Service that selects one pod of two and uses no waypoint: frontend reaches that pod straight', twoSlots(service('shop', 'recommender-a', { slot: 'a' }, noWaypoint)), []],
+      // Each pod is reached straight through the Service of its ReplicaSet, which uses no waypoint.
+      ['a Service per ReplicaSet and none that selects every pod: frontend reaches each pod straight', twoReplicaSets, []],
+      // A call to legacy passes no waypoint, and netatlas does not read which pods it reaches.
+      ['a Service with a cluster IP and no selector, which uses no waypoint: netatlas cannot tell, so frontend is not refused for certain', twoSlots(service('shop', 'legacy', {}, noWaypoint)), []],
+      // The pairing: with no cluster IP, a call to legacy is addressed to a pod and passes the pod's waypoint.
+      ['a Service with no cluster IP and no selector, as an ExternalName Service is: frontend is refused', twoSlots(service('shop', 'legacy', {}, noWaypoint, true)), [frontend]],
+      // A call to recommender-a passes waypoint-b, where nothing is attached, and the pods then admit waypoint-b's identity.
+      [
+        'a Service that selects one pod of two and uses a second waypoint: frontend gets in through that waypoint',
+        withGateways(twoSlots(service('shop', 'recommender-a', { slot: 'a' }, { 'istio.io/use-waypoint': 'waypoint-b' })), gatewayObject('shop', 'waypoint-b')),
+        [],
+      ],
+    ])('into recommender: %s', (_name, r, denied) => {
+      expect(deniedInto(r, recommender)).toStrictEqual(denied);
+    });
+
+    // recommender's pods use the waypoint by their own label, and its only Service is headless with no label of its own:
+    // every call to recommender is addressed to a pod and passes the waypoint, which refuses frontend's calls, so no edge
+    // says frontend reaches the pods straight. The pods' selector policy then sees the waypoint's identity, not the caller's,
+    // and refuses every other caller in ambient mode.
+    it('into recommender: a headless Service, and pods that use a waypoint for calls to pods: no way straight, and frontend is refused', () => {
+      const r = withPolicies(
+        withServices(
+          recommenderAs({ ...WAYPOINT_FOR_ALL, namespaces: AMBIENT_SHOP.namespaces }, ['recommender-8f6b5d4c7-z5p9k', { 'istio.io/use-waypoint': 'waypoint' }]),
+          service('shop', 'recommender', { app: 'recommender' }, {}, true),
+        ),
+        RECOMMENDER_FRONTEND,
+        waypointDenyFrontend,
+      );
+
+      expect([throughRows(r, recommender), deniedInto(r, recommender)]).toStrictEqual([[], [gateway, coredns, api, postgres, cart, frontend, waypointId]]);
+    });
+
+    // A Service with a cluster IP and no selector that names a waypoint sends its calls through that waypoint to pods
+    // netatlas does not read. netatlas counts it for the pods of its own namespace only, though Istio sends its calls to
+    // whichever pods its EndpointSlices name, in any namespace. Where nothing at that waypoint refuses a caller, the
+    // call reaches the pod carrying the waypoint's identity, not the caller's ("Waypoint proxies do not impersonate the
+    // identity of the source workload", https://istio.io/latest/docs/ambient/usage/l4-policy/). So neither a DENY at the
+    // pods' own waypoint nor a selector policy that names the caller refuses that call, and no pair into a workload of
+    // the namespace from a caller that may pass a waypoint is refused for certain while the Service exists. With no
+    // cluster IP, a call to it is addressed to a pod and passes the pod's waypoint; netatlas does not count a Service of
+    // another namespace.
+    describe('a Service with no selector that names a waypoint', () => {
+      const useB = { 'istio.io/use-waypoint': 'waypoint-b' };
+      /** WAYPOINT_FOR_ALL with the DENY at shop/waypoint, a second waypoint, shop/waypoint-b, where nothing is attached, and these Services. */
+      const throughB = (...services: readonly ServiceInfo[]): ClusterResources =>
+        withPolicies(withGateways(withServices(WAYPOINT_FOR_ALL, ...services), gatewayObject('shop', 'waypoint-b')), waypointDenyFrontend);
+      /** A DENY of frontend by a selector: ztunnel applies it at recommender's pods, to the identity a call carries there. */
+      const recommenderDenyFrontend = authorizationPolicy('shop', 'recommender-deny-frontend', {
+        selector: { matchLabels: { app: 'recommender' } },
+        action: 'DENY',
+        rules: [FRONTEND_ONLY],
+      });
+      /** `r` with recommender's pod and Service on no waypoint, and recommender-deny-frontend, which closes it to frontend. */
+      const closedBySelector = (r: ClusterResources): ClusterResources => withPolicies(recommenderWithoutWaypoint(r), recommenderDenyFrontend);
+
+      it.each<[string, ClusterResources, string[]]>([
+        // The pairing: every way in to recommender passes the waypoint, whose DENY refuses frontend.
+        ['its pods use the waypoint, and no Service with no selector: frontend is refused', throughB(), [frontend]],
+        // A call to legacy passes waypoint-b, where nothing refuses it, and recommender has no selector policy.
+        [
+          'its pods use the waypoint, and a Service with a cluster IP and no selector uses a second one: frontend is not refused for certain',
+          throughB(service('shop', 'legacy', {}, useB)),
+          [],
+        ],
+        // The pairing: the one way in goes straight to the pods, where recommender-deny-frontend sees frontend's identity.
+        ['its pods use no waypoint and a selector DENY names frontend, and no Service with no selector: frontend is refused', closedBySelector(throughB()), [frontend]],
+        // A call to legacy passes waypoint-b, where nothing refuses it, and reaches the pods with waypoint-b's identity,
+        // which recommender-deny-frontend does not name.
+        [
+          'its pods use no waypoint and a selector DENY names frontend, and a Service with a cluster IP and no selector uses a waypoint: frontend is not refused for certain',
+          closedBySelector(throughB(service('shop', 'legacy', {}, useB))),
+          [],
+        ],
+        ['a Service with no cluster IP and no selector uses a second waypoint: frontend is refused', throughB(service('shop', 'legacy', {}, useB, true)), [frontend]],
+        [
+          'a Service of another namespace, with a cluster IP and no selector, uses a waypoint there: frontend is refused',
+          withPolicies(withGateways(withServices(WAYPOINT_FOR_ALL, service('payments', 'legacy', {}, useB)), gatewayObject('payments', 'waypoint-b')), waypointDenyFrontend),
+          [frontend],
+        ],
+      ])('into recommender: %s', (_name, r, denied) => {
+        expect(deniedInto(r, recommender)).toStrictEqual(denied);
+      });
+
+      // frontend is refused on every way netatlas judges, and the way through legacy, which it cannot judge, may let it in.
+      // The pair is then among those whose ways disagree, so a call Kubescape saw from frontend to recommender is not
+      // evaluated, as where the ways it judges differ.
+      it.each<[string, ClusterResources, string[]]>([
+        // The pairing: every way in refuses frontend, so the ways agree.
+        ['its pods use the waypoint, and no Service with no selector: none', throughB(), []],
+        ['its pods use the waypoint, and a Service with a cluster IP and no selector uses a second one: frontend', throughB(service('shop', 'legacy', {}, useB)), [frontend]],
+      ])('the pairs into recommender whose ways disagree: %s', (_name, r, waysDisagree) => {
+        expect(disagreeInto(r, recommender)).toStrictEqual(waysDisagree);
+      });
+
+      /** edge-gw, a Gateway of class edge, whose enforcement netatlas does not read. */
+      const edgeGateway = gatewayObject('shop', 'edge-gw', { className: 'edge', labels: {}, listeners: [{ port: 80, protocol: 'HTTP', from: 'Same' }] });
+      /** `r` with the class edge beside istiod's waypoint class. */
+      const withEdgeClass = (r: ClusterResources): ClusterResources => ({ ...r, gatewayClasses: [ISTIO_WAYPOINT_CLASS, { name: 'edge', controllerName: 'example.net/edge-controller', labels: {} }] });
+      const EDGE_REASON = "its waypoint shop / edge-gw is a Gateway of class edge, which Istio's waypoint controller does not run, and netatlas does not read what it enforces";
+      const CANARY_REASON = 'its Service legacy sends a share of its calls to a second waypoint, shop / waypoint-c (istio.io/use-waypoint-canary)';
+
+      // legacy names edge-gw, so netatlas cannot tell whether a waypoint takes the calls to legacy. legacy then counts as
+      // a way that may reach recommender's pods straight, where nothing refuses frontend, so frontend's ways disagree,
+      // and the reason is the one its binding gives, about legacy.
+      it('into recommender: a Service with no selector whose waypoint netatlas cannot tell: the reason names it, and frontend is not refused for certain', () => {
+        const r = withEdgeClass(
+          withPolicies(withGateways(withServices(WAYPOINT_FOR_ALL, service('shop', 'legacy', {}, { 'istio.io/use-waypoint': 'edge-gw' })), edgeGateway), waypointDenyFrontend),
+        );
+
+        expect({ notKnown: workloadWays(r, recommender).notKnown, refused: deniedInto(r, recommender), waysDisagree: disagreeInto(r, recommender) }).toStrictEqual({
+          notKnown: [{ service: 'legacy', reason: EDGE_REASON }],
+          refused: [],
+          waysDisagree: [frontend],
+        });
+      });
+
+      // Where netatlas cannot tell legacy's waypoint, legacy still sends its calls through a proxy whose policies netatlas
+      // does not judge: a share to waypoint-b and the rest to its canary, waypoint-c, or all to edge-gw. Nothing there
+      // that netatlas knows of refuses frontend, and the call reaches the pods carrying that proxy's identity, which
+      // neither waypoint-deny-frontend nor recommender-deny-frontend names. So frontend, in ambient mode, is not refused
+      // for certain however recommender's own pods and Service are bound, a call of it recorded is not judged, and each
+      // workload of shop gives the reason legacy's binding gives, about legacy, as for a Service whose waypoint netatlas
+      // cannot tell that selects the pods.
+      it.each<[string, ClusterResources, { notKnown: { service?: string; reason: string }[]; refused: string[]; waysDisagree: string[] }]>([
+        // The pairing: both waypoint-deny-frontend and recommender-deny-frontend refuse frontend every way in.
+        [
+          'no Service with no selector: frontend is refused',
+          withPolicies(WAYPOINT_FOR_ALL, waypointDenyFrontend, recommenderDenyFrontend),
+          { notKnown: [], refused: [frontend], waysDisagree: [] },
+        ],
+        [
+          'a Service with a cluster IP and no selector, on waypoint-b with the canary waypoint-c: frontend is not refused for certain',
+          withPolicies(
+            withGateways(
+              withServices(WAYPOINT_FOR_ALL, service('shop', 'legacy', {}, { 'istio.io/use-waypoint': 'waypoint-b', 'istio.io/use-waypoint-canary': 'waypoint-c' })),
+              gatewayObject('shop', 'waypoint-b'),
+              gatewayObject('shop', 'waypoint-c'),
+            ),
+            waypointDenyFrontend,
+            recommenderDenyFrontend,
+          ),
+          { notKnown: [{ service: 'legacy', reason: CANARY_REASON }], refused: [], waysDisagree: [frontend] },
+        ],
+        [
+          'a Service with a cluster IP and no selector, on a Gateway of another class: frontend is not refused for certain',
+          withEdgeClass(
+            withPolicies(withGateways(withServices(WAYPOINT_FOR_ALL, service('shop', 'legacy', {}, { 'istio.io/use-waypoint': 'edge-gw' })), edgeGateway), waypointDenyFrontend, recommenderDenyFrontend),
+          ),
+          { notKnown: [{ service: 'legacy', reason: EDGE_REASON }], refused: [], waysDisagree: [frontend] },
+        ],
+        // recommender's pods and Service on no waypoint: the one way in that netatlas judges is straight to the pods.
+        [
+          "the canary Service, recommender's pods and Service on no waypoint: frontend is not refused for certain",
+          closedBySelector(
+            withPolicies(
+              withGateways(
+                withServices(WAYPOINT_FOR_ALL, service('shop', 'legacy', {}, { 'istio.io/use-waypoint': 'waypoint-b', 'istio.io/use-waypoint-canary': 'waypoint-c' })),
+                gatewayObject('shop', 'waypoint-b'),
+                gatewayObject('shop', 'waypoint-c'),
+              ),
+              waypointDenyFrontend,
+            ),
+          ),
+          { notKnown: [{ service: 'legacy', reason: CANARY_REASON }], refused: [], waysDisagree: [frontend] },
+        ],
+      ])('into recommender, by a Service with no selector whose waypoint netatlas cannot tell: %s', (_name, r, expected) => {
+        expect({ notKnown: workloadWays(r, recommender).notKnown, refused: deniedInto(r, recommender), waysDisagree: disagreeInto(r, recommender) }).toStrictEqual(expected);
+      });
+
+      // Only a caller whose calls to a Service may pass a waypoint takes the way through legacy: a pod in ambient mode,
+      // and an ingress gateway with a proxy where legacy asks for it (istio.io/ingress-use-waypoint). In WAYPOINT_FOR_ALL
+      // gateway and coredns run outside the mesh, and the waypoint's own proxy calls pods straight: each has the one way
+      // in straight to recommender's pods, where recommender-frontend refuses it for certain. frontend, cart, api and
+      // postgres run in ambient mode, and every way netatlas judges refuses them: frontend's passes the waypoint, whose
+      // identity recommender-frontend refuses too.
+      describe('callers that never pass a waypoint, by recommender-frontend', () => {
+        /** WAYPOINT_FOR_ALL with recommender-frontend, and legacy on waypoint-b with these labels. */
+        const legacyOnB = (labels: Labels = {}): ClusterResources =>
+          withPolicies(withGateways(withServices(WAYPOINT_FOR_ALL, service('shop', 'legacy', {}, { ...useB, ...labels })), gatewayObject('shop', 'waypoint-b')), RECOMMENDER_FRONTEND);
+        /** `r` with one workload's pods run with a sidecar, and labelled as Istio labels the pods of the Gateway it deploys for `gatewayName`. */
+        const withSidecar = (r: ClusterResources, workload: string, gatewayName?: string): ClusterResources => ({
+          ...r,
+          pods: r.pods.map((p) =>
+            p.workload.name === workload ? { ...p, mesh: 'sidecar' as const, labels: { ...p.labels, ...(gatewayName ? { 'gateway.networking.k8s.io/gateway-name': gatewayName } : {}) } } : p,
+          ),
+        });
+
+        it.each<[string, ClusterResources, { refused: string[]; waysDisagree: string[] }]>([
+          // The pairing: no way in that netatlas cannot judge, so every caller is refused for certain.
+          ['no Service with no selector', withPolicies(WAYPOINT_FOR_ALL, RECOMMENDER_FRONTEND), { refused: [gateway, coredns, api, postgres, cart, frontend, waypointId], waysDisagree: [] }],
+          ['legacy on waypoint-b: the callers in ambient mode are not refused for certain', legacyOnB(), { refused: [gateway, coredns, waypointId], waysDisagree: [api, postgres, cart, frontend] }],
+          ['legacy on waypoint-b, and api with a sidecar: api is refused for certain', withSidecar(legacyOnB(), 'api'), { refused: [gateway, coredns, api, waypointId], waysDisagree: [postgres, cart, frontend] }],
+          [
+            'legacy on waypoint-b, and gateway an ingress gateway with a proxy that legacy does not ask to pass its waypoint: gateway is refused for certain',
+            withSidecar(legacyOnB(), 'gateway', 'shop-ingress'),
+            { refused: [gateway, coredns, waypointId], waysDisagree: [api, postgres, cart, frontend] },
+          ],
+          [
+            'legacy on waypoint-b, and gateway an ingress gateway with a proxy that legacy asks to pass its waypoint: gateway is not refused for certain',
+            withSidecar(legacyOnB({ 'istio.io/ingress-use-waypoint': 'true' }), 'gateway', 'shop-ingress'),
+            { refused: [coredns, waypointId], waysDisagree: [gateway, api, postgres, cart, frontend] },
+          ],
+        ])('into recommender: %s', (_name, r, expected) => {
+          expect({ refused: deniedInto(r, recommender), waysDisagree: disagreeInto(r, recommender) }).toStrictEqual(expected);
+        });
+      });
+    });
+  });
+
+  // The waypoint takes all traffic, so a caller in ambient mode reaches recommender's pods through it alone: addressed to
+  // the Service, where waypoint-frontend and recommender-for-cart both apply, or to a pod, where waypoint-frontend applies
+  // and Istio's documentation does not say whether recommender-for-cart does. That way is judged with and without it:
+  // refused only where both refuse, allowed only where both allow, and otherwise depending on the request.
+  describe('a call addressed to its pods, where a policy at its Service may or may not apply', () => {
+    const recommenderForCart = authorizationPolicy('shop', 'recommender-for-cart', {
+      targetRefs: [{ group: '', kind: 'Service', name: 'recommender' }],
+      rules: [{ from: [{ source: { principals: ['cluster.local/ns/shop/sa/cart'] } }] }],
+    });
+    const withBoth = withPolicies(allTraffic, recommenderForCart);
+    it.each<[string, string, string[][], boolean]>([
+      // waypoint-frontend lets frontend in whichever way, so its two ways agree and are one line.
+      ['both let frontend in: allowed', frontend, [[frontend, recommender, 'any request', 'waypoint-frontend', '', '', 'through waypoint shop / waypoint']], false],
+      // Only recommender-for-cart lets cart in: addressed to the Service it gets in, addressed to a pod it depends on the request.
+      [
+        'one lets cart in and the other refuses it: depends on the request',
+        cart,
+        [
+          [cart, recommender, 'any request', 'recommender-for-cart', '', '', THROUGH_SERVICE],
+          [cart, recommender, 'any request', 'recommender-for-cart', DEPENDS, '', 'through waypoint shop / waypoint, to its pods'],
+        ],
+        false,
+      ],
+      ['neither lets api in: refused', api, [], true],
+    ])('%s', (_name, caller, edges, refused) => {
+      expect([throughRows(withBoth, recommender).filter(([from]) => from === caller), deniedInto(withBoth, recommender).includes(caller)]).toStrictEqual([edges, refused]);
+    });
+
+    // Where both readings let the caller in for any request, for certain, it is allowed whichever Istio applies, though by
+    // different policies: the line names the policies of both, and depending on the request would be false. Where one of
+    // them lets it in only for some requests, or only depending on the request, it depends on the request. Each row gives
+    // every line into recommender, the callers refused, and the callers whose ways in give different answers.
+    const waypointFrontendWithHeader = authorizationPolicy('shop', 'waypoint-frontend-with-header', {
+      targetRefs: [{ group: 'gateway.networking.k8s.io', kind: 'Gateway', name: 'waypoint' }],
+      rules: [{ ...FRONTEND_ONLY, when: [{ key: 'request.headers[x-team]', values: ['shop'] }] }],
+    });
+    const waypointFrontendGet = authorizationPolicy('shop', 'waypoint-frontend-get', { targetRefs: [{ group: 'gateway.networking.k8s.io', kind: 'Gateway', name: 'waypoint' }], rules: [getRecommend] });
+    it.each<[string, ClusterResources, { lines: string[][]; refused: string[]; waysDisagree: string[] }]>([
+      // Without recommender-at-service waypoint-frontend lets frontend in for any request, and with it both policies do.
+      // The way to the pods then gives the answer of the way to the Service, so the two agree and are one line.
+      [
+        'both let frontend in for any request, by different policies: allowed, by both',
+        withPolicies(allTraffic, RECOMMENDER_AT_SERVICE),
+        { lines: [[frontend, recommender, 'any request', 'recommender-at-service,waypoint-frontend', '', '', 'through waypoint shop / waypoint']], refused: [api, postgres, cart], waysDisagree: [] },
+      ],
+      // Nothing is attached to the waypoint's Gateway, so without recommender-get-at-service every request gets in, and with
+      // it GET /recommend alone. The callers it does not name are let in one way and refused the other, so they depend too.
+      [
+        'both let frontend in, one of them only for GET /recommend: depends on the request',
+        withPolicies(WAYPOINT_FOR_ALL, recommenderGetAtService),
+        {
+          lines: [
+            [frontend, recommender, 'GET /recommend', 'recommender-get-at-service', '', '', THROUGH_SERVICE],
+            [frontend, recommender, 'GET /recommend', 'recommender-get-at-service', DEPENDS, '', 'through waypoint shop / waypoint, to its pods'],
+          ],
+          refused: [],
+          waysDisagree: [api, postgres, cart, frontend],
+        },
+      ],
+      // waypoint-frontend-with-header lets frontend in for any request only where a header holds, which netatlas cannot
+      // see: without recommender-at-service frontend gets in depending on the request, so the call to a pod does too. To
+      // the Service, recommender-at-service lets it in for any request whatever the header.
+      [
+        'both let frontend in for any request, one of them only depending on the request: depends on the request',
+        withPolicies(WAYPOINT_FOR_ALL, waypointFrontendWithHeader, RECOMMENDER_AT_SERVICE),
+        {
+          lines: [
+            [frontend, recommender, 'any request', 'recommender-at-service,waypoint-frontend-with-header', '', '', THROUGH_SERVICE],
+            [frontend, recommender, 'any request', 'recommender-at-service,waypoint-frontend-with-header', DEPENDS, '', 'through waypoint shop / waypoint, to its pods'],
+          ],
+          refused: [api, postgres, cart],
+          waysDisagree: [frontend],
+        },
+      ],
+      // The other way round from GET /recommend above: without recommender-at-service, waypoint-frontend-get lets frontend
+      // in for GET /recommend alone, and with it for any request. The call to a pod depends on the request, so its ways
+      // differ from those to the Service and stay apart.
+      [
+        'both let frontend in, the one without the policy at its Service only for GET /recommend: depends on the request',
+        withPolicies(WAYPOINT_FOR_ALL, waypointFrontendGet, RECOMMENDER_AT_SERVICE),
+        {
+          lines: [
+            [frontend, recommender, 'GET /recommend', 'waypoint-frontend-get', '', '', THROUGH_SERVICE],
+            [frontend, recommender, 'GET /recommend', 'waypoint-frontend-get', DEPENDS, '', 'through waypoint shop / waypoint, to its pods'],
+            [frontend, recommender, 'any request', 'recommender-at-service', '', '', THROUGH_SERVICE],
+            [frontend, recommender, 'any request', 'recommender-at-service', DEPENDS, '', 'through waypoint shop / waypoint, to its pods'],
+          ],
+          refused: [api, postgres, cart],
+          waysDisagree: [frontend],
+        },
+      ],
+      // The cluster lists recommender-at-service before waypoint-frontend: the answer is that of the row above where it
+      // lists them the other way round.
+      [
+        'both let frontend in for any request, the policy at its Service listed first: allowed, by both',
+        withPolicies(WAYPOINT_FOR_ALL, RECOMMENDER_AT_SERVICE, WAYPOINT_FRONTEND),
+        { lines: [[frontend, recommender, 'any request', 'recommender-at-service,waypoint-frontend', '', '', 'through waypoint shop / waypoint']], refused: [api, postgres, cart], waysDisagree: [] },
+      ],
+    ])('%s', (_name, r, expected) => {
+      expect({ lines: throughRows(r, recommender), refused: deniedInto(r, recommender), waysDisagree: disagreeInto(r, recommender) }).toStrictEqual(expected);
+    });
+  });
+
+  // An ingress gateway with a proxy skips the waypoint, unless the Service it calls is labelled
+  // istio.io/ingress-use-waypoint and istiod sends ingress calls through waypoints, a setting netatlas does not read
+  // ("Ingress gateways and waypoints", https://istio.io/latest/docs/ambient/usage/waypoint/). So with the label its pair
+  // with recommender is not refused, though require-waypoint refuses its calls straight to the pods; without it, the
+  // gateway only calls straight, and is refused like coredns, a caller outside the mesh.
+  it.each<[string, ClusterResources, string[]]>([
+    ['the Service is labelled, so the gateway may pass the waypoint', withPolicies(ingressThrough({ 'istio.io/ingress-use-waypoint': 'true' }), REQUIRE_WAYPOINT), [coredns]],
+    ['the Service is not labelled, so the gateway calls straight to the pods', withPolicies(ingressThrough({}), REQUIRE_WAYPOINT), [gateway, coredns]],
+  ])('an ingress gateway into recommender: %s', (_name, r, expected) => {
+    expect(deniedInto(r, recommender)).toStrictEqual(expected);
+  });
+
+  // Istio ignores a selector policy on a waypoint's pods ("selector policies will be ignored", AuthorizationPolicy
+  // reference, https://istio.io/latest/docs/reference/config/security/authorization-policy/). A policy of shop with no
+  // selector and no rule admits nobody: it refuses every call to recommender, straight to its pods and, seeing the
+  // waypoint's identity, through the waypoint, and none of the waypoint's callers.
+  // A workload refuses the waypoint only where its own policies refuse the waypoint's identity at every pod the waypoint
+  // reaches: only then is every call through the waypoint refused at the pods. recommender's second pod, its canary,
+  // carries track: canary; recommender-canary-frontend selects that pod alone, and admits frontend alone. cart refuses
+  // the waypoint in both rows: its policy cart-callers names a method and a path, which ztunnel drops, so it admits no
+  // identity at cart's pods.
+  describe('the workloads whose own policies refuse the waypoint', () => {
+    const tracks: ClusterResources = {
+      ...WAYPOINT_SHOP,
+      pods: WAYPOINT_SHOP.pods.flatMap((p) =>
+        p.workload.name === 'recommender' ? [{ ...p, labels: { ...p.labels, track: 'stable' } }, { ...p, name: 'recommender-8f6b5d4c7-c4n7r', labels: { ...p.labels, track: 'canary' } }] : [p],
+      ),
+    };
+    const canaryFrontend = authorizationPolicy('shop', 'recommender-canary-frontend', { selector: { matchLabels: { app: 'recommender', track: 'canary' } }, rules: [FRONTEND_ONLY] });
+    it.each<[string, ClusterResources, [string, string[]][]]>([
+      [
+        'every pod refuses it: recommender-frontend selects both',
+        withPolicies(tracks, RECOMMENDER_FRONTEND),
+        [
+          [cart, ['shop/waypoint']],
+          [recommender, ['shop/waypoint']],
+        ],
+      ],
+      // The stable pod lets the waypoint in, so not every call through the waypoint is refused.
+      ['one pod of two refuses it: recommender-canary-frontend selects the canary alone', withPolicies(tracks, canaryFrontend), [[cart, ['shop/waypoint']]]],
+    ])('%s', (_name, r, expected) => {
+      expect([...evaluateAuthorizationPolicies(r).refusesWaypoint]).toStrictEqual(expected);
+    });
+  });
+
+  it('a policy of the namespace with no selector leaves the waypoint as it was', () => {
+    const r = withPolicies(WAYPOINT_SHOP, authorizationPolicy('shop', 'shop-allow-nothing', {}));
+    expect({ waypoint: deniedInto(r, waypointId), recommender: [throughRows(r, recommender), deniedInto(r, recommender)] }).toStrictEqual({
+      waypoint: [],
+      recommender: [[], [gateway, coredns, api, postgres, cart, frontend, waypointId]],
+    });
+  });
 });

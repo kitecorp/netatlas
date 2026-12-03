@@ -1,0 +1,7 @@
+# The one rule that lets netatlas's account make new tokens of itself, so that the token netatlas keeps can expire.
+# resourceNames limits it to this account: RBAC limits create by name for a subresource. A token made with it is a
+# token of the same account, so it carries the reader (and writer) rules and nothing more.
+- apiGroups: [""]
+  resources: [serviceaccounts/token]
+  verbs: [create]
+  resourceNames: [netatlas]

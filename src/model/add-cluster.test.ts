@@ -2,13 +2,14 @@ import { describe, expect, test } from 'vitest';
 import { ownContextSentence, removalCommands, setUpAgainPath, shownLine } from './add-cluster';
 
 describe('removalCommands', () => {
-  // What a removal shows (design section 11): netatlas forgets the cluster, and what it made there stays until someone
-  // with admin there runs these. They delete only what carries the setup's label, and the namespace last. netatlas's
-  // name for a cluster is not the person's kubectl context for it, so the commands hold the placeholder the docs and the
-  // chart's notes write in the same commands, and ownContextSentence says above them what goes in its place.
-  test('are the four lines of design section 11, with the placeholder <cluster> for the context', () => {
+  // What a removal shows: netatlas forgets the cluster, and what it made there stays until someone with admin there runs
+  // these. They delete only what carries the setup's label, and the namespace last: the account, the Role and RoleBinding
+  // that let it renew its own token, and the token Secret an earlier release's setup made. netatlas's name for a cluster
+  // is not the person's kubectl context for it, so the commands hold the placeholder the docs and the chart's notes write
+  // in the same commands, and ownContextSentence says above them what goes in its place.
+  test('are four lines, with the placeholder <cluster> for the context', () => {
     expect(removalCommands()).toStrictEqual([
-      'kubectl --context <cluster> -n netatlas-access delete serviceaccount,secret -l app.kubernetes.io/managed-by=netatlas-setup',
+      'kubectl --context <cluster> -n netatlas-access delete serviceaccount,role,rolebinding,secret -l app.kubernetes.io/managed-by=netatlas-setup',
       'kubectl --context <cluster> delete clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup',
       '# Last, and only when no Helm release is left there (helm --kube-context <cluster> -n netatlas-access list prints none):',
       'kubectl --context <cluster> delete namespace -l app.kubernetes.io/managed-by=netatlas-setup',

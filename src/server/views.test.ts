@@ -2,8 +2,7 @@ import { expect, it } from 'vitest';
 import { addedConfig } from './added';
 import type { ClusterConfig } from './registry';
 import { RECORD } from './setup.fixture';
-import { createStore, type ChangeKind } from './store';
-import { frameOf, type GrantHint, grantHint, type LoginType, snapshotOf, snapshots, tokenHint } from './views';
+import { type GrantHint, grantHint, type LoginType, tokenHint } from './views';
 
 const ISTIO = { rootNamespace: 'istio-system', trustDomain: 'cluster.local' };
 
@@ -20,15 +19,15 @@ it.each<[string, ClusterConfig, string]>([
   expect(tokenHint(c)).toBe(expected);
 });
 
-// The EKS hint's command makes no token (token.create=false), which would take away the one a token login reads
-// with, so only an EKS login gets it; the in-cluster hint upgrades the chart netatlas runs from, so only the cluster
-// netatlas runs in gets it. Any login may read a cluster whose access the chart in access mode gives, so each gets
-// the token hint, and a token login gets only that one.
+// The EKS hint's command installs or upgrades the chart in access mode, which a token login's cluster may not have been
+// set up with, so only an EKS login gets it; the in-cluster hint upgrades the chart netatlas runs from, so only the
+// cluster netatlas runs in gets it. Any login may read a cluster whose access the chart in access mode gives, so each
+// gets the token hint, and a token login gets only that one.
 it.each<[string, ClusterConfig, LoginType[]]>([
   ['a token login', tokenCluster('atlas-b'), ['token']],
   ['EKS', eksCluster('atlas-b'), ['eks', 'token']],
   ['in the cluster', inCluster('atlas-b'), ['inCluster', 'token']],
-])("grant hint order %#: %s, this cluster's way first", (_n, c, order) => expect(grantHint(c).map((h) => h.login)).toStrictEqual(order));
+])("grant hint order %#: %s, this cluster's way first", (_n, c, order) => expect(grantHint(c, 'writer').map((h) => h.login)).toStrictEqual(order));
 
 // The findings page keys each hint by its command, so no two hints may carry the same command. A token login gets
 // one hint, which shares its command with none, so only the logins with two hints have a row.
@@ -36,7 +35,7 @@ it.each<[string, ClusterConfig, number]>([
   ['EKS', eksCluster('atlas-b'), 2],
   ['in the cluster', inCluster('atlas-b'), 2],
 ])('grant hints for %s: as many different commands as hints', (_n, c, count) => {
-  const hints = grantHint(c);
+  const hints = grantHint(c, 'writer');
   expect([hints.length, new Set(hints.map((h) => h.command)).size]).toStrictEqual([count, count]);
 });
 
@@ -45,65 +44,87 @@ it.each<[string, ClusterConfig, number]>([
 // chart. The chart is upgraded with --reset-then-reuse-values, which keeps the values a person set and takes the
 // new chart's own for the rest, so a value the new chart adds is never left unset. Each command names the cluster
 // it acts on, as the kubectl one does, so it is not run against whichever cluster the person's kubeconfig has
-// current. Each login's hints are read from a cluster of that login.
-it.each<[LoginType, ClusterConfig, GrantHint[]]>([
+// current. A netatlas in mode writer applies NetworkPolicies with its access, so its EKS hint installs the writer role
+// too. The upgrade of an access release ends the token an earlier release made, so the hint of a token login, which
+// may read with a copy of it, says so and names the two ways on; the token hint shown second to another login keeps
+// its words, since that login does not read with that token.
+const EKS_TEXT =
+  "If netatlas reads atlas-b through an EKS access entry, install or upgrade netatlas's chart in access mode there: it binds its ClusterRole to the group netatlas.dev:netatlas, which the access entry maps netatlas's IAM role to. If the Terraform example of 0.3.1 or earlier set this cluster up, follow the EKS page of the docs first.";
+const EKS_LINK = { text: 'How to upgrade a cluster an earlier example set up', href: 'https://netatlas.dev/docs/eks.html#a-cluster-set-up-with-an-earlier-example' };
+const TOKEN_COMMAND = 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values';
+it.each<[string, ClusterConfig, 'writer' | 'viewer', LoginType, GrantHint[]]>([
   [
-    'token',
+    'a token login',
     tokenCluster('atlas-b'),
+    'writer',
+    'token',
     [
       {
         login: 'token',
-        text: "If you installed netatlas's chart in access mode in atlas-b, upgrade it:",
-        command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values',
+        text: "If you installed netatlas's chart in access mode in atlas-b, upgrade it. The upgrade ends the token an earlier release made in netatlas-token: if netatlas reads atlas-b with a copy of it, list atlas-b with a token of your own making, or with clusters[].login.type: added and add it on the page.",
+        command: TOKEN_COMMAND,
       },
     ],
   ],
   [
-    'eks',
+    'an EKS login in mode writer',
     eksCluster('atlas-b'),
+    'writer',
+    'eks',
     [
       {
         login: 'eks',
-        text: "If netatlas reads atlas-b through an EKS access entry, install or upgrade netatlas's chart in access mode there: it binds its ClusterRole to the group netatlas.dev:netatlas, which the access entry maps netatlas's IAM role to. If the Terraform example of 0.3.1 or earlier set this cluster up, follow the EKS page of the docs first.",
+        text: EKS_TEXT,
         command:
-          'helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set token.create=false --reset-then-reuse-values',
-        link: { text: 'How to upgrade a cluster an earlier example set up', href: 'https://netatlas.dev/docs/eks.html#a-cluster-set-up-with-an-earlier-example' },
+          'helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true --reset-then-reuse-values',
+        link: EKS_LINK,
       },
     ],
   ],
   [
-    'inCluster',
+    'an EKS login in mode viewer',
+    eksCluster('atlas-b'),
+    'viewer',
+    'eks',
+    [
+      {
+        login: 'eks',
+        text: EKS_TEXT,
+        command: 'helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --reset-then-reuse-values',
+        link: EKS_LINK,
+      },
+    ],
+  ],
+  [
+    'an EKS login, its token hint',
+    eksCluster('atlas-b'),
+    'writer',
+    'token',
+    [{ login: 'token', text: "If you installed netatlas's chart in access mode in atlas-b, upgrade it:", command: TOKEN_COMMAND }],
+  ],
+  [
+    'the cluster netatlas runs in',
     inCluster('atlas-b'),
+    'writer',
+    'inCluster',
     [
       {
         login: 'inCluster',
         text: 'If netatlas runs in atlas-b, upgrade its chart to give its role the new read rules:',
-        command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values',
+        command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values',
       },
     ],
   ],
-])('grant hints for the %s login: each way as a condition, with the chart of the release that runs', (login, c, expected) =>
-  expect(grantHint(c).filter((h) => h.login === login)).toStrictEqual(expected));
+  [
+    'the cluster netatlas runs in, its token hint',
+    inCluster('atlas-b'),
+    'writer',
+    'token',
+    [{ login: 'token', text: "If you installed netatlas's chart in access mode in atlas-b, upgrade it:", command: TOKEN_COMMAND }],
+  ],
+])('grant hints for %s: each way as a condition, with the chart of the release that runs', (_name, c, mode, login, expected) =>
+  expect(grantHint(c, mode).filter((h) => h.login === login)).toStrictEqual(expected));
 
 // netatlas set its own access up in a cluster added on the page, so no command of the chart gives that access again:
 // setting the cluster up again from the page does.
-it('grant hints for a cluster added on the page: none', () => expect(grantHint(addedConfig('atlas-b-added', RECORD))).toStrictEqual([]));
-
-// The store keeps an added cluster's token in the entry's config, which its runner reads with. Nothing the store hands a
-// page carries it: the clusters' snapshots, the one cluster's snapshot, the frame, and the change the store announces.
-it('a cluster added on the page reaches the pages without its token', () => {
-  const store = createStore({ clusters: [] });
-  const heard: [string, ChangeKind][] = [];
-  store.on((cluster, kind) => heard.push([cluster, kind]));
-
-  store.add(addedConfig('atlas-b-added', RECORD));
-
-  const handed = { snapshots: snapshots(store), snapshot: snapshotOf(store, 'atlas-b-added'), frame: frameOf(store), heard };
-  expect({
-    kept: JSON.stringify(store.clusters.get('atlas-b-added')?.config).includes('token-under-test'),
-    names: handed.snapshots.map((s) => s.name),
-    withToken: Object.entries(handed)
-      .filter(([, v]) => JSON.stringify(v).includes('token-under-test'))
-      .map(([part]) => part),
-  }).toStrictEqual({ kept: true, names: ['atlas-b-added'], withToken: [] });
-});
+it('grant hints for a cluster added on the page: none', () => expect(grantHint(addedConfig('atlas-b-added', RECORD), 'writer')).toStrictEqual([]));

@@ -97,7 +97,7 @@ it('init / starter names its init container fetch-config as without a record exa
   );
 });
 
-// The first run recorded no call on TCP 8080 to the outside server by name for the meshed client (check B), so neither
+// The first run recorded no call on TCP 8080 to the outside server by name for the meshed client, so neither
 // that call nor a name is asserted.
 it("mesh / client started late, and its sidecar's calls are its own", () => {
   const outside = given('OUTSIDE_IP');

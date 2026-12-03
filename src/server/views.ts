@@ -69,12 +69,15 @@ export interface GrantHint {
  * been given: the three rules of reader-rules.yaml that grant each of Kubescape's kinds only the verbs netatlas
  * uses on it. The registry says only how netatlas logs in, not how its access was granted, so each way is
  * worded as a condition, this cluster's way first. A token login's access comes from the chart in access mode,
- * and any login may read a cluster whose access was set up that way, so every login gets that hint. An EKS
- * login's access comes from the chart in access mode, whose binding names the group the access entry maps
- * netatlas's IAM role to, so its hint installs or upgrades that chart with token.create=false, which removes the
- * token: it is shown for an EKS login only, never to a cluster read with that token. It points to the EKS page
- * first for a cluster the Terraform example of 0.3.1 or earlier set up, because that example made its own
- * ClusterRole netatlas-reader, which Helm refuses to install over, and Helm's refusal names no fix. The in-cluster
+ * and any login may read a cluster whose access was set up that way, so every login gets that hint. Upgrading an
+ * access release ends the token an earlier release made in netatlas-token, so the hint of a token login, which may
+ * read with a copy of it, says so and names the two ways on; the one shown second to another login does not read
+ * with that token, so it says only to upgrade. An EKS login's access comes from the chart in access mode, whose
+ * binding names the group the access entry maps netatlas's IAM role to, so its hint installs or upgrades that chart,
+ * with the writer role when `mode`, the install's own, is writer, since netatlas then applies NetworkPolicies there
+ * with that access. A cluster of another login may never have had that chart, so the hint is an EKS login's only. It
+ * points to the EKS page first for a cluster the Terraform example of 0.3.1 or earlier set up, because that example
+ * made its own ClusterRole netatlas-reader, which Helm refuses to install over, and Helm's refusal names no fix. The in-cluster
  * hint upgrades the chart netatlas runs from, so it is shown where netatlas runs in the cluster only. Each command
  * names the cluster it acts on, so it is not run against whichever cluster the kubeconfig has current. The chart
  * is that of the release running, whose version the release check holds package.json to: a fixed version would
@@ -83,22 +86,28 @@ export interface GrantHint {
  * one it changes would keep its old default. netatlas set its own access up in a cluster added on the page, so no
  * command of the chart gives that access again: setting the cluster up again on the page does, and it gets no hint.
  */
-export function grantHint(c: ClusterConfig): readonly GrantHint[] {
+export function grantHint(c: ClusterConfig, mode: 'writer' | 'viewer'): readonly GrantHint[] {
   if (c.login.type === 'added') return [];
   const version = packageJson.version;
+  const upgrade = `If you installed netatlas's chart in access mode in ${c.name}, upgrade it`;
+  const token: GrantHint = {
+    login: 'token',
+    text: `${upgrade}:`,
+    command: `helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version ${version} --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values`,
+  };
+  const writer = mode === 'writer' ? ' --set access.writer=true' : '';
   const hints: Readonly<Record<Exclude<LoginType, 'added'>, readonly GrantHint[]>> = {
     token: [
       {
-        login: 'token',
-        text: `If you installed netatlas's chart in access mode in ${c.name}, upgrade it:`,
-        command: `helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version ${version} --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values`,
+        ...token,
+        text: `${upgrade}. The upgrade ends the token an earlier release made in netatlas-token: if netatlas reads ${c.name} with a copy of it, list ${c.name} with a token of your own making, or with clusters[].login.type: added and add it on the page.`,
       },
     ],
     eks: [
       {
         login: 'eks',
         text: `If netatlas reads ${c.name} through an EKS access entry, install or upgrade netatlas's chart in access mode there: it binds its ClusterRole to the group netatlas.dev:netatlas, which the access entry maps netatlas's IAM role to. If the Terraform example of 0.3.1 or earlier set this cluster up, follow the EKS page of the docs first.`,
-        command: `helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version ${version} --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set token.create=false --reset-then-reuse-values`,
+        command: `helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version ${version} --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access${writer} --reset-then-reuse-values`,
         link: { text: 'How to upgrade a cluster an earlier example set up', href: EKS_EARLIER_EXAMPLE },
       },
     ],
@@ -110,5 +119,5 @@ export function grantHint(c: ClusterConfig): readonly GrantHint[] {
       },
     ],
   };
-  return c.login.type === 'token' ? hints.token : [...hints[c.login.type], ...hints.token];
+  return c.login.type === 'token' ? hints.token : [...hints[c.login.type], token];
 }

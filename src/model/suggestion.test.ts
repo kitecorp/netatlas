@@ -383,7 +383,7 @@ describe('whether the policy is offered', () => {
       expected: { kind: 'not-offered', reason: 'netatlas may not read the policies Kubescape suggests here.' },
     },
     {
-      // Design section 7: a GET that failed gives the cluster's state, here a Kubescape that does not answer.
+      // A GET that failed gives the cluster's state, here a Kubescape that does not answer.
       name: "the GET failed: not offered, with the cluster's state for a Kubescape that does not answer",
       actual: () => clientSuggestion({ kind: 'failed' }).offer,
       expected: { kind: 'not-offered', reason: 'Kubescape is not answering.' },
@@ -424,7 +424,7 @@ describe('whether the policy is offered', () => {
       },
     },
     {
-      // The state counts no istio-init profile (ruling 27), so one Kubescape began after istio-init ran says nothing of
+      // The state counts no istio-init profile, so one Kubescape began after istio-init ran says nothing of
       // when it started watching starter's own containers: the state is started-late for fetch-config alone.
       name: "an init container with no record beside istio-init's profile begun late: the init container's banner alone",
       actual: () => {
@@ -577,7 +577,7 @@ const writtenAgain = <T extends { readonly metadata: object }>(record: T, resour
 /** The record deleted and created again under a new uid, at the resourceVersion given: storage counts a new object's writes from 1. */
 const createdAgain = <T extends { readonly metadata: object }>(record: T, uid: string, resourceVersion: string): T => ({ ...record, metadata: { ...record.metadata, uid, resourceVersion } });
 
-// client's profiles as the key names them, `<uid>/<resourceVersion>` (ruling 18), as the fixtures hold them.
+// client's profiles as the key names them, `<uid>/<resourceVersion>`, as the fixtures hold them.
 const RUN_3_HTTP = '22ba5a93-b2fd-458b-910a-3d9a5db9ddfc/3';
 const RUN_3_TCP = 'd5d797bd-8313-4535-92be-a89cfaa912f8/5';
 const RUN_3_RECOMMENDER = '4bf41448-5771-4959-9678-ae55e5f4b43b/2';
@@ -585,8 +585,8 @@ const RUN_3_TO_SERVER = '7b64dfac-858b-455f-8de6-c16b06201fb6/2';
 const RUN_1_HTTP = '3e1c1c24-3102-41eb-a729-7efec1da20e4/3';
 
 // The page asks the reader for client's suggestion at this key (DetailsReader.generatedPolicy), which keeps a read one
-// until the key changes. Ruling 17: storage builds the suggestion from every profile of the workload, an earlier
-// version's too, so the key holds each one, by the profile's name. Ruling 18: each by its uid and resourceVersion, as
+// until the key changes. Storage builds the suggestion from every profile of the workload, an earlier
+// version's too, so the key holds each one, by the profile's name, and each by its uid and resourceVersion, as
 // the profile reader keeps them, since a profile deleted and created again counts its writes from 1 again. In TRAFFIC_RECORDS client has run
 // 3's four profiles (ReplicaSet 7bd77d9764: outside-http, outside-tcp, recommender, to-server) and run 1's outside-http
 // (ReplicaSet c674bbff4), which no running pod's hash names.
@@ -643,7 +643,7 @@ describe("the key client's suggestion is kept by", () => {
       expected: `${RUN_3_HTTP},${RUN_3_TCP},${RUN_3_RECOMMENDER},${RUN_3_TO_SERVER},${RUN_1_HTTP}`,
     },
     {
-      // Ruling 18: at the same resourceVersion, only the uid tells the new profile from the deleted one.
+      // At the same resourceVersion, only the uid tells the new profile from the deleted one.
       name: 'another key once a profile is deleted and created again under a new uid at the same resourceVersion',
       actual: () => keyOf(replacing(TRAFFIC_RECORDS, RECORDS.clientOutsideTcp, createdAgain(RECORDS.clientOutsideTcp, '0f6a3c1e-5b2d-4e8f-9a7c-1d2e3f4a5b6c', '5'))),
       expected: `${RUN_3_HTTP},0f6a3c1e-5b2d-4e8f-9a7c-1d2e3f4a5b6c/5,${RUN_3_RECOMMENDER},${RUN_3_TO_SERVER},${RUN_1_HTTP}`,

@@ -1,5 +1,9 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 
+/** kind's contexts of the battery's two clusters: atlas-a runs netatlas, atlas-b is the cluster it reads from outside. */
+export const ATLAS_A = 'kind-atlas-a';
+export const ATLAS_B = 'kind-atlas-b';
+
 /**
  * Runs kubectl against one kind cluster's context (`kind-atlas-a`) and returns what it prints.
  * Its output is returned, never logged, so a command that reads a token does not print it.

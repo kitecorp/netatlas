@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Installs netatlas's chart in atlas-b as a cluster netatlas reads would have it: access mode, which makes the read
-# access install.sh takes the token of, with Kubescape on and its storage alone (e2e/kubescape-values.yaml). Then it
-# writes the fixed results of src/model/fixtures/kubescape/ into storage, so the findings journeys read the same figures
-# on every run, and the connection profiles Kubescape's node agent recorded in a trial, and checks that storage builds
-# from them the NetworkPolicies it suggested in that trial. Run it after up.sh and before install.sh, and again after
-# anything that starts storage again (up.sh after journey 99): storage runs its cleanup when it starts, and that deletes
-# the results of Istio's injected containers, which no Deployment's template names, and the manifest of the pause
-# image, which no container runs, and by its source the profiles of a pod template no pod runs
-# (deleteByTemplateHashOrWlid in kubescape/storage's pkg/registry/file/cleanup.go). Safe to rerun: the CRDs and the
-# release are applied again, and each result and profile is deleted, then created again.
+# Installs netatlas's chart in atlas-b as a cluster netatlas reads would have it: access mode, whose account and roles
+# the journeys' global setup uses when it adds atlas-b on the page, with Kubescape on and its storage alone
+# (e2e/kubescape-values.yaml). Then it writes the fixed results of src/model/fixtures/kubescape/ into storage, so the
+# findings journeys read the same figures on every run, and the connection profiles Kubescape's node agent recorded in
+# a trial, and checks that storage builds from them the NetworkPolicies it suggested in that trial. Run it after up.sh
+# and before the journeys, and again after anything that starts storage again (up.sh after journey 99): storage runs its
+# cleanup when it starts, and that deletes the results of Istio's injected containers, which no Deployment's template
+# names, and the manifest of the pause image, which no container runs, and by its source the profiles of a pod template
+# no pod runs (deleteByTemplateHashOrWlid in kubescape/storage's pkg/registry/file/cleanup.go). Safe to rerun: the CRDs
+# and the release are applied again, and each result and profile is deleted, then created again.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."

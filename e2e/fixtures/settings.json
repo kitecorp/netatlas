@@ -2,10 +2,14 @@
   "mode": "writer",
   "release": "t",
   "namespace": "default",
-  "username": "admin",
-  "makesPassword": false,
-  "passwordSecret": "t-login-values",
-  "passwordFile": "../.generated/standalone/password",
+  "login": {
+    "type": "password",
+    "username": "admin",
+    "makesPassword": false,
+    "passwordSecret": "t-login-values",
+    "passwordFile": "../.generated/standalone/password"
+  },
+  "tokenMinutes": 1440,
   "clustersSecret": "t-clusters",
   "addedDir": "../.generated/standalone/added",
   "refusedNamespaces": ["kube-system", "kube-public", "kube-node-lease", "netatlas-access", "default"],

@@ -8,5 +8,8 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: Request): Promise<Response> {
   const signedIn = await requireSession(request);
   if (signedIn instanceof Response) return signedIn;
-  return eventsResponse(getStore(signedIn), request.url, request.signal, () => stillSignedIn(request));
+  // With login.type proxy, a stream is cut once it is 30 s old, counted from here: it ends at its second ping, 50 s on
+  // (stillSignedIn).
+  const openedAt = Date.now();
+  return eventsResponse(getStore(signedIn), request.url, request.signal, () => stillSignedIn(request, openedAt));
 }

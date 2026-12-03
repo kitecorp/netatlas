@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { withStatus } from './fixtures/findings';
 import { dataOf, MESH_RECORDS, meshResources, RECORDS, trafficResources, withSpec } from './fixtures/observed';
 import { callOut, OUTBOUND, OUTBOUND_TRAFFIC, serviceEntry } from './fixtures/outbound';
-import { app, deployment, networkPolicy, SHOP, withPolicies } from './fixtures/shop';
+import { AMBIENT_SHOP, app, deployment, networkPolicy, SHOP, withPolicies } from './fixtures/shop';
 import { AMBIENT, bytes, call, closed, EGRESS_GATEWAY, requests, withFigures } from './fixtures/traffic';
 import { clusterGraph, defaultHidden } from './graph';
 import { observedModel } from './observed';
@@ -648,7 +648,7 @@ describe('the Outbound rows', () => {
 
   const staticRow = (mayCall: MayCall[], othersMay: number): OutboundRow => ({ kind: 'named', destination: 'static.example', ports: 'TLS 443', mayCall, othersMay, doCall: [], seen: [], addresses: [] });
 
-  // Task 7's ruling: a workload without a sidecar dials what the name resolves to, so the entry's endpoint
+  // A workload without a sidecar dials what the name resolves to, so the entry's endpoint
   // decides nothing for it, and its verdict reads { addresses: null } with the port.
   it.each<[string, ClusterResources, OutboundRow]>([
     // coredns-out admits 203.0.113.10, but coredns may not reach it: the verdict depends, and coredns is
@@ -699,8 +699,8 @@ describe('the Outbound rows', () => {
         anyRow('kube-system / coredns', 'shop / recommender'),
       ],
     ],
-    // The gateway's own call is listed under its host. The gateway is not on the `any` row: Task 7's ruling
-    // gives it its own Istio layer (depends), which is neither any domain nor outside the mesh.
+    // The gateway's own call is listed under its host. The gateway is not on the `any` row: it has an
+    // Istio layer of its own (depends), which is neither any domain nor outside the mesh.
     [
       'an egress gateway',
       EGRESS_GATEWAY.resources,
@@ -964,6 +964,22 @@ describe('the Outbound rows', () => {
 
   /** SHOP as the reader gives it when the role may not list NetworkPolicies: none of them, and the kind in readErrors. */
   const SHOP_NETWORK_POLICIES_REFUSED: ClusterResources = { ...SHOP, networkPolicies: [], readErrors: [{ kind: 'networkpolicies', reason: 'forbidden' }] };
+  /**
+   * AMBIENT_SHOP with only cart's pod running, in ambient mode, whose egress cart-allow keeps inside the cluster, as the
+   * reader gives it when the role may list no Services, Gateways or GatewayClasses.
+   */
+  const AMBIENT_CART_WAYPOINT_KINDS_REFUSED: ClusterResources = {
+    ...AMBIENT_SHOP,
+    pods: AMBIENT_SHOP.pods.filter((p) => p.workload.name === 'cart'),
+    services: [],
+    gateways: [],
+    gatewayClasses: [],
+    readErrors: [
+      { kind: 'services', reason: 'forbidden' },
+      { kind: 'gateways', reason: 'forbidden' },
+      { kind: 'gatewayclasses', reason: 'forbidden' },
+    ],
+  };
 
   // For a cluster where the view makes no row, it says that nothing leaves the cluster only when netatlas read every kind
   // the view rests on. Without the NetworkPolicies no any row is made, since one of them may refuse what it would list,
@@ -971,6 +987,8 @@ describe('the Outbound rows', () => {
   it.each<[string, ClusterResources, { rows: OutboundRow[]; text: string | undefined }]>([
     ['NetworkPolicies refused, no ServiceEntry, no figures', SHOP_NETWORK_POLICIES_REFUSED, { rows: [], text: undefined }],
     ['every kind read, no pod running', { ...SHOP, pods: [] }, { rows: [], text: 'No destination outside the cluster.' }],
+    // Outbound rests on none of the kinds that place a waypoint, so their refusal leaves its sentence as it is.
+    ['Services, Gateways and GatewayClasses refused, a pod in ambient mode running', AMBIENT_CART_WAYPOINT_KINDS_REFUSED, { rows: [], text: 'No destination outside the cluster.' }],
   ])('what the view says of a cluster where it makes no row: %s', (_name, r, expected) => {
     expect({ rows: outboundRows(r, undefined), text: noDestinationText(r) }).toStrictEqual(expected);
   });

@@ -5,11 +5,11 @@ import recApp from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-rec
 import recAppListItem from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.list-item.json';
 import wcssRbac from './fixtures/kubescape/workloadconfigurationscansummaries.rbac-record.get.json';
 import wcssRec from './fixtures/kubescape/workloadconfigurationscansummaries.shop-recommender.get.json';
-import { RECOMMENDER_DENY, SHOP, WITH_ISTIOD, withPolicies } from './fixtures/shop';
+import { RECOMMENDER_AT_SERVICE, RECOMMENDER_DENY, SHOP, WAYPOINT_SHOP, WITH_ISTIOD, withPolicies } from './fixtures/shop';
 import { findingsCells, type FindingsCells } from './findings';
 import type { FindingsSnapshot } from './findings-status';
 import { findingsData, type FindingsData } from './kubescape';
-import { emptyTableText, matchesSearch, needsAttention, overviewRows, overviewTotals, policyCountText, totalNote, type Attention, type OverviewTotals } from './overview';
+import { addedActions, emptyTableText, matchesSearch, needsAttention, overviewRows, overviewTotals, policyCountText, totalNote, type Attention, type OverviewTotals } from './overview';
 import type { ClusterResources, ClusterSnapshot } from './types';
 
 const CONNECTING: ClusterSnapshot = { name: 'new-1', status: { state: 'connecting' }, synced: false };
@@ -323,4 +323,71 @@ describe('emptyTableText', () => {
   ])('with %s, says what the empty table means', (_name, query, expected) => {
     expect(emptyTableText(query)).toBe(expected);
   });
+});
+
+describe('addedActions', () => {
+  // The actions on the overview's row of a cluster added on the page, or of a values entry waiting to be added there: Set
+  // it up again where the cluster has a setup note or a renewal note, Add it where it has no record yet, and Remove where
+  // it has a record to remove, whatever that record is: one this release reads, one an earlier release kept, or one whose
+  // token expired. A person not in login.proxy.writers, whom the server refuses to add, set up again or remove a cluster,
+  // is offered none. Both notes are given, so which of them asks for Set it up again is decided here, where a row sees it.
+  const RENEWAL_NOTE =
+    'netatlas could not renew its token in atlas-b: the API server answered 403. The token stops working at 2026-12-03 00:00 UTC. Set it up again: paste a kubeconfig for atlas-b.';
+  it.each<[string, boolean, { setupNote?: string; renewalNote?: string }, boolean, { setUpAgain: boolean; addOnPage: boolean; remove: boolean }]>([
+    ['an entry with no record yet, to a writer', false, {}, true, { setUpAgain: false, addOnPage: true, remove: false }],
+    ['a cluster with a setup note, to a writer', true, { setupNote: 'a note' }, true, { setUpAgain: true, addOnPage: false, remove: true }],
+    ['a cluster with no note, to a writer', true, {}, true, { setUpAgain: false, addOnPage: false, remove: true }],
+    [
+      'a record netatlas 0.5.1 kept, with its setup note, to a writer',
+      true,
+      { setupNote: 'Set it up again: paste a kubeconfig for atlas-b. Until then netatlas does not read atlas-b.' },
+      true,
+      { setUpAgain: true, addOnPage: false, remove: true },
+    ],
+    [
+      'a record whose token expired while netatlas was stopped, with its setup note, to a writer',
+      true,
+      { setupNote: "netatlas's token in atlas-b expired while netatlas was stopped. Set it up again: paste a kubeconfig for atlas-b." },
+      true,
+      { setUpAgain: true, addOnPage: false, remove: true },
+    ],
+    // A renewal note ends by asking for Set it up again, as a setup note does, so the row offers it.
+    ['a cluster whose renewal failed, with its renewal note and no setup note, to a writer', true, { renewalNote: RENEWAL_NOTE }, true, { setUpAgain: true, addOnPage: false, remove: true }],
+    ['a cluster whose renewal failed, with its renewal note, to a person not in the writers', true, { renewalNote: RENEWAL_NOTE }, false, { setUpAgain: false, addOnPage: false, remove: false }],
+    ['a cluster with a setup note, to a person not in the writers', true, { setupNote: 'a note' }, false, { setUpAgain: false, addOnPage: false, remove: false }],
+    ['an entry with no record yet, to a person not in the writers', false, {}, false, { setUpAgain: false, addOnPage: false, remove: false }],
+  ])('offers on %s', (_name, hasRecord, notes, writes, expected) => {
+    expect(addedActions(hasRecord, notes, writes)).toStrictEqual(expected);
+  });
+});
+
+// A workload open except through its waypoint still counts as open: calls straight to its pods meet no policy. The
+// open item says how many of the open workloads are so. Here recommender, its policy at its waypoint; the waypoint and
+// coredns are open too.
+it('names the open workloads that are open except through their waypoint', () => {
+  const rows = overviewRows([snapshotOf(withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE))]);
+  const [row] = rows;
+  expect({ open: row?.kind === 'reachable' ? row.open : undefined, items: needsAttention(rows).filter((i) => i.title === 'Open workloads') }).toStrictEqual({
+    open: 3,
+    items: [
+      {
+        title: 'Open workloads',
+        text: '3 workloads in 1 cluster are open: nothing restricts who may call them. 1 of them is open except through its waypoint: a policy at its waypoint decides the calls that pass the waypoint, and every other call skips it.',
+      },
+    ],
+  });
+});
+
+// The sentence holds for every waypoint, whether it takes calls to Services alone or calls to pods too: which calls pass
+// it the workload's panel says. Here the same cluster twice, each with recommender open except through its waypoint.
+it('names the open workloads that are open except through their waypoints, in several clusters', () => {
+  const resources = withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE);
+  const rows = overviewRows([snapshotOf(resources, 'prod-eu-1'), snapshotOf(resources, 'dev-eu')]);
+
+  expect(needsAttention(rows).filter((i) => i.title === 'Open workloads')).toStrictEqual([
+    {
+      title: 'Open workloads',
+      text: "6 workloads in 2 clusters are open: nothing restricts who may call them. Most are in prod-eu-1 (3). 2 of them are open except through their waypoints: a policy at each one's waypoint decides the calls that pass it, and every other call skips it.",
+    },
+  ]);
 });

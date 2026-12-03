@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { kubeRequester, type KubeAnswer } from './kube-request';
+import { kubeRequester, secretPath, type KubeAnswer } from './kube-request';
 import { podKubeConfig } from './logins/kubeconfig';
 import { passwordOf, type Password, type PasswordDeps } from './password';
 import { passwordText, secretFileReader } from './secret-file';
@@ -9,11 +9,18 @@ import { createSignInLimiter, type SessionDeps } from './sign-in';
 
 /**
  * A patch of one of the Secrets in netatlas's own namespace, with netatlas's own account: the password's, and the
- * record of each cluster added on the page. A JSON merge patch writes the keys of `body` and leaves the rest of the
- * Secret as Helm made it, so two writers of different keys never overwrite each other.
+ * record of each cluster added on the page. A JSON merge patch, unless `contentType` names another, writes the keys of
+ * `body` and leaves the rest of the Secret as Helm made it, so two writers of different keys never overwrite each
+ * other. A renewal sends a JSON patch, whose test op writes only over the record it renewed.
  */
-export const patchOwnSecret = (path: string, body: unknown): Promise<KubeAnswer> =>
-  kubeRequester(podKubeConfig()).request('PATCH', path, { body, contentType: 'application/merge-patch+json' });
+export const patchOwnSecret = (path: string, body: unknown, contentType = 'application/merge-patch+json'): Promise<KubeAnswer> =>
+  kubeRequester(podKubeConfig()).request('PATCH', path, { body, contentType });
+
+/** Where `<release>-clusters` is, which keeps the record of each cluster added on the page: in netatlas's own namespace. */
+export function clustersSecretPath(): string {
+  const { namespace, clustersSecret } = serverSettings();
+  return secretPath(namespace, clustersSecret);
+}
 
 /**
  * What the server's password is read and made with: the mounted file's text as passwordText takes it, netatlas's own
@@ -45,6 +52,8 @@ export const sessionDeps: SessionDeps = {
   sessions: sessions(),
   limiter: createSignInLimiter({ sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)) }),
   equal: timingSafeEqual,
-  // A line names a session by its tag and a count of failures, never anything typed.
+  // A line names a session by its tag and a count of failures, never anything typed. With login.type proxy, the one
+  // line is requireSession's count of the names the proxy's header gave that netatlas does not read, once a minute
+  // while any came, never a value: it comes from the request.
   log: (line) => console.log(line),
 };

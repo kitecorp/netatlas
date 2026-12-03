@@ -1,8 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { compareText } from './classes';
 import { CLIENT_TO_SERVER_ON_8078, dataOf, RECORDS, SERVER_CANARY, TRAFFIC_RECORDS, trafficResources } from './fixtures/observed';
-import { authorizationPolicy, deployment, RECOMMENDER_ANY_CALLER, RECOMMENDER_DENY, RECOMMENDER_DENY_ALL, SHOP, withPolicies } from './fixtures/shop';
-import { boxLines, boxText, mapState, toFlow, VULNERABLE_MARK, type Flow, type FlowNode } from './flow';
+import {
+  authorizationPolicy,
+  deployment,
+  RECOMMENDER_ANY_CALLER,
+  RECOMMENDER_AT_SERVICE,
+  RECOMMENDER_DENY,
+  RECOMMENDER_DENY_ALL,
+  RECOMMENDER_FRONTEND,
+  REQUIRE_WAYPOINT,
+  SHOP,
+  WAYPOINT_FOR_ALL,
+  WAYPOINT_FRONTEND,
+  WAYPOINT_SHOP,
+  withPolicies,
+} from './fixtures/shop';
+import { boxLines, boxText, EXCEPT_WAYPOINT_LEGEND, mapState, toFlow, VULNERABLE_MARK, type Flow, type FlowNode } from './flow';
 import { clusterGraph, defaultHidden } from './graph';
 import { observedModel } from './observed';
 import type { ClusterResources } from './types';
@@ -114,6 +128,23 @@ describe('toFlow', () => {
       'From frontend to recommender, any request, no ALLOW policy selects recommender, so Istio lets in every request that recommender-deny does not refuse, depends on the request',
     ]);
   });
+
+  // Where the callee has a waypoint, the label says which way in the call takes, as the panel's line does: through the
+  // waypoint, whose policy at recommender's Service admits frontend, or straight to the pods, where recommender-frontend
+  // admits frontend and refuses the waypoint's identity, which every call through the waypoint carries.
+  it.each<[string, ClusterResources, string[]]>([
+    ['through its waypoint', withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE), ['From frontend to recommender, any request, allowed by an Istio AuthorizationPolicy, through waypoint shop / waypoint, to Service recommender']],
+    ['straight to its pods', withPolicies(WAYPOINT_SHOP, RECOMMENDER_FRONTEND), ['From frontend to recommender, any request, allowed by an Istio AuthorizationPolicy, straight to its pods']],
+    // The waypoint takes all traffic, and every way through it lets frontend in for any request: one edge, one label.
+    [
+      'through its waypoint whichever address it calls, by the policy at the waypoint and the policy at its Service',
+      withPolicies(WAYPOINT_FOR_ALL, WAYPOINT_FRONTEND, RECOMMENDER_AT_SERVICE),
+      ['From frontend to recommender, any request, allowed by an Istio AuthorizationPolicy, through waypoint shop / waypoint'],
+    ],
+  ])("labels the edges into recommender with the way in, when frontend's calls get in %s", (_name, r, expected) => {
+    const f = toFlow(clusterGraph(r), { hidden: defaultHidden(r), show: BOTH });
+    expect(f.edges.filter((e) => e.target === 'shop/Deployment/recommender').map((e) => e.ariaLabel)).toStrictEqual(expected);
+  });
 });
 
 /** SHOP without gateway-allow's ingress rule from 0.0.0.0/0, the one edge that reaches the Internet. */
@@ -194,6 +225,34 @@ describe('toFlow open marks', () => {
     const f = toFlow(clusterGraph(r), { hidden: new Set(), show: BOTH, vulnerable: new Set(['shop/Deployment/recommender']) });
     const node = f.nodes.find((n) => n.id === 'shop/Deployment/recommender');
     expect({ tone: node?.tone, marks: node?.marks }).toStrictEqual(expected);
+  });
+});
+
+// A policy at recommender's waypoint decides the calls to its Service, and nothing restricts the calls that skip the
+// waypoint, so recommender stays open, with its own mark; the waypoint's policy counts among its policies.
+describe('a workload behind a waypoint', () => {
+  const AT_SERVICE = withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE);
+  const flowOf = (r: ClusterResources) => toFlow(clusterGraph(r), { hidden: defaultHidden(r), show: BOTH });
+  const recommenderBox = (r: ClusterResources) => {
+    const node = flowOf(r).nodes.find((n) => n.id === 'shop/Deployment/recommender');
+    return { sub: node?.sub, marks: node?.marks, tone: node?.tone };
+  };
+
+  it.each<[string, ClusterResources, ReturnType<typeof recommenderBox>]>([
+    ['open except through its waypoint', AT_SERVICE, { sub: '1 pod · 1 policy', marks: ['any caller not through its waypoint', 'may call anything'], tone: 'open' }],
+    // require-waypoint admits the waypoint alone, so recommender is not open, and the network mark says only the network lets callers through.
+    ['not open: a selector policy admits the waypoint alone', withPolicies(WAYPOINT_SHOP, RECOMMENDER_AT_SERVICE, REQUIRE_WAYPOINT), { sub: '1 pod · 2 policies', marks: ['any caller on the network', 'may call anything'], tone: 'normal' }],
+  ])("recommender's box %#: %s", (_name, r, expected) => {
+    expect(recommenderBox(r)).toStrictEqual(expected);
+  });
+
+  // recommender and the waypoint are open; coredns too, in a namespace the map hides.
+  it('counts the workloads, the policies and the open workloads it shows', () => {
+    expect(flowOf(AT_SERVICE).counts).toStrictEqual({ workloads: 7, policies: 8, open: 2 });
+  });
+
+  it("gives the legend's line for the new state", () => {
+    expect(EXCEPT_WAYPOINT_LEGEND).toBe('open except through its waypoint: a policy at its waypoint decides calls to its Service, and nothing restricts calls that skip the waypoint');
   });
 });
 

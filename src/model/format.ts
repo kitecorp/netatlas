@@ -43,6 +43,9 @@ const KIND_NAMES: Readonly<Record<WatchedKind, string>> = {
   authorizationpolicies: 'AuthorizationPolicies',
   serviceentries: 'ServiceEntries',
   sidecars: 'Sidecars',
+  services: 'Services',
+  gateways: 'Gateways',
+  gatewayclasses: 'GatewayClasses',
 };
 
 /** `NetworkPolicies`, `AuthorizationPolicies`: a kind as people read it. */
@@ -51,11 +54,14 @@ export const kindName = (kind: WatchedKind): string => KIND_NAMES[kind];
 /** The line shown for a kind the API server refused to list (403), which is never the same as having none. */
 export const cannotReadLine = (kind: WatchedKind): string => `Cannot read ${KIND_NAMES[kind]}: netatlas's role does not allow it.`;
 
+/** `netatlas's role may not read Gateways`: why a statement that rests on these kinds cannot be made. */
+export const mayNotReadText = (kinds: readonly WatchedKind[]): string => `netatlas's role may not read ${joinNames(kinds.map(kindName))}`;
+
 /**
  * A verdict's words when a kind the API server refused to list could decide it: the reader gives such a
  * kind as an empty list, which must never read as having none.
  */
-export const cannotReadDepends = (kinds: readonly WatchedKind[]): string => `depends: netatlas's role may not read ${joinNames(kinds.map(kindName))}`;
+export const cannotReadDepends = (kinds: readonly WatchedKind[]): string => `depends: ${mayNotReadText(kinds)}`;
 
 /** Whether the API server refused to let netatlas list this kind. */
 export const forbidden = (r: ClusterResources, kind: WatchedKind): boolean => r.readErrors.some((e) => e.kind === kind);

@@ -23,7 +23,10 @@ export type WatchedKind =
   | 'networkpolicies'
   | 'authorizationpolicies'
   | 'serviceentries'
-  | 'sidecars';
+  | 'sidecars'
+  | 'services'
+  | 'gateways'
+  | 'gatewayclasses';
 
 export interface PolicyRef {
   readonly kind: 'NetworkPolicy' | 'AuthorizationPolicy';
@@ -254,6 +257,61 @@ export type MeshSettings =
     }
   | { readonly state: 'missing' | 'forbidden' | 'not-installed' | 'unparsable' };
 
+/** A Service as far as waypoints read it: the waypoint its labels may name, and the pods it selects. */
+export interface ServiceInfo {
+  readonly namespace: string;
+  readonly name: string;
+  readonly labels: Labels;
+  /** Its `spec.selector`; empty for a Service without one, whose endpoints netatlas does not read. */
+  readonly selector: Labels;
+  /**
+   * No cluster IP: `clusterIP: None`, whose calls go to pod addresses, or type ExternalName, whose name resolves to another
+   * host. A call to it is never addressed to a Service address.
+   */
+  readonly headless: boolean;
+}
+
+/** A Gateway listener as Istio reads it to tell which namespaces may use a waypoint. */
+export interface GatewayListener {
+  readonly port: number;
+  readonly protocol: string;
+  /** `allowedRoutes.namespaces.from`. */
+  readonly from: 'All' | 'Same' | 'Selector';
+  /**
+   * `allowedRoutes.namespaces.selector`, kept only when `from` is `Selector`. Absent there, the listener admits no
+   * namespace: Istio reads a missing selector as one that matches nothing (apimachinery LabelSelectorAsSelector).
+   */
+  readonly selector?: LabelSelector;
+}
+
+/** A Gateway of gateway.networking.k8s.io/v1; a waypoint is one of them. */
+export interface GatewayInfo {
+  readonly namespace: string;
+  readonly name: string;
+  readonly labels: Labels;
+  readonly className: string;
+  readonly listeners: readonly GatewayListener[];
+  /** Whether its status has an address: a waypoint with none takes no calls, and ztunnel sends them straight on. */
+  readonly addressed: boolean;
+  /** The value of `ambient.istio.io/waypoint-inbound-binding`, present only when the Gateway carries it. */
+  readonly inboundBinding?: string;
+}
+
+/** A GatewayClass of gateway.networking.k8s.io/v1, which has no namespace. */
+export interface GatewayClassInfo {
+  readonly name: string;
+  readonly controllerName: string;
+  readonly labels: Labels;
+  /** The value of `ambient.istio.io/waypoint-inbound-binding`, present only when the GatewayClass carries it. */
+  readonly inboundBinding?: string;
+}
+
+/**
+ * Why netatlas reads no object of a kind whose group a cluster may leave out: the cluster serves no such group, or
+ * serves it without v1, the one version netatlas reads. Neither is the same as having none.
+ */
+export type NotServed = 'not-installed' | 'no-v1';
+
 export interface ClusterResources {
   readonly namespaces: readonly { readonly name: string; readonly labels: Labels }[];
   readonly pods: readonly PodInfo[];
@@ -269,6 +327,10 @@ export interface ClusterResources {
   readonly meshConfig: MeshSettings;
   /** Kubescape's node agent; null when no DaemonSet of it runs, or when the role may not read DaemonSets (readErrors says which). */
   readonly nodeAgent: NodeAgent | null;
+  readonly services: readonly ServiceInfo[];
+  /** Many clusters leave out the Gateway API's CRDs: a cluster without them has no Gateway and so no waypoint. */
+  readonly gateways: readonly GatewayInfo[] | NotServed;
+  readonly gatewayClasses: readonly GatewayClassInfo[] | NotServed;
 }
 
 /** One cluster as the views read it: its status, and the last resources read from it (kept while it is unreachable). */
@@ -295,4 +357,9 @@ export interface ClusterSnapshot {
    * check of it at start: set it up again, or why netatlas never reads it. Absent when there is nothing to do.
    */
   readonly setupNote?: string;
+  /**
+   * Why netatlas could not renew its token in a cluster added on the page, or that the token expired: a cell of its own,
+   * so a renewal that works clears it and leaves the setup's note. Absent while the renewal works.
+   */
+  readonly renewalNote?: string;
 }

@@ -71,7 +71,7 @@ it('with a password file, ensure() patches nothing and current() holds the file'
 // The server's own patch, through the requester it builds over the pod's account (session-deps.ts): a JSON merge patch
 // writes the one key and leaves the rest of the Secret as Helm made it.
 it('the server sends the password it made to the API server as a JSON merge patch of t-login', async () => {
-  serverSettingsFile({ makesPassword: true, passwordSecret: 't-login', passwordFile: unmountedFile('password') });
+  serverSettingsFile({ login: { type: 'password', username: 'admin', makesPassword: true, passwordSecret: 't-login', passwordFile: unmountedFile('password') } });
   await serverPassword().ensure();
   expect(requested).toStrictEqual([
     [

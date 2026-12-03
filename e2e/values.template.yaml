@@ -1,8 +1,9 @@
 # The chart values of the kind journeys. install.sh writes them to e2e/.generated/values.yaml with
-# ATLAS_B_SERVER replaced by atlas-b's API server on the kind network and ATLAS_B_IP by atlas-b's
-# address there. atlas-a is the cluster netatlas runs in, read with its own ServiceAccount; atlas-b is
-# read with the reader token install.sh copies into the Secret netatlas-atlas-b, and its traffic comes
-# from Istio's sample Prometheus through the NodePort 30090 (e2e/manifests/prometheus-nodeport.yaml).
+# ATLAS_B_IP replaced by atlas-b's address on the kind network. atlas-a is the cluster netatlas runs in,
+# read with its own ServiceAccount. atlas-b is added on the page by the journeys' global setup
+# (e2e/kind/global-setup.ts) on every run, from kind's admin kubeconfig of atlas-b, so netatlas reads it
+# with a token of its own account there, which it renews every 5 minutes. atlas-b's traffic comes from
+# Istio's sample Prometheus through the NodePort 30090 (e2e/manifests/prometheus-nodeport.yaml).
 # The password is not here: install.sh passes login.password with --set-file from the git-ignored
 # e2e/.generated/login-password, which scripts/e2e/test-password.mjs makes for this machine.
 clusters:
@@ -10,11 +11,13 @@ clusters:
     login:
       type: inCluster
   - name: atlas-b
-    server: ATLAS_B_SERVER
     login:
-      type: token
-      secretName: netatlas-atlas-b
+      type: added
     prometheus:
       url: http://ATLAS_B_IP:30090
       auth:
         type: none
+# The shortest life the chart takes. netatlas renews at half of it, so a run of the journeys lasts
+# long enough for journey 98 to see a renewal, which the day of the default would not give.
+addedClusters:
+  tokenMinutes: 10

@@ -26,6 +26,8 @@ const podJson = (p: RawPod) => ({
   status: { phase: p.phase },
 });
 
+const SERVICES_PATH = '/api/v1/services';
+
 /** The list each path answers with: SHOP, and Calico's DaemonSet. */
 const LISTS: Record<string, unknown[]> = {
   '/api/v1/namespaces': SHOP.namespaces.map((n) => ({ metadata: { name: n.name, labels: n.labels, resourceVersion: '1' } })),
@@ -40,6 +42,13 @@ const LISTS: Record<string, unknown[]> = {
   })),
   '/apis/batch/v1/jobs': [],
   '/apis/networking.k8s.io/v1/networkpolicies': SHOP.networkPolicies.map(({ apiVersion: _a, kind: _k, ...p }) => p),
+  // SHOP lists no Service, so the fake lists one of its own: a refusal's empty list then differs from what it lists.
+  [SERVICES_PATH]: [
+    {
+      metadata: { name: 'cart', namespace: 'shop', labels: { app: 'cart' }, resourceVersion: '1' },
+      spec: { selector: { app: 'cart' }, clusterIP: '10.96.0.12', ports: [{ name: 'http', port: 8080, protocol: 'TCP' }] },
+    },
+  ],
 };
 
 const json = (res: ServerResponse, status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
@@ -47,7 +56,7 @@ const json = (res: ServerResponse, status: number, body: unknown) => res.writeHe
 const NP_PATH = '/apis/networking.k8s.io/v1/networkpolicies';
 const SIDECARS_PATH = '/apis/networking.istio.io/v1/sidecars';
 const MESH_CONFIG_PATH = '/api/v1/namespaces/istio-system/configmaps';
-/** The one ConfigMap the reader role names, which RBAC lets a list or watch read only with this selector. */
+/** The one ConfigMap the reader role names, which RBAC lets a list or watch read with this selector alone. */
 const MESH_CONFIG_SELECTOR = 'metadata.name=istio';
 
 /** What the networking.istio.io group adds: a ServiceEntry with a field client-node's typed serializer would drop, and the mesh config. */
@@ -61,7 +70,19 @@ const NETWORKING_LISTS: Record<string, unknown[]> = {
   [MESH_CONFIG_PATH]: [{ metadata: { name: 'istio', namespace: 'istio-system', resourceVersion: '1' }, data: { mesh: 'outboundTrafficPolicy:\n  mode: REGISTRY_ONLY\n' } }],
 };
 
-const group = (name: string) => ({ name, versions: [{ groupVersion: `${name}/v1`, version: 'v1' }], preferredVersion: { groupVersion: `${name}/v1`, version: 'v1' } });
+/** What the gateway.networking.k8s.io group adds: the waypoint shop/waypoint, addressed, and its class. */
+const GATEWAY_LISTS: Record<string, unknown[]> = {
+  '/apis/gateway.networking.k8s.io/v1/gateways': [
+    {
+      metadata: { name: 'waypoint', namespace: 'shop', labels: { 'istio.io/waypoint-for': 'service' }, resourceVersion: '1' },
+      spec: { gatewayClassName: 'istio-waypoint', listeners: [{ name: 'mesh', port: 15008, protocol: 'HBONE', allowedRoutes: { namespaces: { from: 'Same' } } }] },
+      status: { addresses: [{ type: 'IPAddress', value: '10.96.15.23' }] },
+    },
+  ],
+  '/apis/gateway.networking.k8s.io/v1/gatewayclasses': [{ metadata: { name: 'istio-waypoint', resourceVersion: '1' }, spec: { controllerName: 'istio.io/mesh-controller' } }],
+};
+
+const group = (name: string, version = 'v1') => ({ name, versions: [{ groupVersion: `${name}/${version}`, version }], preferredVersion: { groupVersion: `${name}/${version}`, version } });
 
 const forbidden = (res: ServerResponse, path: string) =>
   json(res, 403, { kind: 'Status', apiVersion: 'v1', status: 'Failure', reason: 'Forbidden', code: 403, message: `${path} is forbidden` });
@@ -72,24 +93,40 @@ const forbidden = (res: ServerResponse, path: string) =>
  * read the ConfigMap `istio` only by its name. `networking` adds the networking.istio.io group, whose
  * Sidecars it refuses. `configMaps` replaces what a read of `istio` by name lists, with or without
  * `networking` (the source reads the mesh config only while that group is served), or refuses every
- * configmaps request with 'forbidden'. `revokeNetworkPolicies` acts as a role edited mid-session: the
- * NetworkPolicies watch ends, and every request for them is refused from then on.
+ * configmaps request with 'forbidden'. `gatewayApi` adds the gateway.networking.k8s.io group at that one
+ * version, listing a waypoint and its class at v1 only, and `services: 'forbidden'` refuses every Services request. `revokeNetworkPolicies` acts as a role edited
+ * mid-session: the NetworkPolicies watch ends, and every request for them is refused from then on.
  */
-async function fakeApiServer({ networking = false, configMaps }: { networking?: boolean; configMaps?: 'forbidden' | unknown[] } = {}): Promise<{
+async function fakeApiServer({
+  networking = false,
+  configMaps,
+  gatewayApi,
+  services,
+}: { networking?: boolean; configMaps?: 'forbidden' | unknown[]; gatewayApi?: 'v1' | 'v1beta1'; services?: 'forbidden' } = {}): Promise<{
   url: string;
   revokeNetworkPolicies: () => void;
 }> {
   const watches: { path: string; res: ServerResponse }[] = [];
-  const lists: Record<string, unknown[]> = { ...LISTS, ...(networking && NETWORKING_LISTS), ...(Array.isArray(configMaps) && { [MESH_CONFIG_PATH]: configMaps }) };
+  const lists: Record<string, unknown[]> = {
+    ...LISTS,
+    ...(networking && NETWORKING_LISTS),
+    ...(gatewayApi === 'v1' && GATEWAY_LISTS),
+    ...(Array.isArray(configMaps) && { [MESH_CONFIG_PATH]: configMaps }),
+  };
   let revoked = false;
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/apis')
-      return json(res, 200, { kind: 'APIGroupList', apiVersion: 'v1', groups: [group('security.istio.io'), ...(networking ? [group('networking.istio.io')] : [])] });
+      return json(res, 200, {
+        kind: 'APIGroupList',
+        apiVersion: 'v1',
+        groups: [group('security.istio.io'), ...(networking ? [group('networking.istio.io')] : []), ...(gatewayApi ? [group('gateway.networking.k8s.io', gatewayApi)] : [])],
+      });
     const byName = url.pathname === MESH_CONFIG_PATH && url.searchParams.get('fieldSelector') === MESH_CONFIG_SELECTOR;
     if (
       url.pathname === '/apis/security.istio.io/v1/authorizationpolicies' ||
       (networking && url.pathname === SIDECARS_PATH) ||
+      (services === 'forbidden' && url.pathname === SERVICES_PATH) ||
       (url.pathname.endsWith('/configmaps') && (!byName || configMaps === 'forbidden')) ||
       (revoked && url.pathname === NP_PATH)
     )
@@ -236,4 +273,52 @@ it.each<[string, 'forbidden' | unknown[], MeshSettings]>([
   });
 
   expect({ meshConfig: first.meshConfig, readErrors: first.readErrors.map((e) => e.kind) }).toStrictEqual({ meshConfig, readErrors: ['sidecars', 'authorizationpolicies'] });
+});
+
+/** The first snapshot a direct source sends, reading a fake API server started with `api`. */
+async function firstResources(api: Parameters<typeof fakeApiServer>[0]): Promise<ClusterResources> {
+  const source = directSource(await kubeConfigAt((await fakeApiServer(api)).url), cluster);
+  cleanups.unshift(() => source.stop());
+  return new Promise<ClusterResources>((resolve, reject) => {
+    source.start({ update: (u) => resolve(resourcesOf(u)), lost: reject }).catch(reject);
+  });
+}
+
+/** Each object read, as `namespace/name` or, for a kind with no namespace, `name`; a kind the cluster does not serve stays as the source says it. */
+const namesOf = (read: readonly { namespace?: string; name: string }[] | 'not-installed' | 'no-v1') => (Array.isArray(read) ? read.map((o) => (o.namespace ? `${o.namespace}/${o.name}` : o.name)) : read);
+
+// A refused kind reads as an empty list beside its read error, as every kind does; the fake lists one Service when it
+// does not refuse them, so the empty list is the refusal's.
+it.each<[string, 'forbidden' | undefined, { services: readonly string[]; readErrors: ClusterResources['readErrors'] }]>([
+  ['lists them', undefined, { services: ['shop/cart'], readErrors: [{ kind: 'authorizationpolicies', reason: 'forbidden' }] }],
+  [
+    'refuses them',
+    'forbidden',
+    {
+      services: [],
+      readErrors: [
+        { kind: 'services', reason: 'forbidden' },
+        { kind: 'authorizationpolicies', reason: 'forbidden' },
+      ],
+    },
+  ],
+])('reads Services from an API server that %s', async (_name, services, expected) => {
+  const first = await firstResources({ services });
+
+  expect({ services: namesOf(first.services), readErrors: first.readErrors }).toStrictEqual(expected);
+});
+
+type GatewayApiRead = readonly string[] | 'not-installed' | 'no-v1';
+
+// The Gateway API is served only where its CRDs are installed, which many clusters leave out: a cluster without it is
+// a normal case, read as not installed, with no read error. netatlas reads version v1 alone, so a cluster that serves
+// the group without it is read as such, which is not the same as having no Gateway API.
+it.each<[string, 'v1' | 'v1beta1' | undefined, { gateways: GatewayApiRead; gatewayClasses: GatewayApiRead; readErrors: string[] }]>([
+  ['serves no gateway.networking.k8s.io', undefined, { gateways: 'not-installed', gatewayClasses: 'not-installed', readErrors: ['authorizationpolicies'] }],
+  ['serves gateway.networking.k8s.io/v1', 'v1', { gateways: ['shop/waypoint'], gatewayClasses: ['istio-waypoint'], readErrors: ['authorizationpolicies'] }],
+  ['serves gateway.networking.k8s.io at v1beta1 only', 'v1beta1', { gateways: 'no-v1', gatewayClasses: 'no-v1', readErrors: ['authorizationpolicies'] }],
+])('reads Gateways and GatewayClasses from a cluster that %s', async (_name, gatewayApi, expected) => {
+  const first = await firstResources({ gatewayApi });
+
+  expect({ gateways: namesOf(first.gateways), gatewayClasses: namesOf(first.gatewayClasses), readErrors: first.readErrors.map((e) => e.kind) }).toStrictEqual(expected);
 });

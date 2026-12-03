@@ -3,6 +3,7 @@ import { KubeConfig, type Cluster, type DispatcherOptions, type User } from '@ku
 import { addressRefusal, checkedLookup } from '../addresses';
 import type { Paste } from '../paste';
 import type { ClusterConfig } from '../registry';
+import { ADDED_PROVIDER, AddedTokenAuthenticator } from './added-token';
 import { EKS_PROVIDER, EksAuthenticator, type EksDeps } from './eks-authenticator';
 import { TOKEN_FILE_PROVIDER, TokenFileAuthenticator, type Authenticator } from './token-file';
 
@@ -39,11 +40,18 @@ export function podKubeConfig(): KubeConfig {
  */
 const newKubeConfig = (c: ClusterConfig): KubeConfig => (c.login.type === 'added' ? new GuardedKubeConfig() : new KubeConfig());
 
-/**
- * A KubeConfig that reads one registry cluster with the login the registry names. `eks` replaces the
- * pod's AWS credentials and the clock, for tests.
- */
-export function kubeConfigFor(c: ClusterConfig, eks?: EksDeps): KubeConfig {
+/** What a KubeConfig asks outside the registry: the token netatlas holds for a cluster added on the page, and for tests the pod's AWS credentials and clock. */
+export interface KubeConfigDeps {
+  eks?: EksDeps;
+  /**
+   * The token netatlas holds now for a cluster added on the page, asked at each request. It is given, not imported:
+   * the holder is start.ts, which imports this module.
+   */
+  heldToken?: (cluster: string) => string | undefined;
+}
+
+/** A KubeConfig that reads one registry cluster with the login the registry names. */
+export function kubeConfigFor(c: ClusterConfig, deps: KubeConfigDeps = {}): KubeConfig {
   const kc = newKubeConfig(c);
   const login = c.login;
   switch (login.type) {
@@ -55,14 +63,17 @@ export function kubeConfigFor(c: ClusterConfig, eks?: EksDeps): KubeConfig {
         authProvider: { name: TOKEN_FILE_PROVIDER, config: { file: login.tokenFile } },
       });
     case 'eks':
-      return remote(kc, c, new EksAuthenticator(eks), {
+      return remote(kc, c, new EksAuthenticator(deps.eks), {
         name: c.name,
         authProvider: { name: EKS_PROVIDER, config: { clusterName: login.clusterName, region: login.region } },
       });
     case 'added':
-      // netatlas's own token there, from the cluster's record: no authenticator, and no field names a file.
-      kc.loadFromClusterAndUser(remoteCluster(c), { name: c.name, token: login.token });
-      return kc;
+      // The user names the cluster alone: a renewal swaps the token while this config stays, so the header is built at
+      // each request from the token held then. With no holder given, every request fails before it connects.
+      return remote(kc, c, new AddedTokenAuthenticator(deps.heldToken ?? (() => undefined)), {
+        name: c.name,
+        authProvider: { name: ADDED_PROVIDER, config: { cluster: c.name } },
+      });
   }
 }
 

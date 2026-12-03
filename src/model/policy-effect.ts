@@ -1,4 +1,4 @@
-// What creating a draft NetworkPolicy would change (design section 7, "The suggestion page", 4 and 6): the
+// What creating a draft NetworkPolicy would change, as the suggestion page shows it before the create: the
 // NetworkPolicy evaluator is run on the cluster's policies as they are and with the draft added, and the two compared.
 // The draft is added, never put in place of a policy: a create of a name that exists is refused and changes nothing.
 import { blockAdmits } from './cidr';
@@ -120,8 +120,9 @@ const classesOf = (e: NetpolEvaluator, id: string): PodClass[] => e.classes.filt
 const ingressRestricted = (e: NetpolEvaluator, id: string): boolean => classesOf(e, id).some((c) => e.ingress(c, c).restrictedBy.length > 0);
 
 /**
- * The callers it would refuse. They are counted by what its own ingress lets in, as the design's sentence counts every
- * other workload: a caller whose own egress keeps it out is a matter of that caller's policies.
+ * The callers it would refuse. They are counted by what its own ingress lets in, as the page's sentence `Every other
+ * workload in the cluster may call it now` counts them: a caller whose own egress keeps it out is a matter of that
+ * caller's policies.
  */
 function callersOf(e: NetpolEvaluator, withDraft: NetpolEvaluator, id: string, others: readonly string[], nameOf: (id: string) => string): PolicyEffect['callers'] {
   const names = (ids: readonly string[]) => ids.map(nameOf).sort(compareText);

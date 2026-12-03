@@ -122,7 +122,7 @@ const NOTES: Readonly<Record<PerCallerKind | 'address-range' | 'any' | 'kubescap
 /** A row Kubescape saw no call to: no workload under Kubescape saw, and no address under the destination. */
 const NOTHING_SEEN: Pick<OutboundRow, 'seen' | 'addresses'> = { seen: [], addresses: [] };
 
-/** The map's Internet node lists the ten destinations with the most calls (design 5.8). */
+/** The map's Internet node lists the ten destinations with the most calls: Outbound lists every one. */
 const SHORT_LIST_LENGTH = 10;
 
 /** A destination whose address netatlas does not know, on a port it does not know: what a call is when only its kind is known. */

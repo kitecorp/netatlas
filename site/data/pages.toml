@@ -62,7 +62,7 @@ description = 'Add a cluster on the page by pasting a kubeconfig once, or list i
 
 ['docs/access-mode.html']
 title = 'Access mode: the read access in each cluster · netatlas'
-description = "Install only the access netatlas reads with in each cluster it reads, with the same Helm chart in access mode, and copy its token or map an EKS role."
+description = "Install netatlas's read access, and its writer role if you want it, in each cluster it reads, then add that cluster on the page or map an EKS role."
 
 ['docs/eks.html']
 title = 'Read EKS clusters with an IAM role, no kubeconfig · netatlas'
@@ -71,6 +71,10 @@ description = "Give netatlas's pod an IAM role, map it to netatlas's group with 
 ['docs/install.html']
 title = 'Install netatlas with Helm on any Kubernetes cluster'
 description = 'The Helm chart: what it creates, its values, how you sign in, the role it grants, and how to reach netatlas with port-forward or an ingress.'
+
+['docs/identity-proxy.html']
+title = 'Sign in to netatlas with OIDC through oauth2-proxy'
+description = 'Run oauth2-proxy beside netatlas to sign people in with your identity provider, show and log each name, and limit who may apply NetworkPolicies.'
 
 ['docs/editing.html']
 title = 'NetworkPolicy editor with a diff before Apply · netatlas'

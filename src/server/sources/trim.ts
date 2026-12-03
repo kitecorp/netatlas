@@ -1,11 +1,25 @@
 // The direct source keeps only what the model reads. A pod as the API returns it carries env values
 // (some from Secrets), volumes and managedFields; none of that reaches the cache or the browser, but
 // for one value of istiod's environment, the name of the ConfigMap SHARED_MESH_CONFIG gives.
-import type { V1Container, V1DaemonSet, V1Job, V1Namespace, V1ObjectMeta, V1Pod, V1ReplicaSet } from '@kubernetes/client-node';
+import type { KubernetesObject, V1Container, V1DaemonSet, V1Job, V1Namespace, V1ObjectMeta, V1Pod, V1ReplicaSet, V1Service } from '@kubernetes/client-node';
 import { parse } from 'yaml';
 import { isRecord } from '@/model/is-record';
 import { isIstiod } from '@/model/istio-proxies';
-import type { Labels, Mesh, MeshSettings, OutboundSetting, Protocol, ProxyRole, ServiceEntryVisibility, WorkloadRef } from '@/model/types';
+import type {
+  GatewayClassInfo,
+  GatewayInfo,
+  GatewayListener,
+  LabelSelector,
+  Labels,
+  Mesh,
+  MeshSettings,
+  OutboundSetting,
+  Protocol,
+  ProxyRole,
+  ServiceEntryVisibility,
+  ServiceInfo,
+  WorkloadRef,
+} from '@/model/types';
 import type { DaemonSetInfo, OwnedObject, RawPod } from '@/model/workloads';
 
 const ISTIO_PROXY = 'istio-proxy';
@@ -183,5 +197,83 @@ export function trimDaemonSet(d: V1DaemonSet): DaemonSetInfo {
     containers: (d.spec?.template.spec?.containers ?? []).map((c) => ({ name: c.name, args: c.args ?? [] })),
     desired: d.status?.desiredNumberScheduled ?? 0,
     ready: d.status?.numberReady ?? 0,
+  };
+}
+
+export function trimService(s: V1Service): ServiceInfo {
+  const externalName = s.spec?.type === 'ExternalName';
+  return {
+    namespace: s.metadata?.namespace ?? '',
+    name: s.metadata?.name ?? '',
+    labels: s.metadata?.labels ?? {},
+    // Kubernetes ignores an ExternalName Service's selector ("Ignored if type is ExternalName", ServiceSpec in the API
+    // reference), so the Service selects no pod.
+    selector: externalName ? {} : (s.spec?.selector ?? {}),
+    // An ExternalName Service has no cluster IP either: its name resolves to another host.
+    headless: s.spec?.clusterIP === 'None' || externalName,
+  };
+}
+
+// client-node has no type for the Gateway API, so these give its objects as the API sends them, in the fields netatlas
+// reads. Their strings stay plain strings, so the trim decides what a value it does not know means.
+
+interface ListenerObject {
+  readonly port?: number;
+  readonly protocol?: string;
+  readonly allowedRoutes?: { readonly namespaces?: { readonly from?: string; readonly selector?: LabelSelector } };
+}
+
+interface GatewayObject extends KubernetesObject {
+  readonly spec?: { readonly gatewayClassName?: string; readonly listeners?: readonly ListenerObject[] };
+  readonly status?: { readonly addresses?: readonly unknown[] };
+}
+
+interface GatewayClassObject extends KubernetesObject {
+  readonly spec?: { readonly controllerName?: string };
+}
+
+/** Istio's annotation that sends calls into a waypoint another way, on the Gateway or its GatewayClass. */
+const INBOUND_BINDING = 'ambient.istio.io/waypoint-inbound-binding';
+
+/** The annotation's value as `inboundBinding`, or nothing when the object does not carry it. */
+function inboundBindingOf(meta: V1ObjectMeta | undefined): { inboundBinding?: string } {
+  const value = meta?.annotations?.[INBOUND_BINDING];
+  return value === undefined ? {} : { inboundBinding: value };
+}
+
+/**
+ * Istio reads an absent `from`, and any value but All and Selector, as Same, and the selector only for Selector
+ * (1.32.0 pilot/pkg/serviceregistry/ambient/waypoints.go, makeWaypointSelector and AllowsAttachmentFromNamespace).
+ */
+function trimListener(l: ListenerObject): GatewayListener {
+  const namespaces = l.allowedRoutes?.namespaces;
+  const raw = namespaces?.from;
+  const from = raw === 'All' || raw === 'Selector' ? raw : 'Same';
+  return {
+    port: l.port ?? 0,
+    protocol: l.protocol ?? '',
+    from,
+    ...(from === 'Selector' && namespaces?.selector && { selector: namespaces.selector }),
+  };
+}
+
+export function trimGateway(g: GatewayObject): GatewayInfo {
+  return {
+    namespace: g.metadata?.namespace ?? '',
+    name: g.metadata?.name ?? '',
+    labels: g.metadata?.labels ?? {},
+    className: g.spec?.gatewayClassName ?? '',
+    listeners: (g.spec?.listeners ?? []).map(trimListener),
+    addressed: (g.status?.addresses ?? []).length > 0,
+    ...inboundBindingOf(g.metadata),
+  };
+}
+
+export function trimGatewayClass(c: GatewayClassObject): GatewayClassInfo {
+  return {
+    name: c.metadata?.name ?? '',
+    controllerName: c.spec?.controllerName ?? '',
+    labels: c.metadata?.labels ?? {},
+    ...inboundBindingOf(c.metadata),
   };
 }

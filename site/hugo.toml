@@ -21,8 +21,8 @@ disablePathToLower = true
 # build fails on that warning.
 disableKinds = ['taxonomy', 'term', 'rss', '404']
 enableRobotsTXT = true
-# The repository is mounted read-only, so the build writes nothing into it: the pictures it makes smaller and the files
-# it processes are kept in its cache, outside the repository, which build-site.sh names.
+# The repository is mounted without write access, so the build writes nothing into it: the pictures it makes smaller
+# and the files it processes are kept in its cache, outside the repository, which build-site.sh names.
 noBuildLock = true
 [caches.images]
 dir = ':cacheDir/images'

@@ -16,7 +16,8 @@ const everyPage = [...pages, { name: 'the docs index', path: '/docs/' }, { name:
 // with the line the README gives it there, the text after the colon, as a reader sees it. The last page has no line.
 const docs = [
   { path: '/docs/install.html', name: 'Install', line: 'the chart, its values, signing in, port-forward, health, the ingress and upgrading.' },
-  { path: '/docs/access-mode.html', name: 'Access mode', line: 'the chart in a cluster netatlas reads, with only the read access.' },
+  { path: '/docs/identity-proxy.html', name: 'Identity proxy', line: 'signing in with your identity provider through oauth2-proxy, and naming who may apply NetworkPolicies.' },
+  { path: '/docs/access-mode.html', name: 'Access mode', line: 'the chart in a cluster netatlas reads: the read access, and the writer role when you turn it on.' },
   { path: '/docs/clusters.html', name: 'Clusters', line: 'adding a cluster on the page, removing it, the clusters value, and reading a cluster with a token.' },
   { path: '/docs/eks.html', name: 'EKS', line: "reading EKS clusters with the pod's AWS role." },
   { path: '/docs/policy-map.html', name: 'Policy map', line: 'which workload may call which, by NetworkPolicy and by Istio, and how to move around the map.' },
@@ -271,10 +272,11 @@ test('the links of the bar and the footer to the page a reader is on say so, and
   ]);
 });
 
-// From 0.5.0 a person signs in, so the home page answers who can open netatlas with the sentence every public page of
-// netatlas uses for it (design section 15), in place of 0.4.0's answer. Each question is paired with the paragraph under
-// it, in the order the page gives them.
-test('the home page answers who can open netatlas with its sign-in page', async ({ page }) => {
+// From 0.5.0 a person signs in, so the home page answers who can open netatlas with the sentences every public page of
+// netatlas uses for it, in place of 0.4.0's answer. From 0.6.0 a person may sign in through oauth2-proxy instead, so the
+// answer ends with that way in. Each question is paired with the paragraph under it, in the order the page gives them,
+// so the whole answer is one paragraph.
+test('the home page answers who can open netatlas with its sign-in page and with oauth2-proxy', async ({ page }) => {
   await page.goto('/');
   const questions = page.getByRole('region', { name: 'Questions', exact: true });
   const asked = await questions.getByRole('heading', { level: 3 }).allInnerTexts();
@@ -282,7 +284,7 @@ test('the home page answers who can open netatlas with its sign-in page', async 
   expect(asked.map((question, i) => [question, answers[i]]).filter(([question]) => question === 'Who can open netatlas?')).toEqual([
     [
       'Who can open netatlas?',
-      'netatlas has a sign-in page with one username and password per install. Everyone who signs in sees every cluster and may apply NetworkPolicies as the mode allows. Serve it over TLS, or open it through kubectl port-forward.',
+      'netatlas has a sign-in page with one username and password per install. Everyone who signs in sees every cluster and may apply NetworkPolicies as the mode allows. Serve it over TLS, or open it through kubectl port-forward. Or sign in with your identity provider through oauth2-proxy, which the chart runs beside netatlas.',
     ],
   ]);
 });

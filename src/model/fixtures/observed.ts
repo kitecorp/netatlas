@@ -47,7 +47,7 @@ export const RECORDS = {
   meshClientRecommender,
   meshClientOutsideHttp,
   meshClientOutsideTcp,
-  /** mesh/client's sidecar, which holds the calls its app containers make (check B). */
+  /** mesh/client's sidecar, which holds the calls its app containers make. */
   meshClientProxy,
   meshServer,
   meshServerProxy,
@@ -245,6 +245,10 @@ export function trafficResources(hashes: Hashes = {}): ClusterResources {
     sidecars: [],
     meshConfig: { state: 'found', outbound: 'unset' },
     nodeAgent: { desired: 1, ready: 1 },
+    // The node agent's cluster serves no Gateway API.
+    services: [],
+    gateways: 'not-installed',
+    gatewayClasses: 'not-installed',
   };
 }
 

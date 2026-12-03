@@ -2,11 +2,14 @@ import { expect, test } from '@playwright/test';
 import { allowPodsIn, CART_ALLOW, cartAllowIngress, changesLine, restoreCartAllow } from './editor';
 import { ATLAS_A, ATLAS_B } from './global-setup';
 import { canI, kubectl } from './kube';
+import { expectNetatlasMayUpdatePolicies, readWriterObjects, restoreWriterObjects, type KubeObject } from './paste';
 
 // The battery installs netatlas in mode writer, so Apply offers netatlas's own account beside the person's token:
 // netatlas writes with its own login for the cluster, never in the namespaces of apply.refusedNamespaces, and Kubernetes
 // decides with that account's rights. atlas-a is netatlas's own cluster, where the chart gives the account create and
-// update on NetworkPolicies; atlas-b is listed in values through its access release, which gives it read access only.
+// update on NetworkPolicies. atlas-b's access release gives the account read access only, and global setup's setup of
+// atlas-b adds the writer role and binding netatlas-writer, so there the account may write too. Kubernetes decides at
+// the write, so the test of a read-access refusal deletes that binding for its length and puts it back after.
 // No credential is typed here.
 
 /** cart-allow in atlas-b's shop, the same policy up.sh applies in both clusters. */
@@ -31,14 +34,23 @@ const REFUSED_POLICY = 'netatlas-e2e-refused';
 /** The ServiceAccount the chart makes for the battery's release, netatlas in the namespace netatlas. */
 const NETATLAS_IN_ATLAS_A = 'system:serviceaccount:netatlas:netatlas';
 
-// Each test leaves the clusters as it found them, pass or fail: cart-allow in atlas-a's shop goes back to up.sh's
-// version, and so does atlas-b's, which netatlas's account may not change, should a defect have changed it; the policy
-// netatlas must refuse to create in kube-system is deleted should it have been made.
-test.afterEach(() => {
-  restoreCartAllow(ATLAS_A);
-  if (cartAllowIngress(ATLAS_B) !== 'frontend') restoreCartAllow(ATLAS_B);
-  kubectl(ATLAS_A, '--namespace', 'kube-system', 'delete', 'networkpolicy', REFUSED_POLICY, '--ignore-not-found');
-  expect([cartAllowIngress(ATLAS_A), cartAllowIngress(ATLAS_B)]).toStrictEqual(['frontend', 'frontend']);
+/** atlas-b's writer role and binding as the read-access test found them before it deleted the binding; null in every other test. */
+let writerObjects: readonly KubeObject[] | null = null;
+
+// Each test leaves the clusters as it found them, pass or fail: cart-allow in both shops goes back to up.sh's version,
+// the policy netatlas must refuse to create in kube-system is deleted should it have been made, and atlas-b's writer
+// binding comes back when the read-access test deleted it, even when the steps before fail.
+test.afterEach(async () => {
+  const deleted = writerObjects;
+  writerObjects = null;
+  try {
+    restoreCartAllow(ATLAS_A);
+    restoreCartAllow(ATLAS_B);
+    kubectl(ATLAS_A, '--namespace', 'kube-system', 'delete', 'networkpolicy', REFUSED_POLICY, '--ignore-not-found');
+    expect([cartAllowIngress(ATLAS_A), cartAllowIngress(ATLAS_B)]).toStrictEqual(['frontend', 'frontend']);
+  } finally {
+    if (deleted !== null) await restoreWriterObjects(deleted);
+  }
 });
 
 test("Apply with netatlas's account changes cart-allow in atlas-a's shop", async ({ page }) => {
@@ -70,6 +82,9 @@ test("netatlas refuses to create a policy with its own account in atlas-a's kube
 });
 
 test("Apply with netatlas's account in atlas-b, where that account may only read, writes nothing and says so", async ({ page }) => {
+  writerObjects = readWriterObjects();
+  kubectl(ATLAS_B, 'delete', 'clusterrolebinding', 'netatlas-writer');
+  await expectNetatlasMayUpdatePolicies('no');
   await page.goto(ATLAS_B_CART_ALLOW);
   await allowPodsIn(page, 'app=recommender', '8080');
   await page.getByRole('button', { name: 'Review and save' }).click();
@@ -78,6 +93,18 @@ test("Apply with netatlas's account in atlas-b, where that account may only read
 
   await expect(page.getByText(READ_ACCESS_ONLY, { exact: true })).toBeVisible();
   expect(cartAllowIngress(ATLAS_B)).toBe('frontend');
+});
+
+test("Apply with netatlas's account changes cart-allow in atlas-b's shop", async ({ page }) => {
+  await page.goto(ATLAS_B_CART_ALLOW);
+  await allowPodsIn(page, 'app=recommender', '8080');
+  await page.getByRole('button', { name: 'Review and save' }).click();
+  await page.getByRole('button', { name: 'Apply to cluster' }).click();
+  await page.getByRole('button', { name: "Apply with netatlas's account" }).click();
+
+  await expect(page.getByText(APPLIED, { exact: true })).toBeVisible();
+  await expect(changesLine(page)).toHaveText('No changes. This is what the cluster has now.');
+  expect(cartAllowIngress(ATLAS_B)).toBe('frontend recommender');
 });
 
 // What the chart grants netatlas's account in its own cluster, asked of Kubernetes: create and update on NetworkPolicies

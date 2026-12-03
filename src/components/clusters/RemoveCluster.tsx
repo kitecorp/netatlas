@@ -9,8 +9,8 @@ import { ownContextSentence, removalCommands } from '@/model/add-cluster';
 const Removed = createContext<(cluster: string) => void>(() => undefined);
 
 /**
- * What each removal on this page left, above the table, with the commands that remove what netatlas made there
- * (design section 11). It holds them above the rows: the row a removal started from goes when the page renders again
+ * What each removal on this page left, above the table, with the commands that remove what netatlas made in that
+ * cluster. It holds them above the rows: the row a removal started from goes when the page renders again
  * without the cluster, and the commands must stay. The newest takes the focus, since the button that removed it is gone.
  */
 export function RemovedClusters({ children }: { children: ReactNode }) {
@@ -86,7 +86,7 @@ export function RemoveCluster({ cluster }: { cluster: string }) {
   };
   return (
     <>
-      {/* The row shows Remove beside the cluster's name; a screen reader, which reaches the button with no row header,
+      {/* The row shows Remove under the cluster's name; a screen reader, which reaches the button with no row header,
       hears whose it is. */}
       <button type="button" className="button" onClick={ask} aria-label={`Remove ${cluster}`}>
         Remove

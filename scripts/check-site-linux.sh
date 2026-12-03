@@ -3,7 +3,7 @@
 # GNU grep and mawk, and with git, jq and file added in the container: the tools the check was written against. CI's
 # site job and pages.yml run the check this way, because CI's runners carry another awk and other releases of grep
 # and file, as macOS does; on a Mac this shows before a push what CI will find. The repository, its git data and the
-# site are mounted read-only, and the container is removed when it ends. It takes what check-site.sh takes.
+# site are mounted without write access, and the container is removed when it ends. It takes what check-site.sh takes.
 set -euo pipefail
 if (($# < 1 || $# > 2)); then
   echo "usage: check-site-linux.sh <built site folder> [<site address it was built for>]" >&2

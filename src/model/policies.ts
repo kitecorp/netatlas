@@ -2,12 +2,13 @@ import { compareText, refOf, uniqueRefs, workloadIdOf } from './classes';
 import { lastData } from './findings-status';
 import { cannotReadLine, count, forbidden, installedPolicyKinds, joinNames, kindName, notReadYet } from './format';
 import { clusterGraph } from './graph';
-import { appliesTo, attachedByTarget, NOT_EVALUATED } from './istio';
+import { appliesTo, attachedByTarget } from './istio';
 import { observedModel, recordStateWord } from './observed';
 import { suggestionHref } from './observed-common';
 import { matchesSelector } from './selectors';
 import { suggestionName } from './suggestion';
 import type { AuthorizationPolicyObject, ClusterResources, ClusterSnapshot, LabelSelector, NetworkPolicyObject, PodInfo, PolicyRef } from './types';
+import { coveredWorkloads, targetOutcomes } from './waypoints';
 
 export interface PolicyRow {
   readonly namespace: string;
@@ -31,14 +32,19 @@ const NOT_ENFORCED = 'Istio not enforced';
 
 type AnyPolicy = NetworkPolicyObject | AuthorizationPolicyObject;
 
-/** The pods a policy selects now. One attached by targetRef or targetRefs selects none by label. */
+/**
+ * The pods a policy covers now: those its selector selects, or, for one attached by targetRef or targetRefs, the pods
+ * of the workloads a waypoint applies it to.
+ */
 export function podsOf(p: AnyPolicy, r: ClusterResources): PodInfo[] {
   if (refOf(p).kind === 'NetworkPolicy') {
     const np = p as NetworkPolicyObject;
     return r.pods.filter((pod) => pod.namespace === np.metadata.namespace && matchesSelector(np.spec.podSelector, pod.labels));
   }
   const ap = p as AuthorizationPolicyObject;
-  return attachedByTarget(ap) ? [] : r.pods.filter((pod) => appliesTo(ap, r.istioSettings.rootNamespace, pod));
+  if (!attachedByTarget(ap)) return r.pods.filter((pod) => appliesTo(ap, r.istioSettings.rootNamespace, pod));
+  const covered = new Set(coveredWorkloads(r, ap));
+  return r.pods.filter((pod) => covered.has(workloadIdOf(pod)));
 }
 
 const policiesOf = (r: ClusterResources): AnyPolicy[] => [...r.networkPolicies, ...(r.authorizationPolicies === 'not-installed' ? [] : r.authorizationPolicies)];
@@ -52,17 +58,19 @@ const selectorLabels = (p: AnyPolicy) => {
 
 const PLURAL: Readonly<Record<PolicyRef['kind'], string>> = { NetworkPolicy: 'networkpolicies', AuthorizationPolicy: 'authorizationpolicies' };
 
-/** The page of one policy: the editor for a NetworkPolicy, the read-only view for an AuthorizationPolicy. */
+/** The page of one policy: the editor for a NetworkPolicy, the view for an AuthorizationPolicy. */
 export const policyHref = (cluster: string, r: PolicyRef): string =>
   `/policies/${encodeURIComponent(cluster)}/${encodeURIComponent(r.namespace)}/${PLURAL[r.kind]}/${encodeURIComponent(r.name)}`;
 
 function rowOf(cluster: string, p: AnyPolicy, r: ClusterResources): PolicyRow {
   const ref = refOf(p), pods = podsOf(p, r);
   const ap = ref.kind === 'AuthorizationPolicy' ? (p as AuthorizationPolicyObject) : undefined;
+  const targeted = ap !== undefined && attachedByTarget(ap);
   const notes = [
-    ...(ap && attachedByTarget(ap) ? [NOT_EVALUATED] : []),
-    // An Istio policy needs a proxy beside the pod to enforce it.
-    ...(ap && pods.some((pod) => pod.mesh === 'none') ? [NOT_ENFORCED] : []),
+    // Where and how each target applies, or why it does not.
+    ...(ap && targeted ? new Set(targetOutcomes(r, ap).map((o) => o.note)) : []),
+    // A selector policy needs a proxy beside the pod to enforce it; the waypoint enforces one attached to it.
+    ...(ap && !targeted && pods.some((pod) => pod.mesh === 'none') ? [NOT_ENFORCED] : []),
   ];
   return {
     namespace: ref.namespace,
@@ -124,8 +132,9 @@ export interface SuggestedRow {
 const NO_NAMESPACE_HIDDEN: ReadonlySet<string> = new Set();
 
 /**
- * `selected by no NetworkPolicy`, `selected by 1 NetworkPolicy`, `selected by 2 NetworkPolicies` (board J). The reader
- * gives a kind the role may not list as an empty list, so there the cell says it cannot read them, never none.
+ * `selected by no NetworkPolicy`, `selected by 1 NetworkPolicy`, `selected by 2 NetworkPolicies`, in a workload's row
+ * under `Suggested by Kubescape`. The reader gives a kind the role may not list as an empty list, so there the cell
+ * says it cannot read them, never none.
  */
 const selectedByText = (r: ClusterResources, n: number): string =>
   forbidden(r, 'networkpolicies') ? `cannot read ${kindName('networkpolicies')}` : `selected by ${n === 0 ? 'no NetworkPolicy' : count(n, 'NetworkPolicy', 'NetworkPolicies')}`;

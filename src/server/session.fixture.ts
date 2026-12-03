@@ -2,21 +2,35 @@ import { createHash, randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { vi } from 'vitest';
-import type { Settings } from './settings';
+import type { PasswordLogin, ProxyLogin, Settings } from './settings';
+import type { SignedIn } from './signed-in';
 import { secretFile, unmountedFile } from './sources/fake-prometheus.fixture';
 
 // What the session tests share. Nothing here loads a module of the sign-in at run time, so a test file can point the
 // server at its settings before any of those modules loads.
+
+/** The sign-in of SETTINGS: the password form, with the password netatlas makes on its first start. */
+export const PASSWORD_LOGIN: PasswordLogin = {
+  type: 'password',
+  username: 'admin',
+  makesPassword: true,
+  passwordSecret: 't-login',
+  passwordFile: '/var/run/netatlas/login/password',
+};
+
+/**
+ * The sign-in through oauth2-proxy that every proxy test file hoists as serverSettingsFile({ login: PROXY_LOGIN }): one
+ * writer, so e2e-writer may change things with netatlas's own account and e2e-reader, who signs in too, may not.
+ */
+export const PROXY_LOGIN: ProxyLogin = { type: 'proxy', address: 'https://netatlas.test', writers: ['e2e-writer'] };
 
 /** settings.json as the chart writes it for a release t in the namespace default, with ingress.host netatlas.example.com. */
 export const SETTINGS: Settings = {
   mode: 'writer',
   release: 't',
   namespace: 'default',
-  username: 'admin',
-  makesPassword: true,
-  passwordSecret: 't-login',
-  passwordFile: '/var/run/netatlas/login/password',
+  login: PASSWORD_LOGIN,
+  tokenMinutes: 1440,
   clustersSecret: 't-clusters',
   addedDir: '/var/run/netatlas/added',
   refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
@@ -26,22 +40,26 @@ export const SETTINGS: Settings = {
 /** A password netatlas takes, made for each run and never written in the repository: 16 characters. */
 export const madePassword = (): string => randomBytes(12).toString('base64url');
 
-/** SETTINGS with the password file in a folder of its own, holding `text`, or missing when `text` is null. */
-export function settingsHolding(text: string | null, changes: Partial<Settings> = {}): Settings {
-  return { ...SETTINGS, ...changes, passwordFile: text === null ? unmountedFile('password') : secretFile('password', text) };
+/**
+ * SETTINGS with the password file in a folder of its own, holding `text`, or missing when `text` is null. `changes`
+ * replace other fields of the password login, the only login that has a password file.
+ */
+export function settingsHolding(text: string | null, changes: Partial<Pick<PasswordLogin, 'username' | 'makesPassword' | 'passwordSecret'>> = {}): Settings {
+  return { ...SETTINGS, login: { ...PASSWORD_LOGIN, ...changes, passwordFile: text === null ? unmountedFile('password') : secretFile('password', text) } };
 }
 
 /**
  * Points NETATLAS_SETTINGS_FILE at a settings.json beside a password file holding a password made now, as the pod
- * mounts both. makesPassword is false and the password's Secret is t-login-values, as the chart renders them for
- * login.password, so nothing asks an API server for one; `changes` replace any field. `change` writes another password
- * into the file, as the kubelet does when the Secret changes.
+ * mounts both. The login's makesPassword is false and its password's Secret is t-login-values, as the chart renders
+ * them for login.password, so nothing asks an API server for one; `changes` replace any field, the whole login
+ * included. `change` writes another password into the file, as the kubelet does when the Secret changes.
  */
 export function serverSettingsFile(changes: Partial<Settings> = {}): { password(): string; change(next: string): void } {
   let current = madePassword();
   const passwordFile = secretFile('password', current);
   const settingsFile = join(dirname(passwordFile), 'settings.json');
-  writeFileSync(settingsFile, JSON.stringify({ ...SETTINGS, makesPassword: false, passwordSecret: 't-login-values', passwordFile, ...changes }));
+  const login: PasswordLogin = { ...PASSWORD_LOGIN, makesPassword: false, passwordSecret: 't-login-values', passwordFile };
+  writeFileSync(settingsFile, JSON.stringify({ ...SETTINGS, login, ...changes }));
   vi.stubEnv('NETATLAS_SETTINGS_FILE', settingsFile);
   return {
     password: () => current,
@@ -71,6 +89,18 @@ export const signOutRequest = (cookie: string): Request => new Request(SESSION_U
 
 /** A GET of `url` that carries the session's cookie, as the browser sends it. */
 export const withSession = (url: string, cookie: string): Request => new Request(url, { headers: { host: 'localhost:3000', ...cookieHeader(cookie) } });
+
+/**
+ * The SignedIn requireSession gives a request that oauth2-proxy forwards for `user`, whom it names in X-Forwarded-User;
+ * a refusal stops the row, naming its status. requireSession is loaded at the call, so importing this file still loads
+ * no module of the sign-in.
+ */
+export async function signedInAs(user: string): Promise<SignedIn> {
+  const { requireSession } = await import('./signed-in');
+  const made = await requireSession(new Request('http://localhost:3000/api/clusters', { headers: { host: 'localhost:3000', 'x-forwarded-user': user } }));
+  if (made instanceof Response) throw new Error(`requireSession answered ${made.status} to ${user}`);
+  return made;
+}
 
 /** The body as JSON, the text when it is not JSON, null when it is empty. */
 export async function bodyOf(response: Response): Promise<unknown> {

@@ -204,7 +204,7 @@ export function kubescapeSource(c: ClusterConfig, get: KubeGet, opts: { every?: 
     const failed = { count: 0 };
     const reads = await Promise.all(profiles.map((item) => readListed(item, signal, next, failed)));
     if (failed.count) failedGets = failed.count === 1 ? 'the GET of 1 profile failed' : `the GETs of ${failed.count} profiles failed`;
-    // A poll that stop aborted read only some of the profiles, so it keeps nothing. Only the profiles this list
+    // A poll that stop aborted read some of the profiles but not all, so it keeps nothing. Only the profiles this list
     // named are kept, so a profile deleted is not kept for ever.
     if (!signal.aborted) kept = next;
     return { kind: 'read', data: connectionsData(reads, read) };

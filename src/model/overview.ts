@@ -21,6 +21,8 @@ export type OverviewRow =
       readonly policies: PolicyCount;
       readonly networkPolicies: number | null;
       readonly open: number | null;
+      /** How many of the open workloads are open except through their waypoint; absent when none is. */
+      readonly openExceptWaypoint?: number;
       readonly enforcer: string;
       readonly istio: IstioMode | typeof CANNOT_READ;
       /** The cluster answers, but its reader is starting again, so the data is as old as `dataAt`. */
@@ -101,12 +103,15 @@ function counts(r: ClusterResources) {
   const nodes = clusterGraph(r).namespaces.flatMap((n) => n.workloads);
   const podsRead = !forbidden(r, 'pods');
   const policies = policyCount(r);
+  const known = podsRead && !policies.cannotRead.length;
+  const exceptWaypoint = known ? nodes.filter((n) => n.exceptWaypoint).length : 0;
   return {
     workloads: podsRead ? nodes.length : null,
     policies,
     networkPolicies: forbidden(r, 'networkpolicies') ? null : r.networkPolicies.length,
     // A kind netatlas may not read is "cannot read", never open.
-    open: podsRead && !policies.cannotRead.length ? nodes.filter((n) => n.open).length : null,
+    open: known ? nodes.filter((n) => n.open).length : null,
+    ...(exceptWaypoint ? { openExceptWaypoint: exceptWaypoint } : {}),
   };
 }
 
@@ -185,6 +190,14 @@ export function needsAttention(rows: readonly OverviewRow[]): Attention[] {
     });
   const open = reachable.filter((r) => (r.open ?? 0) > 0);
   const total = open.reduce((n, r) => n + (r.open ?? 0), 0);
+  // Such a workload still counts as open: a call that skips its waypoint meets no policy, whatever the waypoint applies.
+  // Which calls pass a waypoint depends on the traffic it takes, which the workload's panel names, so the sentence says
+  // only what holds for every waypoint.
+  const exceptWaypoint = open.reduce((n, r) => n + (r.openExceptWaypoint ?? 0), 0);
+  const waypointSentence =
+    exceptWaypoint === 1
+      ? ' 1 of them is open except through its waypoint: a policy at its waypoint decides the calls that pass the waypoint, and every other call skips it.'
+      : ` ${exceptWaypoint} of them are open except through their waypoints: a policy at each one's waypoint decides the calls that pass it, and every other call skips it.`;
   const most = open.reduce<(typeof open)[number] | undefined>((m, r) => (!m || (r.open ?? 0) > (m.open ?? 0) ? r : m), undefined);
   const openItems: Attention[] = most
     ? [
@@ -192,7 +205,8 @@ export function needsAttention(rows: readonly OverviewRow[]): Attention[] {
           title: 'Open workloads',
           text:
             `${count(total, 'workload', 'workloads')} in ${count(open.length, 'cluster', 'clusters')} ${total === 1 ? 'is' : 'are'} open: nothing restricts who may call ${total === 1 ? 'it' : 'them'}.` +
-            (open.length > 1 ? ` Most are in ${most.name} (${most.open}).` : ''),
+            (open.length > 1 ? ` Most are in ${most.name} (${most.open}).` : '') +
+            (exceptWaypoint ? waypointSentence : ''),
         },
       ]
     : [];
@@ -222,4 +236,20 @@ export function matchesSearch(c: ClusterSnapshot, query: string): boolean {
  */
 export function emptyTableText(query: string): string {
   return query.trim() ? 'No cluster matches the search.' : 'netatlas reads no cluster yet.';
+}
+
+/**
+ * The actions on the overview's row of a cluster added on the page, or of a values entry waiting to be added there. Set
+ * it up again needs a record to set up again, and is offered where its setup note or its renewal note says why: every
+ * renewal note ends by asking for it. Add it is offered only while there is no record; Remove needs a record to remove,
+ * whether netatlas reads it or only keeps it. A person not in the writers, whom the server refuses all three, is offered
+ * none: this is the one place that rule is applied to the row.
+ */
+export function addedActions(
+  hasRecord: boolean,
+  notes: { readonly setupNote?: string; readonly renewalNote?: string },
+  writes: boolean,
+): { setUpAgain: boolean; addOnPage: boolean; remove: boolean } {
+  const asked = notes.setupNote !== undefined || notes.renewalNote !== undefined;
+  return { setUpAgain: writes && hasRecord && asked, addOnPage: writes && !hasRecord, remove: writes && hasRecord };
 }

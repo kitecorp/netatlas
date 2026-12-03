@@ -223,7 +223,8 @@ jobs:
       - run: npm ci
       - run: npx playwright install chromium
       - run: bash scripts/e2e/up.sh
-      # kubescape.sh before install.sh: atlas-b's release in access mode makes the token install.sh copies to atlas-a.
+      # kubescape.sh before install.sh and the journeys: atlas-b's release in access mode makes the account and roles
+      # that the journeys' global setup uses when it adds atlas-b on the page.
       - run: bash scripts/e2e/kubescape.sh
       - run: bash scripts/e2e/install.sh
       # The chart's CRD check against atlas-b's release, which needs a cluster, so it runs here and not in package.
@@ -239,11 +240,24 @@ jobs:
       # upload below keeps, so the password the install makes cannot reach the artifact.
       - run: npm run test:kind-login
         if: ${{ !cancelled() && (steps.journeys.outcome == 'success' || steps.journeys.outcome == 'failure') }}
+      # proxied, another release in atlas-a, with login.type proxy: the chart's oauth2-proxy in front of netatlas and
+      # two people in its htpasswd file, whose passwords it makes for this run. After the kind journeys, whose counts a
+      # release more in atlas-a would change, and on the same condition as the step above, for the same reasons.
+      - run: bash scripts/e2e/proxy.sh
+        id: proxied
+        if: ${{ !cancelled() && (steps.journeys.outcome == 'success' || steps.journeys.outcome == 'failure') }}
+      # Sign-in through the proxy in a browser, and requests that go around it (e2e/proxy). Only once proxied is
+      # installed: without it the journey's port-forward reaches nothing, and its failure would only repeat the one
+      # above. It types the passwords with trace, screenshot and video off, so its report, which the upload below keeps,
+      # holds none.
+      - run: npm run e2e:proxy
+        if: ${{ !cancelled() && steps.proxied.outcome == 'success' }}
       - name: Gather what failed
         if: failure() || cancelled()
         run: |
           mkdir -p e2e-logs
           kubectl --context kind-atlas-a -n netatlas logs deployment/netatlas --all-containers > e2e-logs/netatlas.log 2>&1 || true
+          kubectl --context kind-atlas-a -n netatlas-proxied logs deployment/proxied --all-containers > e2e-logs/proxied.log 2>&1 || true
           for cluster in atlas-a atlas-b; do
             kubectl --context "kind-$cluster" get pods -A -o wide > "e2e-logs/pods-$cluster.txt" 2>&1 || true
           done
@@ -251,6 +265,80 @@ jobs:
         if: failure() || cancelled()
         with:
           name: e2e-kind
+          path: |
+            e2e-logs/
+            playwright-report/
+            playwright-report-proxy/
+          if-no-files-found: ignore
+
+  # Istio's ambient mesh with one waypoint, in a kind cluster of its own with netatlas installed by its chart, and the
+  # journey that makes real calls there and holds netatlas's pages to Istio's own answers (scripts/e2e/ambient.sh,
+  # e2e/ambient). It is no part of the kind battery, whose Istio runs sidecars only. Required waits for it: its istio-cni
+  # and ztunnel redirect each pod's traffic on the runner's own kernel, which no job on these runners had done before,
+  # and it ran green on them.
+  ambient:
+    runs-on: netatlas-arm64
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.1
+      # ambient.sh builds the image as install.sh does, in the BuildKit container this action starts, for the reason the
+      # e2e job gives: BuildKit v0.35.1, named by version and digest, whose pin moves by hand. Nothing in this job reads
+      # GitHub's cache: buildx comes from its release and npm's packages from the registry on every run, as the release
+      # takes buildx, so a red run cannot come from what another run left there.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+          cache-binary: false
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      # Node 26 for linux arm64 links libatomic, which the runners' Linux does not install by itself.
+      - name: Install libatomic
+        timeout-minutes: 5
+        run: rpm -q libatomic >/dev/null || sudo dnf install -y libatomic
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: bash scripts/e2e/ambient.sh
+      - run: npm run e2e:ambient
+      # As the e2e job gathers its own. The kubectl calls wait for an API server that may have stopped answering, the
+      # case a cancel by the time limit can leave, so the step has a time limit of its own. Nothing gathered holds the
+      # password ambient.sh makes: it stays in its git-ignored file, the chart's Secret and the sign-in project, which
+      # records nothing.
+      #
+      # The cluster is gone once the job ends, so this keeps what a failed run needs to explain itself: istiod's log
+      # (it writes the Gateway's status and makes the waypoint), istio-cni's (it puts the pods in ambient mode), the
+      # Gateway with its status, the policies the journey had in place, and the events of shop and istio-system, which
+      # kubectl events sorts by time. No Secret and no environment is read. The Gateway is named with its group, because
+      # Istio's base chart also defines a kind Gateway (networking.istio.io).
+      - name: Gather what failed
+        if: failure() || cancelled()
+        timeout-minutes: 5
+        run: |
+          mkdir -p e2e-logs
+          kubectl --context kind-netatlas-ambient -n netatlas logs deployment/netatlas --all-containers > e2e-logs/netatlas.log 2>&1 || true
+          kubectl --context kind-netatlas-ambient -n istio-system logs daemonset/ztunnel --all-containers > e2e-logs/ztunnel.log 2>&1 || true
+          kubectl --context kind-netatlas-ambient -n shop logs deployment/waypoint --all-containers > e2e-logs/waypoint.log 2>&1 || true
+          kubectl --context kind-netatlas-ambient -n istio-system logs deployment/istiod --all-containers > e2e-logs/istiod.log 2>&1 || true
+          kubectl --context kind-netatlas-ambient -n istio-system logs daemonset/istio-cni-node --all-containers > e2e-logs/istio-cni.log 2>&1 || true
+          kubectl --context kind-netatlas-ambient -n shop get gateways.gateway.networking.k8s.io waypoint -o yaml > e2e-logs/gateway.yaml 2>&1 || true
+          kubectl --context kind-netatlas-ambient -n shop get authorizationpolicies.security.istio.io,networkpolicies.networking.k8s.io -o yaml > e2e-logs/policies.yaml 2>&1 || true
+          { echo "== shop"; kubectl --context kind-netatlas-ambient -n shop events; } > e2e-logs/events.txt 2>&1 || true
+          { echo "== istio-system"; kubectl --context kind-netatlas-ambient -n istio-system events; } >> e2e-logs/events.txt 2>&1 || true
+          kubectl --context kind-netatlas-ambient get pods -A -o wide > e2e-logs/pods.txt 2>&1 || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() || cancelled()
+        with:
+          name: e2e-ambient
           path: |
             e2e-logs/
             playwright-report/
@@ -347,13 +435,13 @@ jobs:
           if-no-files-found: warn
 
   # The one check the branch rules require. Later jobs join `needs`, so this list is the whole gate.
-  # A new job joins it once it has been green in two runs in a row on these runners, as node-agent was; until then
-  # test/ci/runners.test.ts's NOT_REQUIRED names it.
+  # A new job joins it once it has run green on these runners; until then test/ci/runners.test.ts's NOT_REQUIRED names
+  # it, with why.
   # It runs on the same runners as every other job; its time limit counts from when a runner takes it, not from the
   # machine's boot.
   Required:
     if: always()
-    needs: [checks, package, e2e, site, node-agent]
+    needs: [checks, package, e2e, ambient, site, node-agent]
     runs-on: netatlas-arm64
     timeout-minutes: 5
     steps:

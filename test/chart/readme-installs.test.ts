@@ -9,8 +9,9 @@ import { helm, notes, objects, root } from './helm';
 /**
  * The kinds that tell the renders of the README's commands apart, counted once per object of the chart's own. A
  * Deployment: netatlas runs, which access mode does not. A second ClusterRole: writer, the default, binds netatlas-writer
- * beside the reader role, while viewer and access have the reader role alone; --set with a mistyped key renders writer
- * with no error, so the count is what shows viewer. A Namespace: the chart makes Kubescape's namespace when Kubescape is
+ * beside the reader role, while viewer has the reader role alone, and so has access unless access.writer adds the writer
+ * role; --set with a mistyped key renders writer with no error, so the count is what shows viewer, and in access mode
+ * what shows that the chart read access.writer. A Namespace: the chart makes Kubescape's namespace when Kubescape is
  * on. An Ingress: ingress.enabled. Kubescape's own objects are left out, so a Kubescape version that changes them fails
  * only the chart test that holds them. The values files render as the default does; their rows tell them by what
  * netatlas reads.
@@ -27,34 +28,34 @@ interface Command {
 const INSTALLS: Command[] = [
   {
     name: 'writer, the default',
-    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --namespace netatlas --create-namespace',
+    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment'],
   },
   {
     name: 'viewer',
-    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --namespace netatlas --create-namespace --set mode=viewer',
+    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace --set mode=viewer',
     kinds: ['ClusterRole', 'Deployment'],
   },
   {
     name: 'access',
     command:
-      'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access',
-    kinds: ['ClusterRole'],
+      'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true',
+    kinds: ['ClusterRole', 'ClusterRole'],
   },
   {
     name: 'Kubescape on',
-    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true',
+    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment', 'Namespace'],
   },
   {
     name: 'a values file',
-    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --namespace netatlas --create-namespace -f values.yaml',
+    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace -f values.yaml',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment'],
   },
   {
     name: 'an Ingress with TLS',
     command:
-      'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --namespace netatlas --create-namespace --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=netatlas.example.com --set ingress.tls.secretName=netatlas-tls',
+      'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --create-namespace --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=netatlas.example.com --set ingress.tls.secretName=netatlas-tls',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment', 'Ingress'],
   },
 ];
@@ -67,12 +68,12 @@ const INSTALLS: Command[] = [
 const UPGRADES: Command[] = [
   {
     name: 'a cluster read through access mode',
-    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --kube-context <netatlas-cluster> --namespace netatlas --reset-then-reuse-values -f values.yaml',
+    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --kube-context <netatlas-cluster> --namespace netatlas --reset-then-reuse-values -f values.yaml',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment'],
   },
   {
     name: 'Kubescape on, in a release that runs',
-    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.5.1 --namespace netatlas --reset-then-reuse-values --set kubescape-operator.enabled=true',
+    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.6.0 --namespace netatlas --reset-then-reuse-values --set kubescape-operator.enabled=true',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment', 'Namespace'],
   },
 ];
@@ -87,14 +88,14 @@ const ACCESS_VALUES = [
   '    login:',
   '      type: inCluster',
   '  - name: <name>',
-  '    server: https://<api-server-of-cluster-to-read>',
   '    login:',
-  '      type: token',
-  '      secretName: netatlas-<name>',
+  '      type: added',
+  '    prometheus:',
+  '      url: http://<prometheus-address-of-cluster-to-read>',
 ];
 
 /** What the test writes in place of each placeholder of a values block before it renders. */
-const PLACEHOLDERS: Record<string, string> = { '<name>': 'lab', '<api-server-of-cluster-to-read>': 'lab.example.com:6443' };
+const PLACEHOLDERS: Record<string, string> = { '<name>': 'lab', '<prometheus-address-of-cluster-to-read>': 'prometheus.lab.example.com:9090' };
 
 interface Block {
   /** The word after the opening fence, such as sh or yaml. */
@@ -184,10 +185,13 @@ function ownObjects(file: string, verb: 'install' | 'upgrade', name: string) {
   return line === undefined ? [] : own(render(file, line).stdout).map(({ doc }) => doc);
 }
 
-/** The clusters in the registry of a render, each as `[name, server]`: what netatlas reads from the chart's ConfigMap. */
+/**
+ * The clusters in the registry of a render, each as `[name, login type, Prometheus url]`: what netatlas reads from the
+ * chart's ConfigMap.
+ */
 function registered(docs: ReturnType<typeof ownObjects>) {
   const registry = docs.find((doc) => doc.kind === 'ConfigMap')?.data?.['clusters.yaml'];
-  return registry === undefined ? [] : parseRegistry(registry, '/etc/netatlas').clusters.map((cluster) => [cluster.name, cluster.server]);
+  return registry === undefined ? [] : parseRegistry(registry, '/etc/netatlas').clusters.map((cluster) => [cluster.name, cluster.login.type, cluster.prometheus?.url]);
 }
 
 fetchKubescapeChartFirst();
@@ -214,6 +218,20 @@ describe.each(['README.md', 'charts/netatlas/README.md'])('%s', (file) => {
     ]);
   });
 
+  // An upgrade from 0.5 asks a person for steps no command of the chart takes for them, so each README lists them in one
+  // section, once. The row counts the section's items, from its heading to the next heading, and leaves their words to
+  // the page; the row above holds that the section adds no helm command of its own.
+  it('has one section Upgrading from 0.5, a list of five items', () => {
+    const lines = readFileSync(`${root}${file}`, 'utf8').split('\n');
+    const heading = (line: string) => /^#{1,6} Upgrading from 0\.5$/.test(line);
+    const start = lines.findIndex(heading);
+    const section = start === -1 ? [] : lines.slice(start + 1);
+    const end = section.findIndex((line) => /^#{1,6} /.test(line));
+    const items = (end === -1 ? section : section.slice(0, end)).filter((line) => /^(\d+\.|[-*]) /.test(line));
+
+    expect([lines.filter(heading).length, items.length]).toStrictEqual([1, 5]);
+  });
+
   // helm prints nothing on stderr for a command that renders, so a refusal shows its message here.
   it.each(INSTALLS)('$name: the install command renders, with the kinds that tell it apart', ({ name, kinds }) => {
     expect(rendered(file, 'install', name)).toStrictEqual({ status: 0, stderr: '', kinds });
@@ -233,9 +251,8 @@ describe.each(['README.md', 'charts/netatlas/README.md'])('%s', (file) => {
     }).toStrictEqual({ above: { info: 'yaml', lines: TRAFFIC_VALUES }, prometheus: [['my-cluster', 'http://prometheus.istio-system:9090']] });
   });
 
-  // The list replaces the default one, so it names the cluster netatlas runs in again. The second entry is read with the
-  // token the access release made, which the person copied into the Secret netatlas-<name> beside netatlas, so the
-  // Deployment mounts that Secret.
+  // The list replaces the default one, so it names the cluster netatlas runs in again. The second entry takes its server
+  // and token from adding the cluster on the page, so the Deployment mounts no Secret for it.
   it('the values file of the access upgrade is the yaml block directly above it, and netatlas reads both clusters', () => {
     const docs = ownObjects(file, 'upgrade', 'a cluster read through access mode');
     const deployment = docs.find((doc) => doc.kind === 'Deployment')?.spec as { template?: { spec?: { volumes?: { secret?: { secretName: string } }[] } } } | undefined;
@@ -247,10 +264,10 @@ describe.each(['README.md', 'charts/netatlas/README.md'])('%s', (file) => {
     }).toStrictEqual({
       above: { info: 'yaml', lines: ACCESS_VALUES },
       clusters: [
-        ['local', undefined],
-        ['lab', 'https://lab.example.com:6443'],
+        ['local', 'inCluster', undefined],
+        ['lab', 'added', 'http://prometheus.lab.example.com:9090'],
       ],
-      secrets: ['netatlas-login', 'netatlas-clusters', 'netatlas-lab'],
+      secrets: ['netatlas-login', 'netatlas-clusters'],
     });
   });
 
@@ -281,4 +298,13 @@ describe.each(['README.md', 'charts/netatlas/README.md'])('%s', (file) => {
         .filter((line) => line === printed).length,
     }).toStrictEqual({ printed: true, inReadme: 1 });
   });
+});
+
+// An upgrade to 0.6.0 keeps the records of the clusters added on the page, but netatlas no longer reads those an
+// earlier release kept, so install.md no longer says that an upgrade keeps those clusters: the steps of an upgrade from
+// 0.5 are the READMEs' section above. Each line that still says it is listed by its number.
+it('docs/install.md no longer says that helm upgrade keeps the clusters you added on the page', () => {
+  const lines = readFileSync(`${root}docs/install.md`, 'utf8').split('\n');
+
+  expect(lines.flatMap((line, index) => (line.includes('keeps the password netatlas made and the clusters you added on the page') ? [index + 1] : []))).toStrictEqual([]);
 });

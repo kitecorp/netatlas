@@ -20,7 +20,8 @@ const PING_MS = 25_000;
  * does not show, sends nothing, so a page that missed nothing it shows renders once.
  *
  * `opts.stillSignedIn` is asked at each ping: the route checked the session once, when the stream opened, and a
- * session that ends after that (signed out, a changed password, 12 hours) closes the stream at the next ping.
+ * session that ends after that (signed out, a changed password, 12 hours) closes the stream at the next ping. With
+ * login.type proxy it answers false once the stream is 30 s old, so the browser's next stream passes the proxy's check.
  */
 export function eventStream(
   store: Store,

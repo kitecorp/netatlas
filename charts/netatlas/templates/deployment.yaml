@@ -1,4 +1,6 @@
 {{- if ne .Values.mode "access" }}
+{{- $proxyLogin := include "netatlas.proxyLogin" . }}
+{{- $netatlasPort := ternary "4180" "http" (eq $proxyLogin "true") }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -6,8 +8,9 @@ metadata:
   labels:
     {{- include "netatlas.labels" . | nindent 4 }}
 spec:
-  # One replica: each pod keeps its own watch of every cluster, so more would only multiply the load
-  # on the API servers.
+  # One replica: the pod renews the token of each cluster added on the page and writes it to <release>-clusters, and a
+  # second pod would renew the same tokens, so each would find its writes refused once the other had written. Each pod
+  # also keeps its own watch of every cluster, so more would add load on the API servers.
   replicas: 1
   # A made password is made by the first start that finds none, so two pods must never start side by side: the old pod
   # stops before the new one starts.
@@ -29,7 +32,8 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
-      # The ServiceAccount's token stays mounted whatever the clusters: netatlas patches its two Secrets with it.
+      # The ServiceAccount's token stays mounted in netatlas's container whatever the clusters: netatlas patches its two
+      # Secrets with it.
       serviceAccountName: {{ include "netatlas.name" . }}
       securityContext:
         runAsNonRoot: true
@@ -44,10 +48,7 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: [ALL]
+            {{- include "netatlas.containerSecurityContext" . | nindent 12 }}
           env:
             - name: NETATLAS_CLUSTERS_FILE
               value: /etc/netatlas/clusters.yaml
@@ -55,23 +56,35 @@ spec:
               value: /etc/netatlas/settings.json
             - name: PORT
               value: "3000"
+            {{- if $proxyLogin }}
+            # netatlas believes the name oauth2-proxy sends only because nothing but the proxy reaches it: on the pod's
+            # loopback, only the containers of this pod do. netatlas refuses to start in this mode on any other address.
+            - name: HOSTNAME
+              value: 127.0.0.1
+          # No port: nothing outside the pod reaches netatlas, and the Service's port http is the proxy's.
+          {{- else }}
             - name: HOSTNAME
               value: 0.0.0.0
           ports:
             - name: http
               containerPort: 3000
               protocol: TCP
+          {{- end }}
+          {{- if $proxyLogin }}
+          # The kubelet reaches /api/health through the proxy, on its port by number, since a named port resolves only
+          # within its own container. So a dead proxy fails these probes too, and netatlas restarts after 6 x 20 s.
+          {{- end }}
           readinessProbe:
             httpGet:
               path: /api/health
-              port: http
+              port: {{ $netatlasPort }}
             periodSeconds: 10
           # /api/health answers 200 once the server has read its registry, whatever the clusters'
           # state, so an unreachable cluster never restarts the pod.
           livenessProbe:
             httpGet:
               path: /api/health
-              port: http
+              port: {{ $netatlasPort }}
             periodSeconds: 20
             failureThreshold: 6
           resources:
@@ -80,11 +93,13 @@ spec:
             - name: clusters
               mountPath: /etc/netatlas
               readOnly: true
+            {{- if not $proxyLogin }}
             # Both Secrets whole, never with a subPath, which never sees a change: netatlas reads a changed password,
             # and each cluster added on the page, from these folders.
             - name: login
               mountPath: {{ include "netatlas.loginDir" . }}
               readOnly: true
+            {{- end }}
             - name: added
               mountPath: {{ include "netatlas.addedDir" . }}
               readOnly: true
@@ -93,18 +108,93 @@ spec:
               mountPath: {{ .dir }}
               readOnly: true
             {{- end }}
-            # The root filesystem is read-only; Next.js writes only its cache and temporary files.
+            # The container cannot write to its root filesystem; Next.js writes only its cache and temporary files.
             - name: next-cache
               mountPath: /app/.next/cache
             - name: tmp
               mountPath: /tmp
+        {{- if $proxyLogin }}
+        # The one container a person outside the pod reaches: the Service's port http. It runs under netatlas's
+        # restrictions, holds no token of netatlas's account, and takes its client and cookie secrets from the person's
+        # Secret by key, so Helm never holds them; the whole Secret is mounted too, for a file a flag in
+        # login.proxy.args names.
+        - name: oauth2-proxy
+          image: {{ .Values.login.proxy.image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- include "netatlas.containerSecurityContext" . | nindent 12 }}
+          args:
+            {{- include "netatlas.proxyArgs" . | fromJsonArray | toYaml | nindent 12 }}
+          env:
+            - name: OAUTH2_PROXY_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.login.proxy.existingSecret }}
+                  key: client-id
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.login.proxy.existingSecret }}
+                  key: client-secret
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.login.proxy.existingSecret }}
+                  key: cookie-secret
+            # The secrets of flags login.proxy.args may not set, which oauth2-proxy reads from these variables instead.
+            # Optional, so a Secret without them still starts the pod.
+            {{- range include "netatlas.proxySecretKeys" . | fromJsonArray }}
+            - name: OAUTH2_PROXY_{{ . | replace "-" "_" | upper }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.login.proxy.existingSecret }}
+                  key: {{ . }}
+                  optional: true
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 4180
+              protocol: TCP
+          # The paths oauth2-proxy answers its probes on, with netatlas's probe timings.
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 4180
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: 4180
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.login.proxy.resources | nindent 12 }}
+          volumeMounts:
+            - name: oauth2-proxy
+              mountPath: /etc/oauth2-proxy
+              readOnly: true
+            # Kubernetes mounts the ServiceAccount's token into every container that mounts nothing at this path itself.
+            # An empty volume here keeps netatlas's token out of the one container a person outside the pod reaches, so
+            # a flaw in oauth2-proxy or a changed image does not hand over that token. netatlas's container keeps it.
+            - name: no-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+        {{- end }}
       volumes:
         - name: clusters
           configMap:
             name: {{ include "netatlas.name" . }}
+        {{- if $proxyLogin }}
+        - name: oauth2-proxy
+          secret:
+            secretName: {{ .Values.login.proxy.existingSecret }}
+        - name: no-token
+          emptyDir: {}
+        {{- else }}
         - name: login
           secret:
             secretName: {{ include "netatlas.loginSecret" . }}
+        {{- end }}
         - name: added
           secret:
             secretName: {{ include "netatlas.clustersSecret" . }}

@@ -15,6 +15,9 @@ export interface ResourcesInput {
   readonly serviceEntries: ClusterResources['serviceEntries'];
   readonly sidecars: ClusterResources['sidecars'];
   readonly meshConfig: ClusterResources['meshConfig'];
+  readonly services: ClusterResources['services'];
+  readonly gateways: ClusterResources['gateways'];
+  readonly gatewayClasses: ClusterResources['gatewayClasses'];
 }
 
 const FINISHED = new Set(['Succeeded', 'Failed']);
@@ -38,5 +41,8 @@ export function buildResources(input: ResourcesInput): ClusterResources {
     sidecars: input.sidecars,
     meshConfig: input.meshConfig,
     nodeAgent: detectNodeAgent(input.daemonSets),
+    services: input.services,
+    gateways: input.gateways,
+    gatewayClasses: input.gatewayClasses,
   };
 }

@@ -1,10 +1,19 @@
 {{- if ne .Values.mode "access" -}}
 {{- /*
 Helm stores the notes with the release and prints them again with helm get notes, so they never hold the password: a
-made one is read with the command they give, and one set in values is not repeated. helm uninstall leaves what netatlas
-made in each cluster added on the page, whose tokens stay valid, so the notes end with the commands that remove it. The
-cluster list command's braces are kubectl's go-template, so they are written as a Helm string.
+made one is read with the command they give, and one set in values is not repeated. With login.type proxy they say
+where people sign in and what a port-forward to the pod still allows, in place of the port-forward and the password,
+and who may change things with netatlas's account. helm uninstall leaves what netatlas made in each cluster added on
+the page, where a copy of its token can make new ones until netatlas's account there is deleted, so the notes end with
+the commands that remove it: the account with its renew Role and binding, and the token Secret an earlier release's
+setup made there. The cluster list command's braces are kubectl's go-template, so they are written as a Helm string.
 */ -}}
+{{- $writers := and (include "netatlas.proxyLogin" .) .Values.login.proxy.writers -}}
+{{ if include "netatlas.proxyLogin" . -}}
+Open netatlas on {{ include "netatlas.proxyAddress" . }}.
+People sign in there through oauth2-proxy, which runs beside netatlas in its pod, with the flags in login.proxy.args.
+netatlas shows and logs the name oauth2-proxy sends. Whoever can run kubectl port-forward to netatlas's pod can act as anyone in it.
+{{- else -}}
 Open netatlas on http://localhost:3000 after:
   kubectl port-forward --namespace {{ .Release.Namespace }} service/{{ include "netatlas.name" . }} 3000:80
 
@@ -15,8 +24,15 @@ Sign in as {{ .Values.login.username }} with the password you set (login.passwor
 {{- else -}}
 Sign in as {{ .Values.login.username }}. The password: kubectl -n {{ .Release.Namespace }} get secret {{ include "netatlas.loginSecret" . }} -o jsonpath='{.data.password}' | base64 -d
 {{- end }}
+{{- end }}
 Add other clusters on the page: paste a kubeconfig for each once.
-{{- if eq .Values.mode "writer" }}
+{{- if and (eq .Values.mode "writer") $writers }}
+Only the people in login.proxy.writers may apply NetworkPolicies with netatlas's account, or add, set up again and remove clusters on the page.
+{{- else if $writers }}
+Only the people in login.proxy.writers may add, set up again and remove clusters on the page.
+{{- else if and (eq .Values.mode "writer") (include "netatlas.proxyLogin" .) }}
+Whoever oauth2-proxy lets in may apply NetworkPolicies with netatlas's account.
+{{- else if eq .Values.mode "writer" }}
 Whoever is signed in may apply NetworkPolicies with netatlas's account.
 {{- end }}
 {{- if include "netatlas.networkPolicy" . }}
@@ -28,36 +44,25 @@ Serve it over TLS: signing in needs https.
 
 Before helm uninstall, list the clusters added on the page: kubectl -n {{ .Release.Namespace }} get secret {{ include "netatlas.clustersSecret" . }} -o go-template='{{ `{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}` }}'
 helm uninstall removes nothing in the other clusters. Per cluster added on the page, someone with admin there runs:
-kubectl --context <cluster> -n netatlas-access delete serviceaccount,secret -l app.kubernetes.io/managed-by=netatlas-setup
+kubectl --context <cluster> -n netatlas-access delete serviceaccount,role,rolebinding,secret -l app.kubernetes.io/managed-by=netatlas-setup
 kubectl --context <cluster> delete clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup
 # Last, and only when no Helm release is left there (helm --kube-context <cluster> -n netatlas-access list prints none):
 kubectl --context <cluster> delete namespace -l app.kubernetes.io/managed-by=netatlas-setup
 {{- else -}}
 {{- /*
-The copy command of docs/clusters.md, step 2, which pipes the token from one cluster to the other and never prints it.
-Its go-template is kubectl's, so its braces are written as Helm strings. The notes read nothing from the cluster:
-Helm stores them with the release and prints them again with helm get notes. With token.create=false there is no token
-to copy, because such a cluster is read through IAM on EKS. With the default, a line before the copy step says that an
-EKS cluster is installed without the token, so that a token nothing uses is not copied into a second cluster.
+The notes read nothing from the cluster: Helm stores them with the release and prints them again with helm get notes.
+No token is kept here, so they give the command that makes a short one, which a person pastes on netatlas's page once
+and which expires by itself 10 minutes later; netatlas swaps it for a token it renews. A cluster read through IAM on
+EKS needs no token, so the last line names that login too. A netatlas in mode writer refuses to set up a cluster where
+its account may not update NetworkPolicies, so without access.writer the notes say how to add that right.
 */ -}}
-netatlas's read access is installed in {{ .Release.Namespace }}: the ServiceAccount netatlas, {{ if .Values.token.create }}its token Secret netatlas-token, {{ end }}and the ClusterRole and ClusterRoleBinding netatlas-reader, which binds the role to that ServiceAccount and to the group netatlas.dev:netatlas. This release runs no netatlas.
-{{- if .Values.token.create }}
-
-A cluster netatlas reads through IAM on EKS is installed with --set token.create=false and copies nothing. Any other cluster copies the token beside netatlas:
-
-kubectl --context <netatlas-cluster> create namespace netatlas --dry-run=client -o yaml | kubectl --context <netatlas-cluster> apply -f -
-kubectl --context <cluster-to-read> -n {{ .Release.Namespace }} get secret netatlas-token -o go-template='apiVersion: v1
-kind: Secret
-type: Opaque
-metadata:
-  name: netatlas-<name>
-  namespace: netatlas
-data:
-  token: {{ `{{index .data "token"}}` }}
-  ca.crt: {{ `{{index .data "ca.crt"}}` }}
-' | kubectl --context <netatlas-cluster> apply -f -
-{{- else }}
-
-It holds no token: netatlas reads this cluster as its IAM role, which an EKS access entry maps to the group netatlas.dev:netatlas.
+netatlas's read access is installed in {{ .Release.Namespace }}: the ServiceAccount netatlas, the Role and RoleBinding netatlas-renew, which let that ServiceAccount make new tokens of itself and nothing else, and the ClusterRole and ClusterRoleBinding netatlas-reader, which binds the role to that ServiceAccount and to the group netatlas.dev:netatlas. {{ if .Values.access.writer }}The ClusterRole and ClusterRoleBinding netatlas-writer let them create and update NetworkPolicies too. {{ end }}This release runs no netatlas.
+{{- if not .Values.access.writer }}
+A netatlas in mode writer sets this cluster up only once this release lets it create and update NetworkPolicies: upgrade it with --set access.writer=true.
 {{- end }}
+
+Add this cluster on netatlas's page: paste its kubeconfig, and in the token box a token of netatlas's account, which netatlas replaces with its own and renews at least every hour:
+kubectl --context <cluster-to-read> -n {{ .Release.Namespace }} create token netatlas --duration 10m
+
+To show its traffic, list it in netatlas's values with clusters[].login.type: added and its Prometheus. A cluster netatlas reads through IAM on EKS needs no token: list it with clusters[].login.type: eks.
 {{- end }}
