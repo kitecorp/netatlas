@@ -21,7 +21,7 @@ const picture = (name: string) => join(__dirname, '../../docs/screenshots', name
 
 /**
  * A picture of the first screen, of the whole page for a map, which is taller than a screen, or of the part a clip names,
- * taken once the views column shows its six views with their icons and netatlas's logo (journey 22's checks), so no
+ * taken once the views column shows its seven views with their icons and netatlas's logo (journey 22's checks), so no
  * picture keeps a column of an older app. A picture of the whole page is taken in a window as tall as the page when the
  * column would end before the page does (windowAsTallAsThePage), so no picture shows the page's left side empty.
  */
@@ -56,6 +56,17 @@ test('overview.png: the overview of both clusters', async ({ page }) => {
   await page.getByRole('banner').getByRole('heading', { level: 1 }).click();
   await expect(dataSourcesPicker(page)).not.toHaveAttribute('open');
   await take(page, 'overview.png');
+});
+
+test("workloads.png: atlas-b's workloads with their policies, findings and the calls Kubescape saw", async ({ page }) => {
+  await page.goto('/workloads/atlas-b');
+  // recommender's row once both reads are in: its vulnerabilities from the findings, and its calls from the records,
+  // which netatlas reads apart (journey 31 reads the same cells).
+  const cells = page.getByRole('region', { name: 'Workloads of atlas-b', exact: true }).getByRole('row', { name: /^recommender\b/ }).getByRole('cell');
+  await expect(cells.nth(3)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
+  await expect(cells.nth(5)).toHaveText('1, started late', { timeout: KUBESCAPE_WAIT });
+  // The first screen of the Workloads page.
+  await take(page, 'workloads.png');
 });
 
 test("map.png: atlas-b's policy map", async ({ page }) => {

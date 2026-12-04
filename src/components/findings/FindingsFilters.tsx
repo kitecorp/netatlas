@@ -1,8 +1,8 @@
 'use client';
 
 import Form from 'next/form';
-import { useEffect, useRef, type ChangeEvent } from 'react';
 import { ChoicePicker } from '@/components/frame/ChoicePicker';
+import { Check, Choice, sendOnChoice } from '@/components/frame/FilterChecks';
 import type { FindingsFilter } from '@/model/findings';
 
 const SEVERITY_CHOICES = [
@@ -20,29 +20,6 @@ const SIDE_CHOICES: readonly { readonly side: FindingsFilter['side']; readonly v
   { side: 'controls', value: 'controls', label: 'failed controls' },
 ];
 
-/**
- * A radio or checkbox that starts as the URL chose, and follows a page drawn from another URL (a link, the back
- * button) without being made again: a new input would take the keyboard focus away from the one just used. It
- * stays uncontrolled, so the page works without scripts.
- */
-function Check({ type, name, value, checked }: { type: 'radio' | 'checkbox'; name: string; value: string; checked: boolean }) {
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (ref.current) ref.current.checked = checked;
-  }, [checked]);
-  return <input ref={ref} type={type} name={name} value={value} defaultChecked={checked} />;
-}
-
-/** One radio of a dropdown. */
-function Choice({ name, value, label, chosen }: { name: string; value: string; label: string; chosen: boolean }) {
-  return (
-    <label className="picker-check">
-      <Check type="radio" name={name} value={value} checked={chosen} />
-      {label}
-    </label>
-  );
-}
-
 export interface FindingsFiltersProps {
   /** The page the form is sent to: the cluster's findings. */
   readonly action: string;
@@ -58,13 +35,9 @@ export interface FindingsFiltersProps {
  */
 export function FindingsFilters({ action, filter, namespaces }: FindingsFiltersProps) {
   const other = filter.tab === 'other';
-  // Typing in the search sends nothing until Enter; every other input is a choice.
-  const onChange = (e: ChangeEvent<HTMLFormElement>) => {
-    if (e.target instanceof HTMLInputElement && e.target.type !== 'search') e.currentTarget.requestSubmit();
-  };
   const chosen = filter.namespaces ?? [];
   return (
-    <Form action={action} className="findings-filters" onChange={onChange} scroll={false}>
+    <Form action={action} className="findings-filters" onChange={sendOnChoice} scroll={false}>
       {other ? <input type="hidden" name="tab" value="other" /> : null}
       <ChoicePicker summary={chosen.length ? `Namespaces: ${chosen.join(', ')}` : 'Namespaces'} legend="Namespaces" legendHidden>
         {namespaces.map((n) => (
@@ -93,6 +66,10 @@ export function FindingsFilters({ action, filter, namespaces }: FindingsFiltersP
           <label className="toggle check-toggle">
             <Check type="checkbox" name="scanned" value="1" checked={filter.scanned} />
             Scanned only
+          </label>
+          <label className="toggle check-toggle">
+            <Check type="checkbox" name="loaded" value="1" checked={filter.loaded} />
+            Only in loaded packages
           </label>
         </>
       )}

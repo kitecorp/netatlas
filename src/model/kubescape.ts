@@ -47,6 +47,15 @@ export interface Subject {
 export const isAbout = (s: Subject, workload: { readonly namespace: string; readonly kind: string; readonly name: string }): boolean =>
   s.namespace === workload.namespace && s.kind === workload.kind.toLowerCase() && s.name === workload.name;
 
+/**
+ * The vulnerabilities in packages whose files the container ran or opened while Kubescape learned it: counts with
+ * the list they come from, unknown, or a count netatlas could not read.
+ */
+export type Loaded =
+  | { readonly kind: 'counts'; readonly counts: Counts; readonly manifest: RecordRef | null }
+  | { readonly kind: 'not-known' }
+  | { readonly kind: 'cannot-read'; readonly reason: string };
+
 export interface VulnSummary {
   readonly record: RecordRef;
   readonly subject: Subject;
@@ -59,6 +68,7 @@ export interface VulnSummary {
   readonly counts: Counts;
   /** The full vulnerability manifest behind the counts; null when the scan stored none. */
   readonly manifest: RecordRef | null;
+  readonly loaded: Loaded;
 }
 
 export interface ConfigSummary {
@@ -175,10 +185,41 @@ export function subjectOrNull(e: Envelope, side: Side | 'profiles'): Subject | n
   return isFailure(s) ? null : s.subject;
 }
 
-/** A severity count, which Kubescape writes as `{ all: N }` on the vulnerability side. */
-function readCount(severities: unknown, severity: string): number | undefined {
-  const n = field(field(severities, severity), 'all');
+/** A severity count, which Kubescape writes as `{ all: N, relevant: N }` on the vulnerability side. */
+function readCount(severities: unknown, severity: string, key: 'all' | 'relevant' = 'all'): number | undefined {
+  const n = field(field(severities, severity), key);
   return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
+}
+
+/** The counts by grade from `count`, with Kubescape's grades below low as other. */
+const countsBy = (count: (severity: string) => number): Counts => ({
+  critical: count('critical'),
+  high: count('high'),
+  medium: count('medium'),
+  low: count('low'),
+  other: OTHER_SEVERITIES.reduce((sum, severity) => sum + count(severity), 0),
+});
+
+/** A reference's list, or null when it names no namespace to ask in. */
+const refOf = (ref: unknown): RecordRef | null => {
+  const name = text(field(ref, 'name')), namespace = text(field(ref, 'namespace'));
+  return name && namespace ? { namespace, name } : null;
+};
+
+/**
+ * The loaded counts. kubevuln names the list of loaded packages only when it scanned with relevancy, so without that
+ * name a count is no loaded count, and none is shown as 0; with it, a grade it left out (omitempty) is 0. A count that
+ * is not a number loses the loaded side only: the counts of every package still read.
+ */
+function readLoaded(spec: unknown, severities: unknown): Loaded {
+  const ref = field(field(spec, 'vulnerabilitiesRef'), 'relevant');
+  if (!text(field(ref, 'name'))) return { kind: 'not-known' };
+  const unread = [...SEVERITIES, ...OTHER_SEVERITIES].find((severity) => {
+    const n = field(field(severities, severity), 'relevant');
+    return n !== undefined && readCount(severities, severity, 'relevant') === undefined;
+  });
+  if (unread) return { kind: 'cannot-read', reason: `its count of loaded ${unread} vulnerabilities is not a number` };
+  return { kind: 'counts', counts: countsBy((severity) => readCount(severities, severity, 'relevant') ?? 0), manifest: refOf(ref) };
 }
 
 export function readVulnSummary(item: unknown): RecordRead<VulnSummary> {
@@ -207,15 +248,7 @@ export function readVulnSummary(item: unknown): RecordRead<VulnSummary> {
   const severities = field(e.spec, 'severities');
   const missing = [...SEVERITIES, ...OTHER_SEVERITIES].find((severity) => readCount(severities, severity) === undefined);
   if (missing) return unreadable(e.record, `it has no count of ${missing} vulnerabilities`, about);
-  const count = (severity: string): number => readCount(severities, severity) ?? 0;
-  const counts: Counts = {
-    critical: count('critical'),
-    high: count('high'),
-    medium: count('medium'),
-    low: count('low'),
-    other: OTHER_SEVERITIES.reduce((sum, severity) => sum + count(severity), 0),
-  };
-  const manifestNamespace = text(field(ref, 'namespace'));
+  const counts = countsBy((severity) => readCount(severities, severity) ?? 0);
   // The tag annotation carries the digest after '@'; the page names the image by its tag.
   const tag = text(e.annotations['kubescape.io/image-tag']);
   const digestAt = tag?.indexOf('@') ?? -1;
@@ -229,7 +262,8 @@ export function readVulnSummary(item: unknown): RecordRead<VulnSummary> {
       scannedAt: scannedAt.toISOString(),
       image: tag ? (digestAt === -1 ? tag : tag.slice(0, digestAt)) : null,
       counts,
-      manifest: manifestName && manifestNamespace ? { namespace: manifestNamespace, name: manifestName } : null,
+      manifest: refOf(ref),
+      loaded: readLoaded(e.spec, severities),
     },
   };
 }

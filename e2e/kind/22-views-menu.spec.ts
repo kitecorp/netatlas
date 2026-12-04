@@ -22,7 +22,7 @@ import {
 // not as views, and the keyboard still goes through the views in the order the column shows them. The icons are hidden
 // from assistive technology, so a link is still named by its words alone.
 
-test('the views menu lists six views, each with one icon hidden from assistive technology', async ({ page }) => {
+test('the views menu lists seven views, each with one icon hidden from assistive technology', async ({ page }) => {
   await page.goto('/');
   await expectViewIcons(page);
 });
@@ -38,7 +38,7 @@ test('the group labels are not links', async ({ page }) => {
   await expect(nav.getByRole('link', { name: /^(Network|Security)$/ })).toHaveCount(0);
 });
 
-test('the keyboard reaches the six views in order', async ({ page }) => {
+test('the keyboard reaches the seven views in order', async ({ page }) => {
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Views' });
 
@@ -98,7 +98,7 @@ test("at the end of atlas-b's Traffic page, the column's first view and Sign out
   });
 });
 
-// A short laptop window, shorter than the column's content with the six views and Sign out.
+// A short laptop window, shorter than the column's content with the seven views and Sign out.
 test('on a window shorter than the column, the wheel over the column brings Sign out into view and the page stays put', async ({ page }) => {
   await page.setViewportSize(SHORT);
   await page.goto('/traffic/atlas-b');

@@ -36,7 +36,7 @@ scripts/encode-demo.sh writes. */ -}}
       "@type" "VideoObject"
       "@id" (printf "%s#demo" $base)
       "name" "The netatlas demo"
-      "description" (printf "A %d-second walk with no sound through netatlas on two example clusters: the Overview, the Policy map, a NetworkPolicy drafted in the editor, Traffic, Outbound and Findings." $demo.seconds)
+      "description" (printf "A %d-second walk with no sound through netatlas on two example clusters: the Overview, the Policy map, a NetworkPolicy drafted in the editor, Traffic, Outbound, Workloads with one workload's Behaviour, and Findings." $demo.seconds)
       "contentUrl" (printf "%sdocs/demo/netatlas-demo.mp4" $base)
       "thumbnailUrl" (printf "%sdocs/demo/netatlas-demo.webp" $base)
       "duration" (printf "PT%dM%dS" (div $demo.seconds 60) (mod $demo.seconds 60))

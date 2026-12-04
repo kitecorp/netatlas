@@ -5,9 +5,8 @@
  * script on the repository's Chart.yaml. Written once here, so the next release changes one list.
  */
 export const CHANGES = [
-  'The Traffic map starts at a size where every name can be read, draws alike workloads of a namespace in rows with one line to each peer, and shows only the calls of a workload you choose',
-  'Traffic and Outbound have a Time choice, from the last 5 minutes to the last 7 days, kept in the address',
-  'Outbound is a page of its own, under Network in the menu',
-  'The data sources moved from the menu to a list in the header',
-  'A double click on a map no longer selects its text',
+  'Workloads is a page of its own, next to Overview in the menu: every workload of a cluster with its pods, policies, findings and the calls Kubescape saw, with filters',
+  "A workload's page has the tabs Summary, Findings and Behaviour, and its findings moved to the Findings tab; the old address leads there",
+  'Behaviour lists the programs, files, system calls and Linux capabilities Kubescape saw each container use while it learned it',
+  "Findings has a Loaded column and the filter Only in loaded packages, and an image's list can show only its loaded packages",
 ];

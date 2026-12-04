@@ -2,9 +2,10 @@
 # What Kubescape's node agent saw in the kind cluster netatlas-agent, which CI's node-agent job prints after
 # scripts/e2e/node-agent.sh on every result, a failure and a timeout too: the runner's kernel and machine, every pod of
 # the cluster, the agent's pod with its restarts and when it started, each pod of init with its ReplicaSet's hash and when
-# each of its containers started, so each reads as started before or after the agent, the profiles the tests read, and
-# the agent's whole log. Whether a pod that starts after the agent gets a record is what the job's init / starter row
-# relies on, and these lines are how a person reads it from a run.
+# each of its containers started, so each reads as started before or after the agent, the profiles the tests read, the
+# vulnerability summaries with the loaded list each names, kubevuln's last lines, and the agent's whole log. Whether a
+# pod that starts after the agent gets a record, and its summary a loaded list, is what the job's init / starter rows
+# rely on, and these lines are how a person reads it from a run.
 #
 # A step before node-agent.sh, or the script before it made the cluster or installed the chart, can be what failed, so
 # each part says what is missing when it cannot be read, and the script always exits 0: a red step here would sit beside
@@ -66,6 +67,30 @@ if ! kubectl --context "$CONTEXT" get "$PROFILES" --all-namespaces -o json |
        $m.annotations["kubescape.io/workload-container-type"], $m.annotations["kubescape.io/status"], $m.annotations["kubescape.io/completion"]]
     | map(. // "-") | @tsv'; then
   echo "The profiles could not be read: the error is above."
+fi
+
+# Each summary of the four namespaces with the loaded list it names and its loaded counts, or - where it gives none, as
+# a person reading the job's log compares them with the profiles above. Kubescape scans here only the containers it
+# watched from their start, those of starter's restarted pod, and without a backend no whole image, so the other
+# namespaces should hold none. A plain list leaves every summary's spec empty, so the list asks storage for
+# whole objects with resourceVersion=fullSpec.
+echo "== The vulnerability summaries of traffic, shop, mesh and init: namespace, name, container, status, context, loaded list, loaded counts"
+if ! kubectl --context "$CONTEXT" get --raw "/apis/spdx.softwarecomposition.kubescape.io/v1beta1/vulnerabilitymanifestsummaries?resourceVersion=fullSpec" |
+  jq -r '(.items // [])[] | select(.metadata.namespace | IN("traffic", "shop", "mesh", "init")) | .metadata as $m
+    | [$m.namespace, $m.name, $m.labels["kubescape.io/workload-container-name"], $m.annotations["kubescape.io/status"],
+       $m.labels["kubescape.io/context"], .spec.vulnerabilitiesRef.relevant.name,
+       ((.spec.severities // {}) | to_entries | map(select(.value.relevant != null) | "\(.key) \(.value.relevant)") | join(", "))]
+    | map(if . == null or . == "" then "-" else . end) | @tsv'; then
+  echo "The vulnerability summaries could not be read: the error is above."
+fi
+
+# kubevuln logs each scan it starts and ends, and the database it downloads, so its last lines say whether a scan ran and
+# why one failed. The job gives kubevuln no registry credential, so its log holds none.
+echo "== kubevuln's log, its last 200 lines"
+if ! kubectl --context "$CONTEXT" -n kubescape get deployment kubevuln >/dev/null 2>&1; then
+  echo "The Deployment kubevuln in kubescape was never made, so there is no log of kubevuln to show."
+elif ! kubectl --context "$CONTEXT" -n kubescape logs deployment/kubevuln --all-containers --tail=200; then
+  echo "kubevuln's log could not be read: kubectl's error is above."
 fi
 
 echo "== The node agent's whole log"

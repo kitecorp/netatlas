@@ -1,0 +1,134 @@
+import { expect, test, type Page } from '@playwright/test';
+import { rowCells } from './tables';
+
+// atlas-b's results are the fixtures scripts/e2e/kubescape.sh writes, its records the container profiles the script
+// writes from src/model/fixtures/kubescape/; atlas-a has no Kubescape. The first Kubescape read runs when netatlas
+// starts and the next 60 s later, so the first assertion on each page waits up to 90 s.
+
+/** How long a page waits for netatlas's first read of Kubescape after an install, as the findings journeys wait. */
+const KUBESCAPE_WAIT = 90_000;
+
+/** The table of one cluster's workloads. */
+const workloads = (page: Page, cluster: string) => page.getByRole('region', { name: `Workloads of ${cluster}`, exact: true });
+
+/**
+ * The names that head the workloads' rows, each a link to its page. A namespace's group row has a header of its own,
+ * which links nowhere, so it is not among them.
+ */
+const names = (page: Page, cluster: string) => workloads(page, cluster).getByRole('rowheader').filter({ has: page.getByRole('link') });
+
+/** The workload the table lists by that name, once or not at all. */
+const listed = (page: Page, cluster: string, name: string) => names(page, cluster).filter({ hasText: new RegExp(`^${name}$`) });
+
+/** The Namespaces dropdown's summary, which reads Namespaces while none is chosen. */
+const namespacesSummary = (page: Page) => page.locator('summary').filter({ hasText: /^Namespaces$/ });
+
+test('Workloads asks for a cluster', async ({ page }) => {
+  await page.goto('/workloads');
+  await expect(page.getByText('Choose a cluster to see its workloads.', { exact: true })).toBeVisible();
+});
+
+test("atlas-b's workloads with their pods, policies, findings and the calls Kubescape saw", async ({ page }) => {
+  await page.goto('/workloads/atlas-b');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workloads');
+  await expect(page.getByText('Every workload of atlas-b, with what restricts it, the calls Kubescape saw and what Kubescape found.', { exact: true })).toBeVisible();
+  // recommender: one pod and no policy, so it is open, and its map box carries the open and vulnerable mark (journey
+  // 14), which already says open, so its Policies cell is that mark alone; 9 high vulnerabilities and 9 high failed
+  // controls; one call Kubescape saw, client's on TCP 8080 (journey 17), in a record that started late, as every record
+  // of atlas-b did.
+  await expect(rowCells(workloads(page, 'atlas-b'), 'recommender')).toHaveText(['recommender', 'Deployment', '1', 'open and vulnerable', '0 · 9', '0 · 9', '1, started late'], {
+    timeout: KUBESCAPE_WAIT,
+  });
+  // The open line is the badge the Findings table draws: one element in the Policies cell, holding the words whole.
+  await expect(rowCells(workloads(page, 'atlas-b'), 'recommender').nth(3).locator('*')).toHaveText(['open and vulnerable']);
+  // cart has a configuration summary and no vulnerability scan.
+  await expect(rowCells(workloads(page, 'atlas-b'), 'cart').nth(4)).toHaveText('not scanned');
+  // The shop group names its three workloads: frontend, cart and recommender. The group's header holds the namespace,
+  // then its count after a space.
+  await expect(workloads(page, 'atlas-b').getByRole('row', { name: /^shop\s*\d/ })).toHaveText(/^\s*shop\s*3 workloads\s*$/);
+});
+
+test('the filters narrow the list, and a link keeps them', async ({ page }) => {
+  await page.goto('/workloads/atlas-b');
+  await expect(rowCells(workloads(page, 'atlas-b'), 'recommender').nth(4)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
+
+  // Open only: recommender and the provisioner of kind's local-path-storage, which no NetworkPolicy selects, stay;
+  // postgres and cart, which policies restrict, go.
+  await page.getByRole('checkbox', { name: 'Open only' }).check();
+  await expect(page).toHaveURL(/[?&]open=1(&|$)/);
+  await expect(listed(page, 'atlas-b', 'local-path-provisioner')).toHaveCount(1);
+  await expect(listed(page, 'atlas-b', 'recommender')).toHaveCount(1);
+  await expect(listed(page, 'atlas-b', 'postgres')).toHaveCount(0);
+  await expect(listed(page, 'atlas-b', 'cart')).toHaveCount(0);
+
+  // Critical or high only leaves out the provisioner, which has no counts: recommender is the one open workload left.
+  await page.getByRole('checkbox', { name: 'Critical or high only' }).check();
+  await expect(page).toHaveURL(/[?&]severe=1(&|$)/);
+  await expect(names(page, 'atlas-b')).toHaveText(['recommender']);
+
+  // The search matches a part of the name.
+  await page.getByPlaceholder('workload name').fill('rec');
+  await page.getByPlaceholder('workload name').press('Enter');
+  await expect(page).toHaveURL(/[?&]q=rec(&|$)/);
+  await expect(names(page, 'atlas-b')).toHaveText(['recommender']);
+
+  await namespacesSummary(page).click();
+  await page.getByRole('checkbox', { name: 'shop', exact: true }).check();
+  await expect(page).toHaveURL(/[?&]ns=shop(&|$)/);
+  await expect(names(page, 'atlas-b')).toHaveText(['recommender']);
+
+  // cart is in shop but is not open: with every filter set, nothing is left.
+  await page.getByPlaceholder('workload name').fill('cart');
+  await page.getByPlaceholder('workload name').press('Enter');
+  await expect(page).toHaveURL(/[?&]q=cart(&|$)/);
+  await expect(page.getByText('No workload matches these filters.', { exact: true })).toBeVisible();
+  await expect(names(page, 'atlas-b')).toHaveCount(0);
+});
+
+test('atlas-a has no Kubescape, so each row says so for its findings and its calls, never 0, and Critical or high only says why it lists none', async ({ page }) => {
+  await page.goto('/workloads/atlas-a');
+  const cells = workloads(page, 'atlas-a').getByRole('row', { name: /^recommender\b/ }).getByRole('cell');
+  // Vulnerabilities, Failed controls and Calls Kubescape saw are the row's last three cells.
+  await expect
+    .poll(async () => (await cells.allInnerTexts()).slice(-3), { timeout: KUBESCAPE_WAIT })
+    .toStrictEqual(['Kubescape is not installed', 'Kubescape is not installed', 'Kubescape is not installed']);
+
+  // Findings never read cannot say which workloads have a critical or high one, so the empty table says why, not none.
+  await page.getByRole('checkbox', { name: 'Critical or high only' }).check();
+  await expect(page).toHaveURL(/[?&]severe=1(&|$)/);
+  await expect(page.getByText('netatlas cannot tell which workloads have a critical or high finding: Kubescape is not installed.', { exact: true })).toBeVisible();
+  await expect(names(page, 'atlas-a')).toHaveCount(0);
+});
+
+test("a workload's page has the tabs Summary, Findings and Behaviour", async ({ page }) => {
+  await page.goto('/workloads/atlas-b');
+  await workloads(page, 'atlas-b').getByRole('link', { name: 'recommender', exact: true }).click({ timeout: KUBESCAPE_WAIT });
+  await expect(page).toHaveURL(/\/workloads\/atlas-b\/shop\/Deployment\/recommender$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workloads');
+  await expect(page.getByRole('heading', { level: 2, name: 'recommender', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'All workloads in atlas-b', exact: true })).toHaveAttribute('href', '/workloads/atlas-b');
+
+  const tabs = page.getByRole('navigation', { name: 'What recommender shows', exact: true });
+  const tab = (name: string) => tabs.getByRole('link', { name, exact: true });
+  await expect(tabs.getByRole('link')).toHaveText(['Summary', 'Findings', 'Behaviour']);
+  await expect(tab('Summary')).toHaveAttribute('aria-current', 'page');
+  // The Summary's cards, by their labels in the order the page shows them.
+  await expect(page.getByRole('main').getByText(/^(Pods|Policies|Vulnerabilities|Loaded|Failed controls|Calls Kubescape saw)$/)).toHaveText([
+    'Pods',
+    'Policies',
+    'Vulnerabilities',
+    'Loaded',
+    'Failed controls',
+    'Calls Kubescape saw',
+  ]);
+
+  await tab('Findings').click();
+  await expect(page).toHaveURL(/\/workloads\/atlas-b\/shop\/Deployment\/recommender\/findings$/);
+  await expect(tab('Findings')).toHaveAttribute('aria-current', 'page');
+  await expect(tab('Summary')).not.toHaveAttribute('aria-current');
+
+  await tab('Behaviour').click();
+  await expect(page).toHaveURL(/\/workloads\/atlas-b\/shop\/Deployment\/recommender\/behaviour$/);
+  await expect(tab('Behaviour')).toHaveAttribute('aria-current', 'page');
+  await expect(tab('Findings')).not.toHaveAttribute('aria-current');
+});

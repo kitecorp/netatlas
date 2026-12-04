@@ -1,6 +1,7 @@
 import { DocLink, GrantHints } from '@/components/findings/FindingsState';
 import { LocalTime } from '@/components/frame/LocalTime';
 import type { ConnectionsNote } from '@/model/connections-note';
+import { STATE_TEXTS } from '@/model/findings';
 import type { WorkloadDetail } from '@/model/graph';
 import { KUBESCAPE_PAGE, NODE_AGENT_NEEDS } from '@/model/help-links';
 import {
@@ -49,6 +50,18 @@ export function ReadAt({ iso }: { iso: string }) {
   return (
     <span>
       Kubescape is not answering; connections read at <LocalTime iso={iso} />.
+    </span>
+  );
+}
+
+/**
+ * While Kubescape does not answer, when the findings shown were read (`findingsReadAt`), in the reader's own zone: the
+ * map panel's state line, said as a sentence of its own as ReadAt says the connections'.
+ */
+export function FindingsReadAt({ iso }: { iso: string }) {
+  return (
+    <span>
+      {STATE_TEXTS.unavailable}; findings read at <LocalTime iso={iso} />.
     </span>
   );
 }

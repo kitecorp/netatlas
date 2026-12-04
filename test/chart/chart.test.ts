@@ -145,6 +145,18 @@ describe('the netatlas chart', () => {
     expect(annotation('artifacthub.io/changes')).toStrictEqual(CHANGES);
   });
 
+  // Artifact Hub shows these pictures on the chart's page, each fetched from the tag of the release, so a page's picture
+  // that is missing from the list is a page the chart's page does not show. The names are the files under docs/screenshots/.
+  it("lists a picture of every page the README shows, each at the release's tag, with the Workloads picture after Overview's", () => {
+    const shown = (annotation('artifacthub.io/screenshots') as { title: string; url: string }[]).map(({ url }) => url);
+
+    expect(shown).toStrictEqual(
+      ['traffic.png', 'overview.png', 'workloads.png', 'map.png', 'connections.png', 'suggestion.png', 'outbound.png', 'findings.png'].map(
+        (file) => `https://raw.githubusercontent.com/kitecorp/netatlas/v0.10.0/docs/screenshots/${file}`,
+      ),
+    );
+  });
+
   // The maker's name is written in three places only, the credit line of the two READMEs and the chart's one link that
   // names the maker, so these rows read the expected credit from README.md rather than write it a fourth time. What they
   // require is that the chart says the credit the README says.
@@ -308,7 +320,7 @@ describe('the netatlas chart', () => {
     const { container } = pod(render());
 
     expect([container.image, container.env, container.ports, container.readinessProbe, container.livenessProbe, container.resources]).toStrictEqual([
-      'ghcr.io/kitecorp/netatlas:0.9.0',
+      'ghcr.io/kitecorp/netatlas:0.10.0',
       [
         { name: 'NETATLAS_CLUSTERS_FILE', value: '/etc/netatlas/clusters.yaml' },
         { name: 'NETATLAS_SETTINGS_FILE', value: '/etc/netatlas/settings.json' },

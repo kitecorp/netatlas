@@ -87,3 +87,11 @@ description = "Change one NetworkPolicy as a draft, see the line difference, the
 ['docs/todo.html']
 title = 'What netatlas does not do yet'
 description = 'What the current release of netatlas does not read, draw or measure yet, and what it leaves out.'
+
+['docs/workloads.html']
+title = 'Kubernetes workload list: policies, findings · netatlas'
+description = 'List every workload of a cluster with its pods, policies, Kubescape findings and the calls Kubescape saw, and open a page for each one.'
+
+['docs/behaviour.html']
+title = 'What a container did, as Kubescape saw it · netatlas'
+description = 'See the programs, files, system calls and Linux capabilities Kubescape saw each container use, and why an empty list does not mean none.'

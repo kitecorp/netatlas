@@ -1,16 +1,28 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { boxOf, clusterPicker, clusterSummary, menuButton, near, PHONE, SHORT } from './frame';
 import { layoutCookie, pageWidths, WIDE } from './map';
 import { signOut, VIEWS, viewsColumn, whereInWindow } from './views-menu';
 
-// The menu folds away to give the page the window: to a rail of the six views' icons on a wide window, and to a bar
+// The menu folds away to give the page the window: to a rail of the seven views' icons on a wide window, and to a bar
 // above the page on a phone. The browser keeps the choice in the layout cookie, so it holds on every page and after a
 // reload. Each test starts in a context of its own, with no layout cookie.
 
 /** Written in the layout cookie once the menu is folded; the other keys of the cookie do not matter here. */
 const FOLDED = /(?:^|&)menu=collapsed(?:&|$)/;
 
-test('the Menu button folds the menu to a rail of the six views from the keyboard, and brings it back', async ({ page }) => {
+/** A phone narrower than PHONE, where each view of the folded bar has the least room. */
+const SMALL_PHONE = { width: 360, height: 800 };
+
+/** netatlas's mark at the head of the views column, named as journey 22 finds it. */
+const mark = (page: Page) => viewsColumn(page).getByRole('img', { name: 'netatlas', exact: true });
+
+/** Each view's link width in the column, or `at least 32` for one a finger can press; a narrower one prints its width. */
+async function viewWidths(page: Page): Promise<(number | string)[]> {
+  const links = await viewsColumn(page).getByRole('link').all();
+  return (await Promise.all(links.map(async (link) => (await boxOf(link)).width))).map((width) => (width >= 32 ? 'at least 32' : width));
+}
+
+test('the Menu button folds the menu to a rail of the seven views from the keyboard, and brings it back', async ({ page }) => {
   await page.setViewportSize(WIDE);
   await page.goto('/map/atlas-b');
   const menu = menuButton(page);
@@ -42,7 +54,7 @@ test('the Menu button folds the menu to a rail of the six views from the keyboar
   await expect(menu).toHaveAttribute('title', 'Hide the menu');
 });
 
-// The rail holds the six views and Sign out in one column a laptop window shows whole, so Sign out is in view at a
+// The rail holds the seven views and Sign out in one column a laptop window shows whole, so Sign out is in view at a
 // page's top without a scroll of the page or of the rail. atlas-b's Traffic page is longer than the window.
 test('at 1440 by 900 the folded menu shows Sign out inside the window, with the page at its top', async ({ page }) => {
   await page.setViewportSize(WIDE);
@@ -68,8 +80,10 @@ test('a folded menu stays folded on the next page and after a reload', async ({ 
   await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
 });
 
-// The bar is one row of 61 px with all six views in it: each view's link stays at least 32 px wide, a size a finger can
-// press, and the bar does not push the page sideways.
+// The bar is one row of 61 px with all seven views in it: each view's link stays at least 32 px wide, a size a finger
+// can press, and the bar does not push the page sideways. Seven views fit that one row only because the folded bar
+// leaves out netatlas's mark; the mark shows again once Menu opens the menu. A second row would push every page on a
+// phone 44 px lower.
 test('on a phone the menu starts folded to a bar above the page, and the map starts in the window', async ({ page }) => {
   await page.setViewportSize(PHONE);
   await page.goto('/map/atlas-b');
@@ -77,12 +91,23 @@ test('on a phone the menu starts folded to a bar above the page, and the map sta
   await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
   await expect.poll(async () => near((await boxOf(viewsColumn(page))).height, 61, 1)).toBe(61);
   await expect.poll(async () => (await boxOf(page.getByRole('application', { name: 'Policy map of atlas-b', exact: true }))).y).toBeLessThan(PHONE.height);
-  const links = viewsColumn(page).getByRole('link');
-  await expect(links).toHaveCount(VIEWS.length);
-  // A link narrower than 32 px prints its width.
-  const widths = async () => (await Promise.all((await links.all()).map(async (link) => (await boxOf(link)).width))).map((width) => (width >= 32 ? 'at least 32' : width));
-  await expect.poll(widths).toStrictEqual(VIEWS.map(() => 'at least 32'));
+  await expect(viewsColumn(page).getByRole('link')).toHaveCount(VIEWS.length);
+  await expect.poll(() => viewWidths(page)).toStrictEqual(VIEWS.map(() => 'at least 32'));
   await expect.poll(() => pageWidths(page)).toStrictEqual([PHONE.width, PHONE.width]);
+  await expect(mark(page)).toBeHidden();
+
+  // The narrowest phone the bar is made for: the same one row, each view at its least width.
+  await page.setViewportSize(SMALL_PHONE);
+  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(async () => near((await boxOf(viewsColumn(page))).height, 61, 1)).toBe(61);
+  await expect.poll(() => viewWidths(page)).toStrictEqual(VIEWS.map(() => 'at least 32'));
+  await expect.poll(() => pageWidths(page)).toStrictEqual([SMALL_PHONE.width, SMALL_PHONE.width]);
+  await expect(mark(page)).toBeHidden();
+
+  // The hidden mark is still the menu's head: Menu brings it back with the open menu.
+  await menuButton(page).click();
+  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(mark(page)).toBeVisible();
 });
 
 test('on a short laptop window nothing scrolls sideways with the menu open or folded, and the folded menu ends with Sign out', async ({ page }) => {
@@ -108,7 +133,9 @@ test('a menu folded on a wide window becomes the bar on a phone, and the rail ag
   await page.setViewportSize(PHONE);
   await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
   await expect.poll(async () => near((await boxOf(viewsColumn(page))).height, 61, 1)).toBe(61);
+  await expect.poll(() => viewWidths(page)).toStrictEqual(VIEWS.map(() => 'at least 32'));
   await expect.poll(() => pageWidths(page)).toStrictEqual([PHONE.width, PHONE.width]);
+  await expect(mark(page)).toBeHidden();
 
   await page.setViewportSize(WIDE);
   await expect.poll(async () => near((await boxOf(viewsColumn(page))).width, 64, 1)).toBe(64);

@@ -1,12 +1,12 @@
 import { expect, it } from 'vitest';
-import { DATA } from './fixtures/findings';
+import { DATA, filtered } from './fixtures/findings';
 import fortio from './fixtures/kubescape/vulnerabilitymanifests.fortio-few-findings.get.json';
 import pause from './fixtures/kubescape/vulnerabilitymanifests.pause-no-findings.get.json';
 import wcsNetworkPolicy from './fixtures/kubescape/workloadconfigurationscans.networkpolicy.get.json';
 import wcsRec from './fixtures/kubescape/workloadconfigurationscans.shop-recommender.get.json';
 import wcssCart from './fixtures/kubescape/workloadconfigurationscansummaries.shop-cart.get.json';
 import type { Side } from './findings';
-import { configurationSummary, controlRows, controlsFromSummary, failedLine, fixText, matchRows, pathLines, severityList, sideFigure, trimConfigScan, trimManifest, type ControlDetail, type Match, type PathLines } from './findings-details';
+import { configurationSummary, controlRows, controlsFromSummary, emptyListText, failedLine, fixText, goneListText, imageListHref, matchRows, pathLines, severityList, sideFigure, trimConfigScan, trimManifest, type ControlDetail, type Match, type PathLines } from './findings-details';
 import { readConfigSummary, type ConfigSummary, type Counts } from './kubescape';
 
 /** fortio's most severe match, as trimManifest gives it. */
@@ -171,8 +171,65 @@ it.each<[string, readonly Match[], boolean, [string[], string]]>([
   ['those with a fix', [notFixed, firstMatch, noVersion], true, [['CVE-2026-78661', 'CVE-2026-2'], '2 of 3, most severe first']],
   ['none with a fix', [notFixed], true, [[], '0 of 1, most severe first']],
 ])('match rows %#: %s', (_n, matches, fixedOnly, expected) => {
-  const r = matchRows(matches, fixedOnly);
+  const r = matchRows(matches, fixedOnly, false);
   expect([r.rows.map((m) => m.id), r.line]).toStrictEqual(expected);
+});
+
+// A list of loaded packages is already a manifest of its own, so the switch changes the line, not the rows.
+const fortioMatches = ((t) => (t.kind === 'read' ? t.matches : []))(trimManifest(fortio));
+it.each<[string, readonly Match[], boolean, string]>([
+  ['the line of a list of loaded packages', fortioMatches, false, '12 of 12 in loaded packages, most severe first'],
+  ['the line of a list of loaded packages with a fix', [notFixed, firstMatch, noVersion], true, '2 of 3 in loaded packages, most severe first'],
+])('loaded match rows %#: %s', (_n, matches, fixedOnly, expected) => expect(matchRows(matches, fixedOnly, true).line).toBe(expected));
+
+/** fortio's twelve matches with every fix's state set to not fixed, as trimManifest reads them: a list with no fix at all. */
+const noneFixed = ((t) => (t.kind === 'read' ? t.matches : []))(
+  trimManifest(withMatches(fortio.spec.payload.matches.map((m) => ({ ...m, vulnerability: { ...m.vulnerability, fix: { ...m.vulnerability.fix, state: 'not-fixed' } } })))),
+);
+
+// An empty table says why it is empty: the list of loaded packages is about what the container loaded, not the whole image.
+it.each<[string, readonly Match[], boolean, boolean, string | null]>([
+  ['an image with no vulnerability', [], false, false, 'No vulnerabilities found in this image.'],
+  ['no vulnerability in the packages the container loaded', [], false, true, 'Kubescape found no vulnerability in the packages this container loaded.'],
+  ['no vulnerability of the image with a fix', noneFixed, true, false, 'No vulnerability in this image has a fix.'],
+  ['no vulnerability in the loaded packages with a fix', noneFixed, true, true, 'No vulnerability in the packages this container loaded has a fix.'],
+  ['a list with a row to show says nothing', fortioMatches, true, true, null],
+])('empty list %#: %s', (_n, matches, fixedOnly, loadedOnly, expected) => expect(emptyListText(matches, fixedOnly, loadedOnly)).toBe(expected));
+
+// A list no longer in the cluster is named as the list that was asked for: the full list of the image, or the list of
+// the packages the container loaded, which may be gone while the full list is still there.
+it.each<[string, boolean, string]>([
+  ["the image's full list", false, "Kubescape's full list for this image is no longer in the cluster. The counts above come from its summary."],
+  ['the list of loaded packages', true, "Kubescape's list of the packages this container loaded is no longer in the cluster. The counts above come from its summary."],
+])('a list that is gone %#: %s', (_n, loadedOnly, expected) => expect(goneListText(loadedOnly)).toBe(expected));
+
+// Kubescape writes an image's list of loaded packages as a manifest of its own, so it reads as any other.
+it('a filtered manifest reads as its matches', () => {
+  const t = trimManifest(
+    filtered(fortio, ['CVE-2026-97033', 'CVE-2026-97034', 'CVE-2026-97035', 'CVE-2026-97036', 'CVE-2026-97037', 'CVE-2026-97038', 'CVE-2026-97039', 'CVE-2026-97043', 'CVE-2026-111943', 'CVE-2026-97054']),
+  );
+  expect(t.kind === 'read' && t.matches.map((m) => m.id)).toStrictEqual([
+    'CVE-2026-97033',
+    'CVE-2026-97034',
+    'CVE-2026-97035',
+    'CVE-2026-97036',
+    'CVE-2026-97037',
+    'CVE-2026-97038',
+    'CVE-2026-97039',
+    'CVE-2026-97043',
+    'CVE-2026-97054',
+    'CVE-2026-111943',
+  ]);
+});
+
+// Each switch keeps the other, and a list with neither on is the page's own address.
+it('the switches\' address', () => {
+  const BASE = '/workloads/atlas-b/shop/Deployment/recommender/findings';
+  expect([imageListHref(BASE, { fixed: true, loaded: true }), imageListHref(BASE, { fixed: false, loaded: true }), imageListHref(BASE, { fixed: false, loaded: false })]).toStrictEqual([
+    '/workloads/atlas-b/shop/Deployment/recommender/findings?fixed=1&loaded=1',
+    '/workloads/atlas-b/shop/Deployment/recommender/findings?loaded=1',
+    '/workloads/atlas-b/shop/Deployment/recommender/findings',
+  ]);
 });
 
 it.each<[string, { namespace: string; name: string }, string | null]>([

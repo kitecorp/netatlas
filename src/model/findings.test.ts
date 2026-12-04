@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NOW, PROD } from './fixtures/clusters';
-import { about, DATA, recordIn, renamed, withCounts, withLabel, withoutAnnotation, withoutLabel, withStatus } from './fixtures/findings';
+import { about, DATA, recordIn, renamed, withCounts, withLabel, withLoaded, withoutAnnotation, withoutLabel, withStatus } from './fixtures/findings';
 import pgApp from './fixtures/kubescape/vulnerabilitymanifestsummaries.payments-postgres-no-findings.get.json';
 import recApp from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.get.json';
 import recAppListItem from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.list-item.json';
@@ -28,7 +28,6 @@ import {
   panelFindings,
   unreadBanner,
   withoutResultsNotes,
-  workloadFindingsHref,
   type ClusterFindings,
   type ContainerFindings,
   type LegendFindings,
@@ -40,7 +39,8 @@ import {
   type WithoutResultsNote,
 } from './findings';
 import type { FindingsSnapshot } from './findings-status';
-import { findingsData, type Counts, type FindingsData } from './kubescape';
+import { findingsData, type Counts, type FindingsData, type Loaded } from './kubescape';
+import { groupLoadedCell, type LoadedSide } from './loaded';
 import type { ClusterResources } from './types';
 
 const CONTAINER = 'kubescape.io/workload-container-name';
@@ -54,6 +54,9 @@ const side = (f: ClusterFindings, name: string) => {
 const recommender = (f: ClusterFindings) => f.rows.find((r) => r.name === 'recommender');
 
 const REC = 'shop/Deployment/recommender';
+const POSTGRES = 'payments/Deployment/postgres';
+/** The list of the packages recommender's app loaded, kept in Kubescape's namespace under the container's own name. */
+const LOADED_LIST = { namespace: 'kubescape', name: 'replicaset-recommender-587c8cb65-app-c9f7-1aac' };
 
 /** SHOP with recommender's one pod replaced by one pod for each list of containers. */
 function recommenderWith(...pods: readonly (readonly string[])[]): ClusterResources {
@@ -183,6 +186,18 @@ describe('clusterFindings', () => {
       ],
     ],
   ])("recommender's containers %#: %s", (_n, data, expected) => expect(containerStates(data)).toStrictEqual(expected));
+
+  // A container's loaded side is its summary's as read, so what Kubescape did not give stays not known; a container
+  // with no counts has none to give.
+  it.each<[string, FindingsData, Loaded | null]>([
+    ["a container keeps its summary's loaded side", DATA, { kind: 'not-known' }],
+    [
+      "a container keeps its summary's loaded counts",
+      findingsData([withLoaded(recApp, { high: 8, medium: 2 }, LOADED_LIST)], []),
+      { kind: 'counts', counts: { critical: 0, high: 8, medium: 2, low: 0, other: 0 }, manifest: LOADED_LIST },
+    ],
+    ['a container without counts has no loaded side', findingsData([recAppListItem], []), null],
+  ])("recommender's app, loaded %#: %s", (_n, data, expected) => expect(recommender(clusterFindings(SHOP, data))?.containers.find((c) => c.container === 'app')?.loaded).toStrictEqual(expected));
 
   it.each<[string, FindingsData, [ClusterFindings['totals'], string[], string | null]]>([
     [
@@ -344,12 +359,13 @@ describe('withoutResults', () => {
     ['the pods cannot be read', DATA, [], PODS_FORBIDDEN],
   ])('notes for the sides without results %#: %s', (_n, data, expected, r = SHOP) => expect(withoutResultsNotes(r, clusterFindings(r, data))).toStrictEqual(expected));
 
-  it.each<[string, ClusterResources, string]>([
-    // SHOP has workloads, so a table without rows has had them taken away by the filters.
-    ['workloads the filters leave out', SHOP, 'No workload matches these filters.'],
-    ['no pod', { ...SHOP, pods: [] }, 'No pod runs in this cluster, so it has no workload to list.'],
-    ['the pods cannot be read', PODS_FORBIDDEN, "Cannot read Pods: netatlas's role does not allow it. Without them, no workload can be listed."],
-  ])('the Workloads table without rows %#: %s', (_n, r, expected) => expect(noWorkloadText(r, clusterFindings(r, DATA))).toBe(expected));
+  // The number is of the workloads listed before the filters: a table without rows that had some has had them taken
+  // away by the filters, which the Workloads page shares with this one.
+  it.each<[string, ClusterResources, number, string]>([
+    ['workloads the filters leave out', SHOP, 3, 'No workload matches these filters.'],
+    ['no pod', { ...SHOP, pods: [] }, 0, 'No pod runs in this cluster, so it has no workload to list.'],
+    ['the pods cannot be read', PODS_FORBIDDEN, 0, "Cannot read Pods: netatlas's role does not allow it. Without them, no workload can be listed."],
+  ])('why the Findings table is empty %#: %s', (_n, r, listed, expected) => expect(noWorkloadText(r, listed)).toBe(expected));
 });
 
 describe('panelFindings', () => {
@@ -438,6 +454,91 @@ describe('findingsGroups', () => {
     // A namespace the filter leaves no row in is left out, and a group's figures are those of the rows listed.
     ['a search', { q: 'CART' }, [['shop', 1, 0, null, { critical: 0, high: 8, medium: 8, low: 6, other: 0 }, ['cart']]]],
   ])('groups %#: %s', (_n, params, expected) => expect(groupSums(findingsGroups(clusterFindings(SHOP, DATA), findingsFilter(params)))).toStrictEqual(expected));
+
+  /** Every row's name, the groups in their order. */
+  const names = (groups: readonly NamespaceGroup[]) => groups.flatMap((g) => g.rows.map((r) => r.name));
+
+  /** recommender's loaded side counted and postgres's not known: Kubescape learned one container and not the other. */
+  const LOADED = new Map<string, LoadedSide>([
+    [REC, { kind: 'counts', counts: { critical: 0, high: 8, medium: 2, low: 0, other: 0 }, unscanned: [], soFar: false }],
+    [POSTGRES, { kind: 'not-known' }],
+  ]);
+
+  // postgres's image has a real zero, but nothing says which of its packages it loaded: this filter counts it as a row without counts.
+  it('only in loaded packages leaves out a workload whose loaded counts are not known', () =>
+    expect([{ loaded: '1' }, {}].map((loaded) => names(findingsGroups(clusterFindings(SHOP, DATA), findingsFilter({ side: 'vulnerabilities', scanned: '1', ...loaded }), LOADED)))).toStrictEqual([
+      ['recommender'],
+      ['recommender', 'postgres'],
+    ]));
+
+  // A critical loaded in postgres puts payments first: by every package, shop comes first.
+  it('only in loaded packages orders the rows and groups by their loaded counts', () =>
+    expect(
+      names(
+        findingsGroups(
+          clusterFindings(SHOP, DATA),
+          findingsFilter({ loaded: '1' }),
+          new Map<string, LoadedSide>([...LOADED, [POSTGRES, { kind: 'counts', counts: { critical: 1, high: 0, medium: 0, low: 0, other: 0 }, unscanned: [], soFar: false }]]),
+        ),
+      ),
+    ).toStrictEqual(['postgres', 'api', 'recommender', 'cart', 'frontend', 'gateway', 'coredns']));
+
+  it('a group sums its rows\' loaded counts', () =>
+    expect(findingsGroups(clusterFindings(SHOP, DATA), findingsFilter({ side: 'vulnerabilities', scanned: '1', loaded: '1' }), LOADED).find((g) => g.namespace === 'shop')?.loaded).toStrictEqual({
+      counts: { critical: 0, high: 8, medium: 2, low: 0, other: 0 },
+      soFar: false,
+    }));
+
+  // recommender's own result, and the same result as cart's own record: shop then has two workloads with vulnerability counts.
+  const TWO_SCANNED = findingsData([recApp, recInit, recProxy, renamed(about(recApp, 'shop', 'cart'), 'deployment-cart-app')], [wcssRec, wcssCart]);
+  const CART = 'shop/Deployment/cart';
+  const counted = (high: number, soFar = false): LoadedSide => ({ kind: 'counts', counts: { critical: 0, high, medium: 0, low: 0, other: 0 }, unscanned: [], soFar });
+
+  // A namespace's Loaded cell sums only when every workload its Vulnerabilities sum counts has loaded counts: a sum of
+  // some would read as the namespace's whole. A workload not scanned is in neither sum.
+  it.each<[string, FindingsData, [string, LoadedSide][], NamespaceGroup['loaded'], string]>([
+    [
+      'every scanned workload with loaded counts gives their sum',
+      TWO_SCANNED,
+      [
+        [REC, counted(8)],
+        [CART, counted(1)],
+      ],
+      { counts: { critical: 0, high: 9, medium: 0, low: 0, other: 0 }, soFar: false },
+      '0 · 9',
+    ],
+    ['one counted and one not known gives an empty cell', TWO_SCANNED, [[REC, counted(8)], [CART, { kind: 'not-known' }]], null, ''],
+    ['one counted and one not scanned gives the counted one', DATA, [[REC, counted(8)], [CART, { kind: 'not-scanned' }]], { counts: { critical: 0, high: 8, medium: 0, low: 0, other: 0 }, soFar: false }, '0 · 8'],
+    ['none with loaded counts gives an empty cell', DATA, [[REC, { kind: 'not-known' }]], null, ''],
+    // A sum with counts that can still grow can still grow itself.
+    [
+      'a sum with a workload still learning is a sum so far',
+      TWO_SCANNED,
+      [
+        [REC, counted(8)],
+        [CART, counted(1, true)],
+      ],
+      { counts: { critical: 0, high: 9, medium: 0, low: 0, other: 0 }, soFar: true },
+      '0 · 9 so far',
+    ],
+  ])("shop's Loaded cell %#: %s", (_n, data, sides, expected, cell) => {
+    const shop = findingsGroups(clusterFindings(SHOP, data), findingsFilter({}), new Map(sides)).find((g) => g.namespace === 'shop');
+    expect(shop && [shop.loaded, groupLoadedCell(shop.loaded)]).toStrictEqual([expected, cell]);
+  });
+
+  // By every package the two have the same vulnerabilities, and recommender's 9 high failed controls put it before cart's 8.
+  // With Only in loaded packages, cart's 5 loaded high against recommender's 1 put cart first.
+  it('only in loaded packages orders the rows of one namespace by their loaded counts', () =>
+    expect(
+      findingsGroups(
+        clusterFindings(SHOP, TWO_SCANNED),
+        findingsFilter({ loaded: '1', ns: 'shop' }),
+        new Map([
+          [REC, counted(1)],
+          [CART, counted(5)],
+        ]),
+      ).flatMap((g) => g.rows.map((r) => r.name)),
+    ).toStrictEqual(['cart', 'recommender', 'frontend']));
 });
 
 describe('otherRows', () => {
@@ -482,8 +583,4 @@ describe('otherRows', () => {
 
 it('findingsFilter opens the Other resources tab from tab=other', () => expect(findingsFilter({ tab: 'other' }).tab).toBe('other'));
 
-// Each part is a path segment of its own, so a name is never read as two.
-it.each<[string, string, { namespace: string; kind: string; name: string }, string]>([
-  ["recommender's page", 'atlas-b', { namespace: 'shop', kind: 'Deployment', name: 'recommender' }, '/findings/atlas-b/shop/Deployment/recommender'],
-  ['a cluster named with a slash', 'team/a', { namespace: 'shop', kind: 'Deployment', name: 'cart' }, '/findings/team%2Fa/shop/Deployment/cart'],
-])('workload findings link %#: %s', (_n, cluster, w, expected) => expect(workloadFindingsHref(cluster, w)).toBe(expected));
+it('the filter reads loaded', () => expect([findingsFilter({ loaded: '1' }).loaded, findingsFilter({}).loaded]).toStrictEqual([true, false]));

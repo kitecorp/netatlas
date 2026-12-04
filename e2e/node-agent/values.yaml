@@ -1,19 +1,27 @@
 # netatlas's chart in access mode with Kubescape's node agent, for the node agent's cluster (scripts/e2e/node-agent.sh):
 # the agent records each container's connections in a ContainerProfile (runtimeObservability), and storage serves the
-# profiles and the NetworkPolicies it suggests from them (networkPolicyService). Every scan is off, so no vulnerability
-# database is downloaded, and no backend is set, so nothing reports to a vendor's service. Values given with --values win
-# over the chart's own values.yaml, which turns continuous scanning on and learns for 24 hours.
+# profiles and the NetworkPolicies it suggests from them (networkPolicyService). The vulnerability scan runs too, with
+# relevancy, because loaded counts exist only in a summary that Kubescape wrote from a real scan. The operator asks
+# kubevuln for a scan of each profile the node agent saves, and kubevuln scans only those of containers Kubescape
+# watched from their start: here the containers of starter's restarted pod. A scan of a whole image is sent only with a
+# backend, which is not set, so no other image is scanned and nothing reports to a vendor's service. kubevuln downloads
+# its vulnerability database first (about 210 MB, on every run). The configuration scans stay off. Values given with
+# --values win over the chart's own values.yaml, which turns continuous scanning on and learns for 24 hours.
 kubescape-operator:
   enabled: true
   clusterName: netatlas-agent
   capabilities:
-    operator: disable
+    # The operator is what sends kubevuln a scan when a profile is saved; without it nothing is scanned.
+    operator: enable
     configurationScan: disable
-    vulnerabilityScan: disable
+    vulnerabilityScan: enable
     continuousScan: disable
     nodeScan: disable
-    nodeSbomGeneration: disable
-    relevancy: disable
+    # Kubescape's own default, which netatlas's chart keeps: the node agent lists each image's packages on the node.
+    nodeSbomGeneration: enable
+    # A scan with relevancy also writes the vulnerabilities of the packages that have a file at a path the container
+    # ran or opened, by the path Syft gives that file: the loaded list, which the summary names.
+    relevancy: enable
     runtimeObservability: enable
     networkPolicyService: enable
     networkEventsStreaming: disable
@@ -24,6 +32,14 @@ kubescape-operator:
     httpDetection: disable
     seccompProfileService: disable
     kubescapeOffline: enable
+  # Turning the vulnerability scan on also makes kubevuln's daily scan, a CronJob that asks the operator to scan the
+  # images of every workload. With the chart's default schedule the chart picks a random minute and hour at install
+  # (templates/_cronjob.tpl, Kubescape's chart 1.42.0), so about one run in fifty would see it start and queue those
+  # scans ahead of starter's. The 30th of February never comes: Kubernetes accepts the schedule (it parses as a cron
+  # line), and its CronJob controller finds no next time for it, records an InvalidSchedule event and starts no Job
+  # (mostRecentScheduleTime and syncCronJob, pkg/controller/cronjob in Kubernetes 1.37).
+  kubevulnScheduler:
+    scanSchedule: "0 0 30 2 *"
   nodeAgent:
     config:
       # Short, so every profile ends within the job. The chart passes these to the node agent as they are

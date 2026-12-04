@@ -20,6 +20,16 @@ const docs = [
   { path: '/docs/access-mode.html', name: 'Access mode', line: 'the chart in a cluster netatlas reads: the read access, and the writer role when you turn it on.' },
   { path: '/docs/clusters.html', name: 'Clusters', line: 'adding a cluster on the page, removing it, the clusters value, and reading a cluster with a token.' },
   { path: '/docs/eks.html', name: 'EKS', line: "reading EKS clusters with the pod's AWS role." },
+  {
+    path: '/docs/workloads.html',
+    name: 'Workloads',
+    line: 'every workload of a cluster with its pods, policies, findings and the calls Kubescape saw, and the page of one workload with its tabs.',
+  },
+  {
+    path: '/docs/behaviour.html',
+    name: 'Behaviour',
+    line: 'the programs, files, system calls and Linux capabilities Kubescape saw each container use, and why an empty list does not mean none.',
+  },
   { path: '/docs/policy-map.html', name: 'Policy map', line: 'which workload may call which, by NetworkPolicy, Cilium policy and Istio, and how to move around the map.' },
   { path: '/docs/open-workloads.html', name: 'Open workloads', line: 'what open means, where netatlas shows it, and how to close one.' },
   { path: '/docs/cilium-network-policies.html', name: 'Cilium policies', line: "how netatlas reads CiliumNetworkPolicies and Cilium's settings beside NetworkPolicies, what it draws, and what it does not evaluate." },
@@ -340,14 +350,16 @@ test("the demo section's video plays the demo, between 20 and 90 seconds long, i
   const sources = await video.locator('source').evaluateAll((all: HTMLSourceElement[]) => all.map((source) => source.src));
   expect(sources).toContain(played.src);
   for (const source of sources) expect(Math.abs((await lengthOf(page, source)) - played.seconds)).toBeLessThan(0.1);
-  // The text the video names walks the same five views, in the order the video shows them.
+  // The text the video names walks the same views, in the order the video shows them.
   const text = await page.locator(`[id="${await video.getAttribute('aria-describedby')}"]`).innerText();
-  expect([...text.matchAll(/\b(Overview|Policy map|editor|Traffic map|Outbound|Findings view)\b/g)].map((found) => found[1]).filter((name, at, all) => all.indexOf(name) === at)).toEqual([
+  expect([...text.matchAll(/\b(Overview|Policy map|editor|Traffic map|Outbound|Workloads|Behaviour|Findings view)\b/g)].map((found) => found[1]).filter((name, at, all) => all.indexOf(name) === at)).toEqual([
     'Overview',
     'Policy map',
     'editor',
     'Traffic map',
     'Outbound',
+    'Workloads',
+    'Behaviour',
     'Findings view',
   ]);
 });

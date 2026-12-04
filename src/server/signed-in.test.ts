@@ -32,6 +32,7 @@ const READER: DetailsReader = {
   manifest: () => Promise.reject(new Error('not asked')),
   configurationScan: () => Promise.reject(new Error('not asked')),
   generatedPolicy: () => Promise.reject(new Error('not asked')),
+  profile: () => Promise.reject(new Error('not asked')),
 };
 
 // One store and one session for the file: the store lives on globalThis for the whole worker and initStore runs once.
@@ -100,8 +101,8 @@ const CAST = /\bas\s+(?:unknown\s+as\s+)?SignedIn\b/;
 /** A key's name after `netatlas.`, or the call's whole argument when that is no such literal (a variable, say). */
 const holderName = (argument: string): string => /^\s*(['"`])netatlas\.(.*)\1\s*$/.exec(argument)?.[2] ?? argument.trim();
 const HOLDERS = [
+  ['src/server/findings-details.ts', 'detail-downloads'],
   ['src/server/findings-details.ts', 'details'],
-  ['src/server/findings-details.ts', 'manifest-downloads'],
   ['src/server/session-deps.ts', 'password'],
   ['src/server/sessions.ts', 'sessions'],
   ['src/server/setup.ts', 'setup-slots'],

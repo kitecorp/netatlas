@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Installs netatlas's chart in atlas-b as a cluster netatlas reads would have it: access mode, whose account and roles
 # the journeys' global setup uses when it adds atlas-b on the page, with Kubescape on and its storage alone
-# (e2e/kubescape-values.yaml). Then it writes the fixed results of src/model/fixtures/kubescape/ into storage, so the
-# findings journeys read the same figures on every run, and the connection profiles Kubescape's node agent recorded in
-# a trial, and checks that storage builds from them the NetworkPolicies it suggested in that trial. Run it after up.sh
+# (e2e/kubescape-values.yaml). Then it writes the fixed results of src/model/fixtures/kubescape/ into storage, with the
+# example objects of e2e/kubescape-examples/ after them, so the findings journeys read the same figures on every run,
+# and the connection profiles Kubescape's node agent recorded in a trial, and checks that storage builds from them the
+# NetworkPolicies it suggested in that trial. Run it after up.sh
 # and before the journeys, and again after anything that starts storage again (up.sh after journey 99): storage runs its
 # cleanup when it starts, and that deletes the results of Istio's injected containers, which no Deployment's template
 # names, and the manifest of the pause image, which no container runs, and by its source the profiles of a pod template
@@ -76,6 +77,20 @@ done
 # kubectl runs that check itself when it cannot yet tell that the server checks fields: measured right after
 # the APIService turned Available, where the first create was refused and the same file passed a minute later.
 for f in "$FIXTURES"/*.get.json; do
+  kubectl --context kind-atlas-b delete -f "$f" --ignore-not-found
+  kubectl --context kind-atlas-b create --validate=false -f "$f"
+done
+
+# Examples, not recordings: atlas-b runs no scan, so Kubescape never writes a summary with loaded counts here. The
+# summary is the recorded recommender summary with what kubevuln v0.3.578 adds after a scan with relevancy (StoreCVE and
+# StoreCVESummary in repositories/apiserver.go): the label filtered, loaded counts, and a reference to a loaded list
+# named by the container instance's slug. That list is the recorded fortio image manifest, renamed, labelled filtered,
+# with relevancy, and cut to 10 of its 12 matches. Its other labels and annotations are still the image manifest's, not
+# the ones kubevuln writes on a loaded list, and the cut is made up so that Only in loaded packages visibly narrows the
+# list: every match of that image sits in /usr/bin/fortio, so kubevuln keeps all of them or none. netatlas reads only a
+# list's matches. The summary keeps the recorded one's name, so it replaces it. Written after the recordings and in the
+# same way, deleted then created.
+for f in e2e/kubescape-examples/*.json; do
   kubectl --context kind-atlas-b delete -f "$f" --ignore-not-found
   kubectl --context kind-atlas-b create --validate=false -f "$f"
 done

@@ -1,44 +1,37 @@
+import { Figures, type Figure } from '@/components/frame/Figures';
 import { containersScannedNote, type FindingsRow } from '@/model/findings';
 import { sideFigure, type ControlDetail } from '@/model/findings-details';
 import type { FindingsSnapshot } from '@/model/findings-status';
+import { containerLoaded, LOADED_LEGEND, loadedFigure, workloadLoaded, type LoadedSide } from '@/model/loaded';
 import type { ManifestDetails, ScanDetails } from '@/server/findings-details';
 import type { GrantHint } from '@/server/views';
-import { ContainerFindings } from './ContainerFindings';
+import { ContainerFindings, type ListSwitches } from './ContainerFindings';
 import { FailedControls } from './FailedControls';
 import { FindingsState } from './FindingsState';
 
-function Figure({ label, value, note, severe, scanned = null }: { label: string; value: string; note: string | null; severe: boolean; scanned?: string | null }) {
-  return (
-    <div className="card">
-      <span className="card-label">{label}</span>
-      <b className="card-value">{value}</b>
-      {note ? <span className={severe ? 'card-note open-text' : 'card-note'}>{note}</span> : null}
-      {scanned ? <span className="card-note">{scanned}</span> : null}
-    </div>
-  );
-}
-
 /**
  * The figures: the own containers' vulnerabilities, with the containers they leave out where some have no
- * result, the failed controls, and how many of Istio's containers are listed apart, where it has any.
+ * result, those in loaded packages or why they are not known, the failed controls, and how many of Istio's
+ * containers are listed apart, where it has any.
  */
-function Figures({ row }: { row: FindingsRow }) {
-  const v = sideFigure(row.vulnerabilities), c = sideFigure(row.controls);
-  return (
-    <div className="cards">
-      <Figure label="Vulnerabilities" value={v.value} note={v.list === null ? null : `${v.list}, in its own containers`} severe={v.severe} scanned={containersScannedNote(row)} />
-      <Figure label="Failed controls" value={c.value} note={c.list} severe={false} />
-      {/* A workload outside the mesh has no Istio container, and a 0 would read as a result for ones that do not exist. */}
-      {row.istio.length ? <Figure label="Istio's containers" value={String(row.istio.length)} note="listed apart, not in the totals" severe={false} /> : null}
-    </div>
-  );
+function RowFigures({ row, loaded }: { row: FindingsRow; loaded: LoadedSide }) {
+  const v = sideFigure(row.vulnerabilities), c = sideFigure(row.controls), l = loadedFigure(loaded);
+  const scanned = containersScannedNote(row);
+  const figures: Figure[] = [
+    {
+      label: 'Vulnerabilities',
+      value: v.value,
+      notes: [...(v.list === null ? [] : [{ text: `${v.list}, in its own containers`, severe: v.severe }]), ...(scanned ? [{ text: scanned }] : [])],
+    },
+    { label: 'Loaded', value: l.value, notes: l.note === null ? [] : [{ text: l.note }] },
+    { label: 'Failed controls', value: c.value, notes: c.list === null ? [] : [{ text: c.list }] },
+    // A workload outside the mesh has no Istio container, and a 0 would read as a result for ones that do not exist.
+    ...(row.istio.length ? [{ label: "Istio's containers", value: String(row.istio.length), notes: [{ text: 'listed apart, not in the totals' }] }] : []),
+  ];
+  return <Figures figures={figures} />;
 }
 
 export interface WorkloadFindingsProps {
-  readonly cluster: string;
-  readonly workload: { readonly namespace: string; readonly kind: string; readonly name: string; readonly open: boolean };
-  /** Why the workload is open (`openText`); null when it is not. */
-  readonly openText: string | null;
   readonly findings: FindingsSnapshot;
   /** How to grant the read rule again, this cluster's way first. */
   readonly hints: readonly GrantHint[];
@@ -48,42 +41,27 @@ export interface WorkloadFindingsProps {
   readonly manifests: ReadonlyMap<string, ManifestDetails>;
   readonly scan: ScanDetails | null;
   readonly summary: readonly ControlDetail[];
-  readonly fixedOnly: boolean;
-  /** This page, which the Has a fix and Show all links lead back to. */
-  readonly base: string;
+  /** The containers Kubescape still learns from their start, whose loaded counts may still come. */
+  readonly learning: ReadonlySet<string>;
+  /** How each image's list is shown, and the workload's Findings tab its switches lead back to. */
+  readonly show: ListSwitches;
 }
 
 /**
- * One workload's findings: each of its own containers with its image's list, Istio's containers apart and out
- * of the totals, then its failed controls. Before Kubescape's results are read, the state of Kubescape instead.
+ * One workload's findings: its figures and what Loaded means, each of its own containers with its image's list,
+ * Istio's containers apart and out of the totals, then its failed controls. Before Kubescape's results are read, the state of Kubescape instead.
  */
-export function WorkloadFindings({ cluster, workload: w, openText, findings, hints, row, manifests, scan, summary, fixedOnly, base }: WorkloadFindingsProps) {
+export function WorkloadFindings({ findings, hints, row, manifests, scan, summary, learning, show }: WorkloadFindingsProps) {
   const container = (c: FindingsRow['containers'][number]) => (
-    <ContainerFindings key={c.container} container={c} details={manifests.get(c.container) ?? null} fixedOnly={fixedOnly} base={base} />
+    <ContainerFindings key={c.container} container={c} loaded={containerLoaded(c, learning.has(c.container))} details={manifests.get(c.container) ?? null} show={show} />
   );
   return (
     <>
-      <div className="workload-head">
-        <a className="back-link" href={`/findings/${encodeURIComponent(cluster)}`}>
-          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" className="icon-stroke">
-            <path d="M7.5 2.5 L4 6 L7.5 9.5" />
-          </svg>
-          All workloads in {cluster}
-        </a>
-        <div className="workload-line">
-          namespace {w.namespace} · {w.kind}
-        </div>
-        <div className="workload-title-row">
-          {/* The header's Findings is the page's one h1; the workload's name heads this part of it. */}
-          <h2 className="workload-title">{w.name}</h2>
-          {w.open ? <span className="badge-open">open</span> : null}
-        </div>
-        {openText ? <p className="muted workload-open">{openText}</p> : null}
-      </div>
       <FindingsState findings={findings} hints={hints} />
       {row ? (
         <>
-          <Figures row={row} />
+          <RowFigures row={row} loaded={workloadLoaded(row, learning)} />
+          <p className="muted findings-lead">{LOADED_LEGEND}</p>
           {row.containers.length ? (
             <section className="section" aria-labelledby="containers-title">
               <h2 id="containers-title" className="section-title">

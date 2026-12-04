@@ -28,34 +28,34 @@ interface Command {
 const INSTALLS: Command[] = [
   {
     name: 'writer, the default',
-    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --namespace netatlas --create-namespace',
+    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.10.0 --namespace netatlas --create-namespace',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment'],
   },
   {
     name: 'viewer',
-    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --namespace netatlas --create-namespace --set mode=viewer',
+    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.10.0 --namespace netatlas --create-namespace --set mode=viewer',
     kinds: ['ClusterRole', 'Deployment'],
   },
   {
     name: 'access',
     command:
-      'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true',
+      'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.10.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true',
     kinds: ['ClusterRole', 'ClusterRole'],
   },
   {
     name: 'Kubescape on',
-    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true',
+    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.10.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment', 'Namespace'],
   },
   {
     name: 'a values file',
-    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --namespace netatlas --create-namespace -f values.yaml',
+    command: 'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.10.0 --namespace netatlas --create-namespace -f values.yaml',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment'],
   },
   {
     name: 'an Ingress with TLS',
     command:
-      'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --namespace netatlas --create-namespace --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=netatlas.example.com --set ingress.tls.secretName=netatlas-tls',
+      'helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.10.0 --namespace netatlas --create-namespace --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=netatlas.example.com --set ingress.tls.secretName=netatlas-tls',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment', 'Ingress'],
   },
 ];
@@ -69,17 +69,17 @@ const INSTALLS: Command[] = [
 const UPGRADES: Command[] = [
   {
     name: 'a cluster read through access mode',
-    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --kube-context <netatlas-cluster> --namespace netatlas --reset-then-reuse-values -f values.yaml',
+    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.10.0 --kube-context <netatlas-cluster> --namespace netatlas --reset-then-reuse-values -f values.yaml',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment'],
   },
   {
     name: 'Kubescape on, in a release that runs',
-    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --namespace netatlas --reset-then-reuse-values --set kubescape-operator.enabled=true',
+    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.10.0 --namespace netatlas --reset-then-reuse-values --set kubescape-operator.enabled=true',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment', 'Namespace'],
   },
   {
     name: 'an access release made by 0.7',
-    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values',
+    command: 'helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.10.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values',
     kinds: ['ClusterRole', 'ClusterRole', 'Deployment'],
   },
 ];

@@ -37,7 +37,7 @@ const bySeverityThenId = (a: { readonly id: string; readonly severity: Severity 
   rank(a.severity) - rank(b.severity) || a.id.localeCompare(b.id, 'en', { numeric: true });
 
 /** The strings of a list, leaving out anything else; an absent list gives none. */
-const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : []);
+export const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : []);
 
 export function trimManifest(body: unknown): TrimmedManifest {
   const matches = field(field(field(body, 'spec'), 'payload'), 'matches');
@@ -162,10 +162,39 @@ export function controlRows(failed: readonly ControlDetail[]): ControlRows {
   return { shown, rest, more: rest.length ? `Show the other ${rest.length}: ${severityList(tally(rest))}` : null };
 }
 
-/** An image's matches as its table lists them, all or only those with a fix, with the line that says how many. */
-export function matchRows(matches: readonly Match[], fixedOnly: boolean): { readonly rows: readonly Match[]; readonly line: string } {
+/**
+ * An image's matches as its table lists them, all or only those with a fix, with the line that says how many.
+ * `loadedOnly`: the matches are the image's list of loaded packages, which Kubescape keeps as a manifest of its own, so
+ * only the line changes.
+ */
+export function matchRows(matches: readonly Match[], fixedOnly: boolean, loadedOnly: boolean): { readonly rows: readonly Match[]; readonly line: string } {
   const rows = fixedOnly ? matches.filter((m) => m.fixedIn !== null) : matches;
-  return { rows, line: `${rows.length} of ${matches.length}, most severe first` };
+  return { rows, line: `${rows.length} of ${matches.length}${loadedOnly ? ' in loaded packages' : ''}, most severe first` };
+}
+
+/**
+ * What an image's list says in place of its table when it shows no row; null when it shows one. Whether it shows one is
+ * `matchRows`'s answer, so the table and this sentence never disagree. A list of loaded packages names those packages,
+ * since the image may hold vulnerabilities in packages the container did not load.
+ */
+export function emptyListText(matches: readonly Match[], fixedOnly: boolean, loadedOnly: boolean): string | null {
+  if (matchRows(matches, fixedOnly, loadedOnly).rows.length) return null;
+  if (!matches.length) return loadedOnly ? 'Kubescape found no vulnerability in the packages this container loaded.' : 'No vulnerabilities found in this image.';
+  return `No vulnerability in ${loadedOnly ? 'the packages this container loaded' : 'this image'} has a fix.`;
+}
+
+/**
+ * What a container's card says in place of a list that Kubescape no longer holds, under its title `Details not
+ * available.`: the list that was asked for, since the list of loaded packages may be gone while the full list is not.
+ */
+export const goneListText = (loadedOnly: boolean): string =>
+  `Kubescape's ${loadedOnly ? 'list of the packages this container loaded' : 'full list for this image'} is no longer in the cluster. The counts above come from its summary.`;
+
+/** The address of a workload's image lists with these switches on: `fixed=1`, then `loaded=1`; with neither, `base`. */
+export function imageListHref(base: string, show: { readonly fixed: boolean; readonly loaded: boolean }): string {
+  const params = new URLSearchParams([...(show.fixed ? [['fixed', '1']] : []), ...(show.loaded ? [['loaded', '1']] : [])]);
+  const search = params.toString();
+  return search ? `${base}?${search}` : base;
 }
 
 /** The configuration summary read under `ref`, whose controls a page lists when the full scan is not stored. */

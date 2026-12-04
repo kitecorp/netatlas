@@ -1,12 +1,14 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { rowCells } from '../kind/tables';
 import { doCallCell, FIGURES_WAIT, IDLE_EDGE } from '../kind/traffic';
 
 // The demo video: one walk through netatlas against the kind clusters, at a pace a person can follow, recorded as
 // the frames Playwright's screencast sends and written as lists scripts/encode-demo.sh turns into the videos under
 // docs/demo/. It shows only the example clusters, never a token or a terminal, and applies nothing: the policy it
-// edits stays a draft in the browser, shown as YAML and copied.
+// edits stays a draft in the browser, shown as YAML and copied. It goes through the Overview, the Policy map and the
+// editor, Traffic, Outbound, Workloads with one workload's Behaviour, and Findings, each after its title card.
 //
 // The page is laid out 1440 CSS pixels wide, the width the README's pictures are taken at, where the editor shows both
 // of its sides, and drawn at 1280 by 720 device pixels, so the text is drawn sharp at the video's size rather than
@@ -31,6 +33,7 @@ const VIEWS = [
   { clip: 'policy-map', title: 'Policy map', line: 'Which workload may call which, and a fix drafted in the editor' },
   { clip: 'traffic', title: 'Traffic', line: 'The calls Istio measured, on the same map' },
   { clip: 'outbound', title: 'Outbound', line: 'What the workloads call outside the cluster' },
+  { clip: 'workloads', title: 'Workloads', line: 'Every workload, and what Kubescape saw each container do' },
   { clip: 'findings', title: 'Findings', line: "Kubescape's vulnerabilities and failed controls for each workload" },
 ] as const;
 type Clip = (typeof VIEWS)[number]['clip'];
@@ -170,6 +173,9 @@ async function typeInto(field: Locator, text: string): Promise<void> {
 /** The link to a view in the side bar. */
 const nav = (page: Page, name: string) => page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name, exact: true });
 
+/** The Workloads table of atlas-b. */
+const workloadsTable = (page: Page) => page.getByRole('region', { name: 'Workloads of atlas-b', exact: true });
+
 /** Waits until each view shows what the walk shows of it, so the recording never waits on a loading page. */
 async function waitForData(page: Page): Promise<void> {
   await page.goto('/');
@@ -180,11 +186,16 @@ async function waitForData(page: Page): Promise<void> {
   await expect(page.getByLabel(IDLE_EDGE, { exact: true })).toBeVisible({ timeout: FIGURES_WAIT });
   await page.goto('/outbound/atlas-b');
   await expect(await doCallCell(page, /^outside-http\.example/)).toHaveText(/traffic \/ client\s*\d/, { timeout: FIGURES_WAIT });
+  await page.goto('/workloads/atlas-b');
+  await expect(rowCells(workloadsTable(page), 'recommender').nth(4)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
+  await expect(rowCells(workloadsTable(page), 'recommender').nth(6)).toHaveText('1, started late', { timeout: KUBESCAPE_WAIT });
+  await page.goto('/workloads/atlas-b/traffic/Deployment/client/behaviour');
+  await expect(page.getByRole('region', { name: 'outside-tcp', exact: true }).getByText('/bin/nc', { exact: true })).toBeVisible({ timeout: KUBESCAPE_WAIT });
   await page.goto('/findings/atlas-b');
   await expect(page.getByText('Kubescape · newest scan 14:53')).toBeVisible({ timeout: KUBESCAPE_WAIT });
 }
 
-test('the demo: Overview, Policy map and editor, Traffic, Outbound and Findings', async ({ page }) => {
+test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads with a workload's Behaviour, and Findings", async ({ page }) => {
   await waitForData(page);
   await page.goto('/');
   await expect(page.getByRole('row', { name: /^atlas-b/ }).getByRole('cell').nth(7)).toHaveText('0 · 9');
@@ -284,7 +295,28 @@ test('the demo: Overview, Policy map and editor, Traffic, Outbound and Findings'
   await page.getByRole('row', { name: /^Unregistered TLS or TCP traffic/ }).hover();
   await recording.step('the TCP calls Istio cannot name', 2000);
 
-  // Findings: every workload of atlas-b with what Kubescape found, then recommender's vulnerabilities and failed controls.
+  // Workloads, after Outbound: every workload of atlas-b in one list, then traffic / client's page and its Behaviour
+  // tab, where outside-tcp's card shows the program behind the TCP call Outbound could not name.
+  await nav(page, 'Workloads').click();
+  await expect(page).toHaveURL(/\/workloads\/atlas-b$/);
+  await expect(rowCells(workloadsTable(page), 'recommender').nth(4)).toHaveText('0 · 9');
+  await recording.view(view('workloads'));
+  await recording.step("atlas-b's workloads: their policies, findings and the calls Kubescape saw", 1600);
+  const client = workloadsTable(page).getByRole('link', { name: 'client', exact: true });
+  await bringIntoView(page, client);
+  await client.click();
+  await expect(page).toHaveURL(/\/workloads\/atlas-b\/traffic\/Deployment\/client$/);
+  await recording.step("traffic / client's page: its Summary", 1000);
+  await page.getByRole('navigation', { name: 'What client shows', exact: true }).getByRole('link', { name: 'Behaviour', exact: true }).click();
+  await expect(page).toHaveURL(/\/workloads\/atlas-b\/traffic\/Deployment\/client\/behaviour$/);
+  const outsideTcp = page.getByRole('region', { name: 'outside-tcp', exact: true });
+  await expect(outsideTcp).toBeVisible();
+  await recording.step("client's Behaviour: what Kubescape saw each container do", 1800);
+  await bringIntoView(page, outsideTcp.getByText('/bin/nc', { exact: true }));
+  await recording.step('outside-tcp ran nc to 172.18.0.3 on TCP 8078, the call Outbound could not name', 2200);
+
+  // Findings: every workload of atlas-b with what Kubescape found, then recommender's vulnerabilities and failed controls,
+  // on the Findings tab of its page, where the table's link leads.
   await nav(page, 'Findings').click();
   await expect(page.getByText('Kubescape · newest scan 14:53')).toBeVisible({ timeout: KUBESCAPE_WAIT });
   await recording.view(view('findings'));

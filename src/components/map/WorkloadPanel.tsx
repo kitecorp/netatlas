@@ -1,11 +1,12 @@
 import { FocusHeading } from '@/components/frame/FocusHeading';
 import { LocalTime } from '@/components/frame/LocalTime';
 import { KIND_TEXT_LOOK } from '@/components/policies/kind-look';
-import { workloadFindingsHref, type PanelFindings } from '@/model/findings';
+import type { PanelFindings } from '@/model/findings';
 import { count, POLICY_KIND_TEXT } from '@/model/format';
 import { protocolLine, protocolNote, SUGGESTS_A_POLICY, type WorkloadDetail, type WorkloadNode } from '@/model/graph';
 import type { LayoutChoices } from '@/model/layout-choices';
 import { policyHref } from '@/model/policies';
+import { workloadHref } from '@/model/workloads-page';
 import { KubescapeSection, type KubescapeNote } from './KubescapeSection';
 import { PanelGroup } from './PanelGroup';
 import { LinesOrEmpty } from './PanelLines';
@@ -34,7 +35,7 @@ function Findings({ cluster, node, findings }: { cluster: string; node: Workload
           ))}
         </ul>
       ) : null}
-      <a className="panel-policy" href={workloadFindingsHref(cluster, node)}>
+      <a className="panel-policy" href={workloadHref(cluster, node, 'findings')}>
         {`All findings of ${node.name}`}
       </a>
     </>

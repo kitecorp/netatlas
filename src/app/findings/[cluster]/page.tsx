@@ -19,6 +19,9 @@ import {
   type FindingsFilter,
 } from '@/model/findings';
 import { lastData } from '@/model/findings-status';
+import { clusterGraph } from '@/model/graph';
+import { loadedSides, type LoadedSide } from '@/model/loaded';
+import { learningContainers } from '@/model/observed';
 import type { ClusterResources } from '@/model/types';
 import { serverSettings } from '@/server/settings';
 import { requireSession } from '@/server/signed-in';
@@ -44,7 +47,7 @@ function Tabs({ base, tab }: { base: string; tab: FindingsFilter['tab'] }) {
 }
 
 /** The findings read last, under the tabs and filters the URL chose. */
-function Findings({ cluster, r, f, filter }: { cluster: string; r: ClusterResources; f: ClusterFindings; filter: FindingsFilter }) {
+function Findings({ cluster, r, f, filter, loaded }: { cluster: string; r: ClusterResources; f: ClusterFindings; filter: FindingsFilter; loaded: ReadonlyMap<string, LoadedSide> }) {
   const base = `/findings/${encodeURIComponent(cluster)}`;
   const unread = unreadBanner(f);
   return (
@@ -60,7 +63,7 @@ function Findings({ cluster, r, f, filter }: { cluster: string; r: ClusterResour
           {withoutResultsNotes(r, f).map((note) => (
             <WithoutResults key={note.side} note={note} />
           ))}
-          <FindingsTable cluster={cluster} groups={findingsGroups(f, filter)} empty={noWorkloadText(r, f)} />
+          <FindingsTable cluster={cluster} groups={findingsGroups(f, filter, loaded)} loaded={loaded} only={filter.loaded} empty={noWorkloadText(r, f.rows.length)} />
         </>
       ) : (
         <OtherResources cluster={cluster} rows={otherRows(f, filter)} empty={noOtherText(f)} />
@@ -84,6 +87,8 @@ export default async function ClusterFindingsPage({ params, searchParams }: { pa
   const renderedAt = new Date().toISOString();
   const last = lastData(entry.findings);
   const f = last && c.resources ? clusterFindings(c.resources, last.data) : null;
+  // Whether a container's loaded counts may still come depends on its record, so the connections read last decide it.
+  const loaded = f && c.resources ? loadedSides(f, learningContainers(c.resources, clusterGraph(c.resources), lastData(entry.connections)?.data)) : new Map<string, LoadedSide>();
   return (
     <Frame
       signedIn={signedIn}
@@ -91,6 +96,7 @@ export default async function ClusterFindingsPage({ params, searchParams }: { pa
       title="Findings"
       cluster={cluster}
       findings
+      connections
       picker={f?.newestScan ? <NewestScan at={f.newestScan} live={entry.findings.state === 'read'} /> : undefined}
       renderedAt={renderedAt}
     >
@@ -99,7 +105,7 @@ export default async function ClusterFindingsPage({ params, searchParams }: { pa
           <>
             <ClusterNote c={c} renderedAt={renderedAt} />
             <FindingsState findings={entry.findings} hints={grantHint(entry.config, serverSettings().mode)} />
-            {f ? <Findings cluster={cluster} r={c.resources} f={f} filter={filter} /> : null}
+            {f ? <Findings cluster={cluster} r={c.resources} f={f} filter={filter} loaded={loaded} /> : null}
           </>
         ) : (
           <ClusterNotRead c={c} renderedAt={renderedAt} />

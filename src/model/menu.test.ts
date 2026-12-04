@@ -8,10 +8,11 @@ it('shows the menu on a wide window until it is folded, and on a narrow one only
   expect([menuShown('auto', true), menuShown('auto', false), menuShown('collapsed', true), menuShown('expanded', false)]).toStrictEqual([true, false, false, true]);
 });
 
-// Outbound is a view of its own under Network, after Traffic; Overview has no group above it.
-it('lists Overview, then Network with Policy map, Policies, Traffic and Outbound, then Security with Findings', () => {
+// Workloads sits under Overview in the first group, which has no label; Outbound is a view of its own under Network,
+// after Traffic.
+it('lists Overview and Workloads, then Network with Policy map, Policies, Traffic and Outbound, then Security with Findings', () => {
   expect(MENU.map((g) => [g.group, g.items.map((item) => item.label)])).toStrictEqual([
-    [undefined, ['Overview']],
+    [undefined, ['Overview', 'Workloads']],
     ['Network', ['Policy map', 'Policies', 'Traffic', 'Outbound']],
     ['Security', ['Findings']],
   ]);
@@ -35,6 +36,11 @@ describe('the address of a view', () => {
     ['Outbound of a cluster whose name is an address with a scheme', () => viewHref('outbound', 'https://evil.example/x'), '/outbound/https%3A%2F%2Fevil.example%2Fx'],
   ])('%s', (_case, actual, expected) => {
     expect(actual()).toBe(expected);
+  });
+
+  // Workloads shows no span of time, so its links never carry one.
+  it('the address of Workloads', () => {
+    expect([viewHref('workloads'), viewHref('workloads', 'atlas-b'), viewHref('workloads', 'atlas-b', '1h')]).toStrictEqual(['/workloads', '/workloads/atlas-b', '/workloads/atlas-b']);
   });
 });
 
@@ -70,6 +76,14 @@ describe("the cluster dropdown's choices", () => {
     expect(clusterChoices('traffic', ['atlas-a'], undefined, '1h', 'outside-http')).toStrictEqual([
       { label: 'All clusters', href: '/traffic?time=1h', current: true },
       { label: 'atlas-a', href: '/traffic/atlas-a?time=1h', current: false },
+    ]);
+  });
+
+  it('the cluster dropdown on Workloads keeps the view', () => {
+    expect(clusterChoices('workloads', ['atlas-a', 'atlas-b'], 'atlas-b')).toStrictEqual([
+      { label: 'All clusters', href: '/workloads', current: false },
+      { label: 'atlas-a', href: '/workloads/atlas-a', current: false },
+      { label: 'atlas-b', href: '/workloads/atlas-b', current: true },
     ]);
   });
 

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -313,4 +313,59 @@ it.each<[string, Record<string, string>, string[]]>([
   ['a site with no privacy note', twoPageSiteWithout('privacy.html'), ['missing page: no privacy.html, the privacy note']],
 ])('check-site.sh names a missing page on %s', (_name, built, expected) => {
   expect(checkSiteSays(['missing page: '], TWO_DOCS_PAGES, built)).toStrictEqual(expected);
+});
+
+// scripts/check-site.sh refuses a built page that holds a word standing in for what is not made yet, a promise of what is
+// not, or a price, and it runs only on the built site, so a sentence of a source that holds one was seen first by CI. The
+// pattern is read from the script, so it is written once, and grep itself runs it: a translation to another regex
+// dialect could differ from what the script refuses.
+const repository = fileURLToPath(new URL('../..', import.meta.url));
+const unfinished = /^unfinished='(.*)'$/m.exec(readFileSync(join(repository, 'scripts', 'check-site.sh'), 'utf8'))?.[1] ?? '';
+
+/** What the script's pattern matches in this text, as grep -o -i -E prints it, one match per line with its line number. */
+function refusedIn(text: string): string[] {
+  const run = spawnSync('grep', ['-n', '-o', '-i', '-E', '-e', unfinished], { input: text, encoding: 'utf8' });
+  return run.stdout === '' ? [] : run.stdout.replace(/\n$/, '').split('\n');
+}
+
+// One string for each alternative of the pattern, in the case a writer is likely to use, and two that must pass: a figure
+// beside a word that only starts like a currency, and a count of things. A pattern not found in the script is empty and
+// matches every line, which the two rows that must pass catch.
+it.each<[string, string, string[]]>([
+  ['a word for a field hint', 'The field keeps its placeholder', ['1:placeholder']],
+  ['the same word in capitals', 'PLACEHOLDER', ['1:PLACEHOLDER']],
+  ['a promise of a later release', 'Alerts: coming soon', ['1:coming soon']],
+  ['a company version', 'The company plan adds it', ['1:company plan']],
+  ['a dollar sign and a figure', 'It is $ 5 a month', ['1:$ 5']],
+  ['a euro sign and a figure', 'It is €5 a month', ['1:€5']],
+  ['a pound sign and a figure', 'It is £5 a month', ['1:£5']],
+  ['a figure and usd at the end of a line', 'It is 5 usd', ['1:5 usd']],
+  ['a figure and eur before a space', 'It is 5 EUR a month', ['1:5 EUR ']],
+  ['a figure and gbp before a stop', 'It is 5gbp.', ['1:5gbp.']],
+  ['a figure and dollars', 'It is 5 dollars', ['1:5 dollars']],
+  ['a figure and one euro', 'It is 1 euro', ['1:1 euro']],
+  ['a figure and euros', 'It is 5 euros', ['1:5 euros']],
+  ['usd before a figure', 'It is usd 5', ['1:usd 5']],
+  ['eur before a figure', 'It is EUR5', ['1:EUR5']],
+  ['gbp before a figure', 'It is gbp 5', ['1:gbp 5']],
+  ['a count of things and a word that only starts like a currency', 'It keeps 2 of 3 programs and 5 usdx', []],
+  ['the search of a card', 'A field named Search with the hint path, argument or name', []],
+])('the unfinished pattern of check-site.sh: %s', (_name, text, expected) => {
+  expect(refusedIn(text)).toStrictEqual(expected);
+});
+
+/** The sources the public pages are written from that hold prose: the docs, the README whose Documentation list the docs index shows, and the privacy note. */
+const PAGE_SOURCES = [
+  'README.md',
+  ...readdirSync(join(repository, 'docs'))
+    .filter((file) => file.endsWith('.md'))
+    .sort()
+    .map((file) => `docs/${file}`),
+  'site/privacy.md',
+];
+
+it('no source of a public page holds text that check-site.sh refuses as unfinished', () => {
+  const found = PAGE_SOURCES.flatMap((path) => refusedIn(readFileSync(join(repository, path), 'utf8')).map((hit) => `${path}:${hit}`));
+
+  expect(found).toStrictEqual([]);
 });

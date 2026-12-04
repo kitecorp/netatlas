@@ -32,6 +32,14 @@ const ICONS: Record<View, ReactNode> = {
       <rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1" />
     </>
   ),
+  // A list of boxes, each with its pod's dot: every workload, one per row.
+  workloads: (
+    <>
+      <rect x="2" y="2.25" width="12" height="4.5" rx="1.25" />
+      <rect x="2" y="9.25" width="12" height="4.5" rx="1.25" />
+      <path d="M4.75 4.5 H5 M4.75 11.5 H5" />
+    </>
+  ),
   // Three workloads and the lines between them: who may call whom.
   map: (
     <>

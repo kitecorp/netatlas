@@ -9,9 +9,10 @@ test.use({ timezoneId: 'UTC' });
 test("recommender's vulnerabilities, controls and Istio's containers", async ({ page }) => {
   await page.goto('/findings/atlas-b');
   await page.getByRole('link', { name: /^recommender$/ }).click({ timeout: 90_000 });
-  await expect(page).toHaveURL(/\/findings\/atlas-b\/shop\/Deployment\/recommender$/);
-  // The header's Findings is the page's one h1, and the workload's name heads the rest.
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Findings');
+  // A workload's findings are the Findings tab of its own page, under Workloads.
+  await expect(page).toHaveURL(/\/workloads\/atlas-b\/shop\/Deployment\/recommender\/findings$/);
+  // The header's Workloads is the page's one h1, and the workload's name heads the rest.
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workloads');
   await expect(page.getByRole('heading', { level: 2, name: 'recommender' })).toBeVisible();
   await expect(page.getByRole('row', { name: /^CVE-2026-78661\b/ }).getByRole('cell')).toHaveText(['CVE-2026-78661', 'High', 'golang.org/x/net', 'v0.61.0', '0.62.0']);
   await expect(page.getByText('12 of 12, most severe first')).toBeVisible();
@@ -28,22 +29,22 @@ test("recommender's vulnerabilities, controls and Istio's containers", async ({ 
   await expect(c211.getByText('spec.template.spec.containers[0].securityContext.runAsGroup')).toBeVisible();
   // Every match in fortio's list is fixed, so Has a fix keeps all 12; the link then reads Show all, which leads back.
   await page.getByRole('link', { name: 'Has a fix' }).click();
-  await expect(page).toHaveURL(/\/findings\/atlas-b\/shop\/Deployment\/recommender\?fixed=1$/);
+  await expect(page).toHaveURL(/\/workloads\/atlas-b\/shop\/Deployment\/recommender\/findings\?fixed=1$/);
   await expect(page.getByText('12 of 12, most severe first')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Has a fix' })).toHaveCount(0);
   await page.getByRole('link', { name: 'Show all' }).click();
-  await expect(page).toHaveURL(/\/findings\/atlas-b\/shop\/Deployment\/recommender$/);
+  await expect(page).toHaveURL(/\/workloads\/atlas-b\/shop\/Deployment\/recommender\/findings$/);
   await expect(page.getByRole('row', { name: /^CVE-/ })).toHaveCount(12);
 });
 
 test('postgres, a real zero, says no vulnerability was found', async ({ page }) => {
-  await page.goto('/findings/atlas-b/payments/Deployment/postgres');
+  await page.goto('/workloads/atlas-b/payments/Deployment/postgres/findings');
   await expect(page.getByText('0 critical 0 high 0 medium 0 low 0 other')).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText('No vulnerabilities found in this image.')).toBeVisible();
 });
 
 test("cart's full scan is not stored, so the page names the setting", async ({ page }) => {
-  await page.goto('/findings/atlas-b/shop/Deployment/cart');
+  await page.goto('/workloads/atlas-b/shop/Deployment/cart/findings');
   // Its own containers only: the Vulnerabilities figure says not scanned too.
   await expect(page.getByRole('region', { name: 'Containers', exact: true }).getByText('not scanned')).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText(/capabilities\.continuousScan: enable/)).toBeVisible();

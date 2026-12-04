@@ -1,6 +1,6 @@
 # What netatlas does not do yet
 
-netatlas 0.9.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It reads and shows the network policies of your clusters, Cilium's as well, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
+netatlas 0.10.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It reads and shows the network policies of your clusters, Cilium's as well, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
 
 ## Signing in and adding clusters
 
@@ -30,9 +30,17 @@ netatlas 0.9.0 signs people in with a password or through your identity provider
 ## Findings
 
 - Compliance framework scores. Kubescape stores none in the cluster: they appear only in its scanner's log, so netatlas has none to show.
-- Relevancy: which vulnerabilities are in code a container loaded. Kubescape produces it with its node agent, and what it changes in the counts netatlas shows was not checked.
 - Runtime alerts. Kubescape's runtime detection is off by default, and it stores no alert in the cluster.
 - Starting a scan from netatlas. Starting a scan is a write to Kubescape, and netatlas's account holds no right to write there.
+
+## Workloads
+
+- A column and a tab for who may call a workload, called Ways in. The list and the page of a workload show what restricts a workload, not who reaches it yet ([Workloads](workloads.md)).
+- A column and a tab for the alerts Kubescape raises about a workload. Kubescape's runtime detection is off by default, and it stores no alert in the cluster (see Runtime alerts under Findings).
+- The account a workload's pods run as, and a tab for what that account may do.
+- The filters Exposed only and With alerts, which need the columns above.
+- Loaded counts for a container Kubescape started watching after it was already running. With Kubescape's default settings it gives none for such a container, and its partial relevancy setting, which would change that, is not set by Kubescape's chart ([Loaded packages](findings.md#loaded-packages)). Such a workload reads `not known`.
+- System calls and Linux capabilities in Behaviour with netatlas's chart. Kubescape records system calls only with its runtime detection or its seccomp profile service on, and capabilities only with its runtime detection on, and netatlas's chart leaves both off, so those two lists stay empty ([What Kubescape records](behaviour.md#what-kubescape-records)).
 
 ## Reading more sources
 

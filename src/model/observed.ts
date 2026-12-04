@@ -253,8 +253,8 @@ const LOOPBACK = { cidr: '127.0.0.0/8' };
 /** The label a ReplicaSet gives its pods, which Kubescape copies into its profiles as kubescape.io/instance-template-hash. */
 const POD_TEMPLATE_HASH = 'pod-template-hash';
 /** Kubescape's statuses of a profile it still learns: `ready` means learning (helpers/keys.go). */
-const LEARNING: ReadonlySet<string> = new Set(['initializing', 'ready']);
-const COMPLETED = 'completed';
+export const LEARNING: ReadonlySet<string> = new Set(['initializing', 'ready']);
+export const COMPLETED = 'completed';
 const TOO_LARGE = 'too-large';
 const SIDES = ['egress', 'ingress'] as const;
 type Side = (typeof SIDES)[number];
@@ -342,13 +342,13 @@ const LAST_TIME = 8.64e15;
  * read is said to end at its start, since netatlas does not guess a period. The period comes from a label anyone may
  * write on a pod (kubescape.io/max-sniffing-time), so one too long for a Date ends at the last time a Date holds.
  */
-function learnsUntil(learning: readonly ProfileRecord[]): string {
+export function learnsUntil(learning: readonly ProfileRecord[]): string {
   const end = (p: ProfileRecord) => Math.min(new Date(p.created).getTime() + (durationMs(p.learningPeriod ?? '') ?? 0), LAST_TIME);
   return new Date(Math.max(...learning.map(end))).toISOString();
 }
 
 /** The longest learning period of the records, as written, so the window the panel names is never shorter than any container's. */
-function windowOf(profiles: readonly ProfileRecord[]): string {
+export function windowOf(profiles: readonly ProfileRecord[]): string {
   const periods = [...new Set(profiles.flatMap((p) => p.learningPeriod ?? []))];
   return periods.sort((a, b) => (durationMs(b) ?? -1) - (durationMs(a) ?? -1))[0] ?? '';
 }
@@ -747,6 +747,44 @@ function istioPartOf(m: Model, w: Recorded): ObservedWorkload['istio'] {
       state: containerState(w.rec.current.get(container) ?? [], w.rec.unreadable.has(container)),
       calls: [...new Map((m.seen.apart.get(w.node.id)?.get(container) ?? []).toSorted(byPeer).map((l) => [JSON.stringify(l), l])).values()],
     }));
+}
+
+/** Each workload's containers still learning, by the workload's id. */
+export type Learning = ReadonlyMap<string, ReadonlySet<string>>;
+
+/**
+ * The containers whose current profile still learns and was watched from the container's start: kubevuln gives loaded
+ * counts only for a profile whose completion is complete, so these are the only containers without them that may still
+ * get them. With no connections read, none is known to be learning.
+ */
+export function learningContainers(r: ClusterResources, g: ClusterGraph, data: ConnectionsData | undefined): Learning {
+  if (!data) return new Map();
+  return new Map(
+    [...indexOf(r, g).workloads.values()].flatMap((w): [string, ReadonlySet<string>][] => {
+      const learning = [...recordsOf(w, data).current].filter(([, profiles]) => profiles.some((p) => LEARNING.has(p.status) && p.completion === 'complete')).map(([c]) => c);
+      return learning.length ? [[w.node.id, new Set(learning)]] : [];
+    }),
+  );
+}
+
+/**
+ * Each container the workload's pods run, once, in the pods' order, with its current profiles and the reason the poll
+ * gave for a profile of it that netatlas could not read. istio-init and istio-validation only set the pod up and are left
+ * out, as the state leaves them out. With `data` undefined (the connections not read) no container has a profile or a
+ * reason, so a page says the source's state rather than the container's.
+ */
+export function containerRecords(
+  r: ClusterResources,
+  g: ClusterGraph,
+  data: ConnectionsData | undefined,
+  id: string,
+): readonly { readonly container: string; readonly profiles: readonly ProfileRecord[]; readonly unreadable: string | null }[] {
+  const w = indexOf(r, g).workloads.get(id);
+  if (!w) return [];
+  const rec = data ? recordsOf(w, data) : null;
+  return [...new Set(w.pods.flatMap((p) => p.containers))]
+    .filter(countsInState)
+    .map((container) => ({ container, profiles: rec?.current.get(container) ?? [], unreadable: rec?.unreadable.get(container) ?? null }));
 }
 
 /**

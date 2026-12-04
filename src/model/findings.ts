@@ -6,7 +6,8 @@ import { firstValue } from './flow';
 import { lastData, type FindingsSnapshot } from './findings-status';
 import { cannotReadLine, count, forbidden, joinNames } from './format';
 import { clusterGraph } from './graph';
-import { byRecord, isAbout, ISTIO_CONTAINERS, SEVERITIES, type ConfigSummary, type Counts, type FindingsData, type RecordRef, type Severity, type VulnSummary } from './kubescape';
+import { byRecord, isAbout, ISTIO_CONTAINERS, SEVERITIES, type ConfigSummary, type Counts, type FindingsData, type Loaded, type RecordRef, type Severity, type VulnSummary } from './kubescape';
+import type { LoadedSide } from './loaded';
 import type { ClusterResources, ClusterSnapshot } from './types';
 
 type Counted = { readonly kind: 'counts'; readonly counts: Counts; readonly scannedAt: string };
@@ -27,6 +28,8 @@ export interface ContainerFindings {
   /** The container's own result: its counts and scan time, none, or one netatlas could not read. */
   readonly state: Side;
   readonly manifest: RecordRef | null;
+  /** Its summary's loaded side; null while the container's own result has no counts. */
+  readonly loaded: Loaded | null;
 }
 
 export interface FindingsRow {
@@ -98,6 +101,8 @@ export interface FindingsFilter {
   readonly scanned: boolean;
   readonly query: string;
   readonly tab: 'workloads' | 'other';
+  /** Only in loaded packages: the vulnerabilities each row is kept, ordered and summed by are its Loaded side's. */
+  readonly loaded: boolean;
 }
 
 export interface NamespaceGroup {
@@ -107,6 +112,11 @@ export interface NamespaceGroup {
   /** null: no row of the group has counts on this side. */
   readonly vulnerabilities: Counts | null;
   readonly controls: Counts | null;
+  /**
+   * The sum of the rows' loaded counts, so far when a row's are; null unless every row the vulnerabilities sum counts
+   * has loaded counts, since a sum of some would read as the namespace's whole.
+   */
+  readonly loaded: { readonly counts: Counts; readonly soFar: boolean } | null;
   readonly rows: readonly FindingsRow[];
 }
 
@@ -114,10 +124,6 @@ export interface NamespaceGroup {
 export type FindingsSide = 'vulnerabilities' | 'controls';
 
 export type FindingsCells = { readonly kind: 'state'; readonly text: string } | { readonly kind: 'sides'; readonly vulnerabilities: string; readonly controls: string };
-
-/** A workload's findings page; each part is a path segment of its own, so no name is read as two. */
-export const workloadFindingsHref = (cluster: string, w: { readonly namespace: string; readonly kind: string; readonly name: string }): string =>
-  `/findings/${[cluster, w.namespace, w.kind, w.name].map(encodeURIComponent).join('/')}`;
 
 /** What a side without counts says where its figure would be. */
 export const NO_COUNTS_TEXT: Readonly<Record<Exclude<Side['kind'], 'counts'>, string>> = { 'not-scanned': 'not scanned', 'cannot-read': 'cannot read' };
@@ -136,11 +142,14 @@ const SIDE_OF = { vulnerabilities: 'vulnerabilities', configuration: 'controls' 
 const WORKLOAD_KINDS: ReadonlySet<string> = new Set(['deployment', 'statefulset', 'daemonset', 'replicaset', 'job', 'cronjob', 'pod']);
 
 const add = (a: Counts, b: Counts): Counts => ({ critical: a.critical + b.critical, high: a.high + b.high, medium: a.medium + b.medium, low: a.low + b.low, other: a.other + b.other });
-const sum = (counts: readonly Counts[]): Counts => counts.reduce(add, ZERO);
+export const sumCounts = (counts: readonly Counts[]): Counts => counts.reduce(add, ZERO);
 /** ISO times of one format compare as text. */
 const newest = (times: readonly string[]): string | null => times.reduce<string | null>((n, t) => (n === null || t > n ? t : n), null);
 
-const countsOf = (s: Side): Counts | null => (s.kind === 'counts' ? s.counts : null);
+const countsOf = (s: Side | LoadedSide): Counts | null => (s.kind === 'counts' ? s.counts : null);
+
+/** A cell of counts as the tables and the Overview write it: `critical · high`. */
+export const countsCell = (c: Counts): string => `${c.critical} · ${c.high}`;
 
 /** The findings at `severity` or above. */
 const atOrAbove = (c: Counts, severity: Severity): number => SEVERITIES.slice(0, SEVERITIES.indexOf(severity) + 1).reduce((n, s) => n + c[s], 0);
@@ -193,7 +202,8 @@ function joinFindings(r: ClusterResources, data: FindingsData): ClusterFindings 
     };
     const findingsOf = (container: string): ContainerFindings => {
       const v = latest.get(container);
-      return { container, image: v?.image ?? null, state: stateOf(container), manifest: v?.manifest ?? null };
+      const state = stateOf(container);
+      return { container, image: v?.image ?? null, state, manifest: v?.manifest ?? null, loaded: v && state.kind === 'counts' ? v.loaded : null };
     };
     // Istio's containers are kept out of the workload's own counts and of every total: Kubescape's cleanup
     // deletes their results every 6 hours until the next scan (they are not in the Deployment's template),
@@ -211,7 +221,7 @@ function joinFindings(r: ClusterResources, data: FindingsData): ClusterFindings 
       ? CANNOT_READ
       : ownScan === null
         ? NOT_SCANNED
-        : { kind: 'counts', counts: sum(scanned.map((s) => s.counts)), scannedAt: ownScan, unscanned: own.filter((_c, i) => ownStates[i]?.kind === 'not-scanned') };
+        : { kind: 'counts', counts: sumCounts(scanned.map((s) => s.counts)), scannedAt: ownScan, unscanned: own.filter((_c, i) => ownStates[i]?.kind === 'not-scanned') };
     const configuration = newestConfig(data.configurations.filter((c) => c.rbac === null && isAbout(c.subject, w)));
     const unreadConfig = unreadOf.some((e) => e.side === 'configuration' && e.subject !== null && isAbout(e.subject, w));
     const controls: Side = unreadConfig ? CANNOT_READ : configuration ? { kind: 'counts', counts: configuration.failed, scannedAt: configuration.scannedAt } : NOT_SCANNED;
@@ -248,7 +258,7 @@ function joinFindings(r: ClusterResources, data: FindingsData): ClusterFindings 
   return {
     rows,
     other,
-    totals: { vulnerabilities: sum(rows.flatMap((row) => countsOf(row.vulnerabilities) ?? [])), controls: sum(rows.flatMap((row) => countsOf(row.controls) ?? [])) },
+    totals: { vulnerabilities: sumCounts(rows.flatMap((row) => countsOf(row.vulnerabilities) ?? [])), controls: sumCounts(rows.flatMap((row) => countsOf(row.controls) ?? [])) },
     newestScan: newest(scans),
     openAndVulnerable: openAndVulnerableOf(rows).size,
     unread,
@@ -290,17 +300,32 @@ export function findingsFilter(params: Readonly<Record<string, string | string[]
     scanned: firstValue(params.scanned) === '1',
     query: firstValue(params.q)?.trim() ?? '',
     tab: firstValue(params.tab) === 'other' ? 'other' : 'workloads',
+    loaded: firstValue(params.loaded) === '1',
   };
 }
 
-/** The sides a filter looks at. */
-const chosenSides = (row: FindingsRow, side: FindingsFilter['side']): readonly Side[] =>
-  side === 'vulnerabilities' ? [row.vulnerabilities] : side === 'controls' ? [row.controls] : [row.vulnerabilities, row.controls];
+/**
+ * A row's vulnerability counts as the filters read them: with Only in loaded packages, its Loaded side's, so a row
+ * whose loaded counts are not known counts as a side without counts, as a row not scanned does.
+ */
+const vulnerabilityCounts = (row: FindingsRow, f: FindingsFilter, loaded: ReadonlyMap<string, LoadedSide>): Counts | null => {
+  if (!f.loaded) return countsOf(row.vulnerabilities);
+  const side = loaded.get(row.id);
+  return side ? countsOf(side) : null;
+};
+
+/** The counts of the sides a filter looks at. */
+const chosenCounts = (row: FindingsRow, f: FindingsFilter, loaded: ReadonlyMap<string, LoadedSide>): readonly (Counts | null)[] =>
+  f.side === 'vulnerabilities'
+    ? [vulnerabilityCounts(row, f, loaded)]
+    : f.side === 'controls'
+      ? [countsOf(row.controls)]
+      : [vulnerabilityCounts(row, f, loaded), countsOf(row.controls)];
 
 const matches = (name: string, query: string): boolean => name.toLowerCase().includes(query.toLowerCase());
 
-function keeps(row: FindingsRow, f: FindingsFilter): boolean {
-  const sides = chosenSides(row, f.side).flatMap((s) => countsOf(s) ?? []);
+function keeps(row: FindingsRow, f: FindingsFilter, loaded: ReadonlyMap<string, LoadedSide>): boolean {
+  const sides = chosenCounts(row, f, loaded).flatMap((c) => c ?? []);
   const severity = f.severity;
   return (
     (f.namespaces === null || f.namespaces.includes(row.namespace)) &&
@@ -314,7 +339,7 @@ function keeps(row: FindingsRow, f: FindingsFilter): boolean {
 /** A row's or a group's two sides added, or null when neither has counts. */
 const bothSides = (sides: readonly (Counts | null)[]): Counts | null => {
   const counted = sides.flatMap((c) => c ?? []);
-  return counted.length ? sum(counted) : null;
+  return counted.length ? sumCounts(counted) : null;
 };
 
 /** Those with counts first, most severe first, then by name; those without counts last, by name. */
@@ -329,23 +354,37 @@ const mostSevereFirst =
 
 /**
  * The rows every filter keeps, grouped by namespace. A group's counts sum the rows shown, and a namespace
- * the filters leave no row in is not listed.
+ * the filters leave no row in is not listed. `loaded` holds each row's Loaded side by id (`loadedSides`); a row
+ * it does not hold has no loaded counts. Only in loaded packages orders the rows and the groups by the loaded
+ * counts, while a group's `vulnerabilities` stay the sum of every package, as its column says.
  */
-export function findingsGroups(f: ClusterFindings, filter: FindingsFilter): readonly NamespaceGroup[] {
-  const shown = f.rows.filter((row) => keeps(row, filter)).sort(mostSevereFirst((row) => bothSides([countsOf(row.vulnerabilities), countsOf(row.controls)]), (row) => row.name));
+export function findingsGroups(f: ClusterFindings, filter: FindingsFilter, loaded: ReadonlyMap<string, LoadedSide> = new Map()): readonly NamespaceGroup[] {
+  const ordered = (row: FindingsRow) => bothSides([vulnerabilityCounts(row, filter, loaded), countsOf(row.controls)]);
+  const shown = f.rows.filter((row) => keeps(row, filter, loaded)).sort(mostSevereFirst(ordered, (row) => row.name));
   const namespaces = [...new Set(shown.map((row) => row.namespace))];
-  const groups = namespaces.map((namespace): NamespaceGroup => {
+  const groups = namespaces.map((namespace) => {
     const rows = shown.filter((row) => row.namespace === namespace);
-    return {
+    const group: NamespaceGroup = {
       namespace,
       workloads: rows.length,
       open: rows.filter((row) => row.open).length,
       vulnerabilities: bothSides(rows.map((row) => countsOf(row.vulnerabilities))),
       controls: bothSides(rows.map((row) => countsOf(row.controls))),
+      loaded: groupLoaded(rows, loaded),
       rows,
     };
+    // A group is ordered by its rows as the filters read them, so with Only in loaded packages by the loaded counts they have.
+    return { group, order: bothSides(rows.map(ordered)) };
   });
-  return groups.sort(mostSevereFirst((g) => bothSides([g.vulnerabilities, g.controls]), (g) => g.namespace));
+  return groups.sort(mostSevereFirst((g) => g.order, (g) => g.group.namespace)).map((g) => g.group);
+}
+
+/** A namespace's loaded sum: only when every row its vulnerabilities sum counts has loaded counts. */
+function groupLoaded(rows: readonly FindingsRow[], loaded: ReadonlyMap<string, LoadedSide>): NamespaceGroup['loaded'] {
+  const sides = rows.filter((row) => row.vulnerabilities.kind === 'counts').map((row) => loaded.get(row.id));
+  const counted = sides.flatMap((s) => (s?.kind === 'counts' ? [s] : []));
+  if (!counted.length || counted.length < sides.length) return null;
+  return { counts: sumCounts(counted.map((s) => s.counts)), soFar: counted.some((s) => s.soFar) };
 }
 
 /** The Other resources the namespace, severity (of the failed controls) and search filters keep. */
@@ -359,7 +398,8 @@ export function otherRows(f: ClusterFindings, filter: FindingsFilter): readonly 
   );
 }
 
-const STATE_TEXTS: Readonly<Record<Exclude<FindingsSnapshot['state'], 'read'>, string>> = {
+/** A cell's words while Kubescape's findings were never read, for a state other than read. */
+export const STATE_TEXTS: Readonly<Record<Exclude<FindingsSnapshot['state'], 'read'>, string>> = {
   connecting: 'reading Kubescape',
   'not-installed': 'Kubescape is not installed',
   forbidden: "may not read Kubescape's results",
@@ -383,7 +423,7 @@ export function findingsCells(s: ClusterSnapshot): FindingsCells {
   const f = clusterFindings(s.resources, k.data);
   const cell = (side: FindingsSide) => {
     const without = f.withoutResults.find((w) => w.side === side);
-    return without ? WITHOUT_RESULTS_TEXT[without.state] : `${f.totals[side].critical} · ${f.totals[side].high}`;
+    return without ? WITHOUT_RESULTS_TEXT[without.state] : countsCell(f.totals[side]);
   };
   return { kind: 'sides', vulnerabilities: cell('vulnerabilities'), controls: cell('controls') };
 }
@@ -422,12 +462,13 @@ export function withoutResultsNotes(r: ClusterResources, f: ClusterFindings): re
 }
 
 /**
- * What the Workloads table says when it lists no row. A cluster with workloads lists none only when the filters
- * leave them all out; without its pods netatlas has no workload to list, which no filter would change.
+ * What a table of workloads says when it lists no row, the Findings page's and the Workloads page's alike, from the
+ * number of workloads `listed` before the filters. A cluster with workloads lists none only when the filters leave
+ * them all out; without its pods netatlas has no workload to list, which no filter would change.
  */
-export function noWorkloadText(r: ClusterResources, f: ClusterFindings): string {
+export function noWorkloadText(r: ClusterResources, listed: number): string {
   if (forbidden(r, 'pods')) return `${cannotReadLine('pods')} Without them, no workload can be listed.`;
-  return f.rows.length ? 'No workload matches these filters.' : 'No pod runs in this cluster, so it has no workload to list.';
+  return listed ? 'No workload matches these filters.' : 'No pod runs in this cluster, so it has no workload to list.';
 }
 
 /** What the Other resources table says when it lists no row: the filters left them all out, or there are none to show. */
