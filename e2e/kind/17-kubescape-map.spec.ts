@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { lineCheckbox, linesSummary, openLines } from './map';
 
 // atlas-b's records are the container profiles scripts/e2e/kubescape.sh writes from src/model/fixtures/kubescape/: run
 // 3's four records of client, written with the template of the pod client runs in atlas-b, run 1's record of client, of
@@ -7,12 +8,14 @@ import { expect, test } from '@playwright/test';
 // Kubescape's node agent does not run in atlas-b, so the records are kept from when it ran. netatlas reads them when it
 // starts and every 5 minutes after, so the first assertion on what they show waits up to 90 s.
 
-/** Both kinds of policy and what Kubescape saw, as the toolbar's toggles write them. */
+/** Both kinds of policy and what Kubescape saw, as the toolbar's Lines dropdown writes them. */
 const SHOWN = '?show=networkpolicy,istio,observed';
 
 test("atlas-b's Policy map draws the calls Kubescape saw, and its legend says what each look means", async ({ page }) => {
   await page.goto(`/map/atlas-b${SHOWN}`);
-  await expect(page.getByRole('button', { name: 'Kubescape saw', exact: true, pressed: true })).toBeVisible();
+  await expect(linesSummary(page)).toHaveText('Lines: 3 of 3');
+  await openLines(page);
+  await expect(lineCheckbox(page, 'Kubescape saw')).toBeChecked();
   const map = page.getByRole('application', { name: 'Policy map of atlas-b', exact: true });
   await expect(map.getByLabel('From traffic / client to shop / recommender, Kubescape saw it, TCP 8080, covered by no policy', { exact: true })).toBeVisible({ timeout: 90_000 });
   // client's calls to server, to recommender and to the outside address on two ports. late runs no pod in atlas-b, so
@@ -62,7 +65,9 @@ test("traffic / client's panel lists what Kubescape saw it call, with its sideca
 // atlas-a has no Kubescape, so the legend says why the map draws nothing Kubescape saw instead of what its lines mean.
 test("atlas-a's legend says why the map draws nothing Kubescape saw", async ({ page }) => {
   await page.goto(`/map/atlas-a${SHOWN}`);
-  await expect(page.getByRole('button', { name: 'Kubescape saw', exact: true, pressed: true })).toBeVisible();
+  await expect(linesSummary(page)).toHaveText('Lines: 3 of 3');
+  await openLines(page);
+  await expect(lineCheckbox(page, 'Kubescape saw')).toBeChecked();
   await expect(page.getByText('Kubescape is not installed in this cluster', { exact: true })).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText(/^Kubescape saw it, /)).toHaveCount(0);
 });

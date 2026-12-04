@@ -55,7 +55,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
               </Link>
             </div>
           ) : null}
-          <SummaryCards totals={overviewTotals(rows)} />
+          <SummaryCards totals={overviewTotals(rows)} rows={rows} />
           <ClusterTable rows={rows.filter((r) => shown.has(r.name))} renderedAt={renderedAt} added={added} addCluster={writes && !addFirst} query={query} />
         </main>
         <NeedsAttention items={needsAttention(rows)} />

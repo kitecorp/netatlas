@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ccnp, CILIUM, cnp, withCilium, withoutCiliumAgent, withSettings } from './fixtures/cilium';
 import { DEV, PROD } from './fixtures/clusters';
 import { withStatus } from './fixtures/findings';
 import { dataOf, RECOMMENDER_IN_FROM_CLIENT, RECORDS, replacing, TRAFFIC_RECORDS, trafficResources, withAppContainers, withoutPods, withPods } from './fixtures/observed';
@@ -19,8 +20,8 @@ import {
   withPolicies,
   withServices,
 } from './fixtures/shop';
-import { coverage, matchingNames, missingPolicyText, morePodsWords, notCoveredSummary, podsShown, policyRows, suggestedRows } from './policies';
-import type { ClusterResources, ClusterSnapshot, NetworkPolicyObject, PolicyRef } from './types';
+import { coverage, matchingNames, missingPolicyText, morePodsWords, notCoveredSummary, pickerLabel, podsShown, policyHref, policyRows, suggestedRows } from './policies';
+import type { CiliumEgressRule, CiliumPolicyObject, CiliumRule, ClusterResources, ClusterSnapshot, NetworkPolicyObject, PolicyRef } from './types';
 
 const np = (namespace: string, name: string): PolicyRef => ({ kind: 'NetworkPolicy', namespace, name });
 const ap = (namespace: string, name: string): PolicyRef => ({ kind: 'AuthorizationPolicy', namespace, name });
@@ -34,8 +35,16 @@ it('lists the policies a search for cart finds, each with its link', () => {
     {
       cluster: 'prod-eu-1',
       rows: [
-        { namespace: 'shop', name: 'cart-allow', kind: 'NetworkPolicy', covers: ['Deployment cart'], notes: [], href: '/policies/prod-eu-1/shop/networkpolicies/cart-allow' },
-        { namespace: 'shop', name: 'cart-callers', kind: 'AuthorizationPolicy', covers: ['Deployment cart'], notes: [], href: '/policies/prod-eu-1/shop/authorizationpolicies/cart-callers' },
+        { namespace: 'shop', namespaceText: 'shop', name: 'cart-allow', kind: 'NetworkPolicy', covers: ['Deployment cart'], notes: [], href: '/policies/prod-eu-1/shop/networkpolicies/cart-allow' },
+        {
+          namespace: 'shop',
+          namespaceText: 'shop',
+          name: 'cart-callers',
+          kind: 'AuthorizationPolicy',
+          covers: ['Deployment cart'],
+          notes: [],
+          href: '/policies/prod-eu-1/shop/authorizationpolicies/cart-callers',
+        },
       ],
       cannotRead: [],
       empty: 'No policy matches the search.',
@@ -431,6 +440,148 @@ describe("Kubescape's suggestions in the Policies view", () => {
       ['shop / recommender', 'cannot read NetworkPolicies'],
       ['traffic / client', 'cannot read NetworkPolicies'],
       ['traffic / server', 'cannot read NetworkPolicies'],
+    ]);
+  });
+});
+
+// Cilium's two kinds in the policy list, beside NetworkPolicies and AuthorizationPolicies.
+describe("Cilium's policies in the policy list", () => {
+  const tcp8080 = { ports: [{ port: '8080', protocol: 'TCP' }] };
+  const cartIn = cnp('shop', 'cart-in', { spec: { endpointSelector: app('cart'), ingress: [{ fromEndpoints: [app('client')], toPorts: [tcp8080] }] } });
+  /** A cluster-wide deny of every caller in legacy to every cart, shop's and legacy's. */
+  const refuseLegacy = ccnp('refuse-legacy-to-cart', { spec: { endpointSelector: app('cart'), ingressDeny: [{ fromEndpoints: [{ matchLabels: { 'k8s:io.kubernetes.pod.namespace': 'legacy' } }] }] } });
+  /** The row of the policy `name` in the list of `r`. */
+  const rowNamed = (r: ClusterResources, name: string) => policyRows([withShop(r)], { query: name })[0]?.rows.find((x) => x.name === name);
+  const notesOf = (r: ClusterResources, name: string) => rowNamed(r, name)?.notes;
+
+  it('links a cluster-wide policy to its page with no namespace, and a namespaced one with its namespace', () => {
+    expect([
+      policyHref('c', { kind: 'CiliumClusterwideNetworkPolicy', namespace: '', name: 'refuse-legacy-to-cart' }),
+      policyHref('c', { kind: 'CiliumNetworkPolicy', namespace: 'shop', name: 'cart-in' }),
+    ]).toStrictEqual(['/policies/c/ciliumclusterwidenetworkpolicies/refuse-legacy-to-cart', '/policies/c/shop/ciliumnetworkpolicies/cart-in']);
+  });
+
+  // A cluster-wide policy belongs to no namespace, so it sorts first; it selects the cart of shop and the cart of legacy.
+  it('lists each policy with its kind, its namespace or cluster-wide, and the workloads it covers, the cluster-wide policy first', () => {
+    const [group] = policyRows([withShop(withCilium(CILIUM, cartIn, refuseLegacy))], {});
+    expect(group?.rows.map((r) => [r.name, r.kind, r.namespaceText, r.covers])).toStrictEqual([
+      ['refuse-legacy-to-cart', 'CiliumClusterwideNetworkPolicy', 'cluster-wide', ['Deployment cart', 'Deployment cart']],
+      ['gateway-allow', 'NetworkPolicy', 'ingress', ['Deployment gateway']],
+      ['api-allow', 'NetworkPolicy', 'payments', ['Deployment api']],
+      ['api-callers', 'AuthorizationPolicy', 'payments', ['Deployment api']],
+      ['postgres-allow', 'NetworkPolicy', 'payments', ['Deployment postgres']],
+      ['cart-allow', 'NetworkPolicy', 'shop', ['Deployment cart']],
+      ['cart-callers', 'AuthorizationPolicy', 'shop', ['Deployment cart']],
+      ['cart-in', 'CiliumNetworkPolicy', 'shop', ['Deployment cart']],
+      ['frontend-allow', 'NetworkPolicy', 'shop', ['Deployment frontend']],
+    ]);
+  });
+
+  // Cilium takes an object whole or not at all, so one faulty rule among its specs leaves the whole policy doing nothing.
+  it('says that Cilium refused a policy one of whose rules fails Cilium\'s check, in the words Cilium writes, and nothing of one whose rules all pass', () => {
+    const valid: CiliumRule = { endpointSelector: app('client'), egress: [{ toEndpoints: [app('cart')] }] };
+    const faulty: CiliumRule = { endpointSelector: app('client'), egress: [{ toEndpoints: [app('cart')], toCIDR: ['203.0.113.0/24'] }] };
+    // Cilium walks a Go map of the rule's peer fields to name the two it found, so either may come first.
+    const refused = (why: string) => `Cilium refused this policy, so it does nothing: ${why}`;
+    expect([
+      notesOf(withCilium(CILIUM, cnp('shop', 'client-out', { specs: [valid, faulty] })), 'client-out'),
+      notesOf(withCilium(CILIUM, cnp('shop', 'client-out', { specs: [valid, valid] })), 'client-out'),
+    ]).toStrictEqual([
+      [expect.toBeOneOf([refused('combining ToEndpoints and ToCIDR is not supported yet'), refused('combining ToCIDR and ToEndpoints is not supported yet')])],
+      [],
+    ]);
+  });
+
+  /** shop's client calling out through these egress rules. */
+  const clientOut = (...egress: CiliumEgressRule[]) => cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress } });
+  /** A cluster-wide policy for the control-plane nodes, which only a host policy selects. */
+  const nodesIn: CiliumPolicyObject = ccnp('nodes-in', { spec: { nodeSelector: { matchLabels: { 'node-role.kubernetes.io/control-plane': '' } }, ingress: [{ fromEntities: ['cluster'] }] } });
+
+  it.each<[string, () => ClusterResources, string, string[]]>([
+    ['a rule with a field netatlas does not know', () => withCilium(CILIUM, clientOut({ toFoo: [] })), 'client-out', ['Not evaluated: it uses toFoo, which netatlas does not know']],
+    // Both rules give the same reason, which the list says once.
+    ['two rules with the same field netatlas does not know', () => withCilium(CILIUM, clientOut({ toFoo: [] }, { toFoo: [] })), 'client-out', ['Not evaluated: it uses toFoo, which netatlas does not know']],
+    ['Cilium never enforcing', () => withCilium(withSettings(CILIUM, { mode: 'never' }), cartIn), 'cart-in', ["Not enforced: Cilium's policy enforcement mode is never."]],
+    ['Cilium in audit mode', () => withCilium(withSettings(CILIUM, { audit: true }), cartIn), 'cart-in', ['Not enforced: Cilium is in audit mode.']],
+    // Cilium's agent may run under another name, as a managed dataplane names its DaemonSet, so finding none is no proof.
+    ['no Cilium agent netatlas knows in the cluster', () => withoutCiliumAgent(withCilium(CILIUM, cartIn)), 'cart-in', ['Cannot tell whether enforced: netatlas found no Cilium agent it knows in this cluster.']],
+    ['a host policy, for nodes', () => withCilium(CILIUM, nodesIn), 'nodes-in', ['Host policy: netatlas does not evaluate policies for nodes yet.']],
+    ['a policy Cilium enforces in its default mode, with rules netatlas evaluates', () => withCilium(CILIUM, cartIn), 'cart-in', []],
+  ])('notes on a Cilium policy: %s', (_name, cluster, name, expected) => {
+    expect(notesOf(cluster(), name)).toStrictEqual(expected);
+  });
+
+  // Each agent keeps the last version of a policy it took when Cilium refuses an edit, until it restarts: a policy whose
+  // object was changed (generation above 1) may still be enforced as it was. The first version was never taken.
+  it('says Cilium may still enforce the version before of a policy it refused after an edit, and that it does nothing where it refused the first version', () => {
+    const refused = cnp('shop', 'client-in', {
+      spec: { endpointSelector: app('client'), ingress: [{ fromEndpoints: [app('frontend')] }] },
+      status: { conditions: [{ type: 'Valid', status: 'False', message: 'port must be specified' }] },
+    });
+    const withGeneration = (generation: number): CiliumPolicyObject => ({ ...refused, metadata: { ...refused.metadata, generation } });
+    expect([notesOf(withCilium(CILIUM, withGeneration(2)), 'client-in'), notesOf(withCilium(CILIUM, withGeneration(1)), 'client-in')]).toStrictEqual([
+      ['Cilium refused this version of the policy, and may still enforce the version before: port must be specified'],
+      ['Cilium refused this policy, so it does nothing: port must be specified'],
+    ]);
+  });
+
+  // Cilium can be set to leave NetworkPolicies to no one; a person reading the list must see why they do nothing there.
+  it('says on each NetworkPolicy that Cilium does not enforce NetworkPolicies where it is set not to, and nothing where it enforces them', () => {
+    expect([notesOf(withSettings(CILIUM, { k8sNetworkPolicy: false }), 'cart-allow'), notesOf(withSettings(CILIUM, { k8sNetworkPolicy: false }), 'api-allow'), notesOf(CILIUM, 'cart-allow')]).toStrictEqual([
+      ['Not enforced: Cilium does not enforce NetworkPolicies in this cluster (enable-k8s-networkpolicy is false).'],
+      ['Not enforced: Cilium does not enforce NetworkPolicies in this cluster (enable-k8s-networkpolicy is false).'],
+      [],
+    ]);
+  });
+
+  // A NetworkPolicy and a CiliumNetworkPolicy of one name in one namespace are a common step of a move to Cilium: the
+  // picker tells them apart by kind, and names every other policy as before.
+  it('names a policy in the picker by namespace and name, adding its kind only where another policy has the same namespace and name', () => {
+    const refs: PolicyRef[] = [
+      { kind: 'NetworkPolicy', namespace: 'shop', name: 'client-out' },
+      { kind: 'CiliumNetworkPolicy', namespace: 'shop', name: 'client-out' },
+      { kind: 'CiliumNetworkPolicy', namespace: 'shop', name: 'cart-in' },
+      { kind: 'CiliumClusterwideNetworkPolicy', namespace: '', name: 'refuse-legacy-to-cart' },
+    ];
+    expect(refs.map((p) => pickerLabel(p, refs))).toStrictEqual([
+      'shop / client-out (NetworkPolicy)',
+      'shop / client-out (CiliumNetworkPolicy)',
+      'shop / cart-in',
+      'refuse-legacy-to-cart',
+    ]);
+  });
+
+  it('names every kind it reads when the cluster holds none of them and the role may not list AuthorizationPolicies', () => {
+    const r: ClusterResources = { ...CILIUM, networkPolicies: [], authorizationPolicies: [], ciliumPolicies: [], readErrors: [{ kind: 'authorizationpolicies', reason: 'forbidden' }] };
+    const [group] = policyRows([withShop(r)], {});
+    expect(group && { rows: group.rows.length, cannotRead: group.cannotRead, empty: group.empty }).toStrictEqual({
+      rows: 0,
+      cannotRead: ["Cannot read AuthorizationPolicies: netatlas's role does not allow it."],
+      empty: 'No NetworkPolicies, CiliumNetworkPolicies or CiliumClusterwideNetworkPolicies in this cluster.',
+    });
+  });
+
+  // By kind in the order of the kinds of line, then by name: here a name order alone would put cart-callers first.
+  it("names the other policies that cover cart-allow's pods by kind, the namespaced Cilium kind, the cluster-wide one, then AuthorizationPolicies", () => {
+    expect(coverage(cartAllow, withCilium(CILIUM, cartIn, refuseLegacy)).alsoCoveredBy).toStrictEqual([
+      { kind: 'CiliumNetworkPolicy', namespace: 'shop', name: 'cart-in' },
+      { kind: 'CiliumClusterwideNetworkPolicy', namespace: '', name: 'refuse-legacy-to-cart' },
+      ap('shop', 'cart-callers'),
+    ]);
+  });
+
+  it("says on a Cilium policy's page that it cannot read that kind where the role may not list it", () => {
+    const forbiddenKinds: ClusterResources = {
+      ...CILIUM,
+      readErrors: [
+        { kind: 'ciliumnetworkpolicies', reason: 'forbidden' },
+        { kind: 'ciliumclusterwidenetworkpolicies', reason: 'forbidden' },
+      ],
+    };
+    expect([missingPolicyText('prod-eu-1', forbiddenKinds, 'CiliumNetworkPolicy'), missingPolicyText('prod-eu-1', forbiddenKinds, 'CiliumClusterwideNetworkPolicy'), missingPolicyText('prod-eu-1', CILIUM, 'CiliumNetworkPolicy')]).toStrictEqual([
+      "Cannot read CiliumNetworkPolicies: netatlas's role does not allow it.",
+      "Cannot read CiliumClusterwideNetworkPolicies: netatlas's role does not allow it.",
+      'This policy is no longer in the cluster.',
     ]);
   });
 });

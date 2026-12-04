@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import { ccnp, CILIUM, cnp, withCilium, withNodeAgent, withoutCiliumAgent, withSettings } from './fixtures/cilium';
 import { ago, DEV, EDGE, EDGE_SINCE, NOW, PROD } from './fixtures/clusters';
 import { about, DATA, withStatus } from './fixtures/findings';
 import recApp from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.get.json';
 import recAppListItem from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.list-item.json';
 import wcssRbac from './fixtures/kubescape/workloadconfigurationscansummaries.rbac-record.get.json';
 import wcssRec from './fixtures/kubescape/workloadconfigurationscansummaries.shop-recommender.get.json';
-import { RECOMMENDER_AT_SERVICE, RECOMMENDER_DENY, SHOP, WAYPOINT_SHOP, WITH_ISTIOD, withPolicies } from './fixtures/shop';
+import { app, RECOMMENDER_AT_SERVICE, RECOMMENDER_DENY, SHOP, WAYPOINT_SHOP, WITH_ISTIOD, withPolicies } from './fixtures/shop';
 import { findingsCells, type FindingsCells } from './findings';
 import type { FindingsSnapshot } from './findings-status';
 import { findingsData, type FindingsData } from './kubescape';
-import { addedActions, emptyTableText, matchesSearch, needsAttention, overviewRows, overviewTotals, policyCountText, totalNote, type Attention, type OverviewTotals } from './overview';
+import { addedActions, emptyTableText, matchesSearch, needsAttention, overviewRows, overviewTotals, policyCountText, policyKindsText, totalNote, type Attention, type OverviewTotals } from './overview';
 import type { ClusterResources, ClusterSnapshot } from './types';
 
 const CONNECTING: ClusterSnapshot = { name: 'new-1', status: { state: 'connecting' }, synced: false };
@@ -390,4 +391,136 @@ it('names the open workloads that are open except through their waypoints, in se
       text: "6 workloads in 2 clusters are open: nothing restricts who may call them. Most are in prod-eu-1 (3). 2 of them are open except through their waypoints: a policy at each one's waypoint decides the calls that pass it, and every other call skips it.",
     },
   ]);
+});
+
+// The cluster here is named cilium: SHOP's 5 NetworkPolicies and 2 AuthorizationPolicies, enforced by Cilium.
+describe('a cluster that runs Cilium', () => {
+  const tcp8080 = { ports: [{ port: '8080', protocol: 'TCP' }] };
+  /** Two CiliumNetworkPolicies and one CiliumClusterwideNetworkPolicy, each of them one Cilium takes. */
+  const THREE = [
+    cnp('shop', 'cart-in', { spec: { endpointSelector: app('cart'), ingress: [{ fromEndpoints: [app('client')], toPorts: [tcp8080] }] } }),
+    cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [{ toEndpoints: [app('cart')], toPorts: [tcp8080] }] } }),
+    ccnp('refuse-legacy-to-cart', { spec: { endpointSelector: app('cart'), ingressDeny: [{ fromEndpoints: [{ matchLabels: { 'k8s:io.kubernetes.pod.namespace': 'legacy' } }] }] } }),
+  ];
+  const WITH_THREE = withCilium(CILIUM, ...THREE);
+  const rowOf = (r: ClusterResources) => {
+    const [row] = overviewRows([snapshotOf(r, 'cilium')]);
+    if (row?.kind !== 'reachable') throw new Error('cilium is not reachable');
+    return row;
+  };
+  const itemsOf = (r: ClusterResources, title: string) => needsAttention(overviewRows([snapshotOf(r, 'cilium')])).filter((i) => i.title === title);
+  /** The Cilium cluster as a role that may not list either Cilium kind reads it: the reader gives each as none, and says why. */
+  const ciliumKindsForbidden: ClusterResources = {
+    ...WITH_THREE,
+    ciliumPolicies: [],
+    readErrors: [
+      { kind: 'ciliumnetworkpolicies', reason: 'forbidden' },
+      { kind: 'ciliumclusterwidenetworkpolicies', reason: 'forbidden' },
+    ],
+  };
+
+  it("counts Cilium's policies beside the NetworkPolicies and AuthorizationPolicies, and the search finds one by its name", () => {
+    expect([rowOf(WITH_THREE).policies, matchesSearch(snapshotOf(WITH_THREE, 'cilium'), 'cart-in'), matchesSearch(snapshotOf(CILIUM, 'cilium'), 'cart-in')]).toStrictEqual([
+      { read: 10, cannotRead: [] },
+      true,
+      false,
+    ]);
+  });
+
+  // An upgrade that keeps the reader role of an earlier release, which lists neither Cilium kind.
+  it('says it cannot read either Cilium kind where the role may not list them, counts no workload open, and asks to look at each', () => {
+    const row = rowOf(ciliumKindsForbidden);
+    expect([policyCountText(row.policies, 'cell'), row.open, itemsOf(ciliumKindsForbidden, 'Cannot read')]).toStrictEqual([
+      '7 · cannot read CiliumNetworkPolicies and CiliumClusterwideNetworkPolicies',
+      null,
+      [
+        { title: 'Cannot read', text: "cilium: Cannot read CiliumNetworkPolicies: netatlas's role does not allow it." },
+        { title: 'Cannot read', text: "cilium: Cannot read CiliumClusterwideNetworkPolicies: netatlas's role does not allow it." },
+      ],
+    ]);
+  });
+
+  it.each<[string, () => ClusterResources, string]>([
+    ['Cilium enforcing in its default mode', () => CILIUM, 'Cilium'],
+    ['Cilium always enforcing', () => withSettings(CILIUM, { mode: 'always' }), 'Cilium, every pod restricted'],
+    ['Cilium never enforcing', () => withSettings(CILIUM, { mode: 'never' }), 'Cilium, enforcing nothing'],
+    ['Cilium in audit mode', () => withSettings(CILIUM, { audit: true }), 'Cilium, audit mode'],
+    ["Cilium's settings the role may not read", () => withSettings(CILIUM, { state: 'forbidden' }), 'Cilium, cannot read its settings'],
+    ["Cilium's settings in no ConfigMap", () => withSettings(CILIUM, { state: 'missing' }), 'Cilium, cannot read its settings'],
+    ["Cilium's settings holding a value Cilium would not take", () => withSettings(CILIUM, { state: 'unparsable' }), 'Cilium, cannot read its settings'],
+    ["Cilium's settings set by the agent's own flags", () => withSettings(CILIUM, { state: 'overridden' }), 'Cilium, cannot read its settings'],
+    // Mode always does not reach a pod on the node's network: it has its node's identity, which only a host policy restricts.
+    ["Cilium always enforcing, with a pod on the node's network", () => withSettings(withNodeAgent(CILIUM), { mode: 'always' }), "Cilium, every pod restricted but those on the node's network"],
+    // With the host firewall on, mode always gives the node default deny too, so every pod is restricted.
+    ["Cilium always enforcing with the host firewall on, with a pod on the node's network", () => withSettings(withNodeAgent(CILIUM), { mode: 'always', hostFirewall: true }), 'Cilium, every pod restricted'],
+  ])('names the enforcer for %s', (_name, cluster, expected) => {
+    expect(rowOf(cluster()).enforcer).toBe(expected);
+  });
+
+  // Cilium's mode does not touch AuthorizationPolicies, which Istio enforces, so the count is the 5 NetworkPolicies and the 3 Cilium policies.
+  it('asks to look at the policies Cilium does not enforce, in mode never and in audit mode, and at none where it enforces them', () => {
+    expect([
+      itemsOf(withSettings(WITH_THREE, { mode: 'never' }), 'Policies not enforced'),
+      itemsOf(withSettings(WITH_THREE, { audit: true }), 'Policies not enforced'),
+      itemsOf(WITH_THREE, 'Policies not enforced'),
+    ]).toStrictEqual([
+      [{ title: 'Policies not enforced', text: 'cilium runs Cilium with policy enforcement mode never, so its 8 policies do nothing.' }],
+      [{ title: 'Policies not enforced', text: 'cilium runs Cilium in audit mode, so its 8 policies refuse nothing.' }],
+      [],
+    ]);
+  });
+
+  it("asks to look at Cilium's settings where the role may not read them, and at nothing it cannot read where it reads them", () => {
+    expect([itemsOf(withSettings(CILIUM, { state: 'forbidden' }), 'Cannot read'), itemsOf(CILIUM, 'Cannot read')]).toStrictEqual([
+      [{ title: 'Cannot read', text: "cilium: netatlas cannot read Cilium's settings (ConfigMap cilium-config), so it cannot tell what Cilium lets through." }],
+      [],
+    ]);
+  });
+
+  // A Cilium agent may run under another name (a managed dataplane names its DaemonSet otherwise), so with Cilium's kinds
+  // holding policies and no agent netatlas knows, it cannot tell whether they are enforced. A cluster whose Cilium kinds
+  // hold none has nothing to look at.
+  it('asks to look at the Cilium policies of a cluster where netatlas found no Cilium agent it knows, and at none where the agent runs or the kinds hold none', () => {
+    const title = 'Enforcement unknown';
+    expect([
+      itemsOf(withoutCiliumAgent(WITH_THREE), title),
+      itemsOf(withoutCiliumAgent(withCilium(CILIUM, ...THREE.slice(0, 1))), title),
+      itemsOf(WITH_THREE, title),
+      itemsOf(withoutCiliumAgent(CILIUM), title),
+    ]).toStrictEqual([
+      [{ title, text: 'cilium has 3 Cilium policies, but netatlas found no Cilium agent it knows, so it cannot tell whether they are enforced.' }],
+      [{ title, text: 'cilium has 1 Cilium policy, but netatlas found no Cilium agent it knows, so it cannot tell whether it is enforced.' }],
+      [],
+      [],
+    ]);
+  });
+
+  // Cilium can be set to leave NetworkPolicies to no one; its own policies still hold, so only the 5 NetworkPolicies are named.
+  it('asks to look at the NetworkPolicies of a cluster where Cilium does not enforce NetworkPolicies, and at none where it does', () => {
+    expect([itemsOf(withSettings(WITH_THREE, { k8sNetworkPolicy: false }), 'Policies not enforced'), itemsOf(WITH_THREE, 'Policies not enforced')]).toStrictEqual([
+      [{ title: 'Policies not enforced', text: 'cilium runs Cilium with enable-k8s-networkpolicy false, so its 5 NetworkPolicies do nothing.' }],
+      [],
+    ]);
+  });
+
+  // The card counts Cilium's policies too, so its note names them where a reachable cluster serves Cilium's kinds, and
+  // only there: a cluster without Cilium shows no Cilium word.
+  it("names Cilium among the kinds the Policies card counts where a reachable cluster serves Cilium's kinds, and not elsewhere", () => {
+    expect([policyKindsText(overviewRows([snapshotOf(SHOP, 'shop'), snapshotOf(CILIUM, 'cilium')])), policyKindsText(overviewRows([snapshotOf(SHOP, 'shop')]))]).toStrictEqual([
+      'NetworkPolicy, Cilium and Istio',
+      'NetworkPolicy and Istio',
+    ]);
+  });
+
+  // While Cilium is the enforcer, every state in which netatlas knows none of its settings asks the same.
+  it.each<[string, 'missing' | 'unparsable' | 'overridden']>([
+    ['in no ConfigMap', 'missing'],
+    ['holding a value Cilium would not take', 'unparsable'],
+    ["set by the agent's own flags", 'overridden'],
+  ])("asks to look at Cilium's settings %s, and at nothing it cannot read where it reads them", (_name, state) => {
+    expect([itemsOf(withSettings(CILIUM, { state }), 'Cannot read'), itemsOf(CILIUM, 'Cannot read')]).toStrictEqual([
+      [{ title: 'Cannot read', text: "cilium: netatlas cannot read Cilium's settings (ConfigMap cilium-config), so it cannot tell what Cilium lets through." }],
+      [],
+    ]);
+  });
 });

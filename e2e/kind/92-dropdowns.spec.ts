@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { bareSpot, boxOf, clusterPicker, clusterSummary, near, steadyPlace } from './frame';
-import { WIDE } from './map';
+import { lineCheckbox, linesDropdown, linesGroup, linesSummary, openLines, WIDE } from './map';
 
 // A press outside an open dropdown closes it: on the header it only closes it, on the map's empty ground it closes it
 // and nothing else, on a box or another control it closes it and the box or control still acts. Escape closes it too.
@@ -24,6 +24,12 @@ async function openNamespaces(page: Page): Promise<void> {
   await page.goto('/map/atlas-b');
   await namespacesSummary(page).click();
   await expect(namespacesPicker(page)).toHaveAttribute('open', '');
+}
+
+async function openLinesWide(page: Page): Promise<void> {
+  await page.setViewportSize(WIDE);
+  await page.goto('/map/atlas-b');
+  await openLines(page);
 }
 
 test("a press on the header's empty space closes the cluster picker", async ({ page }) => {
@@ -67,15 +73,14 @@ test("a press on cart's box closes Namespaces, and the box opens cart's panel", 
   await expect(page.getByRole('complementary', { name: 'cart', exact: true })).toBeVisible();
 });
 
-test('a press on Istio closes Namespaces, and Istio still switches its lines', async ({ page }) => {
+test('a press on the Lines summary closes Namespaces and opens Lines', async ({ page }) => {
   await openNamespaces(page);
-  const istio = page.getByRole('button', { name: 'Istio', exact: true });
-  await expect(istio).toHaveAttribute('aria-pressed', 'true');
+  await expect(linesDropdown(page)).not.toHaveAttribute('open');
 
-  await istio.click();
+  await linesSummary(page).click();
 
   await expect(namespacesPicker(page)).not.toHaveAttribute('open');
-  await expect(istio).toHaveAttribute('aria-pressed', 'false');
+  await expect(linesDropdown(page)).toHaveAttribute('open', '');
 });
 
 test('Escape closes the cluster picker opened from the keyboard, and gives the focus back to its summary', async ({ page }) => {
@@ -113,19 +118,86 @@ test("with no dropdown open, the same drag on the map's empty ground moves the m
 
 // A press on the map's empty ground that the browser takes back, as when a touch turns into a scroll, ends in
 // pointercancel and sends no click. The next click, here one a key makes, still acts. The same press ending in
-// pointerup is the control: it shows the events below reach the page and Enter switches Istio.
+// pointerup is the control: it shows the events below reach the page and Enter opens Lines.
 for (const end of ['pointerup', 'pointercancel'] as const) {
-  test(`after a press on the map's empty ground that ends in ${end}, Enter on Istio still switches its lines`, async ({ page }) => {
+  test(`after a press on the map's empty ground that ends in ${end}, Enter on the Lines summary still opens Lines`, async ({ page }) => {
     await openNamespaces(page);
-    const istio = page.getByRole('button', { name: 'Istio', exact: true });
-    await expect(istio).toHaveAttribute('aria-pressed', 'true');
+    await expect(linesDropdown(page)).not.toHaveAttribute('open');
     await mapGround(page).dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true });
     // The press closed Namespaces as a press on the ground does, so the page took it for one.
     await expect(namespacesPicker(page)).not.toHaveAttribute('open');
     await mapGround(page).dispatchEvent(end, { pointerType: 'touch', isPrimary: true });
 
-    await istio.press('Enter');
+    await linesSummary(page).press('Enter');
 
-    await expect(istio).toHaveAttribute('aria-pressed', 'false');
+    await expect(linesDropdown(page)).toHaveAttribute('open', '');
   });
 }
+
+// The toolbar's one dropdown for the kinds of line. A cluster lists the kinds it can have, and what Kubescape saw
+// starts off, as its switch did.
+test.describe('the Lines dropdown', () => {
+  test('its summary counts the kinds the map draws, and opened it lists each kind as a checkbox', async ({ page }) => {
+    await page.setViewportSize(WIDE);
+    await page.goto('/map/atlas-b');
+    await expect(linesSummary(page)).toHaveText('Lines: 2 of 3');
+
+    await openLines(page);
+
+    const boxes = linesGroup(page).getByRole('checkbox');
+    await expect(boxes).toHaveCount(3);
+    for (const [i, name] of ['NetworkPolicy', 'Istio', 'Kubescape saw'].entries()) await expect(boxes.nth(i)).toHaveAccessibleName(name);
+    expect(await Promise.all((await boxes.all()).map((box) => box.isChecked()))).toStrictEqual([true, true, false]);
+  });
+
+  // A choice redraws the map from the address, and the dropdown stays open with the focus where the person left it,
+  // so the next kind is one press away.
+  test('checking Kubescape saw counts it, writes it to the address, and keeps the dropdown open with the focus on it', async ({ page }) => {
+    await openLinesWide(page);
+    const kubescape = lineCheckbox(page, 'Kubescape saw');
+
+    await kubescape.click();
+
+    await expect(linesSummary(page)).toHaveText('Lines: 3 of 3');
+    await expect.poll(() => new URL(page.url()).searchParams.get('show')).toBe('networkpolicy,istio,observed');
+    await expect(linesDropdown(page)).toHaveAttribute('open', '');
+    await expect(kubescape).toBeFocused();
+  });
+
+  test("a press on the map's empty ground closes Lines, gives the focus back to its summary, and does not move the map", async ({ page }) => {
+    await openLinesWide(page);
+    const before = await steadyPlace(page, cartBox(page));
+    const first = lineCheckbox(page, 'NetworkPolicy');
+    await first.focus();
+    await expect(first).toBeFocused();
+
+    // The same drag as the Namespaces row's: were the press let through to the map, the map would move with it.
+    const spot = await bareSpot(mapGround(page));
+    await page.mouse.move(spot.x, spot.y);
+    await page.mouse.down();
+    await page.mouse.move(spot.x + 40, spot.y + 40, { steps: 4 });
+    await page.mouse.up();
+
+    await expect(linesDropdown(page)).not.toHaveAttribute('open');
+    await expect(linesSummary(page)).toBeFocused();
+    const after = await steadyPlace(page, cartBox(page));
+    expect([near(after.x, before.x, 0.5), near(after.y, before.y, 0.5)]).toStrictEqual([before.x, before.y]);
+  });
+
+  test('Escape closes Lines opened from the keyboard, and gives the focus back to its summary', async ({ page }) => {
+    await page.setViewportSize(WIDE);
+    await page.goto('/map/atlas-b');
+    const summary = linesSummary(page);
+    await summary.focus();
+    await page.keyboard.press('Enter');
+    await expect(linesDropdown(page)).toHaveAttribute('open', '');
+    // The focus moves to a checkbox first, so the focus coming back to the summary is Escape's doing.
+    await page.keyboard.press('Tab');
+    await expect(summary).not.toBeFocused();
+
+    await page.keyboard.press('Escape');
+
+    await expect(linesDropdown(page)).not.toHaveAttribute('open');
+    await expect(summary).toBeFocused();
+  });
+});

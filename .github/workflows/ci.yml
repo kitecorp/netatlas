@@ -344,6 +344,72 @@ jobs:
             playwright-report/
           if-no-files-found: ignore
 
+  # Cilium 1.20.5 as the only network plugin of a kind cluster of its own, with netatlas installed by its chart, and the
+  # journey that makes real calls there and holds netatlas's pages to Cilium's own answers (scripts/e2e/cilium.sh,
+  # e2e/cilium). It is the one place where a real Cilium judges the policies netatlas reads, so Required waits for it
+  # from its first run. The steps are the ambient job's, for the same reasons.
+  cilium:
+    runs-on: netatlas-arm64
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+          cache-binary: false
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      # Node 26 for linux arm64 links libatomic, which the runners' Linux does not install by itself.
+      - name: Install libatomic
+        timeout-minutes: 5
+        run: rpm -q libatomic >/dev/null || sudo dnf install -y libatomic
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: bash scripts/e2e/cilium.sh
+      - run: npm run e2e:cilium
+      # As the ambient job gathers its own, with a time limit of its own for an API server that stopped answering. Nothing
+      # gathered holds the password cilium.sh makes. No Secret and no environment is read.
+      #
+      # The cluster is gone once the job ends, so this keeps what a failed run needs to explain itself: the logs of
+      # Cilium's agent (it enforces every policy), its operator (it checks each Cilium policy) and its Envoy (it answers
+      # the HTTP rule), the ConfigMap cilium-config that holds Cilium's settings, the three policy kinds the cluster has,
+      # and the events of shop, legacy and kube-system, which kubectl events sorts by time.
+      - name: Gather what failed
+        if: failure() || cancelled()
+        timeout-minutes: 5
+        run: |
+          mkdir -p e2e-logs
+          kubectl --context kind-netatlas-cilium -n netatlas logs deployment/netatlas --all-containers > e2e-logs/netatlas.log 2>&1 || true
+          kubectl --context kind-netatlas-cilium -n kube-system logs daemonset/cilium --all-containers > e2e-logs/cilium.log 2>&1 || true
+          kubectl --context kind-netatlas-cilium -n kube-system logs deployment/cilium-operator --all-containers > e2e-logs/cilium-operator.log 2>&1 || true
+          kubectl --context kind-netatlas-cilium -n kube-system logs daemonset/cilium-envoy --all-containers > e2e-logs/cilium-envoy.log 2>&1 || true
+          kubectl --context kind-netatlas-cilium -n kube-system get configmap cilium-config -o yaml > e2e-logs/cilium-config.yaml 2>&1 || true
+          kubectl --context kind-netatlas-cilium get networkpolicies.networking.k8s.io,ciliumnetworkpolicies.cilium.io -A -o yaml > e2e-logs/policies.yaml 2>&1 || true
+          kubectl --context kind-netatlas-cilium get ciliumclusterwidenetworkpolicies.cilium.io -o yaml > e2e-logs/cluster-wide-policies.yaml 2>&1 || true
+          { echo "== shop"; kubectl --context kind-netatlas-cilium -n shop events; } > e2e-logs/events.txt 2>&1 || true
+          { echo "== legacy"; kubectl --context kind-netatlas-cilium -n legacy events; } >> e2e-logs/events.txt 2>&1 || true
+          { echo "== kube-system"; kubectl --context kind-netatlas-cilium -n kube-system events; } >> e2e-logs/events.txt 2>&1 || true
+          kubectl --context kind-netatlas-cilium get pods -A -o wide > e2e-logs/pods.txt 2>&1 || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() || cancelled()
+        with:
+          name: e2e-cilium
+          path: |
+            e2e-logs/
+            playwright-report/
+          if-no-files-found: ignore
+
   # The site, the landing page and the pages under docs/, built and checked as pages.yml publishes it,
   # so a page without the credit or a broken link fails here first, then opened in a browser at a
   # phone's width and a laptop's, in light and dark, in Chromium and in WebKit.
@@ -436,12 +502,12 @@ jobs:
 
   # The one check the branch rules require. Later jobs join `needs`, so this list is the whole gate.
   # A new job joins it once it has run green on these runners; until then test/ci/runners.test.ts's NOT_REQUIRED names
-  # it, with why.
+  # it, with why. cilium joined from its first run, as its comment says why.
   # It runs on the same runners as every other job; its time limit counts from when a runner takes it, not from the
   # machine's boot.
   Required:
     if: always()
-    needs: [checks, package, e2e, ambient, site, node-agent]
+    needs: [checks, package, e2e, ambient, cilium, site, node-agent]
     runs-on: netatlas-arm64
     timeout-minutes: 5
     steps:

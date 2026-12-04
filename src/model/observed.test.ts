@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compareText } from './classes';
+import { ccnp, CILIUM, cnp, validated, withCilium, withNodeAgent, withSettings } from './fixtures/cilium';
 import { withLabel, withStatus } from './fixtures/findings';
 import {
   CLIENT_TO_SERVER_ON_8078,
@@ -40,7 +41,7 @@ import {
   withServices,
 } from './fixtures/shop';
 import { evaluateAuthorizationPolicies } from './istio';
-import { netpolEvaluator } from './netpol';
+import { networkEvaluator } from './network';
 import { clusterGraph, defaultHidden, type DetailLine } from './graph';
 import {
   ALLOWED_NOT_SEEN_ONLY_COMPLETE,
@@ -60,7 +61,7 @@ import {
   type OutsideDestination,
 } from './observed';
 import { connectionsData, readProfile, unreadableProfile } from './profiles';
-import type { ClusterResources } from './types';
+import type { CiliumEgressRule, CiliumIngressRule, CiliumPolicyObject, ClusterResources } from './types';
 
 const client = 'traffic/Deployment/client';
 const server = 'traffic/Deployment/server';
@@ -690,7 +691,7 @@ describe('the marks', () => {
 // restricted by no NetworkPolicy, so only Istio's layer decides here.
 describe('a call Kubescape saw into a workload behind a waypoint', () => {
   const judged = (r: ClusterResources, from = 'payments/Deployment/postgres') =>
-    judgeObserved(r, netpolEvaluator(r), evaluateAuthorizationPolicies(r), { from, to: recommender, protocol: 'TCP', port: 8080 });
+    judgeObserved(r, networkEvaluator(r), evaluateAuthorizationPolicies(r), { from, to: recommender, protocol: 'TCP', port: 8080 });
   /**
    * recommender-at-service and require-waypoint, and legacy, a Service of shop with a cluster IP and no selector, on a
    * second waypoint where nothing is attached, with no EndpointSlice.
@@ -774,6 +775,161 @@ describe('allowed, not seen', () => {
         allowedNotSeen: null,
         note: 'netatlas lists the allowed calls Kubescape did not see only when it can match each peer of the record: one names labels no running workload has.',
       },
+    },
+  ]);
+});
+
+// Calls Kubescape saw in a cluster that runs Cilium, judged against NetworkPolicies and Cilium's policies together.
+describe('a call Kubescape saw in a cluster that runs Cilium', () => {
+  const tcp8080 = { ports: [{ port: '8080', protocol: 'TCP' }] };
+  /** shop's client calling out through one egress rule of its own. */
+  const clientOut = (entry: CiliumEgressRule) => cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [entry] } });
+  /** A NetworkPolicy that lets every caller in legacy into cart on TCP 8080. */
+  const cartFromLegacy = networkPolicy('shop', 'cart-from-legacy', {
+    podSelector: app('cart'),
+    policyTypes: ['Ingress'],
+    ingress: [{ from: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'legacy' } } }], ports: [{ protocol: 'TCP', port: 8080 }] }],
+  });
+  /** A cluster-wide deny of every caller in legacy to cart on TCP 8080. */
+  const refuseLegacy = ccnp('refuse-legacy-to-cart', {
+    spec: { endpointSelector: app('cart'), ingressDeny: [{ fromEndpoints: [{ matchLabels: { 'k8s:io.kubernetes.pod.namespace': 'legacy' } }], toPorts: [tcp8080] }] },
+  });
+  /**
+   * The Cilium cluster with legacy let into cart by a NetworkPolicy and with no Istio policy on cart, whose cart-callers
+   * would refuse legacy's client on its own: the Cilium deny alone then decides.
+   */
+  const legacyLetIn = withPolicies({ ...CILIUM, authorizationPolicies: (CILIUM.authorizationPolicies === 'not-installed' ? [] : CILIUM.authorizationPolicies).filter((p) => p.metadata.name !== 'cart-callers') }, cartFromLegacy);
+  const judged = (r: ClusterResources, from: string, to: string) => judgeObserved(r, networkEvaluator(r), evaluateAuthorizationPolicies(r), { from, to, protocol: 'TCP', port: 8080 });
+
+  rows([
+    {
+      name: 'a call on TCP 8080 whose caller may make it only by a rule netatlas does not evaluate is not evaluated, and one without that field is allowed',
+      actual: () => [
+        judged(withCilium(CILIUM, clientOut({ toEndpoints: [app('recommender')], toFoo: [] })), 'shop/Deployment/client', recommender),
+        judged(withCilium(CILIUM, clientOut({ toEndpoints: [app('recommender')] })), 'shop/Deployment/client', recommender),
+      ],
+      expected: ['not-evaluated', 'allowed'],
+    },
+    {
+      name: 'a call on TCP 8080 that a cluster-wide Cilium deny refuses is refused, and one without the deny is allowed',
+      actual: () => [judged(withCilium(legacyLetIn, refuseLegacy), 'legacy/Deployment/client', 'shop/Deployment/cart'), judged(legacyLetIn, 'legacy/Deployment/client', 'shop/Deployment/cart')],
+      expected: ['refused', 'allowed'],
+    },
+  ]);
+});
+
+// The map's lines in a cluster that runs Cilium as Kubescape's calls read them: a line of a Cilium policy counts as a
+// NetworkPolicy's does, and a line netatlas cannot tell lets nothing through for certain.
+describe("the map's Cilium lines under the calls Kubescape saw", () => {
+  const tcp8080 = { ports: [{ port: '8080', protocol: 'TCP' }] };
+  /** The observed cluster run by Cilium at its default settings, with these Cilium policies. */
+  const ciliumTraffic = (...policies: CiliumPolicyObject[]): ClusterResources => ({ ...withCilium(trafficResources(), ...policies), enforcer: 'Cilium', ciliumSettings: CILIUM.ciliumSettings });
+  /** server's ingress letting in shop's recommender on TCP 8080, beside server-allow, with more fields on its one rule. */
+  const serverIn = (more: Partial<CiliumIngressRule> = {}) =>
+    cnp('traffic', 'server-in', { spec: { endpointSelector: app('server'), ingress: [{ fromEndpoints: [{ matchLabels: { app: 'recommender', 'k8s:io.kubernetes.pod.namespace': 'shop' } }], toPorts: [tcp8080], ...more }] } });
+  /** client's four records marked complete: a client Kubescape watched from its start. */
+  const completeClient = () => {
+    const done = [RECORDS.clientToServer, RECORDS.clientRecommender, RECORDS.clientOutsideHttp, RECORDS.clientOutsideTcp].map((record) => complete(record));
+    return TRAFFIC_RECORDS.map((x) => done.find((d) => d.metadata.name === x.metadata.name) ?? x);
+  };
+
+  rows([
+    {
+      // Unread settings could restrict recommender's ingress, which no policy selects.
+      name: "a call on TCP 8080 over a line netatlas cannot tell because it cannot read Cilium's settings is not evaluated, and is allowed where it reads them",
+      actual: () => {
+        const toRecommender = cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [{ toEndpoints: [app('recommender')], toPorts: [tcp8080] }] } });
+        return [withSettings(withCilium(CILIUM, toRecommender), { state: 'forbidden' }), withCilium(CILIUM, toRecommender)].map((r) =>
+          judgeObserved(r, networkEvaluator(r), evaluateAuthorizationPolicies(r), { from: 'shop/Deployment/client', to: recommender, protocol: 'TCP', port: 8080 }),
+        );
+      },
+      expected: ['not-evaluated', 'allowed'],
+    },
+    {
+      // server's record is complete, and Kubescape saw no call from recommender.
+      name: "lists a caller a Cilium policy lets in that Kubescape did not see, and none a line netatlas cannot tell leads from",
+      actual: () =>
+        [ciliumTraffic(serverIn()), ciliumTraffic(serverIn({ toFoo: [] }))].map((r) =>
+          pairs(modelOf(r, replacing(TRAFFIC_RECORDS, RECORDS.server, complete(RECORDS.server))).workloads.get(server)?.allowedNotSeen),
+        ),
+      expected: [[['shop / recommender', 'TCP 8080']], []],
+    },
+    {
+      // client's record is complete, and Kubescape saw no call from it to late.
+      name: 'lists a call out that a Cilium policy allows and Kubescape did not see, as it lists one a NetworkPolicy allows',
+      actual: () => {
+        const ciliumOut = cnp('traffic', 'client-out', { spec: { endpointSelector: app('client'), egress: [{ toEndpoints: [app('late')], toPorts: [tcp8080] }] } });
+        const networkPolicyOut = networkPolicy('traffic', 'client-out', { podSelector: app('client'), policyTypes: ['Egress'], egress: [{ to: [{ podSelector: app('late') }], ports: [{ protocol: 'TCP', port: 8080 }] }] });
+        return [ciliumTraffic(ciliumOut), withPolicies(trafficResources(), networkPolicyOut)].map((r) => pairs(modelOf(r, completeClient()).workloads.get(client)?.allowedNotSeen));
+      },
+      expected: [[['traffic / late', 'TCP 8080']], [['traffic / late', 'TCP 8080']]],
+    },
+  ]);
+});
+
+// A role kept from an earlier release lists neither Cilium kind where the cluster serves cilium.io. A Cilium policy
+// netatlas may not read could allow or deny any call, so the network layer cannot judge one, as with refused NetworkPolicies.
+describe('a call Kubescape saw where netatlas may not read the Cilium kinds', () => {
+  const tcp8080 = { ports: [{ port: '8080', protocol: 'TCP' }] };
+  const tcp443 = { ports: [{ port: '443', protocol: 'TCP' }] };
+  const clientOut = validated(
+    cnp('shop', 'client-out', {
+      spec: { endpointSelector: app('client'), egress: [{ toEndpoints: [app('recommender')], toPorts: [tcp8080] }, { toCIDR: ['203.0.113.0/24'], toPorts: [tcp443] }] },
+    }),
+  );
+  const READABLE = withCilium(CILIUM, clientOut);
+  /** READABLE as the reader gives it when the role may not list these Cilium kinds: none of them, and each in readErrors. */
+  const refusing = (...kinds: ('ciliumnetworkpolicies' | 'ciliumclusterwidenetworkpolicies')[]): ClusterResources => ({
+    ...READABLE,
+    ciliumPolicies: [],
+    readErrors: kinds.map((kind) => ({ kind, reason: 'forbidden' as const })),
+  });
+  const judged = (r: ClusterResources, to: string | { address: string }, port: number) =>
+    judgeObserved(r, networkEvaluator(r), evaluateAuthorizationPolicies(r), { from: 'shop/Deployment/client', to, protocol: 'TCP', port });
+
+  rows([
+    {
+      name: 'a call to a workload is not evaluated where the role may not list CiliumNetworkPolicies, or either Cilium kind, and allowed where it may',
+      actual: () => [refusing('ciliumnetworkpolicies'), refusing('ciliumclusterwidenetworkpolicies', 'ciliumnetworkpolicies'), READABLE].map((r) => judged(r, recommender, 8080)),
+      expected: ['not-evaluated', 'not-evaluated', 'allowed'],
+    },
+    {
+      name: 'a call to an address is not evaluated where the role may not list CiliumClusterwideNetworkPolicies, and allowed where it may',
+      actual: () => [refusing('ciliumclusterwidenetworkpolicies'), READABLE].map((r) => judged(r, { address: '203.0.113.10' }, 443)),
+      expected: ['not-evaluated', 'allowed'],
+    },
+  ]);
+});
+
+// Calls Kubescape saw that Cilium's rules leave open for reasons netatlas cannot see: a node reaches the pods on it whatever
+// policy restricts them (allow-localhost, on unless set to policy), and the entity cluster holds the API server, whose
+// address may be outside the cluster. Neither is refused for certain.
+describe('a call Kubescape saw that Cilium may let through for a reason netatlas cannot see', () => {
+  const tcp443 = { ports: [{ port: '443', protocol: 'TCP' }] };
+  /** The Cilium cluster with shop/node-agent and without cart-callers, so that the network alone decides who reaches cart. */
+  const onNodeNetwork = (() => {
+    const r = withNodeAgent(CILIUM);
+    return { ...r, authorizationPolicies: (r.authorizationPolicies === 'not-installed' ? [] : r.authorizationPolicies).filter((p) => p.metadata.name !== 'cart-callers') };
+  })();
+  /** The same node-agent as an ordinary pod. */
+  const asPod: ClusterResources = { ...onNodeNetwork, pods: onNodeNetwork.pods.map((p) => (p.workload.name === 'node-agent' ? { ...p, hostNetwork: false } : p)) };
+  const judged = (r: ClusterResources, from: string, to: string | { address: string }, port: number) =>
+    judgeObserved(r, networkEvaluator(r), evaluateAuthorizationPolicies(r), { from, to, protocol: 'TCP', port });
+  /** client's egress open to one entity on TCP 443. */
+  const toEntity = (entity: string) => withCilium(CILIUM, cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [{ toEntities: [entity], toPorts: [tcp443] }] } }));
+
+  rows([
+    {
+      // cart-allow lets in frontend only. With allow-localhost set to policy, only policy lets the node in.
+      name: "a call into a restricted pod from a workload on the node's network is not evaluated, and refused where allow-localhost is policy or the caller is a pod",
+      actual: () => [onNodeNetwork, withSettings(onNodeNetwork, { allowLocalhost: 'policy' }), asPod].map((r) => judged(r, 'shop/Deployment/node-agent', 'shop/Deployment/cart', 8080)),
+      expected: ['not-evaluated', 'refused', 'refused'],
+    },
+    {
+      // host and remote-node hold the nodes, whose addresses netatlas does not know; world-ipv6 holds no IPv4 address.
+      name: 'a call to an address outside the cluster that a rule allowing the entity cluster, the API server, host or remote-node may admit is not evaluated, and one a rule allowing world-ipv6 only is refused',
+      actual: () => ['cluster', 'kube-apiserver', 'host', 'remote-node', 'world-ipv6'].map((entity) => judged(toEntity(entity), 'shop/Deployment/client', { address: '198.51.100.10' }, 443)),
+      expected: ['not-evaluated', 'not-evaluated', 'not-evaluated', 'not-evaluated', 'refused'],
     },
   ]);
 });

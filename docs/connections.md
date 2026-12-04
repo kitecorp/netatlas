@@ -4,7 +4,7 @@ netatlas shows the calls Kubescape's node agent recorded for each workload while
 
 ## The line on the Policy map
 
-Above the map, beside NetworkPolicy and Istio, the button `Kubescape saw` draws the calls Kubescape saw. It is off by default, so the map opens with the policies' lines alone. Your choice is kept in the URL as the other two are: with both kinds of policy shown, turning it on gives `show=networkpolicy,istio,observed`, and a link keeps it. The Traffic map draws no line Kubescape saw.
+In the `Lines` dropdown above the map, the checkbox `Kubescape saw` draws the calls Kubescape saw ([What the map shows](policy-map.md#what-the-map-shows)). It is off by default, so the map opens with the policies' lines alone. Your choice is kept in the URL as the other kinds are: with every kind of policy shown, ticking it adds `observed` to `show`, for example `show=networkpolicy,istio,observed`, or `show=networkpolicy,cilium,istio,observed` in a cluster that serves Cilium's kinds, and a link keeps it. The Traffic map draws no line Kubescape saw.
 
 Each call is one dotted line with an arrow from the caller to the callee, one per caller, callee, protocol and port, whichever end's record holds the call. A line is drawn only between boxes the map shows: a namespace you hide hides its lines, a workload's replicas calling each other draw no line, and the record of a workload that runs no pod draws none. A call to an address outside the cluster goes to the Internet node, which the map then draws: one line per caller and port, for every address that caller called on that port.
 
@@ -19,7 +19,7 @@ The spoken label, which a screen reader reads, names both ends as `<namespace> /
 
 ### Its four looks
 
-The colour of a line gives its mark. While the button is on, the legend under the map says what each look means, in these words:
+The colour of a line gives its mark. While `Kubescape saw` is ticked, the legend under the map says what each look means, in these words:
 
 | Look | Legend line |
 |---|---|
@@ -28,7 +28,7 @@ The colour of a line gives its mark. While the button is on, the legend under th
 | Dotted red, labelled `now refused` | `Kubescape saw it, though the policies now refuse it` |
 | Dotted grey | `Kubescape saw it, and netatlas cannot evaluate a policy that may decide it` |
 
-A call gets the first mark that holds: refused, when the NetworkPolicies or Istio's policies refuse it; then not evaluated, when a policy netatlas cannot evaluate may decide it; then allowed, when a policy of either kind covers it; otherwise no policy covers it. netatlas compares the calls port by port with the NetworkPolicies only. It does not compare the ports, methods, paths or hosts an Istio rule names, so a call that such a rule narrows is not evaluated. Neither is a call on a protocol other than TCP, UDP or SCTP, which a NetworkPolicy cannot name, or a call into a workload that a waypoint takes calls for when the call's ways in give different answers, through the waypoint and straight to the pods: Kubescape does not say which address the call used. Where they give the same answer, netatlas marks the call by it ([Istio AuthorizationPolicies](istio-authorization-policies.md#what-netatlas-says-about-calls-through-a-waypoint)). netatlas counts a kind of policy it may not read as one it cannot evaluate. Istio does not enforce an AuthorizationPolicy in dry-run mode (`istio.io/dry-run: "true"`), so netatlas does not count it for any of these marks ([Istio AuthorizationPolicies](istio-authorization-policies.md)). A line to the Internet stands for several addresses, so it takes the first of these marks that any of them has: refused, not evaluated, covered by no policy, allowed.
+A call gets the first mark that holds: refused, when the NetworkPolicies, Cilium's policies or Istio's policies refuse it; then not evaluated, when a policy netatlas cannot evaluate may decide it; then allowed, when a policy covers it; otherwise no policy covers it. netatlas compares the calls port by port with the NetworkPolicies, and with Cilium's policies in a cluster that runs Cilium, and with no other kind. A call whose port no rule lets through for certain, and a Cilium rule netatlas does not evaluate may let through, is not evaluated, and so is a call into a restricted pod from a workload on its node's network, which Cilium lets through only on the callee's node ([What netatlas does not evaluate](cilium-network-policies.md#what-netatlas-does-not-evaluate)). It does not compare the ports, methods, paths or hosts an Istio rule names, so a call that such a rule narrows is not evaluated. Neither is a call on a protocol other than TCP, UDP or SCTP, which a NetworkPolicy cannot name, or a call into a workload that a waypoint takes calls for when the call's ways in give different answers, through the waypoint and straight to the pods: Kubescape does not say which address the call used. Where they give the same answer, netatlas marks the call by it ([Istio AuthorizationPolicies](istio-authorization-policies.md#what-netatlas-says-about-calls-through-a-waypoint)). netatlas counts a kind of policy it may not read as one it cannot evaluate: while it may not read NetworkPolicies, or either Cilium kind in a cluster that serves them, the network judges no call, so a call is not evaluated unless Istio's policies refuse it. Istio does not enforce an AuthorizationPolicy in dry-run mode (`istio.io/dry-run: "true"`), so netatlas does not count it for any of these marks ([Istio AuthorizationPolicies](istio-authorization-policies.md)). A line to the Internet stands for several addresses, so it takes the first of these marks that any of them has: refused, not evaluated, covered by no policy, allowed.
 
 ## Why a call may be missing
 
@@ -40,7 +40,7 @@ With netatlas's chart the learning period is 24 hours (`kubescape-operator.nodeA
 
 ## When the map can draw nothing
 
-While the button is on and there is nothing to draw, the legend says why in place of its four lines:
+While `Kubescape saw` is ticked and there is nothing to draw, the legend says why in place of its four lines:
 
 | When | The legend says |
 |---|---|
@@ -63,7 +63,7 @@ When there are records to draw, the legend can add a line above its four:
 
 ## The panel's section Kubescape saw
 
-Choose a workload and its panel has a section `Kubescape saw`, its last group, whatever the button says. The section starts open while the map draws the lines Kubescape saw, and folded while it does not; once you fold or open it, the browser remembers your choice. In a cluster with no Kubescape, the section says `Kubescape is not installed in this cluster`, with the link `How to install Kubescape for netatlas`. Each sentence of the table above takes the section's place in the same way. When the sentence is about what netatlas's role may not read, the section also gives the commands that grant the access again for the cluster's login, as [Grant the access again](findings.md#grant-the-access-again) says. When there are records, the section starts with the lines the legend adds above its four, if any.
+Choose a workload and its panel has a section `Kubescape saw`, its last group, whatever the dropdown says. The section starts open while the map draws the lines Kubescape saw, and folded while it does not; once you fold or open it, the browser remembers your choice. In a cluster with no Kubescape, the section says `Kubescape is not installed in this cluster`, with the link `How to install Kubescape for netatlas`. Each sentence of the table above takes the section's place in the same way. When the sentence is about what netatlas's role may not read, the section also gives the commands that grant the access again for the cluster's login, as [Grant the access again](findings.md#grant-the-access-again) says. When there are records, the section starts with the lines the legend adds above its four, if any.
 
 ### The state of the record
 

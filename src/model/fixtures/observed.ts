@@ -120,6 +120,7 @@ export function podOf({ namespace, name, hash, labels, containers, serviceAccoun
     containers,
     initContainers: [],
     ips: [],
+    hostNetwork: false,
   };
 }
 
@@ -251,6 +252,8 @@ export function trafficResources(hashes: Hashes = {}): ClusterResources {
     gateways: 'not-installed',
     gatewayClasses: 'not-installed',
     endpointSlices: [],
+    ciliumPolicies: 'not-installed',
+    ciliumSettings: { state: 'not-installed' },
   };
 }
 

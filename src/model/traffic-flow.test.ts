@@ -15,7 +15,7 @@ const api = 'payments/Deployment/api';
 const postgres = 'payments/Deployment/postgres';
 const search = 'unseen:shop/search';
 
-const BOTH = { networkpolicy: true, istio: true, observed: false };
+const BOTH = { networkpolicy: true, cilium: true, istio: true, observed: false };
 
 const SHOP_CASE: TrafficCase = { resources: SHOP, traffic: SHOP_TRAFFIC };
 /** postgres to recommender with its closed connections alone: no request and no byte read. */

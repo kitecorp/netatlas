@@ -1,0 +1,109 @@
+# The workloads of the Cilium cluster (scripts/e2e/cilium.sh), which applies this file with FORTIO_IMAGE replaced by
+# the image scripts/e2e/images.sh names. Each runs fortio's server on 8080, one pod each, labelled app with its own
+# name, which is what the policies of policies.template.yaml select. The journey calls with fortio curl from the pods of
+# client and frontend, so client runs fortio's server too: it keeps the pod running for those calls.
+#
+# There is no Service: each call goes to the callee pod's own address, so no call needs a DNS answer that a policy under
+# test could refuse. No pod declares a port, as the ambient cluster's pods declare none.
+#
+# The namespace legacy holds a second client, with the same label as shop's, so a rule that names app: client in shop
+# can be seen to leave it alone.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: frontend }
+  template:
+    metadata:
+      labels: { app: frontend }
+    spec:
+      containers:
+        - name: app
+          image: FORTIO_IMAGE
+          args: [server]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cart
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: cart }
+  template:
+    metadata:
+      labels: { app: cart }
+    spec:
+      containers:
+        - name: app
+          image: FORTIO_IMAGE
+          args: [server]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: payments }
+  template:
+    metadata:
+      labels: { app: payments }
+    spec:
+      containers:
+        - name: app
+          image: FORTIO_IMAGE
+          args: [server]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: client
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: client }
+  template:
+    metadata:
+      labels: { app: client }
+    spec:
+      containers:
+        - name: app
+          image: FORTIO_IMAGE
+          args: [server]
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: legacy
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: client
+  namespace: legacy
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: client }
+  template:
+    metadata:
+      labels: { app: client }
+    spec:
+      containers:
+        - name: app
+          image: FORTIO_IMAGE
+          args: [server]

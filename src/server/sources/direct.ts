@@ -16,9 +16,11 @@ import {
   type V1ReplicaSet,
   type V1Service,
 } from '@kubernetes/client-node';
-import { buildResources } from '@/model/snapshot';
+import { buildResources, ciliumSettingsOf, type CiliumConfig } from '@/model/snapshot';
 import type {
   AuthorizationPolicyObject,
+  CiliumPolicyObject,
+  CiliumSettings,
   ClusterResources,
   EndpointSliceInfo,
   GatewayClassInfo,
@@ -35,11 +37,12 @@ import type {
 import type { DaemonSetInfo, OwnedObject, RawPod } from '@/model/workloads';
 import type { ClusterConfig } from '../registry';
 import type { Source, SourceSink } from './source';
-import { trimDaemonSet, trimEndpointSlice, trimGateway, trimGatewayClass, trimMeshConfig, trimNamespace, trimOwned, trimPod, trimPolicy, trimService } from './trim';
+import { trimCiliumConfig, trimDaemonSet, trimEndpointSlice, trimGateway, trimGatewayClass, trimMeshConfig, trimNamespace, trimOwned, trimPod, trimPolicy, trimService } from './trim';
 
 /**
- * Every kind the source reads, each at v1 alone, the version `no-v1` names. The chart's reader role grants read on
- * exactly these (a test holds the two together).
+ * Every kind the source reads, each at one version alone: v1, the version `no-v1` names, and v2 for Cilium's kinds,
+ * the only version of them Cilium 1.20 stores. The chart's reader role grants read on exactly these (a test holds the
+ * two together).
  */
 export const WATCHED = [
   { group: '', version: 'v1', resource: 'namespaces' },
@@ -48,6 +51,8 @@ export const WATCHED = [
   { group: 'apps', version: 'v1', resource: 'daemonsets' },
   { group: 'apps', version: 'v1', resource: 'replicasets' },
   { group: 'batch', version: 'v1', resource: 'jobs' },
+  { group: 'cilium.io', version: 'v2', resource: 'ciliumclusterwidenetworkpolicies' },
+  { group: 'cilium.io', version: 'v2', resource: 'ciliumnetworkpolicies' },
   { group: 'discovery.k8s.io', version: 'v1', resource: 'endpointslices' },
   { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'gatewayclasses' },
   { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'gateways' },
@@ -55,24 +60,32 @@ export const WATCHED = [
   { group: 'networking.istio.io', version: 'v1', resource: 'sidecars' },
   { group: 'networking.k8s.io', version: 'v1', resource: 'networkpolicies' },
   { group: 'security.istio.io', version: 'v1', resource: 'authorizationpolicies' },
-] as const satisfies readonly { group: string; version: 'v1'; resource: WatchedKind }[];
+] as const satisfies readonly { group: string; version: 'v1' | 'v2'; resource: WatchedKind }[];
 
 type Watched = (typeof WATCHED)[number];
 
 /**
- * The groups a cluster serves only while something installs them: Istio's, and the Gateway API's, whose CRDs many
- * clusters leave out. Every other group is always there.
+ * The groups a cluster serves only while something installs them: Istio's, Cilium's, and the Gateway API's, whose CRDs
+ * many clusters leave out. Every other group is always there.
  */
-const OPTIONAL_GROUPS: ReadonlySet<string> = new Set(['security.istio.io', 'networking.istio.io', 'gateway.networking.k8s.io']);
+const OPTIONAL_GROUPS: ReadonlySet<string> = new Set(['security.istio.io', 'networking.istio.io', 'gateway.networking.k8s.io', 'cilium.io']);
 /** The mesh config is the ConfigMap `istio` in Istio's root namespace, read while Istio's networking group is served, and not otherwise. */
 const MESH_CONFIG_GROUP = 'networking.istio.io';
 /** The reader role may read no ConfigMap but `istio`, and RBAC lets a list or watch read a named object only with this selector. */
 const MESH_CONFIG_SELECTOR = 'metadata.name=istio';
+/** Cilium's settings, read while Cilium's group is served at the version of its kinds, and not otherwise. */
+const CILIUM_GROUP = 'cilium.io';
+const CILIUM_VERSION = 'v2';
+/**
+ * Cilium's settings ConfigMap is in whichever namespace Cilium was installed in, so it is read across all of them. The
+ * reader role names it, and RBAC lets a list or watch read a named object only with this selector.
+ */
+const CILIUM_CONFIG_SELECTOR = 'metadata.name=cilium-config';
 /** The pause after the first event of a burst before the snapshot, so a rollout's many events make one snapshot. */
 const SNAPSHOT_DELAY_MS = 250;
 
-/** What the source reads: the watched kinds, and the mesh config, which is one ConfigMap and no kind of its own. */
-type ReadKind = WatchedKind | 'meshconfig';
+/** What the source reads: the watched kinds, the mesh config and Cilium's settings, each a ConfigMap and no kind of its own. */
+type ReadKind = WatchedKind | 'meshconfig' | 'ciliumconfig';
 
 /** What the cache keeps of each kind. */
 interface Held {
@@ -89,7 +102,10 @@ interface Held {
   sidecars: SidecarObject;
   networkpolicies: NetworkPolicyObject;
   authorizationpolicies: AuthorizationPolicyObject;
+  ciliumnetworkpolicies: CiliumPolicyObject;
+  ciliumclusterwidenetworkpolicies: CiliumPolicyObject;
   meshconfig: MeshSettings;
+  ciliumconfig: CiliumConfig;
 }
 
 const TRIM: { [K in ReadKind]: (o: KubernetesObject) => Held[K] } = {
@@ -106,8 +122,15 @@ const TRIM: { [K in ReadKind]: (o: KubernetesObject) => Held[K] } = {
   sidecars: (o) => trimPolicy(o as SidecarObject, { apiVersion: 'networking.istio.io/v1', kind: 'Sidecar' }),
   networkpolicies: (o) => trimPolicy(o as NetworkPolicyObject, { apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy' }),
   authorizationpolicies: (o) => trimPolicy(o as AuthorizationPolicyObject, { apiVersion: 'security.istio.io/v1', kind: 'AuthorizationPolicy' }),
+  ciliumnetworkpolicies: (o) => trimPolicy(o as CiliumPolicyObject, { apiVersion: 'cilium.io/v2', kind: 'CiliumNetworkPolicy' }),
+  // The API gives a cluster-wide object no namespace, and the model names it by the empty one.
+  ciliumclusterwidenetworkpolicies: (o) => {
+    const p = trimPolicy(o as CiliumPolicyObject, { apiVersion: 'cilium.io/v2', kind: 'CiliumClusterwideNetworkPolicy' });
+    return { ...p, metadata: { ...p.metadata, namespace: '' } };
+  },
   // A ConfigMap istio with no data is Istio's defaults; only an absent one is missing.
   meshconfig: (o) => trimMeshConfig((o as V1ConfigMap).data ?? {}),
+  ciliumconfig: (o) => trimCiliumConfig(o.metadata?.namespace ?? '', (o as V1ConfigMap).data),
 };
 
 /** A cache entry: the keys ListWatch files and resumes by, and the trimmed object. */
@@ -161,10 +184,18 @@ function lister(kc: KubeConfig, w: Watched): Lister {
 }
 
 /** A list that fails carries the HTTP status as `code` (ApiException); a watch that fails, as `statusCode`. */
-const isForbidden = (err: unknown) => {
+const hasStatus = (err: unknown, status: number) => {
   const e = err as { code?: unknown; statusCode?: unknown } | undefined;
-  return e?.code === 403 || e?.statusCode === 403;
+  return e?.code === status || e?.statusCode === status;
 };
+const isForbidden = (err: unknown) => hasStatus(err, 403);
+
+/**
+ * The kinds of an optional group, whose group a cluster may serve without one of them: a managed dataplane can serve
+ * cilium.io with one Cilium policy kind and add the other only once a feature is turned on.
+ */
+const OPTIONAL_KINDS: ReadonlySet<ReadKind> = new Set(WATCHED.filter((w) => OPTIONAL_GROUPS.has(w.group)).map((w) => w.resource));
+const isOptionalKind = (kind: ReadKind): kind is Watched['resource'] => OPTIONAL_KINDS.has(kind);
 
 /** One run of the source, from start to stop. A restart makes a new one, so nothing carries over. */
 class Session {
@@ -173,7 +204,7 @@ class Session {
   private timer: NodeJS.Timeout | undefined;
   private readonly informers = new Map<ReadKind, ListWatch<Cached>>();
   private readonly forbidden = new Set<ReadKind>();
-  /** The kinds of an optional group the cluster does not serve at v1, which the source does not read, and why. */
+  /** The kinds of an optional group the cluster does not serve at their version, which the source does not read, and why. */
   private readonly notServed = new Map<WatchedKind, NotServed>();
 
   constructor(
@@ -189,12 +220,14 @@ class Session {
     const served = (group: string, version: string) => versionsOf(group)?.includes(version) ?? false;
     for (const w of WATCHED) {
       if (OPTIONAL_GROUPS.has(w.group) && !served(w.group, w.version)) {
-        this.notServed.set(w.resource, versionsOf(w.group) ? 'no-v1' : 'not-installed');
+        // A Cilium old enough to serve its group without v2 is read as a cluster without Cilium, so no page names it.
+        this.notServed.set(w.resource, versionsOf(w.group) && w.version === 'v1' ? 'no-v1' : 'not-installed');
         continue;
       }
       this.informers.set(w.resource, this.informer(w.resource, pathOf(w), lister(this.kc, w)));
     }
     if (served(MESH_CONFIG_GROUP, 'v1')) this.informers.set('meshconfig', this.meshConfigInformer());
+    if (served(CILIUM_GROUP, CILIUM_VERSION)) this.informers.set('ciliumconfig', this.ciliumConfigInformer());
     // Each start resolves once its first list is in, so the first snapshot holds every kind at once.
     await Promise.all([...this.informers.values()].map((i) => i.start()));
     // ListWatch opens its watch after the list even when stopped during it, so a stop that came
@@ -226,6 +259,12 @@ class Session {
     );
   }
 
+  /** The ConfigMaps `cilium-config` of every namespace: the list and the watch both select them by name, as the role requires. */
+  private ciliumConfigInformer(): ListWatch<Cached> {
+    const core = this.kc.makeApiClient(CoreV1Api);
+    return this.informer('ciliumconfig', '/api/v1/configmaps', () => core.listConfigMapForAllNamespaces({ fieldSelector: CILIUM_CONFIG_SELECTOR }), CILIUM_CONFIG_SELECTOR);
+  }
+
   private informer(kind: ReadKind, path: string, list: Lister, fieldSelector?: string): ListWatch<Cached> {
     const trim = TRIM[kind];
     const keep = (o: KubernetesObject): Cached => ({
@@ -249,13 +288,20 @@ class Session {
   }
 
   /**
-   * A kind netatlas may not read is reported as such and the other kinds go on; any other failure
-   * ends the session. Stopping an informer aborts its watch, which reports an error too: ignored.
+   * A kind netatlas may not read is reported as such and the other kinds go on. A kind of an optional group the API
+   * server does not know (404) is not installed, which differs from having none, and the cluster is read without it.
+   * Any other failure ends the session. Stopping an informer aborts its watch, which reports an error too: ignored.
    */
   private failed(kind: ReadKind, informer: ListWatch<Cached>, err: unknown) {
-    if (this.stopped || this.forbidden.has(kind)) return;
-    if (!isForbidden(err)) return this.sink.lost(err);
-    this.forbidden.add(kind);
+    if (this.stopped || this.forbidden.has(kind) || this.informers.get(kind) !== informer) return;
+    if (isOptionalKind(kind) && hasStatus(err, 404)) {
+      this.informers.delete(kind);
+      this.notServed.set(kind, 'not-installed');
+    } else if (isForbidden(err)) {
+      this.forbidden.add(kind);
+    } else {
+      return this.sink.lost(err);
+    }
     void informer.stop();
     this.schedule();
   }
@@ -275,7 +321,7 @@ class Session {
     return (this.informers.get(kind)?.list() ?? []).map((o) => o.value as Held[K]);
   }
 
-  /** A kind of Istio's that the cluster does not serve is not installed, which is not the same as having none. */
+  /** A kind of an optional group that the cluster does not serve is not installed, which is not the same as having none. */
   private installed<K extends WatchedKind>(kind: K): Held[K][] | 'not-installed' {
     return this.informers.has(kind) ? this.held(kind) : 'not-installed';
   }
@@ -288,10 +334,30 @@ class Session {
     return this.notServed.get(kind) ?? this.held(kind);
   }
 
+  /**
+   * Both of Cilium's kinds in one list, in the order the source reads them. A refused kind adds nothing to it, and its
+   * read error says so, so the list never reads as having none.
+   */
+  private ciliumPolicies(): ClusterResources['ciliumPolicies'] {
+    const kinds = ['ciliumclusterwidenetworkpolicies', 'ciliumnetworkpolicies'] as const;
+    if (!kinds.some((k) => this.informers.has(k))) return 'not-installed';
+    return kinds.flatMap((k) => this.held(k));
+  }
+
   private meshConfig(): MeshSettings {
     if (!this.informers.has('meshconfig')) return { state: 'not-installed' };
     if (this.forbidden.has('meshconfig')) return { state: 'forbidden' };
     return this.held('meshconfig')[0] ?? { state: 'missing' };
+  }
+
+  /**
+   * Cilium's settings are no kind of their own: a refusal to read them shows here. The agent's flags, read from its
+   * DaemonSet, can override the ConfigMap, so without DaemonSets the settings are not known either.
+   */
+  private ciliumSettings(): CiliumSettings {
+    if (!this.informers.has('ciliumconfig')) return { state: 'not-installed' };
+    const read = this.forbidden.has('ciliumconfig') || this.forbidden.has('daemonsets') ? 'forbidden' : this.held('ciliumconfig');
+    return ciliumSettingsOf(read, this.held('daemonsets'));
   }
 
   private snapshot(): ClusterResources {
@@ -313,6 +379,8 @@ class Session {
       gateways: this.gatewayApi('gateways'),
       gatewayClasses: this.gatewayApi('gatewayclasses'),
       endpointSlices: this.held('endpointslices'),
+      ciliumPolicies: this.ciliumPolicies(),
+      ciliumSettings: this.ciliumSettings(),
     });
   }
 }

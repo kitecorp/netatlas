@@ -12,7 +12,7 @@ import type { TrafficSnapshot } from '@/model/traffic-status';
 import type { ClusterResources } from '@/model/types';
 import { layoutFlow, layoutGroups, type PositionedFlow, type PositionedNode } from './layout';
 
-const shopFlow = () => toFlow(clusterGraph(SHOP), { hidden: defaultHidden(SHOP), show: { networkpolicy: true, istio: true, observed: false } });
+const shopFlow = () => toFlow(clusterGraph(SHOP), { hidden: defaultHidden(SHOP), show: { networkpolicy: true, cilium: true, istio: true, observed: false } });
 const shop = () => layoutFlow(shopFlow());
 
 /** Where the shop's boxes are laid out, rounded, in toFlow's order: [id, x, y, width, height] (measured at c77abe0). */
@@ -238,7 +238,7 @@ const CALLS = [
   ['traffic/Deployment/client', UNANSWERED.id],
 ].map(([source, target]) => ({ source: source ?? '', target: target ?? '' }));
 const atlasB = (): Flow => {
-  const f = toFlow(clusterGraph(ATLAS_B), { hidden: defaultHidden(ATLAS_B), show: { networkpolicy: true, istio: true, observed: false }, outside: true });
+  const f = toFlow(clusterGraph(ATLAS_B), { hidden: defaultHidden(ATLAS_B), show: { networkpolicy: true, cilium: true, istio: true, observed: false }, outside: true });
   return { ...f, nodes: [...f.nodes, UNANSWERED] };
 };
 
@@ -441,7 +441,7 @@ it.each<[string, TrafficSnapshot, { postgresToRecommender: boolean; outsideMesh:
   ['without the call from outside the mesh', NO_CALLER_OUTSIDE_THE_MESH, { postgresToRecommender: true, outsideMesh: false }],
 ])("lays the Traffic map out with the calls of the last 24 hours, so a call among them moves no box %#: %s", async (_n, traffic, drawn) => {
   const m = trafficModel(SHOP, traffic);
-  const laid = m && trafficLayout(toFlow(clusterGraph(SHOP), { hidden: defaultHidden(SHOP), show: { networkpolicy: true, istio: true, observed: false }, outside: true }), m);
+  const laid = m && trafficLayout(toFlow(clusterGraph(SHOP), { hidden: defaultHidden(SHOP), show: { networkpolicy: true, cilium: true, istio: true, observed: false }, outside: true }), m);
   const p = laid && (await layoutFlow(laid.flow, laid.calls));
 
   expect({

@@ -49,10 +49,8 @@
 .legend-toggle .chevron { stroke: currentColor; }
 .legend-toggle[aria-expanded='false'] .chevron { transform: rotate(-90deg); }
 
-/* The hint goes with the folded legend, from the eye only: a screen reader still finds it before the map. In full
-   screen the kinds of line show their line alone; their name stays their accessible name and their tooltip. */
-.map-room:has(> .legend-fold > .legend-toggle[aria-expanded='false']) > .map-hint,
-.map-room[data-full] .toggle-name { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+/* The hint goes with the folded legend, from the eye only: a screen reader still finds it before the map. */
+.map-room:has(> .legend-fold > .legend-toggle[aria-expanded='false']) > .map-hint { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* Full screen: the room fills the window over the frame, which is inert under it, and the page under it does not
    scroll. The toolbar is one row: the choices from its start, then the counts, then what ends it at the right. The map
@@ -68,10 +66,10 @@ html[data-full] { overflow: hidden; }
 .map-room[data-full] .map-canvas { flex: 1 1 0; min-height: 240px; }
 .map-room[data-full] .legend-toggle { margin-block: 0; }
 
-/* A window shorter than 640 px brings the map up the page: the kinds of line show their line alone, the hint is for
-   assistive technology only, and the page's padding and gaps shrink to 12 px. */
+/* A window shorter than 640 px brings the map up the page: the hint is for assistive technology only, and the page's
+   padding and gaps shrink to 12 px. */
 @media (max-height: 639.98px) {
-  .map-room .toggle-name, .map-room .map-hint { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+  .map-room .map-hint { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
   .map-room .toggle { padding: 0 10px; }
   .page:has(> .map-room) { padding-block: 12px; gap: 12px; }
   .map-room { gap: 12px; }

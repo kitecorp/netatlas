@@ -29,6 +29,10 @@ Above the editor, the page names the NetworkPolicies that select the workload no
 
 `NetworkPolicies add up. This policy adds what it allows to theirs, and makes Kubernetes refuse everything else only on a side that no policy restricted before: ingress, egress or both.`
 
+Where Cilium policies select the workload too, the page adds:
+
+`Cilium policies select this workload too. Their allows add up with this policy's, and a Cilium deny rule refuses a call whatever this policy allows.`
+
 When the policy would keep the workload from istiod or the cluster's DNS, the page warns there too, in the words of [Egress the mesh needs](mesh-egress.md).
 
 ## The rules and the names Kubescape saw
@@ -49,7 +53,9 @@ Under the editor, `What would change` lists what creating the draft would change
 - `Calls Istio measured in the last 24 hours that it would refuse`, only where netatlas holds a recent answer from Prometheus to judge by.
 - `What the mesh needs and would lose`: istiod and the cluster's DNS ([Egress the mesh needs](mesh-egress.md)).
 
-Each list shows ten entries and then `and <n> more`, or says `None.` When the Overview found no NetworkPolicy enforcer, the section starts with `netatlas found no NetworkPolicy enforcer in this cluster: this policy may do nothing.` Where netatlas may not read the NetworkPolicies, the line that says so stands in place of the lists.
+In a cluster that runs Cilium, netatlas works this out with the cluster's Cilium policies and Cilium's settings too, with and without the draft. A Cilium deny still refuses a caller the draft allows, and a side that a Cilium rule already restricts is not newly restricted by the draft. A caller or a destination that a rule netatlas does not evaluate decides goes to one more list, `netatlas cannot tell what changes for these, because a rule it does not evaluate decides them:` ([Cilium policies](cilium-network-policies.md#what-a-suggested-policy-would-change)).
+
+Each list shows ten entries and then `and <n> more`, or says `None.` When the Overview found no NetworkPolicy enforcer, the section starts with `netatlas found no NetworkPolicy enforcer in this cluster: this policy may do nothing.` Where Cilium enforces no policy, in policy enforcement mode never or in audit mode, it starts with `Not enforced: Cilium's policy enforcement mode is never.` or `Not enforced: Cilium is in audit mode.` Where netatlas may not read the NetworkPolicies, or a Cilium kind in a cluster that serves Cilium's kinds, the line that says so stands in place of the lists, for example `Cannot read CiliumClusterwideNetworkPolicies: netatlas's role does not allow it.`
 
 ## When it is not offered
 

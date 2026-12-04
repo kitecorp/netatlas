@@ -2,7 +2,20 @@ import { DocLink } from '@/components/findings/FindingsState';
 import { LocalTime } from '@/components/frame/LocalTime';
 import type { ConnectionsNote } from '@/model/connections-note';
 import type { LegendFindings } from '@/model/findings';
-import { EXCEPT_WAYPOINT_LEGEND, OBSERVED_LEGEND, OBSERVED_LEGEND_LINK, PART_LEGEND, RESTRICTED_LEGEND, RESTRICTED_VULNERABLE_LEGEND, VULNERABLE_LEGEND } from '@/model/flow';
+import {
+  CANNOT_TELL_LEGEND,
+  CILIUM_LEGEND,
+  EXCEPT_WAYPOINT_LEGEND,
+  NOT_ALL_EVALUATED_LEGEND,
+  NOT_ALL_EVALUATED_MARK,
+  OBSERVED_LEGEND,
+  OBSERVED_LEGEND_LINK,
+  openLegendText,
+  PART_LEGEND,
+  RESTRICTED_LEGEND,
+  RESTRICTED_VULNERABLE_LEGEND,
+  VULNERABLE_LEGEND,
+} from '@/model/flow';
 import { CONNECTIONS_PAGE } from '@/model/help-links';
 import { NoteText, ReadAt } from './KubescapeSection';
 
@@ -15,12 +28,15 @@ function OpenBox() {
   );
 }
 
-/** The box of an open workload, which the policy map and the traffic map both draw. */
-export function OpenLegend() {
+/**
+ * The box of an open workload, which the policy map and the traffic map both draw; `ciliumServed`: the cluster serves
+ * Cilium's kinds, so the words name Cilium's policies too.
+ */
+export function OpenLegend({ ciliumServed }: { ciliumServed: boolean }) {
   return (
     <span className="dot-line">
       <OpenBox />
-      open: no NetworkPolicy or ALLOW AuthorizationPolicy restricts who may call it
+      {openLegendText(ciliumServed)}
     </span>
   );
 }
@@ -55,8 +71,10 @@ export function VulnerableLegend({ findings }: { findings: LegendFindings }) {
  * The Policy map's restricted states, after the open ones: the green box of a workload restricted both ways, the plain
  * box of one restricted in part, whose amber words or panel say the rest (some such boxes have no amber words), and
  * the red dot of one restricted but vulnerable. The Traffic map draws none of them, so only this legend has them.
+ * Where the cluster serves Cilium's kinds (`ciliumServed`), the plain box can also carry the amber mark of a workload
+ * some of whose calls a rule netatlas does not evaluate decides; the entry shows that mark as the box writes it.
  */
-function RestrictedLegend() {
+function RestrictedLegend({ ciliumServed }: { ciliumServed: boolean }) {
   return (
     <>
       <span className="dot-line">
@@ -71,6 +89,17 @@ function RestrictedLegend() {
         </svg>
         {PART_LEGEND}
       </span>
+      {ciliumServed ? (
+        <span className="dot-line">
+          <svg aria-hidden="true" width="20" height="14" viewBox="0 0 20 14" className="legend-part">
+            <rect x="1" y="1" width="18" height="12" rx="3" />
+          </svg>
+          <span>
+            <span className="mark-sample">{NOT_ALL_EVALUATED_MARK}</span>
+            {NOT_ALL_EVALUATED_LEGEND.slice(NOT_ALL_EVALUATED_MARK.length)}
+          </span>
+        </span>
+      ) : null}
       <span className="dot-line">
         <svg aria-hidden="true" width="20" height="14" viewBox="0 0 20 14" className="legend-vulnerable">
           <circle cx="10" cy="7" r="4" />
@@ -82,9 +111,10 @@ function RestrictedLegend() {
 }
 
 /**
- * The lines of what Kubescape saw, as the toggle draws them: each mark's look and what it means, and the link to why a
- * call may be missing; above them the line the node agent's state adds, and the time they were read while Kubescape
- * does not answer. While the map can draw none, the note says why in their place, as the vulnerable mark's line does.
+ * The lines of what Kubescape saw, while the Lines dropdown draws them: each mark's look and what it means, and the
+ * link to why a call may be missing; above them the line the node agent's state adds, and the time they were read while
+ * Kubescape does not answer. While the map can draw none, the note says why in their place, as the vulnerable mark's
+ * line does.
  */
 function ObservedLegend({ note }: { note: ConnectionsNote }) {
   if (note.kind === 'none') {
@@ -115,8 +145,12 @@ function ObservedLegend({ note }: { note: ConnectionsNote }) {
   );
 }
 
-/** What the lines and boxes on the map mean; `observed`, the note on the connections Kubescape saw, only while the map draws them. */
-export function Legend({ findings, observed }: { findings: LegendFindings; observed: ConnectionsNote | null }) {
+/**
+ * What the lines and boxes on the map mean; `observed`, the note on the connections Kubescape saw, only while the map
+ * draws them. A cluster that does not serve Cilium's kinds (`ciliumServed` false) never has a Cilium line, so its legend
+ * names no Cilium word.
+ */
+export function Legend({ findings, observed, ciliumServed }: { findings: LegendFindings; observed: ConnectionsNote | null; ciliumServed: boolean }) {
   return (
     <div className="map-legend">
       <span className="dot-line">
@@ -131,14 +165,35 @@ export function Legend({ findings, observed }: { findings: LegendFindings; obser
         </svg>
         an Istio AuthorizationPolicy allows it
       </span>
-      <OpenLegend />
+      {ciliumServed ? (
+        <>
+          <span className="dot-line">
+            <svg aria-hidden="true" width="28" height="8" viewBox="0 0 28 8" className="line-cilium">
+              <path d="M1 4 L27 4" />
+            </svg>
+            {CILIUM_LEGEND}
+          </span>
+          {/* A line netatlas cannot tell keeps its kind's pattern, so the entry shows both a NetworkPolicy's solid line and
+              Cilium's dash and dot, each thin and grey: a person matches either look on the map to this entry. */}
+          <span className="dot-line">
+            <svg aria-hidden="true" width="28" height="8" viewBox="0 0 28 8" className="line-networkpolicy line-cannot-tell">
+              <path d="M1 4 L27 4" />
+            </svg>
+            <svg aria-hidden="true" width="28" height="8" viewBox="0 0 28 8" className="line-cilium line-cannot-tell">
+              <path d="M1 4 L27 4" />
+            </svg>
+            {CANNOT_TELL_LEGEND}
+          </span>
+        </>
+      ) : null}
+      <OpenLegend ciliumServed={ciliumServed} />
       {/* Such a workload is open, so its box looks open; its mark says which callers its waypoint leaves out. */}
       <span className="dot-line">
         <OpenBox />
         {EXCEPT_WAYPOINT_LEGEND}
       </span>
       <VulnerableLegend findings={findings} />
-      <RestrictedLegend />
+      <RestrictedLegend ciliumServed={ciliumServed} />
       {observed ? <ObservedLegend note={observed} /> : null}
     </div>
   );

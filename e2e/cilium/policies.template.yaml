@@ -1,0 +1,168 @@
+# The policies of the Cilium cluster (scripts/e2e/cilium.sh), which applies this file with OUTSIDE_IP replaced by the
+# address of the fortio server outside the cluster. Each one is here for one rule of Cilium's that the journey holds
+# netatlas to, and the calls of e2e/cilium/calls.ts show what Cilium does with them:
+#
+# - cart: a CiliumNetworkPolicy and a NetworkPolicy both let frontend in, so that call has a line of each kind. The
+#   NetworkPolicy also lets legacy in, and the cluster-wide policy refuses legacy: a deny wins over any allow. That
+#   cluster-wide policy turns off its own default deny, so on its own it would refuse legacy and no one else. The
+#   Cilium policy also lets frontend ping cart (ICMP echo request), which has no port, so it draws no line.
+# - frontend: only client's GET of / gets through, which Cilium's proxy decides request by request.
+# - payments: a policy that only refuses one caller still closes its ingress to every other caller. Its egress is
+#   restricted too, to DNS, so it is restricted both ways.
+# - client in shop: DNS, frontend, and the outside server's address alone. The DNS rule sends each lookup through
+#   Cilium's DNS proxy, and lets every name through.
+# - client in legacy: anything outside the cluster on 8080, and cart. It may call cart, so cart's own deny is what
+#   refuses that call.
+#
+# A label with the prefix k8s:io.kubernetes.pod.namespace names a peer's namespace; without it, a CiliumNetworkPolicy's
+# peer is in the policy's own namespace.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cart-in
+  namespace: shop
+spec:
+  endpointSelector:
+    matchLabels: { app: cart }
+  ingress:
+    - fromEndpoints:
+        - matchLabels: { app: frontend }
+      toPorts:
+        - ports:
+            - { port: "8080", protocol: TCP }
+    # A rule of its own, since Cilium takes icmps only in a rule without toPorts.
+    - fromEndpoints:
+        - matchLabels: { app: frontend }
+      icmps:
+        - fields:
+            - { type: 8, family: IPv4 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cart-allow
+  namespace: shop
+spec:
+  podSelector:
+    matchLabels: { app: cart }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: legacy }
+        - podSelector:
+            matchLabels: { app: frontend }
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: refuse-legacy-to-cart
+spec:
+  endpointSelector:
+    matchLabels: { app: cart }
+  enableDefaultDeny:
+    ingress: false
+  ingressDeny:
+    - fromEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": legacy
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: frontend-l7
+  namespace: shop
+spec:
+  endpointSelector:
+    matchLabels: { app: frontend }
+  ingress:
+    - fromEndpoints:
+        - matchLabels: { app: client }
+      toPorts:
+        - ports:
+            - { port: "8080", protocol: TCP }
+          rules:
+            http:
+              - { method: GET, path: "/" }
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: payments-deny-only
+  namespace: shop
+spec:
+  endpointSelector:
+    matchLabels: { app: payments }
+  ingressDeny:
+    - fromEndpoints:
+        - matchLabels: { app: frontend }
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: payments-out
+  namespace: shop
+spec:
+  endpointSelector:
+    matchLabels: { app: payments }
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - { port: "53", protocol: ANY }
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: client-out
+  namespace: shop
+spec:
+  endpointSelector:
+    matchLabels: { app: client }
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - { port: "53", protocol: ANY }
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toEndpoints:
+        - matchLabels: { app: frontend }
+      toPorts:
+        - ports:
+            - { port: "8080", protocol: TCP }
+    - toCIDR:
+        - OUTSIDE_IP/32
+      toPorts:
+        - ports:
+            - { port: "8080", protocol: TCP }
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: legacy-out
+  namespace: legacy
+spec:
+  endpointSelector:
+    matchLabels: { app: client }
+  egress:
+    - toEntities: [world]
+      toPorts:
+        - ports:
+            - { port: "8080", protocol: TCP }
+    - toEndpoints:
+        - matchLabels:
+            "k8s:io.kubernetes.pod.namespace": shop
+            app: cart
+      toPorts:
+        - ports:
+            - { port: "8080", protocol: TCP }

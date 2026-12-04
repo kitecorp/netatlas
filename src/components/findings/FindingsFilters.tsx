@@ -1,7 +1,8 @@
 'use client';
 
 import Form from 'next/form';
-import { useEffect, useRef, type ChangeEvent, type ReactNode } from 'react';
+import { useEffect, useRef, type ChangeEvent } from 'react';
+import { ChoicePicker } from '@/components/frame/ChoicePicker';
 import type { FindingsFilter } from '@/model/findings';
 
 const SEVERITY_CHOICES = [
@@ -18,24 +19,6 @@ const SIDE_CHOICES: readonly { readonly side: FindingsFilter['side']; readonly v
   { side: 'vulnerabilities', value: 'vulnerabilities', label: 'vulnerabilities' },
   { side: 'controls', value: 'controls', label: 'failed controls' },
 ];
-
-/** A dropdown that works without scripts: a disclosure holding the inputs it names. */
-function Dropdown({ summary, legend, children }: { summary: ReactNode; legend: string; children: ReactNode }) {
-  return (
-    <details className="picker picker-plain">
-      <summary>
-        {summary}
-        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" className="chevron">
-          <path d="M2.5 4.5 L6 8 L9.5 4.5" />
-        </svg>
-      </summary>
-      <fieldset className="picker-menu">
-        <legend className="visually-hidden">{legend}</legend>
-        {children}
-      </fieldset>
-    </details>
-  );
-}
 
 /**
  * A radio or checkbox that starts as the URL chose, and follows a page drawn from another URL (a link, the back
@@ -83,26 +66,26 @@ export function FindingsFilters({ action, filter, namespaces }: FindingsFiltersP
   return (
     <Form action={action} className="findings-filters" onChange={onChange} scroll={false}>
       {other ? <input type="hidden" name="tab" value="other" /> : null}
-      <Dropdown summary={chosen.length ? `Namespaces: ${chosen.join(', ')}` : 'Namespaces'} legend="Namespaces">
+      <ChoicePicker summary={chosen.length ? `Namespaces: ${chosen.join(', ')}` : 'Namespaces'} legend="Namespaces" legendHidden>
         {namespaces.map((n) => (
           <label key={n} className="picker-check">
             <Check type="checkbox" name="ns" value={n} checked={chosen.includes(n)} />
             <span className="mono">{n}</span>
           </label>
         ))}
-      </Dropdown>
-      <Dropdown summary={`Lowest severity: ${filter.severity ?? 'any'}`} legend="Lowest severity">
+      </ChoicePicker>
+      <ChoicePicker summary={`Lowest severity: ${filter.severity ?? 'any'}`} legend="Lowest severity" legendHidden>
         {SEVERITY_CHOICES.map((c) => (
           <Choice key={c.value} name="severity" value={c.value} label={c.label} chosen={(filter.severity ?? '') === c.value} />
         ))}
-      </Dropdown>
+      </ChoicePicker>
       {other ? null : (
         <>
-          <Dropdown summary={`In: ${SIDE_CHOICES.find((c) => c.side === filter.side)?.label ?? ''}`} legend="In">
+          <ChoicePicker summary={`In: ${SIDE_CHOICES.find((c) => c.side === filter.side)?.label ?? ''}`} legend="In" legendHidden>
             {SIDE_CHOICES.map((c) => (
               <Choice key={c.side} name="side" value={c.value} label={c.label} chosen={c.side === filter.side} />
             ))}
-          </Dropdown>
+          </ChoicePicker>
           <label className="toggle check-toggle">
             <Check type="checkbox" name="open" value="1" checked={filter.open} />
             Open only

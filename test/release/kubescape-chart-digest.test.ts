@@ -117,6 +117,7 @@ it('every place that runs helm dependency update runs the content check right af
     { place: '.github/workflows/ci.yml', next: 'the content check' },
     { place: '.github/workflows/release.yml', next: 'the content check' },
     { place: 'scripts/e2e/ambient.sh', next: 'the content check' },
+    { place: 'scripts/e2e/cilium.sh', next: 'the content check' },
     { place: 'scripts/e2e/install.sh', next: 'the content check' },
     { place: 'scripts/e2e/kubescape-secrets.sh', next: 'the content check' },
     { place: 'scripts/e2e/kubescape.sh', next: 'the content check' },

@@ -13,6 +13,7 @@ const pod = (name: string, owner?: WorkloadRef, labels: RawPod['labels'] = {}): 
   containers: ['app'],
   initContainers: [],
   ips: [],
+  hostNetwork: false,
   ...(owner && { owner }),
 });
 
@@ -54,6 +55,9 @@ const awsNode = (flag: string) =>
 it.each([
   [[ds('kube-proxy'), ds('calico-node')], 'Calico'],
   [[ds('cilium')], 'Cilium'],
+  // Both run while a cluster moves from Calico to Cilium, or chains them, and Cilium then enforces its own policies.
+  [[ds('calico-node'), ds('cilium')], 'Cilium'],
+  [[ds('cilium'), ds('calico-node')], 'Cilium'],
   [[awsNode('--enable-network-policy=true')], 'AWS VPC CNI'],
   [[awsNode('--enable-network-policy=false')], null],
   [[ds('kindnet')], null],

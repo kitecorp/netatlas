@@ -10,7 +10,7 @@ A NetworkPolicy's page is its editor. You reach it from:
 - **The Policy map.** Choose a workload, and a policy in the list `Selected by <n> policies` in its panel opens its page.
 - **The editor.** `Also covered by` links the other policies that cover the same pods, and the policy picker in the header opens any policy of the cluster.
 
-The name of an Istio AuthorizationPolicy opens its YAML, which you cannot edit ([What netatlas does not edit](istio-authorization-policies.md#what-netatlas-does-not-edit)).
+The name of an Istio AuthorizationPolicy opens its YAML, which you cannot edit ([What netatlas does not edit](istio-authorization-policies.md#what-netatlas-does-not-edit)). So does the name of a CiliumNetworkPolicy or a CiliumClusterwideNetworkPolicy, whose page also lists what netatlas does not evaluate in it ([Cilium policies](cilium-network-policies.md#the-policy-list-and-a-policys-page)).
 
 ## The draft
 
@@ -97,4 +97,4 @@ When no answer comes back at all, for example because a port-forward broke durin
 
 When both sides are open, the policy blocks nothing. The editor then says `Both sides are open, so this policy blocks nothing. netatlas does not delete policies: remove it with kubectl or from git.` and offers neither Copy YAML nor Apply.
 
-netatlas does not edit [Istio AuthorizationPolicies](istio-authorization-policies.md#what-netatlas-does-not-edit). It creates only a NetworkPolicy Kubescape suggested ([Suggested policies](suggested-policies.md)), and deletes no policy.
+netatlas does not edit [Istio AuthorizationPolicies](istio-authorization-policies.md#what-netatlas-does-not-edit) or [Cilium policies](cilium-network-policies.md#the-policy-list-and-a-policys-page). It creates only a NetworkPolicy Kubescape suggested ([Suggested policies](suggested-policies.md)), and deletes no policy.

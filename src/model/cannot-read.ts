@@ -6,9 +6,21 @@ import { waypointsMatter } from './waypoints';
  * The kinds the Policy map, the Traffic map and Outbound read, in the order their lines are shown.
  * ReplicaSets and Jobs name the workload a pod belongs to: without the ReplicaSets a Deployment's pod is named
  * by its ReplicaSet, while Istio names it by the Deployment, so its measured calls read `not running now`.
- * DaemonSets are left to the overview, which names them.
+ * DaemonSets are left to the overview, which names them. Cilium's two kinds come last: only a cluster that serves them
+ * can refuse them, so the lines of every other cluster keep their order.
  */
-const VIEW_KINDS: readonly WatchedKind[] = ['namespaces', 'pods', 'replicasets', 'jobs', 'networkpolicies', 'authorizationpolicies', 'serviceentries', 'sidecars'];
+const VIEW_KINDS: readonly WatchedKind[] = [
+  'namespaces',
+  'pods',
+  'replicasets',
+  'jobs',
+  'networkpolicies',
+  'authorizationpolicies',
+  'serviceentries',
+  'sidecars',
+  'ciliumnetworkpolicies',
+  'ciliumclusterwidenetworkpolicies',
+];
 
 /**
  * The kinds that decide the ways in to a pod: the Services that send calls to it, found by their selector or by an

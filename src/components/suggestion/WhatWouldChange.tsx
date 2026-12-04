@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { callersText, firstTen, NO_ENFORCER_TEXT, type EveryCaller, type PolicyEffect } from '@/model/policy-effect';
+import { callersText, CANNOT_TELL_HEADING, firstTen, NO_ENFORCER_TEXT, type EveryCaller, type PolicyEffect } from '@/model/policy-effect';
 
 /** One list of what would change: its first ten entries and how many more it holds, or `None.`. */
 function EffectList<T>({ title, items, item }: { title: string; items: readonly T[]; item: (t: T) => ReactNode }) {
@@ -39,6 +39,7 @@ export function WhatWouldChange({ effect, measured }: { effect: PolicyEffect; me
         What would change
       </h3>
       {effect.noEnforcer ? <p className="note note-warn">{NO_ENFORCER_TEXT}</p> : null}
+      {effect.notEnforced ? <p className="note note-warn">{effect.notEnforced}</p> : null}
       {effect.cannotRead ? (
         <p className="muted">{effect.cannotRead}</p>
       ) : (
@@ -64,6 +65,8 @@ export function WhatWouldChange({ effect, measured }: { effect: PolicyEffect; me
             />
           ) : null}
           <EffectList title="What the mesh needs and would lose" items={effect.meshGaps} item={(g) => <li key={g}>{g}</li>} />
+          {/* Only a rule netatlas does not evaluate fills this list, so a cluster without one shows nothing of it. */}
+          {effect.cannotTell.length ? <EffectList title={CANNOT_TELL_HEADING} items={effect.cannotTell} item={(n) => <li key={n}>{n}</li>} /> : null}
         </div>
       )}
     </section>

@@ -2,6 +2,9 @@
 /* The ground of a box that policies restrict both ways: a dark green under which its --ok border is 9.3:1, its
    --ok-text words 11.1:1 and its name 13.7:1. */
 :root { --ok-ground: #14241f; }
+/* The Cilium kind's violet and its dash and dot, one look on the map, its legend, the Lines dropdown, the panel and the
+   policy list: 8.3:1 on the map's ground, 6.7:1 on a raised row. Butt ends keep the dot as short as the pattern says. */
+:root { --cilium: #b69cff; --cilium-dash: 8 4 2 4; }
 .banner { margin: 0; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); color: var(--muted); }
 .banner-open { border: 1px dashed var(--open); background: var(--open-bg); color: var(--open); }
 /* The overview's first ask, while netatlas reads only its own cluster: the sentence and Add cluster on one line where
@@ -17,27 +20,36 @@
 .picker-plain summary { border-color: var(--line); background: var(--raised); }
 fieldset.picker-menu { display: flex; flex-direction: column; gap: 2px; padding: 8px; }
 .picker-check { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; cursor: pointer; }
+/* A kind's checkbox in the Lines dropdown: its line keeps its width beside the name, and the row stays one line. */
+.picker-check svg { flex: none; }
+.picker-check:has(> svg) { white-space: nowrap; }
 .toggle { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--muted); font: inherit; cursor: pointer; }
-.toggle-networkpolicy[aria-pressed='true'] { border-color: var(--link); background: var(--button); color: var(--text); }
-.toggle-istio[aria-pressed='true'] { border-color: var(--warn-line); background: var(--warn-bg); color: var(--text); }
 .line-networkpolicy, .line-istio { fill: none; stroke-width: 2; stroke-linecap: round; }
 .line-networkpolicy { stroke: var(--link); }
 .line-istio { stroke: var(--warn-line); stroke-dasharray: 5 5; }
+.line-cilium { fill: none; stroke-width: 2; stroke: var(--cilium); stroke-dasharray: var(--cilium-dash); stroke-linecap: butt; }
 .legend-open { fill: none; stroke: var(--open); stroke-width: 1.5; stroke-dasharray: 3 3; }
 .legend-vulnerable { fill: var(--open); }
 /* The legend's boxes of the restricted states: the green one, and the plain one of a box restricted in part. */
 .legend-restricted { fill: var(--ok-ground); stroke: var(--ok); stroke-width: 1.5px; }
 .legend-part { fill: var(--raised); stroke: var(--line-strong); stroke-width: 1.5px; }
+/* A box's amber mark as the legend quotes it: the box's own small monospace words in its colour. */
+.mark-sample { font-family: var(--mono); font-size: 12px; color: var(--warn); }
 .line-text-networkpolicy { color: var(--link-hover); }
 .line-text-istio { color: var(--warn); }
+.line-text-cilium { color: var(--cilium); }
 /* What Kubescape saw: a dotted line, in the status green when a policy allows the call and in its mark's colour
    otherwise (the arrowheads' colours are PolicyMap's OBSERVED_COLOURS). */
-.toggle-observed[aria-pressed='true'] { border-color: var(--ok); background: var(--ok-bg); color: var(--text); }
 .line-observed { fill: none; stroke: var(--ok); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1 6; }
 .line-observed-uncovered { stroke: var(--open); }
 .line-observed-refused { stroke: var(--refused); }
 .line-observed-not-evaluated { stroke: var(--outside-line); }
 .line-text-observed { color: var(--ok-text); }
+/* A line netatlas cannot tell keeps its kind's pattern, thinner and in the muted text colour. Its sample is always an
+   svg that also carries its kind's class, so the element in the selector makes it win over that class wherever either
+   rule stands. A refused call has no line, so the two never look alike. */
+svg.line-cannot-tell { stroke: var(--muted); stroke-width: 1.25; }
+.line-text-cannot-tell { color: var(--muted); }
 .ok-text { color: var(--ok-text); }
 .warn-text { color: var(--warn); }
 /* The map's box: the canvas, then the bar under it. The canvas never scrolls; the map moves inside it. The box is a
@@ -114,6 +126,8 @@ a.map-node:hover { color: var(--text); border-color: var(--link); }
 .map-edge .react-flow__edge-textbg { fill: var(--bg-deep); }
 .map-edge-networkpolicy .react-flow__edge-text { fill: var(--link-hover); font-family: var(--mono); font-size: 12px; }
 .map-edge-istio .react-flow__edge-text { fill: var(--warn); font-family: var(--mono); font-size: 12px; }
+.map-edge-cilium path.react-flow__edge-path { stroke: var(--cilium); stroke-width: 2; stroke-dasharray: var(--cilium-dash); stroke-linecap: butt; }
+.map-edge-cilium .react-flow__edge-text { fill: var(--cilium); font-family: var(--mono); font-size: 12px; }
 .map-edge-observed path.react-flow__edge-path { stroke: var(--ok); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1 7; }
 .map-edge-observed-uncovered path.react-flow__edge-path { stroke: var(--open); }
 .map-edge-observed-refused path.react-flow__edge-path { stroke: var(--refused); }
@@ -122,5 +136,10 @@ a.map-node:hover { color: var(--text); border-color: var(--link); }
 .map-edge-observed-uncovered .react-flow__edge-text { fill: var(--open); }
 .map-edge-observed-refused .react-flow__edge-text { fill: var(--refused-text); }
 .map-edge-observed-not-evaluated .react-flow__edge-text { fill: var(--muted); }
+/* An edge netatlas cannot tell, in its kind's dash but thin and muted. React Flow's wrapper is a g, and naming it puts
+   these rules above every kind's rule wherever they stand, yet below React Flow's selected and focused edge rules,
+   which still apply on top. */
+g.map-edge-cannot-tell path.react-flow__edge-path { stroke: var(--muted); stroke-width: 1.25; }
+g.map-edge-cannot-tell .react-flow__edge-text { fill: var(--muted); }
 .map-legend { display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); font-size: 13px; }
 

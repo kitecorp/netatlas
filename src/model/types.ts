@@ -27,10 +27,13 @@ export type WatchedKind =
   | 'services'
   | 'gateways'
   | 'gatewayclasses'
-  | 'endpointslices';
+  | 'endpointslices'
+  | 'ciliumnetworkpolicies'
+  | 'ciliumclusterwidenetworkpolicies';
 
 export interface PolicyRef {
-  readonly kind: 'NetworkPolicy' | 'AuthorizationPolicy';
+  readonly kind: 'NetworkPolicy' | 'AuthorizationPolicy' | 'CiliumNetworkPolicy' | 'CiliumClusterwideNetworkPolicy';
+  /** `''` for a CiliumClusterwideNetworkPolicy, which belongs to no namespace. */
   readonly namespace: string;
   readonly name: string;
 }
@@ -66,6 +69,8 @@ export interface PodInfo {
    * is.
    */
   readonly ips: readonly string[];
+  /** `spec.hostNetwork`: such a pod has its node's address, so Cilium sees it as the node and not as a pod. */
+  readonly hostNetwork: boolean;
   readonly istioRevision?: string;
   readonly proxyRole?: ProxyRole;
   /**
@@ -211,6 +216,132 @@ export interface AuthorizationPolicyObject {
   readonly [k: string]: unknown;
 }
 
+// Cilium's policy kinds, cilium.io/v2, with the field names of Cilium's pkg/policy/api. Cilium writes a port as a string
+// and a protocol as any word (ANY, ICMP among them), so both stay strings here and their reader decides what they mean.
+
+/** A port of a `toPorts` entry: a number or a name as a string, up to `endPort`; `0` is every port. */
+export interface CiliumPortProtocol {
+  readonly port?: string;
+  readonly endPort?: number;
+  readonly protocol?: string;
+  readonly [k: string]: unknown;
+}
+
+/** Rules on the requests of a port (HTTP, Kafka, DNS, or a proxy's own protocol), which act per request and not per call. */
+export interface CiliumL7Rules {
+  readonly http?: readonly unknown[];
+  readonly kafka?: readonly unknown[];
+  readonly dns?: readonly unknown[];
+  readonly l7proto?: string;
+  readonly l7?: readonly unknown[];
+  readonly [k: string]: unknown;
+}
+
+export interface CiliumPortRule {
+  readonly ports?: readonly CiliumPortProtocol[];
+  readonly rules?: CiliumL7Rules;
+  readonly serverNames?: readonly string[];
+  readonly terminatingTLS?: { readonly [k: string]: unknown };
+  readonly originatingTLS?: { readonly [k: string]: unknown };
+  readonly listener?: { readonly [k: string]: unknown };
+  readonly [k: string]: unknown;
+}
+
+export interface CiliumICMPRule {
+  readonly fields?: readonly { readonly type: number | string; readonly family?: string; readonly [k: string]: unknown }[];
+  readonly [k: string]: unknown;
+}
+
+/** An address range, written out or taken from a CiliumCIDRGroup, less its `except` ranges. */
+export interface CiliumCIDRRule {
+  readonly cidr?: string;
+  readonly cidrGroupRef?: string;
+  readonly cidrGroupSelector?: LabelSelector;
+  readonly except?: readonly string[];
+  readonly [k: string]: unknown;
+}
+
+/** A Service by name, or the Services a selector picks; `namespace` may be left out. */
+export interface CiliumService {
+  readonly k8sService?: { readonly serviceName?: string; readonly namespace?: string; readonly [k: string]: unknown };
+  readonly k8sServiceSelector?: { readonly selector: LabelSelector; readonly namespace?: string; readonly [k: string]: unknown };
+  readonly [k: string]: unknown;
+}
+
+export interface CiliumFQDNSelector {
+  readonly matchName?: string;
+  readonly matchPattern?: string;
+  readonly [k: string]: unknown;
+}
+
+/** Cilium names a peer group by its cloud provider (`aws`), whose groups it resolves to addresses outside the cluster. */
+export interface CiliumGroups {
+  readonly aws?: { readonly [k: string]: unknown };
+  readonly [k: string]: unknown;
+}
+
+/** What both directions of a rule may hold besides their peers. */
+interface CiliumRuleCommon {
+  readonly toPorts?: readonly CiliumPortRule[];
+  readonly icmps?: readonly CiliumICMPRule[];
+  readonly authentication?: { readonly mode: string; readonly [k: string]: unknown };
+  readonly [k: string]: unknown;
+}
+
+/** One entry of `ingress` or `ingressDeny`. Cilium refuses an entry that names more than one kind of peer. */
+export interface CiliumIngressRule extends CiliumRuleCommon {
+  readonly fromEndpoints?: readonly LabelSelector[];
+  readonly fromRequires?: readonly LabelSelector[];
+  readonly fromEntities?: readonly string[];
+  readonly fromCIDR?: readonly string[];
+  readonly fromCIDRSet?: readonly CiliumCIDRRule[];
+  readonly fromNodes?: readonly LabelSelector[];
+  readonly fromGroups?: readonly CiliumGroups[];
+}
+
+/** One entry of `egress` or `egressDeny`. */
+export interface CiliumEgressRule extends CiliumRuleCommon {
+  readonly toEndpoints?: readonly LabelSelector[];
+  readonly toRequires?: readonly LabelSelector[];
+  readonly toEntities?: readonly string[];
+  readonly toCIDR?: readonly string[];
+  readonly toCIDRSet?: readonly CiliumCIDRRule[];
+  readonly toServices?: readonly CiliumService[];
+  readonly toFQDNs?: readonly CiliumFQDNSelector[];
+  readonly toNodes?: readonly LabelSelector[];
+  readonly toGroups?: readonly CiliumGroups[];
+}
+
+/** One rule of a Cilium policy: the pods (`endpointSelector`) or the nodes (`nodeSelector`) it selects, and what it does to each direction. */
+export interface CiliumRule {
+  readonly endpointSelector?: LabelSelector;
+  readonly nodeSelector?: LabelSelector;
+  readonly ingress?: readonly CiliumIngressRule[];
+  readonly ingressDeny?: readonly CiliumIngressRule[];
+  readonly egress?: readonly CiliumEgressRule[];
+  readonly egressDeny?: readonly CiliumEgressRule[];
+  readonly enableDefaultDeny?: { readonly ingress?: boolean; readonly egress?: boolean; readonly [k: string]: unknown };
+  readonly [k: string]: unknown;
+}
+
+/**
+ * A CiliumNetworkPolicy or a CiliumClusterwideNetworkPolicy, both kept in one list. An object holds its rule in `spec`,
+ * a list of rules in `specs`, or both. The cluster-wide kind belongs to no namespace, so its `metadata.namespace` is `''`.
+ */
+export interface CiliumPolicyObject {
+  readonly apiVersion?: string;
+  readonly kind: 'CiliumNetworkPolicy' | 'CiliumClusterwideNetworkPolicy';
+  readonly metadata: ObjectMeta;
+  readonly spec?: CiliumRule;
+  readonly specs?: readonly CiliumRule[];
+  /** Cilium writes a condition of type `Valid` here, with the reason when it refused the policy. */
+  readonly status?: {
+    readonly conditions?: readonly { readonly type: string; readonly status: string; readonly message?: string; readonly [k: string]: unknown }[];
+    readonly [k: string]: unknown;
+  };
+  readonly [k: string]: unknown;
+}
+
 export interface ServiceEntrySpec {
   readonly hosts: readonly string[];
   readonly addresses?: readonly string[];
@@ -266,6 +397,39 @@ export type MeshSettings =
       readonly defaultServiceExportTo?: readonly string[];
     }
   | { readonly state: 'missing' | 'forbidden' | 'not-installed' | 'unparsable' };
+
+/**
+ * Cilium's settings that change what its policies do, from the ConfigMap `cilium-config`. Each state but `found` means no
+ * setting is known, so a verdict a setting could change cannot be told: `overridden` is a cluster whose Cilium agent
+ * names one of these settings in its own arguments, which win over the ConfigMap.
+ */
+export type CiliumSettings =
+  | {
+      readonly state: 'found';
+      /** `enable-policy`: `always` puts every pod in default deny both ways, `never` enforces no policy. */
+      readonly mode: 'default' | 'always' | 'never';
+      /** `policy-audit-mode`: what a policy would refuse passes and is logged. */
+      readonly audit: boolean;
+      /** `enable-k8s-networkpolicy`: off, Cilium ignores NetworkPolicies. */
+      readonly k8sNetworkPolicy: boolean;
+      /** `enable-non-default-deny-policies`: off, a rule's `enableDefaultDeny` is ignored and read as true. */
+      readonly nonDefaultDeny: boolean;
+      /** `enable-l7-proxy`: the proxy that applies the rules on requests. */
+      readonly l7Proxy: boolean;
+      /** `enable-node-selector-labels`: only with it do `fromNodes` and `toNodes` select nodes. */
+      readonly nodeSelectorLabels: boolean;
+      /** `enable-host-firewall`: only with it do policies on nodes apply. */
+      readonly hostFirewall: boolean;
+      /** `policy-cidr-match-mode` names nodes: address rules then match nodes too. */
+      readonly cidrMatchNodes: boolean;
+      /** `labels` or `label-prefix-file` is set: Cilium may then leave out of its view a label a selector names. */
+      readonly customLabels: boolean;
+      /** `cluster-name`, which Cilium adds to each pod's labels. */
+      readonly clusterName: string;
+      /** `allow-localhost`: `always` lets each node into the pods on it whatever policy says; `policy` leaves that to policy. */
+      readonly allowLocalhost: 'always' | 'policy';
+    }
+  | { readonly state: 'not-installed' | 'forbidden' | 'missing' | 'unparsable' | 'overridden' };
 
 /** A Service as far as waypoints read it: the waypoint its labels may name, and the pods it selects. */
 export interface ServiceInfo {
@@ -366,6 +530,9 @@ export interface ClusterResources {
   readonly gatewayClasses: readonly GatewayClassInfo[] | NotServed;
   /** Every cluster serves EndpointSlices, so a list is all there is to say: empty when none exist or readErrors names the kind. */
   readonly endpointSlices: readonly EndpointSliceInfo[];
+  /** Both of Cilium's kinds in one list; 'not-installed' when the cluster does not serve them, which differs from having none. */
+  readonly ciliumPolicies: readonly CiliumPolicyObject[] | 'not-installed';
+  readonly ciliumSettings: CiliumSettings;
 }
 
 /** One cluster as the views read it: its status, and the last resources read from it (kept while it is unreachable). */

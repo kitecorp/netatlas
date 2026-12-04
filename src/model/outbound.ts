@@ -1,18 +1,20 @@
 // The rows of Outbound, the last part of the Traffic page: each destination outside the cluster, the workloads that may
-// call it by NetworkPolicy and by Istio, the workloads that do call it by their own proxies' reports, and the
-// workloads Kubescape saw call it; and the short list the map's Internet node shows.
+// call it by the network's policies (NetworkPolicies and Cilium's) and by Istio, the workloads that do call it by their
+// own proxies' reports, and the workloads Kubescape saw call it; and the short list the map's Internet node shows.
 import { unreadViewKinds } from './cannot-read';
 import { compareText, workloadIdOf, type PodClass } from './classes';
 import { callerOf, destinationOf, workloadIndex, type Caller, type Destination, type WorkloadIndex } from './destinations';
-import { cannotReadDepends, count, forbidden, formatBytes, formatRequests, joinNames, workloadText } from './format';
+import { cannotReadDepends, count, formatBytes, formatRequests, joinNames, unreadNetworkPolicyKinds, workloadText } from './format';
 import { byOrder } from './graph';
-import { cidrText, netpolEvaluator, type NetpolEvaluator } from './netpol';
+import { cidrText } from './netpol';
+import { allowedAfterDenies, networkEvaluator, type NetworkEvaluator } from './network';
 import { nameOnOtherPortText, uniqueNames } from './observed';
 import { nameKey, nameText, STILL_LEARNING, type OutsideDestination } from './observed-common';
 import {
   entriesSeenFrom,
   istioLayer,
   istioVerdict,
+  isUnsure,
   netpolVerdictOnPorts,
   serviceEntryTargets,
   targetsPerPort,
@@ -134,12 +136,15 @@ const OPEN_LAYERS: ReadonlySet<IstioLayer['kind']> = new Set(['any-domain', 'not
 /** What the rows read about the cluster, worked out once per call. */
 interface Context {
   readonly r: ClusterResources;
-  readonly e: NetpolEvaluator;
+  readonly e: NetworkEvaluator;
   /**
-   * Whether the NetworkPolicies were read. The reader gives a kind it may not list as an empty list, which
-   * reads as no policy, so without them no NetworkPolicy line is a verdict and no address is said reachable.
+   * Whether every network policy kind was read: NetworkPolicies, and Cilium's two where the cluster serves them. The
+   * reader gives a kind it may not list as an empty list, which reads as no policy, so without them no network line is
+   * a verdict and no address is said reachable.
    */
   readonly netpolRead: boolean;
+  /** Each workload's network line where netatlas may not read a network policy kind, naming each it may not read. */
+  readonly netpolUnread: Verdict;
   /** Each workload's classes, by workload id, in id order: the order the view lists workloads that do not call. */
   readonly classes: ReadonlyMap<string, readonly PodClass[]>;
   /** Each workload's `<namespace> / <name>`, by workload id. */
@@ -148,25 +153,25 @@ interface Context {
 }
 
 function contextOf(r: ClusterResources): Context {
-  // The evaluator's own classes, because it finds classes by id (netpol.ts, PolicyIndex).
-  const e = netpolEvaluator(r);
+  // The evaluator's own classes, because it keeps the entries that select each of them and judges any other class afresh.
+  const e = networkEvaluator(r);
   const classes = new Map<string, PodClass[]>();
   for (const c of [...e.classes].sort(byOrder((x) => x.workloadId))) classes.set(c.workloadId, [...(classes.get(c.workloadId) ?? []), c]);
   const layers = new Map(e.classes.map((c) => [c.id, istioLayer(c, r)]));
+  const unread = unreadNetworkPolicyKinds(r);
   return {
     r,
     e,
-    netpolRead: !forbidden(r, 'networkpolicies'),
+    netpolRead: !unread.length,
+    netpolUnread: { outcome: 'depends', text: cannotReadDepends(unread) },
     classes,
     names: new Map(r.pods.map((p) => [workloadIdOf(p), workloadText(p.namespace, p.workload.name)])),
     layer: (c) => layers.get(c.id) ?? istioLayer(c, r),
   };
 }
 
-const NETPOL_UNREAD: Verdict = { outcome: 'depends', text: cannotReadDepends(['networkpolicies']) };
-
 /** A class's NetworkPolicy verdict on a destination served on these ports. */
-const netpolLine = (ctx: Context, c: PodClass, targets: PortTargets): Verdict => (ctx.netpolRead ? netpolVerdictOnPorts(c, ctx.e, targets) : NETPOL_UNREAD);
+const netpolLine = (ctx: Context, c: PodClass, targets: PortTargets): Verdict => (ctx.netpolRead ? netpolVerdictOnPorts(c, ctx.e, targets) : ctx.netpolUnread);
 
 /** What one caller sent to one destination, each per second; `closed` counts its closed connections. */
 interface Sent {
@@ -397,7 +402,8 @@ interface Naming {
  * One row per address block the egress rules that apply name, each with the workloads whose rules name
  * it, each with the ports its own rules open to it, and the ports all of them open. Workloads that
  * reach every address are on the `any` row, so they are not counted here. NetworkPolicies netatlas may
- * not read name no block it knows of.
+ * not read name no block it knows of. The allows are read after the denies, as the map's line to the
+ * Internet is, so that the row and the line say the same.
  */
 function rangeRows(ctx: Context): OutboundRow[] {
   if (!ctx.netpolRead) return [];
@@ -406,11 +412,12 @@ function rangeRows(ctx: Context): OutboundRow[] {
     for (const c of classes) {
       const rules = ctx.e.addresses(c);
       if (rules === 'any') continue;
-      for (const rule of rules) {
-        if (!rule.block) continue;
+      for (const rule of allowedAfterDenies(rules)) {
+        // A row lists who may call the range for certain: a rule netatlas cannot tell holds, or that a deny may refuse, proves no one may.
+        if (!rule.block || rule.cannotTell !== undefined) continue;
         const text = cidrText(rule.block), range = byRange.get(text) ?? { naming: new Map<PodClass, Naming>(), ports: NONE };
         const naming = range.naming.get(c) ?? { policies: [], ports: NONE };
-        naming.policies.push(rule.via.name);
+        if (rule.via) naming.policies.push(rule.via.name);
         naming.ports = union(naming.ports, rule.ports);
         range.naming.set(c, naming);
         range.ports = union(range.ports, rule.ports);
@@ -436,10 +443,13 @@ function rangeRows(ctx: Context): OutboundRow[] {
     }));
 }
 
-/** Whether a class's egress reaches addresses no rule names: no policy restricts it, or a rule with no peers admits every address. */
-function reachesAnyAddress(e: NetpolEvaluator, c: PodClass): boolean {
+/**
+ * Whether a class's egress reaches addresses no rule names: no policy restricts it, or an allow with no peers admits
+ * every address. A rule with no block that names hosts or that netatlas cannot tell holds is not one of every address.
+ */
+function reachesAnyAddress(e: NetworkEvaluator, c: PodClass): boolean {
   const rules = e.addresses(c);
-  return rules === 'any' || rules.some((rule) => rule.block === null);
+  return rules === 'any' || rules.some((rule) => rule.block === null && !rule.deny && !isUnsure(rule));
 }
 
 /**
@@ -448,7 +458,7 @@ function reachesAnyAddress(e: NetpolEvaluator, c: PodClass): boolean {
  * not a destination, so it counts no calls: each call is on the row of where it went.
  */
 function anyRows(ctx: Context): OutboundRow[] {
-  // A NetworkPolicy netatlas may not read could restrict any workload's egress.
+  // A network policy netatlas may not read could restrict any workload's egress.
   if (!ctx.netpolRead) return [];
   const open = [...ctx.classes.values()].flat().filter((c) => reachesAnyAddress(ctx.e, c) && OPEN_LAYERS.has(ctx.layer(c).kind));
   if (!open.length) return [];

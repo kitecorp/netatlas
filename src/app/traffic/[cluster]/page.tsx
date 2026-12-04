@@ -30,8 +30,8 @@ export const dynamic = 'force-dynamic';
 
 type Params = Record<string, string | string[] | undefined>;
 
-/** The Policy map's default lines, both kinds of policy, whose edges the Traffic map lays out with its calls. */
-const BOTH_KINDS = { networkpolicy: true, istio: true, observed: false } as const;
+/** The Policy map's default lines, every kind of policy, Cilium's too, whose edges the Traffic map lays out with its calls. */
+const BOTH_KINDS = { networkpolicy: true, cilium: true, istio: true, observed: false } as const;
 
 /**
  * The Traffic page of one cluster, read top to bottom: the jump list and what the page says about the cluster, once;
@@ -114,7 +114,7 @@ export default async function ClusterTraffic({ params, searchParams }: { params:
             />
             <PolicyMap name={`Traffic map of ${cluster}`} flow={{ ...placed, nodes, edges }} fit="width" hrefs={{}} highlighted={[]} />
             <LegendFold choices={choices}>
-              <TrafficLegend compare={compare} findings={legendFindings(c)} />
+              <TrafficLegend compare={compare} findings={legendFindings(c)} ciliumServed={g.ciliumServed} />
             </LegendFold>
           </MapRoom>
         </TrafficMapPart>

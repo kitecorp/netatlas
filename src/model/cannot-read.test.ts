@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { cannotReadLines, outboundCannotReadLines } from './cannot-read';
+import { CILIUM, withoutCiliumKinds } from './fixtures/cilium';
 import { AMBIENT_SHOP, RECOMMENDER_AT_SERVICE, SHOP, WAYPOINT_SHOP, withPolicies } from './fixtures/shop';
 import type { ClusterResources, WatchedKind } from './types';
 
@@ -94,4 +95,43 @@ it('outboundCannotReadLines: the waypoint kinds and ServiceEntries refused, with
   expect(outboundCannotReadLines(refusingIn(AMBIENT_SHOP, 'gatewayclasses', 'services', 'serviceentries', 'gateways'))).toStrictEqual([
     "Cannot read ServiceEntries: netatlas's role does not allow it.",
   ]);
+});
+
+// A role kept from an earlier release lists neither Cilium kind where the cluster serves cilium.io. Each refused Cilium
+// kind is one more line on every view, after the kinds above, CiliumNetworkPolicies before CiliumClusterwideNetworkPolicies
+// whatever order the reader gave them in. A cluster that does not serve cilium.io has no Cilium kind to refuse.
+it.each<[string, ClusterResources, string[]]>([
+  ['CiliumNetworkPolicies refused', refusingIn(CILIUM, 'ciliumnetworkpolicies'), ["Cannot read CiliumNetworkPolicies: netatlas's role does not allow it."]],
+  [
+    'both Cilium kinds refused, given cluster-wide first',
+    refusingIn(CILIUM, 'ciliumclusterwidenetworkpolicies', 'ciliumnetworkpolicies'),
+    ["Cannot read CiliumNetworkPolicies: netatlas's role does not allow it.", "Cannot read CiliumClusterwideNetworkPolicies: netatlas's role does not allow it."],
+  ],
+  [
+    'both Cilium kinds, Sidecars and NetworkPolicies refused, in another order',
+    refusingIn(CILIUM, 'ciliumclusterwidenetworkpolicies', 'ciliumnetworkpolicies', 'sidecars', 'networkpolicies'),
+    [
+      "Cannot read NetworkPolicies: netatlas's role does not allow it.",
+      "Cannot read Sidecars: netatlas's role does not allow it.",
+      "Cannot read CiliumNetworkPolicies: netatlas's role does not allow it.",
+      "Cannot read CiliumClusterwideNetworkPolicies: netatlas's role does not allow it.",
+    ],
+  ],
+  ['both Cilium kinds readable', refusingIn(CILIUM), []],
+  ['a cluster that does not serve cilium.io, NetworkPolicies refused', refusingIn(withoutCiliumKinds(CILIUM), 'networkpolicies'), ["Cannot read NetworkPolicies: netatlas's role does not allow it."]],
+])('cannotReadLines in a cluster that runs Cilium: %s', (_name, r, expected) => {
+  expect(cannotReadLines(r)).toStrictEqual(expected);
+});
+
+// Cilium's policies restrict where a pod's calls go, so Outbound names a refused Cilium kind as well.
+it.each<[string, ClusterResources, string[]]>([
+  ['CiliumClusterwideNetworkPolicies refused', refusingIn(CILIUM, 'ciliumclusterwidenetworkpolicies'), ["Cannot read CiliumClusterwideNetworkPolicies: netatlas's role does not allow it."]],
+  [
+    'both Cilium kinds refused, given cluster-wide first',
+    refusingIn(CILIUM, 'ciliumclusterwidenetworkpolicies', 'ciliumnetworkpolicies'),
+    ["Cannot read CiliumNetworkPolicies: netatlas's role does not allow it.", "Cannot read CiliumClusterwideNetworkPolicies: netatlas's role does not allow it."],
+  ],
+  ['both Cilium kinds readable', refusingIn(CILIUM), []],
+])('outboundCannotReadLines in a cluster that runs Cilium: %s', (_name, r, expected) => {
+  expect(outboundCannotReadLines(r)).toStrictEqual(expected);
 });

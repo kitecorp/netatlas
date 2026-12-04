@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ensureManyWorkloads, MANY_NAMESPACE, removeManyWorkloads } from './many-workloads';
-import { coveredAtStart, enterFullScreen, layoutCookie, openSettled, pageWidths, placeOnCanvas, setLayoutCookie, settled, underDrawer, WIDE } from './map';
+import { near } from './frame';
+import { coveredAtStart, enterFullScreen, layoutCookie, lineCheckbox, linesGroup, linesSummary, openLines, openSettled, pageWidths, placeOnCanvas, setLayoutCookie, settled, underDrawer, WIDE } from './map';
 
 // Two views of one cluster's map: the Map, its boxes and lines, and the Grid, its workloads as tiles by namespace. A
 // cluster whose map has a line starts in the Map and one with none in the Grid, until the person picks one for it.
@@ -13,6 +14,7 @@ const CART = 'shop/Deployment/cart';
 const SERVER = 'traffic/Deployment/server';
 const FULL = { width: 1256, height: 610 };
 const PHONE = { width: 390, height: 844 };
+const LAPTOP = { width: 1280, height: 800 };
 const GRID_SIZES = [
   { width: 1440, height: 900 },
   { width: 1080, height: 800 },
@@ -164,7 +166,8 @@ test.describe('the View switch and the Grid', () => {
       await openSettled(page, ATLAS_B, WIDE);
       await expect(shownLink(page, CART)).toContainText('2 in · 2 out');
 
-      await page.getByRole('button', { name: 'Istio', exact: true }).click();
+      await openLines(page);
+      await lineCheckbox(page, 'Istio').click();
       await expect(shownLink(page, CART)).toContainText('1 in · 1 out');
     });
 
@@ -372,12 +375,12 @@ test.describe('the View switch and the Grid', () => {
     expect(Math.abs(phoneControl - phoneView)).toBeLessThanOrEqual(4);
   });
 
-  // The focus order is the toolbar's order: View, Full screen, Namespaces, the kinds of line, the panel's control.
+  // The focus order is the toolbar's order: View, Full screen, Namespaces, Lines, the panel's control.
   test('Tab from Map goes through the toolbar in its order', async ({ page }) => {
     await openSettled(page, ATLAS_B, WIDE);
     await viewButton(page, 'Map').focus();
 
-    for (const name of ['Grid', 'Full screen', /^Namespaces: /, 'NetworkPolicy', 'Istio', 'Kubescape saw', 'Workload panel']) {
+    for (const name of ['Grid', 'Full screen', /^Namespaces: /, /^Lines: /, 'Workload panel']) {
       await page.keyboard.press('Tab');
       await expect(page.locator(':focus')).toHaveAccessibleName(name);
     }
@@ -388,12 +391,36 @@ test.describe('the View switch and the Grid', () => {
     await openSettled(page, ATLAS_B, WIDE);
     await expectView(page, 'Map');
 
-    await page.getByRole('button', { name: 'NetworkPolicy', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'NetworkPolicy', exact: true })).toHaveAttribute('aria-pressed', 'false');
-    await page.getByRole('button', { name: 'Istio', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Istio', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await openLines(page);
+    await lineCheckbox(page, 'NetworkPolicy').click();
+    await expect(lineCheckbox(page, 'NetworkPolicy')).not.toBeChecked();
+    await lineCheckbox(page, 'Istio').click();
+    await expect(lineCheckbox(page, 'Istio')).not.toBeChecked();
     await expect(page.getByRole('application').getByLabel(/^From /)).toHaveCount(0);
 
     await expectView(page, 'Map');
+  });
+
+  // The Lines dropdown takes the room of the three switches it replaced, so a laptop's toolbar keeps one row.
+  test('at 1280 by 800, the Namespaces and Lines summaries share a row with the Full screen button', async ({ page }) => {
+    await openSettled(page, ATLAS_B, LAPTOP);
+    const top = async (locator: Locator) => (await locator.boundingBox())?.y ?? Number.NaN;
+    const full = await top(page.getByRole('button', { name: 'Full screen', exact: true }));
+    const namespaces = await top(page.locator('summary').filter({ hasText: /^Namespaces: / }));
+    const lines = await top(linesSummary(page));
+
+    expect([near(namespaces - full, 0, 4), near(lines - full, 0, 4)]).toStrictEqual([0, 0]);
+  });
+
+  test('at 390 by 844 the Lines summary shows, and opened, its menu ends inside the window and the page does not scroll sideways', async ({ page }) => {
+    await openSettled(page, ATLAS_B, PHONE);
+
+    await expect(linesSummary(page)).toBeVisible();
+    expect(await pageWidths(page)).toStrictEqual([PHONE.width, PHONE.width]);
+
+    await openLines(page);
+    const menu = (await linesGroup(page).boundingBox()) ?? { x: Number.NaN, width: Number.NaN };
+    expect(menu.x + menu.width, "the right edge of the open Lines menu, against the window's 390 px").toBeLessThanOrEqual(PHONE.width);
+    expect(await pageWidths(page)).toStrictEqual([PHONE.width, PHONE.width]);
   });
 });

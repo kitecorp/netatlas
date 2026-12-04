@@ -21,6 +21,7 @@ const pod = (namespace: string, app: string): PodInfo => ({
   containers: ['app'],
   initContainers: [],
   ips: [],
+  hostNetwork: false,
 });
 
 /** `open` workloads no policy selects, and one workload `web` that `policies` NetworkPolicies select. */
@@ -43,6 +44,8 @@ function cluster(namespace: string, open: number, policies: number, enforcer: Cl
     gateways: 'not-installed',
     gatewayClasses: 'not-installed',
     endpointSlices: [],
+    ciliumPolicies: 'not-installed',
+    ciliumSettings: { state: 'not-installed' },
   };
 }
 

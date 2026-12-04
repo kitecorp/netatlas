@@ -238,6 +238,7 @@ it('every setup-buildx step starts BuildKit from an image named by version and d
     { step: 'ci.yml package docker/setup-buildx-action', pinned: true },
     { step: 'ci.yml e2e docker/setup-buildx-action', pinned: true },
     { step: 'ci.yml ambient docker/setup-buildx-action', pinned: true },
+    { step: 'ci.yml cilium docker/setup-buildx-action', pinned: true },
     { step: 'release.yml release docker/setup-buildx-action', pinned: true },
   ]);
 });
@@ -258,7 +259,7 @@ function linesUnderGithub(text: string, at = '.github'): string[] {
 // The ticket's own sweeps: git grep -n over .github for setup-buildx-action and driver-opts print as many lines, one
 // per step, and for buildx-stable, the tag the builder image had, print nothing.
 it('as many lines under .github name driver-opts as name setup-buildx-action, and none names buildx-stable', () => {
-  expect([linesUnderGithub('setup-buildx-action').length, linesUnderGithub('driver-opts').length, linesUnderGithub('buildx-stable')]).toStrictEqual([4, 4, []]);
+  expect([linesUnderGithub('setup-buildx-action').length, linesUnderGithub('driver-opts').length, linesUnderGithub('buildx-stable')]).toStrictEqual([5, 5, []]);
 });
 
 const setsUpQemu = (step: Step) => step.uses?.startsWith('docker/setup-qemu-action@') ?? false;

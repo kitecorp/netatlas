@@ -4,6 +4,7 @@ import { MARK_DOT_WIDTH, MARK_SHIELD_WIDTH, NODE_INNER_WIDTH, wrappedLines } fro
 import type { ClusterGraph, GraphEdge, WorkloadNode } from './graph';
 import { noAllowPolicyText, refusersPhrase } from './istio';
 import type { Point } from './label-spots';
+import type { LineKind } from './line-kinds';
 import { addressText, OBSERVED_WORDS, oneOfWorkloads, type ObservedLine, type ObservedMark, type OutsideDestination } from './observed-common';
 import { readableNames } from './readable-names';
 import { restrictedState } from './restricted';
@@ -30,6 +31,11 @@ interface EdgeBase {
   readonly ariaLabel: string;
   /** The line the layout routed for this edge, on the whole map, from the caller's box to the callee's (`layoutFlow`, `withRoutes`). */
   readonly route?: readonly Point[];
+  /**
+   * A policy's line netatlas cannot tell (GraphEdge `cannotTell`), so the map draws it apart; absent on a sure line, and
+   * on every line Traffic measured or Kubescape saw.
+   */
+  readonly cannotTell?: true;
 }
 
 /** A call Kubescape saw, which always carries how it compares with the policies now. */
@@ -43,7 +49,7 @@ export interface ObservedFlowEdge extends EdgeBase {
  * the policies, absent while the comparison is off), or Kubescape saw it.
  */
 export type FlowEdge =
-  | (EdgeBase & { readonly kind: 'networkpolicy' | 'istio'; readonly mark?: undefined })
+  | (EdgeBase & { readonly kind: 'networkpolicy' | 'cilium' | 'istio'; readonly mark?: undefined })
   | (EdgeBase & { readonly kind: 'traffic'; readonly mark?: TrafficMark })
   | ObservedFlowEdge;
 
@@ -56,7 +62,7 @@ export interface Flow {
 export interface FlowOptions {
   readonly hidden: ReadonlySet<string>;
   /** The lines drawn: what each kind of policy allows, and what Kubescape saw. */
-  readonly show: { readonly networkpolicy: boolean; readonly istio: boolean; readonly observed: boolean };
+  readonly show: Readonly<Record<LineKind, boolean>>;
   /** Draws the Internet node even when no edge reaches it: a cluster with a traffic source always has it. */
   readonly outside?: boolean;
   /**
@@ -95,6 +101,18 @@ export const spokenMark = (mark: string): string => (mark === RESTRICTED_VULNERA
 
 /** The room a mark's sign takes before its first line: the red dot of either vulnerable mark, or the shield. */
 const markIndent = (mark: string): number => (mark === VULNERABLE_MARK || mark === RESTRICTED_VULNERABLE_MARK ? MARK_DOT_WIDTH : mark === RESTRICTED_MARK ? MARK_SHIELD_WIDTH : 0);
+
+/** The Policy map's legend entry for the Cilium line, after Istio's. */
+export const CILIUM_LEGEND = 'a Cilium policy allows it';
+/** The Policy map's legend entry for a line netatlas cannot tell, after Cilium's: such a line is drawn in its kind's pattern, thin and grey. */
+export const CANNOT_TELL_LEGEND = "netatlas cannot tell whether it is allowed: a rule it does not evaluate decides it. The line keeps its kind's pattern, thin and grey";
+/** The mark of a workload with a call netatlas cannot tell (WorkloadNode `cannotTell`), before the vulnerable mark. */
+export const NOT_ALL_EVALUATED_MARK = 'not all evaluated';
+export const NOT_ALL_EVALUATED_LEGEND = 'not all evaluated: a rule netatlas does not evaluate decides some of its calls, and its panel says which';
+
+/** The legend's open line; it names Cilium's policies only where the cluster serves Cilium's kinds. */
+export const openLegendText = (ciliumServed: boolean): string =>
+  `open: no ${ciliumServed ? 'NetworkPolicy, Cilium policy or' : 'NetworkPolicy or'} ALLOW AuthorizationPolicy restricts who may call it`;
 
 /** The Policy map's legend line, after the open one, for a workload open except through its waypoint (WorkloadNode `exceptWaypoint`). */
 export const EXCEPT_WAYPOINT_LEGEND = 'open except through its waypoint: a policy at its waypoint decides calls to its Service, and nothing restricts calls that skip the waypoint';
@@ -145,7 +163,7 @@ export function meshSub(w: WorkloadNode): string {
   return w.open ? `${pods} · open` : `${pods} · in the mesh`;
 }
 
-const KIND_TEXT = { networkpolicy: 'a NetworkPolicy', istio: 'an Istio AuthorizationPolicy' } as const;
+const KIND_TEXT = { networkpolicy: 'a NetworkPolicy', cilium: 'a Cilium policy', istio: 'an Istio AuthorizationPolicy' } as const;
 
 /** What a workload's box says under its name; a policy kind netatlas may not read is never "no policy". */
 function subOf(w: WorkloadNode): string {
@@ -214,8 +232,15 @@ export function toFlow(g: ClusterGraph, o: FlowOptions, observed?: ObservedLines
   const nameOf = (id: string) => (id === OUTSIDE ? 'Internet' : (names.get(id) ?? id));
   const visible = (id: string) => id === OUTSIDE || byId.has(id);
   const drawn = g.edges.filter((e) => o.show[e.kind] && visible(e.from) && visible(e.to));
-  // An Istio edge no ALLOW policy decides is allowed by no policy: it says why Istio lets the call in.
-  const allowedBy = (e: GraphEdge) => (e.kind === 'istio' && !e.via.length ? noAllowPolicyText(nameOf(e.to), e.mayRefuse ?? []) : `allowed by ${KIND_TEXT[e.kind]}`);
+  // An Istio edge no ALLOW policy decides is allowed by no policy: it says why Istio lets the call in. An unsure edge is
+  // allowed by no policy for certain: it says which kind of policy may allow it, since its look is that kind's pattern
+  // thinned, and why netatlas cannot tell.
+  const allowedBy = (e: GraphEdge) =>
+    e.cannotTell !== undefined
+      ? `netatlas cannot tell whether ${KIND_TEXT[e.kind]} allows it: ${e.cannotTell}`
+      : e.kind === 'istio' && !e.via.length
+        ? noAllowPolicyText(nameOf(e.to), e.mayRefuse ?? [])
+        : `allowed by ${KIND_TEXT[e.kind]}`;
   const ariaLabel = (e: GraphEdge) =>
     [`From ${nameOf(e.from)} to ${nameOf(e.to)}`, e.label, allowedBy(e), ...(e.depends ? [e.depends] : []), ...(e.plainText ? [e.plainText] : []), ...(e.way ? [e.way] : [])].join(', ');
   const nodes: FlowNode[] = shown.flatMap((n) => [
@@ -224,8 +249,13 @@ export function toFlow(g: ClusterGraph, o: FlowOptions, observed?: ObservedLines
       const vulnerable = o.vulnerable?.has(w.id) ?? false;
       const state = restrictedState(w, vulnerable, g.unreadable);
       // A workload restricted both ways has nothing loose to mark, so its one mark says how it is restricted.
+      // The vulnerable mark is about the workload, not its policies, so it stays last.
       const marks =
-        state === 'restricted' ? [RESTRICTED_MARK] : state === 'vulnerable' ? [RESTRICTED_VULNERABLE_MARK] : [...marksOf(w), ...(w.open && vulnerable ? [VULNERABLE_MARK] : [])];
+        state === 'restricted'
+          ? [RESTRICTED_MARK]
+          : state === 'vulnerable'
+            ? [RESTRICTED_VULNERABLE_MARK]
+            : [...marksOf(w), ...(w.cannotTell.length ? [NOT_ALL_EVALUATED_MARK] : []), ...(w.open && vulnerable ? [VULNERABLE_MARK] : [])];
       const sub = subOf(w);
       // The Traffic page lays out these boxes too and writes its own lines in them, so a box holds the lines of whichever view shows more.
       const lines = Math.max(boxLines({ label: w.name, sub, marks }), boxLines({ label: w.name, sub: meshSub(w), marks: trafficMarks(marks) }));
@@ -244,7 +274,15 @@ export function toFlow(g: ClusterGraph, o: FlowOptions, observed?: ObservedLines
   return {
     nodes,
     edges: [
-      ...drawn.map((e, i): FlowEdge => ({ id: `edge-${i}`, source: e.from, target: e.to, kind: e.kind, label: e.label, ariaLabel: ariaLabel(e) })),
+      ...drawn.map((e, i): FlowEdge => ({
+        id: `edge-${i}`,
+        source: e.from,
+        target: e.to,
+        kind: e.kind,
+        label: e.cannotTell === undefined ? e.label : `${e.label} · cannot tell`,
+        ariaLabel: ariaLabel(e),
+        ...(e.cannotTell === undefined ? {} : { cannotTell: true as const }),
+      })),
       ...seen.map((l, i) => observedEdge(l, `edge-${drawn.length + i}`, workloadName, observed?.outside ?? [])),
     ],
     counts: {
@@ -267,9 +305,9 @@ const list = (v: string) => new Set(v.split(',').map((s) => s.trim()).filter(Boo
 
 /**
  * The map's state from its URL. `ns` lists the namespaces shown (by default every one but
- * `defaultHidden`), `show` the lines drawn (by default both kinds of policy; what Kubescape saw only
- * when it is named), `w` the workload the side panel shows, and `q` the search. A parameter given
- * twice counts once, by its first value.
+ * `defaultHidden`), `show` the lines drawn (by default every kind of policy, Cilium's too; what
+ * Kubescape saw only when it is named; once `show` is given, only the kinds it names), `w` the workload
+ * the side panel shows, and `q` the search. A parameter given twice counts once, by its first value.
  */
 export function mapState(params: Readonly<Record<string, string | string[] | undefined>>, namespaces: readonly string[], defaultHidden: ReadonlySet<string>): MapState {
   const ns = firstValue(params.ns), show = firstValue(params.show), w = firstValue(params.w);
@@ -277,7 +315,12 @@ export function mapState(params: Readonly<Record<string, string | string[] | und
   const kinds = show === undefined ? undefined : list(show);
   return {
     hidden: new Set(namespaces.filter((n) => (shown ? !shown.has(n) : defaultHidden.has(n)))),
-    show: { networkpolicy: kinds?.has('networkpolicy') ?? true, istio: kinds?.has('istio') ?? true, observed: kinds?.has('observed') ?? false },
+    show: {
+      networkpolicy: kinds?.has('networkpolicy') ?? true,
+      cilium: kinds?.has('cilium') ?? true,
+      istio: kinds?.has('istio') ?? true,
+      observed: kinds?.has('observed') ?? false,
+    },
     ...(w ? { selected: w } : {}),
     query: firstValue(params.q)?.trim() ?? '',
   };

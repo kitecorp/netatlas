@@ -1,7 +1,8 @@
-import { POLICIES_ADD_UP, selectedByParts, type PolicyEffect } from '@/model/policy-effect';
+import { CILIUM_ADDS_UP, POLICIES_ADD_UP, selectedByParts, type PolicyEffect } from '@/model/policy-effect';
 
 /**
- * Above the editor: the NetworkPolicies that select the workload now, each linking to its editor, that a create adds to them, and the mesh's
+ * Above the editor: the NetworkPolicies that select the workload now, each linking to its editor, that a create adds to
+ * them and to the Cilium policies that select it too, and the mesh's
  * sentences, which warn before anything is created and leave Create policy offered: the person decides. Where netatlas
  * may not read the NetworkPolicies, the line that says so stands in place of who selects the workload.
  */
@@ -30,6 +31,7 @@ export function AgainstThePolicies({
             )}
         </p>
         <p className="muted">{POLICIES_ADD_UP}</p>
+        {effect.ciliumAddsUp ? <p className="muted">{CILIUM_ADDS_UP}</p> : null}
       </div>
       {effect.meshGaps.length ? (
         <div className="suggestion-head" role="alert">

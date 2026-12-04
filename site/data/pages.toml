@@ -18,7 +18,11 @@ description = 'Who runs netatlas.dev, which request data its host receives when 
 
 ['docs/policy-map.html']
 title = 'Kubernetes network policy viewer and map · netatlas'
-description = 'See which workload may call which, by NetworkPolicy and by Istio AuthorizationPolicy, on one map per cluster, with the workloads nothing protects marked.'
+description = 'See which workload may call which, by NetworkPolicy, Cilium policy and Istio, on one map per cluster, with the workloads nothing protects marked.'
+
+['docs/cilium-network-policies.html']
+title = 'CiliumNetworkPolicy viewer: what Cilium allows · netatlas'
+description = "See what CiliumNetworkPolicies and cluster-wide ones allow beside your NetworkPolicies, how Cilium's mode changes it, and where netatlas cannot tell."
 
 ['docs/istio-authorization-policies.html']
 title = 'Istio AuthorizationPolicy viewer: who gets in · netatlas'
@@ -34,7 +38,7 @@ description = 'Connect netatlas to Prometheus and see each call between workload
 
 ['docs/outbound.html']
 title = 'Kubernetes egress: what calls outside the cluster · netatlas'
-description = "List every destination outside each cluster, which workloads may call it by NetworkPolicy and by Istio, and which ones did, from Istio's metrics."
+description = "List each destination outside a cluster, which workloads may call it by NetworkPolicy, Cilium policy and Istio, and which did, from Istio's metrics."
 
 ['docs/mesh-egress.html']
 title = 'Egress policies that block istiod or DNS · netatlas'

@@ -5,18 +5,19 @@
 // here is what it saw while it learned, and an empty one is "none seen while Kubescape learned", with the window.
 import { blockAdmits } from './cidr';
 import { compareText, OUTSIDE, workloadIdOf, type PodClass } from './classes';
-import { count, forbidden, joinNames, workloadText } from './format';
+import { count, forbidden, joinNames, unreadNetworkPolicyKinds, workloadText } from './format';
 import { HIDDEN, type ClusterGraph, type DetailLine, type GraphEdge, type WorkloadNode } from './graph';
 import { ANY_REQUEST, enforcedPolicies, evaluateAuthorizationPolicies, type IstioResult } from './istio';
 import { isAbout, ISTIO_CONTAINERS, type Unreadable } from './kubescape';
 import { isKubeDns, ISTIOD_XDS, KUBE_DNS_TEXT, servesIstiod } from './mesh-egress';
-import { NAMESPACE_NAME, netpolEvaluator, type NetpolEvaluator } from './netpol';
+import { NAMESPACE_NAME } from './netpol';
+import { networkEvaluator, type NetworkEvaluator } from './network';
 import { addressText, nameKey, OBSERVED_WORDS, oneOfWorkloads, sawTheNameText, STILL_LEARNING, UNTIL, type ObservedLine, type ObservedMark, type OutsideDestination } from './observed-common';
 import { istioLayer, istioVerdict, netpolVerdict, type Outcome } from './outbound-mode';
 import { admits, isProtocol, NONE, union } from './ports';
 import { PROFILE_TOO_LARGE, type ConnectionsData, type Neighbour, type ProfileRecord } from './profiles';
 import { matchesSelector } from './selectors';
-import { classPairs } from './traffic';
+import { classPairs, isNetworkLine } from './traffic';
 import type { ClusterResources, LabelSelector, Labels, PodInfo, Protocol } from './types';
 
 // The marks, their words, a line and an outside destination live in observed-common.ts, which the map's flow and the
@@ -191,11 +192,16 @@ const layerOf = (outcomes: readonly (Outcome | 'open')[]): Layer => ({
   cannot: outcomes.some((o) => o === 'depends'),
 });
 
-function netpolBetween(r: ClusterResources, e: NetpolEvaluator, from: string, to: string, protocol: Protocol, port: number): Layer {
-  if (forbidden(r, 'networkpolicies')) return CANNOT;
-  const pairs = classPairs(from, to, e);
-  const covers = pairs.some(([ca, cb]) => e.egress(ca, cb).restrictedBy.length > 0 || e.ingress(cb, ca).restrictedBy.length > 0);
-  return { covers, refuses: covers && pairs.every(([ca, cb]) => !admits(e.between(ca, cb), port, protocol)), cannot: false };
+/**
+ * The network's policies on one call: refused where every class pair refuses its port for certain, and cannot be
+ * evaluated where no pair lets it through for certain and some may.
+ */
+function netpolBetween(r: ClusterResources, e: NetworkEvaluator, from: string, to: string, protocol: Protocol, port: number): Layer {
+  if (unreadNetworkPolicyKinds(r).length) return CANNOT;
+  const pairs = classPairs(from, to, e).map(([ca, cb]) => e.pair(ca, cb));
+  const covers = pairs.some((p) => p.covered);
+  const sure = pairs.some((p) => admits(p.sure, port, protocol)), maybe = pairs.some((p) => admits(p.maybe, port, protocol));
+  return { covers, refuses: covers && !sure && !maybe, cannot: !sure && maybe };
 }
 
 function istioBetween(r: ClusterResources, istio: IstioResult, from: string, to: string): Layer {
@@ -212,13 +218,13 @@ function istioBetween(r: ClusterResources, istio: IstioResult, from: string, to:
 }
 
 /** As Outbound judges an address: the caller's egress rules for that address and port, and its Istio layer, which knows no host here. */
-function towardAddress(r: ClusterResources, e: NetpolEvaluator, from: string, address: string, protocol: Protocol, port: number): Layer[] {
+function towardAddress(r: ClusterResources, e: NetworkEvaluator, from: string, address: string, protocol: Protocol, port: number): Layer[] {
   const classes = e.classes.filter((c) => c.workloadId === from);
   const target = { addresses: [address], port: { number: port, protocol } };
   // netpolVerdict says `any` where no policy restricts the class's egress and where a rule with no peers admits the
   // port; only the second is a policy that covers the call.
   const netpolOutcome = (c: PodClass) => (e.addresses(c) === 'any' ? 'open' : netpolVerdict(c, e, target).outcome);
-  const netpol = forbidden(r, 'networkpolicies') ? CANNOT : layerOf(classes.map(netpolOutcome));
+  const netpol = unreadNetworkPolicyKinds(r).length ? CANNOT : layerOf(classes.map(netpolOutcome));
   // An outbound mode that lets any domain out is no policy that covers the call; REGISTRY_ONLY's list is.
   const istio = layerOf(classes.map((c) => istioVerdict(istioLayer(c, r), null, c.namespace).outcome).map((o) => (o === 'any' ? 'open' : o)));
   return [netpol, istio];
@@ -230,7 +236,7 @@ function towardAddress(r: ClusterResources, e: NetpolEvaluator, from: string, ad
  * panel name the marks in this order (docs/connections.md, "Its four looks"), so a call never reads better than its
  * worst layer.
  */
-export function judgeObserved(r: ClusterResources, e: NetpolEvaluator, istio: IstioResult, call: { from: string; to: string | { address: string }; protocol: string; port: number }): ObservedMark {
+export function judgeObserved(r: ClusterResources, e: NetworkEvaluator, istio: IstioResult, call: { from: string; to: string | { address: string }; protocol: string; port: number }): ObservedMark {
   const { from, to, protocol, port } = call;
   // A NetworkPolicy's port names TCP, UDP or SCTP only, so a call on another protocol cannot be compared with one.
   if (!isProtocol(protocol)) return 'not-evaluated';
@@ -595,7 +601,7 @@ type Judged<T> = T & { readonly mark: ObservedMark };
 interface Model {
   readonly x: Index;
   readonly g: ClusterGraph;
-  readonly e: NetpolEvaluator;
+  readonly e: NetworkEvaluator;
   readonly visible: (id: string) => boolean;
   readonly calls: readonly Judged<Call>[];
   readonly out: readonly Judged<AddressCall>[];
@@ -701,22 +707,25 @@ function seenCallsOf(m: Model, id: string): SeenCall[] {
 /**
  * The calls a policy names that the record does not hold, for a workload Kubescape watched from the start, on the side its
  * own policies restrict: the callers its ingress policies or ALLOW AuthorizationPolicies let in, and the workloads its
- * egress policies let it reach. A NetworkPolicy's line counts as seen when a call on one of its ports was; an Istio line,
- * which names no port netatlas compares, when any call between the two was. None where the record names a peer by labels
+ * egress policies let it reach. A NetworkPolicy's or Cilium policy's line counts as seen when a call on one of its ports
+ * was; an Istio line, which names no port netatlas compares, when any call between the two was. None where the record names a peer by labels
  * no running workload has: that peer may be the caller of a line, whose labels changed since, so its absence proves nothing.
  */
 function allowedNotSeenOf(m: Model, w: Workload, state: RecordState): DetailLine[] | null {
   if (state.kind !== 'complete' || m.seen.unmatched.has(w.node.id)) return null;
   const { id, namespace, restrictedBy } = w.node;
   const intoIt = (edge: GraphEdge) => edge.to === id && (edge.kind === 'istio' ? edge.via.length > 0 : restrictedBy.ingress.length > 0);
-  const outOfIt = (edge: GraphEdge) => edge.from === id && edge.kind === 'networkpolicy' && restrictedBy.egress.length > 0;
+  const outOfIt = (edge: GraphEdge) => edge.from === id && isNetworkLine(edge.kind) && restrictedBy.egress.length > 0;
   const isSeen = (edge: GraphEdge) => {
     const between = m.calls.filter((c) => c.from === edge.from && c.to === edge.to);
     if (edge.kind === 'istio') return between.length > 0;
     const ports = classPairs(edge.from, edge.to, m.e).reduce((p, [ca, cb]) => union(p, m.e.between(ca, cb)), NONE);
     return between.some((c) => admits(ports, c.port, c.protocol));
   };
-  const named = m.g.edges.filter((edge) => edge.from !== OUTSIDE && edge.to !== OUTSIDE && edge.from !== edge.to && (intoIt(edge) || outOfIt(edge)) && !isSeen(edge));
+  // A line netatlas cannot tell names no call the policies allow for certain, so its absence from the record says nothing.
+  const named = m.g.edges.filter(
+    (edge) => edge.cannotTell === undefined && edge.from !== OUTSIDE && edge.to !== OUTSIDE && edge.from !== edge.to && (intoIt(edge) || outOfIt(edge)) && !isSeen(edge),
+  );
   return listed(
     named.map((edge): Listed => {
       const peer = edge.to === id ? edge.from : edge.to;
@@ -775,7 +784,7 @@ export function observedModel(
   /** The line above the records for the unreadable ones no workload's panel names; null when there are none. */
   unshownUnreadable: string | null;
 } {
-  const x = indexOf(r, g), e = netpolEvaluator(r), istio = evaluateAuthorizationPolicies(r);
+  const x = indexOf(r, g), e = networkEvaluator(r), istio = evaluateAuthorizationPolicies(r);
   const seen: Seen = { calls: new Map(), out: new Map(), in: new Map(), apart: new Map(), selectors: new Map(), unmatched: new Set() };
   const recorded = [...x.workloads.values()].map((w): Recorded => {
     const rec = recordsOf(w, data);

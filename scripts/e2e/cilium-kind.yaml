@@ -1,0 +1,10 @@
+# The kind cluster netatlas-cilium (scripts/e2e/cilium.sh), as Cilium's kind guide for 1.20 gives it
+# (https://docs.cilium.io/en/v1.20/installation/kind/), with one node: kind's own network plugin is left out, so Cilium
+# is the cluster's only one and enforces every policy. Kind lets pods run on the control-plane node when it is the only
+# node. The node is not Ready until Cilium runs, which is why cilium.sh creates the cluster without waiting for it.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+networking:
+  disableDefaultCNI: true

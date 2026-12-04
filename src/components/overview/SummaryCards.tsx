@@ -1,7 +1,7 @@
-import { totalNote, type OverviewTotals } from '@/model/overview';
+import { policyKindsText, totalNote, type OverviewRow, type OverviewTotals } from '@/model/overview';
 
 /** The four cards above the cluster table. Workloads, policies and open workloads count the reachable clusters only. */
-export function SummaryCards({ totals }: { totals: OverviewTotals }) {
+export function SummaryCards({ totals, rows }: { totals: OverviewTotals; rows: readonly OverviewRow[] }) {
   const reachable = totals.clusters - totals.unreachable;
   return (
     <div className="cards">
@@ -18,7 +18,7 @@ export function SummaryCards({ totals }: { totals: OverviewTotals }) {
       <div className="card">
         <span className="card-label">Policies</span>
         <b className="card-value">{totals.policies.value}</b>
-        <span className="card-note">{totalNote(totals.policies, 'NetworkPolicy and Istio')}</span>
+        <span className="card-note">{totalNote(totals.policies, policyKindsText(rows))}</span>
       </div>
       <div className="card card-open">
         <span className="card-label">Open</span>

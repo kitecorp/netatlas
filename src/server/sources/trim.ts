@@ -18,6 +18,7 @@ import { parse } from 'yaml';
 import { canonicalAddress } from '@/model/cidr';
 import { isRecord } from '@/model/is-record';
 import { isIstiod } from '@/model/istio-proxies';
+import { CILIUM_ENV_PREFIX, CILIUM_SETTING_KEYS, type CiliumConfig } from '@/model/snapshot';
 import type {
   EndpointSliceInfo,
   GatewayClassInfo,
@@ -119,6 +120,8 @@ export function trimPod(p: V1Pod): RawPod {
     containers: [...(p.spec?.containers ?? []), ...(p.spec?.initContainers ?? [])].map((c) => c.name),
     initContainers: (p.spec?.initContainers ?? []).map((c) => c.name),
     ips: ipsOf(p),
+    // Kubernetes reads an absent field as false.
+    hostNetwork: p.spec?.hostNetwork ?? false,
     ...(istioRevision && { istioRevision }),
     ...(proxyRole && { proxyRole }),
     ...(sharedMeshConfig && { sharedMeshConfig }),
@@ -142,17 +145,41 @@ function canonicalEntrySpec(spec: unknown): unknown {
   };
 }
 
+const CILIUM_POLICY_KINDS: ReadonlySet<unknown> = new Set(['CiliumNetworkPolicy', 'CiliumClusterwideNetworkPolicy']);
+
+/**
+ * Of a Cilium policy's status, the condition `Valid` alone, with its type, status and message: Cilium writes there
+ * whether it took the policy and why not. The rest, such as the policies Cilium derived from it, can be large and tells
+ * nothing more. A policy without that condition keeps no status.
+ */
+function ciliumStatusOf(status: unknown): { status?: { conditions: { type: 'Valid'; status: string; message?: string }[] } } {
+  const conditions = isRecord(status) && Array.isArray(status.conditions) ? (status.conditions as unknown[]) : [];
+  const valid = conditions.find((c) => isRecord(c) && c.type === 'Valid');
+  if (!isRecord(valid) || typeof valid.status !== 'string') return {};
+  const { message } = valid;
+  return { status: { conditions: [{ type: 'Valid', status: valid.status, ...(typeof message === 'string' && { message }) }] } };
+}
+
 /**
  * A policy as the editor shows it. List responses leave apiVersion and kind off each item, and the
  * editor's YAML starts with them, so they are set from the list's own kind when absent. A ServiceEntry's addresses are
- * kept in one form (`canonicalEntrySpec`).
+ * kept in one form (`canonicalEntrySpec`). A Cilium policy keeps its rules whole and only the part of its status that
+ * says whether Cilium took it (`ciliumStatusOf`).
  */
 export function trimPolicy<T extends object>(o: T, type: { apiVersion: string; kind: string }): T {
-  const { status: _status, metadata, ...rest } = o as T & { status?: unknown; metadata?: Record<string, unknown>; kind?: unknown; spec?: unknown };
+  const { status, metadata, ...rest } = o as T & { status?: unknown; metadata?: Record<string, unknown>; kind?: unknown; spec?: unknown };
   const { managedFields: _managedFields, ...meta } = metadata ?? {};
-  const entry = (rest.kind ?? type.kind) === 'ServiceEntry' && 'spec' in rest;
+  const kind = rest.kind ?? type.kind;
+  const entry = kind === 'ServiceEntry' && 'spec' in rest;
   // An item's own apiVersion and kind, when it has them, replace the defaults and keep these first places.
-  return { apiVersion: type.apiVersion, kind: type.kind, metadata: meta, ...rest, ...(entry && { spec: canonicalEntrySpec(rest.spec) }) } as unknown as T;
+  return {
+    apiVersion: type.apiVersion,
+    kind: type.kind,
+    metadata: meta,
+    ...rest,
+    ...(entry && { spec: canonicalEntrySpec(rest.spec) }),
+    ...(CILIUM_POLICY_KINDS.has(kind) && ciliumStatusOf(status)),
+  } as unknown as T;
 }
 
 export function trimNamespace(n: V1Namespace): { name: string; labels: Labels } {
@@ -234,12 +261,30 @@ export function trimMeshConfig(data: Record<string, string> | undefined): MeshSe
   };
 }
 
+/**
+ * Cilium's settings ConfigMap holds every setting of its agent, some of which describe the cluster: only the settings
+ * that change what Cilium lets through are kept, with the namespace, which tells two such ConfigMaps apart. A ConfigMap
+ * with no data sets nothing, so every setting takes Cilium's default.
+ */
+export function trimCiliumConfig(namespace: string, data: Record<string, string> | undefined): CiliumConfig {
+  return { namespace, data: Object.fromEntries(Object.entries(data ?? {}).filter(([key]) => CILIUM_SETTING_KEYS.includes(key))) };
+}
+
+/**
+ * The names of a container's variables that Cilium's agent reads as settings, which win over its ConfigMap. Only names
+ * are kept: a value may come from a Secret, and none may outlive this trim.
+ */
+function ciliumEnvNamesOf(c: V1Container): { envNames?: string[] } {
+  const envNames = (c.env ?? []).map((e) => e.name).filter((name) => name.startsWith(CILIUM_ENV_PREFIX));
+  return envNames.length > 0 ? { envNames } : {};
+}
+
 export function trimDaemonSet(d: V1DaemonSet): DaemonSetInfo {
   return {
     namespace: d.metadata?.namespace ?? '',
     name: d.metadata?.name ?? '',
     labels: d.metadata?.labels ?? {},
-    containers: (d.spec?.template.spec?.containers ?? []).map((c) => ({ name: c.name, args: c.args ?? [] })),
+    containers: (d.spec?.template.spec?.containers ?? []).map((c) => ({ name: c.name, args: c.args ?? [], ...ciliumEnvNamesOf(c) })),
     desired: d.status?.desiredNumberScheduled ?? 0,
     ready: d.status?.numberReady ?? 0,
   };

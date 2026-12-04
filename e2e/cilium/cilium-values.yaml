@@ -1,0 +1,18 @@
+# The values of Cilium's own chart in the Cilium cluster (scripts/e2e/cilium.sh). cilium.sh also passes the three images
+# from scripts/e2e/images.sh as image.override, operator.image.override and envoy.image.override, so each is pinned by
+# its digest and written in one place.
+#
+# The first two are the ones Cilium's kind guide for 1.20 asks for (https://docs.cilium.io/en/v1.20/installation/kind/):
+# kind gives each node its pod range, and Cilium takes its addresses from there.
+image:
+  pullPolicy: IfNotPresent
+ipam:
+  mode: kubernetes
+# Cilium's own default, written out because the journey's verdicts depend on it: a workload no policy selects is open.
+policyEnforcementMode: default
+# Nothing here reads Hubble, and it would be one more thing to start and wait for.
+hubble:
+  enabled: false
+# The chart runs two operators by default, which keep off each other's node, so the second cannot start on one node.
+operator:
+  replicas: 1
