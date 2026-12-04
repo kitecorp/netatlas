@@ -18,7 +18,12 @@ export interface DaemonSetInfo {
   readonly namespace: string;
   readonly name: string;
   readonly labels: Labels;
-  readonly containers: readonly { readonly name: string; readonly args: readonly string[] }[];
+  readonly containers: readonly {
+    readonly name: string;
+    readonly args: readonly string[];
+    /** The names of its environment's variables that Cilium's agent reads as settings (prefix `CILIUM_`), never their values; absent when there is none. */
+    readonly envNames?: readonly string[];
+  }[];
   /** Its pods: the nodes it should run on (`status.desiredNumberScheduled`) and those where it is ready (`status.numberReady`). */
   readonly desired: number;
   readonly ready: number;
@@ -67,9 +72,13 @@ const awsEnforces = (ds: readonly DaemonSetInfo[]) =>
       d.containers.some((c) => c.name === 'aws-eks-nodeagent' && c.args.includes('--enable-network-policy=true')),
   );
 
+/**
+ * Cilium is looked for first: a cluster that runs both agents, as during a move from Calico or with Cilium chained
+ * behind it, still has Cilium's agent enforcing the policies of Cilium's kinds.
+ */
 export function detectEnforcer(ds: readonly DaemonSetInfo[]): Enforcer | null {
-  if (hasDaemonSet(ds, 'calico-node')) return 'Calico';
   if (hasDaemonSet(ds, 'cilium')) return 'Cilium';
+  if (hasDaemonSet(ds, 'calico-node')) return 'Calico';
   if (awsEnforces(ds)) return 'AWS VPC CNI';
   return null;
 }

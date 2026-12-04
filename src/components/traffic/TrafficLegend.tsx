@@ -16,13 +16,14 @@ function Line({ look, text }: { look: EdgeLook; text: string }) {
 
 /**
  * What the traffic edges mean, one line per mark with the comparison on and one look for every edge with it off,
- * then the open workload's box and the open and vulnerable mark, or why no workload carries it.
+ * then the open workload's box and the open and vulnerable mark, or why no workload carries it. The open box's words
+ * name Cilium's policies only where the cluster serves Cilium's kinds (`ciliumServed`).
  */
-export function TrafficLegend({ compare, findings }: { compare: boolean; findings: LegendFindings }) {
+export function TrafficLegend({ compare, findings, ciliumServed }: { compare: boolean; findings: LegendFindings; ciliumServed: boolean }) {
   return (
     <div className="map-legend">
       {compare ? TRAFFIC_LEGEND.map((l) => <Line key={l.mark} look={TRAFFIC_LOOK[l.mark]} text={l.text} />) : <Line look={TRAFFIC_LOOK.seen} text="traffic seen" />}
-      <OpenLegend />
+      <OpenLegend ciliumServed={ciliumServed} />
       <VulnerableLegend findings={findings} />
     </div>
   );

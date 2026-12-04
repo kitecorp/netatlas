@@ -2,7 +2,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { KubeConfig } from '@kubernetes/client-node';
 import { afterEach, expect, it } from 'vitest';
 import { SHOP, SHOP_LISTED } from '@/model/fixtures/shop';
-import type { ClusterResources, MeshSettings } from '@/model/types';
+import type { CiliumSettings, ClusterResources, MeshSettings } from '@/model/types';
 import type { RawPod } from '@/model/workloads';
 import type { ClusterConfig } from '../registry';
 import { directSource } from './direct';
@@ -20,6 +20,7 @@ const podJson = (p: RawPod) => ({
   metadata: { name: p.name, namespace: p.namespace, labels: p.labels, resourceVersion: '1', ownerReferences: p.owner && owned(p.owner.kind, p.owner.name) },
   spec: {
     serviceAccountName: p.serviceAccount,
+    hostNetwork: p.hostNetwork,
     initContainers: p.initContainers.map((name) => ({ name, ...(name === 'istio-proxy' && { restartPolicy: 'Always' }) })),
     containers: [{ name: 'app', ports: p.ports.map((c) => ({ name: c.name, containerPort: c.port, protocol: c.protocol })) }],
   },
@@ -92,6 +93,38 @@ const GATEWAY_LISTS: Record<string, unknown[]> = {
   '/apis/gateway.networking.k8s.io/v1/gatewayclasses': [{ metadata: { name: 'istio-waypoint', resourceVersion: '1' }, spec: { controllerName: 'istio.io/mesh-controller' } }],
 };
 
+const CILIUM_PATH = '/apis/cilium.io/v2/';
+/** Cilium's settings ConfigMap is in whichever namespace Cilium was installed in, so it is read across all of them. */
+const CILIUM_CONFIG_PATH = '/api/v1/configmaps';
+/** The other ConfigMap the reader role names, which RBAC lets a list or watch read with this selector alone. */
+const CILIUM_CONFIG_SELECTOR = 'metadata.name=cilium-config';
+
+/**
+ * What the cilium.io group adds at v2: a CiliumNetworkPolicy, and a CiliumClusterwideNetworkPolicy, which the API gives
+ * no namespace.
+ */
+const CILIUM_LISTS: Record<string, unknown[]> = {
+  [`${CILIUM_PATH}ciliumnetworkpolicies`]: [
+    {
+      apiVersion: 'cilium.io/v2',
+      kind: 'CiliumNetworkPolicy',
+      metadata: { name: 'cart-in', namespace: 'shop', resourceVersion: '1' },
+      spec: { endpointSelector: { matchLabels: { app: 'cart' } }, ingress: [{ fromEndpoints: [{ matchLabels: { app: 'frontend' } }] }] },
+    },
+  ],
+  [`${CILIUM_PATH}ciliumclusterwidenetworkpolicies`]: [
+    {
+      apiVersion: 'cilium.io/v2',
+      kind: 'CiliumClusterwideNetworkPolicy',
+      metadata: { name: 'refuse-legacy-to-cart', resourceVersion: '1' },
+      spec: {
+        endpointSelector: { matchLabels: { app: 'cart', 'k8s:io.kubernetes.pod.namespace': 'shop' } },
+        ingressDeny: [{ fromEndpoints: [{ matchLabels: { app: 'legacy', 'k8s:io.kubernetes.pod.namespace': 'payments' } }] }],
+      },
+    },
+  ],
+};
+
 const group = (name: string, version = 'v1') => ({ name, versions: [{ groupVersion: `${name}/${version}`, version }], preferredVersion: { groupVersion: `${name}/${version}`, version } });
 
 const forbidden = (res: ServerResponse, path: string) =>
@@ -106,7 +139,13 @@ const forbidden = (res: ServerResponse, path: string) =>
  * configmaps request with 'forbidden'. `gatewayApi` adds the gateway.networking.k8s.io group at that one
  * version, listing a waypoint and its class at v1 only, and `services: 'forbidden'` refuses every Services request, as
  * `endpointSlices: 'forbidden'` does every EndpointSlices request. `revokeNetworkPolicies` acts as a role edited
- * mid-session: the NetworkPolicies watch ends, and every request for them is refused from then on.
+ * mid-session: the NetworkPolicies watch ends, and every request for them is refused from then on. `cilium` adds the
+ * cilium.io group at v2, listing a CiliumNetworkPolicy and a CiliumClusterwideNetworkPolicy, or at v2alpha1 alone with
+ * nothing at v2; `cilium: 'forbidden'` serves the group at v2 and refuses every request for its two policy kinds.
+ * `ciliumMissing` leaves one policy kind out of cilium.io/v2, so that its list and watch are not found (404), as in a
+ * cluster where that kind's CRD is not installed while the group serves other kinds at v2.
+ * `ciliumConfig` is what a read of `cilium-config` by name lists across all namespaces (none unless given), or
+ * 'forbidden' refuses it. `daemonSets` replaces the DaemonSets it lists, or 'forbidden' refuses every DaemonSets request.
  */
 async function fakeApiServer({
   networking = false,
@@ -114,7 +153,21 @@ async function fakeApiServer({
   gatewayApi,
   services,
   endpointSlices,
-}: { networking?: boolean; configMaps?: 'forbidden' | unknown[]; gatewayApi?: 'v1' | 'v1beta1'; services?: 'forbidden'; endpointSlices?: 'forbidden' } = {}): Promise<{
+  cilium,
+  ciliumMissing,
+  ciliumConfig,
+  daemonSets,
+}: {
+  networking?: boolean;
+  configMaps?: 'forbidden' | unknown[];
+  gatewayApi?: 'v1' | 'v1beta1';
+  services?: 'forbidden';
+  endpointSlices?: 'forbidden';
+  cilium?: 'v2' | 'v2alpha1' | 'forbidden';
+  ciliumMissing?: 'ciliumnetworkpolicies' | 'ciliumclusterwidenetworkpolicies';
+  ciliumConfig?: 'forbidden' | unknown[];
+  daemonSets?: 'forbidden' | unknown[];
+} = {}): Promise<{
   url: string;
   revokeNetworkPolicies: () => void;
 }> {
@@ -123,7 +176,10 @@ async function fakeApiServer({
     ...LISTS,
     ...(networking && NETWORKING_LISTS),
     ...(gatewayApi === 'v1' && GATEWAY_LISTS),
+    ...(cilium === 'v2' && Object.fromEntries(Object.entries(CILIUM_LISTS).filter(([path]) => path !== `${CILIUM_PATH}${ciliumMissing}`))),
     ...(Array.isArray(configMaps) && { [MESH_CONFIG_PATH]: configMaps }),
+    [CILIUM_CONFIG_PATH]: Array.isArray(ciliumConfig) ? ciliumConfig : [],
+    ...(Array.isArray(daemonSets) && { '/apis/apps/v1/daemonsets': daemonSets }),
   };
   let revoked = false;
   const server = createServer((req, res) => {
@@ -132,14 +188,23 @@ async function fakeApiServer({
       return json(res, 200, {
         kind: 'APIGroupList',
         apiVersion: 'v1',
-        groups: [group('security.istio.io'), ...(networking ? [group('networking.istio.io')] : []), ...(gatewayApi ? [group('gateway.networking.k8s.io', gatewayApi)] : [])],
+        groups: [
+          group('security.istio.io'),
+          ...(networking ? [group('networking.istio.io')] : []),
+          ...(gatewayApi ? [group('gateway.networking.k8s.io', gatewayApi)] : []),
+          ...(cilium ? [group('cilium.io', cilium === 'v2alpha1' ? 'v2alpha1' : 'v2')] : []),
+        ],
       });
-    const byName = url.pathname === MESH_CONFIG_PATH && url.searchParams.get('fieldSelector') === MESH_CONFIG_SELECTOR;
+    const selector = url.searchParams.get('fieldSelector');
+    const byName = (url.pathname === MESH_CONFIG_PATH && selector === MESH_CONFIG_SELECTOR) || (url.pathname === CILIUM_CONFIG_PATH && selector === CILIUM_CONFIG_SELECTOR);
     if (
       url.pathname === '/apis/security.istio.io/v1/authorizationpolicies' ||
       (networking && url.pathname === SIDECARS_PATH) ||
       (services === 'forbidden' && url.pathname === SERVICES_PATH) ||
       (endpointSlices === 'forbidden' && url.pathname === ENDPOINT_SLICES_PATH) ||
+      (cilium === 'forbidden' && url.pathname.startsWith(CILIUM_PATH)) ||
+      (ciliumConfig === 'forbidden' && url.pathname === CILIUM_CONFIG_PATH) ||
+      (daemonSets === 'forbidden' && url.pathname === '/apis/apps/v1/daemonsets') ||
       (url.pathname.endsWith('/configmaps') && (!byName || configMaps === 'forbidden')) ||
       (revoked && url.pathname === NP_PATH)
     )
@@ -364,4 +429,117 @@ it.each<[string, 'forbidden' | undefined, Pick<ClusterResources, 'endpointSlices
   const first = await firstResources({ endpointSlices });
 
   expect({ endpointSlices: first.endpointSlices, readErrors: first.readErrors }).toStrictEqual(expected);
+});
+
+/** Each Cilium policy read, as `[kind, namespace, name]`; a cluster that does not serve the kinds stays as the source says it. */
+const ciliumRefsOf = (read: ClusterResources['ciliumPolicies']) => (Array.isArray(read) ? read.map((p) => [p.kind, p.metadata.namespace, p.metadata.name]) : read);
+
+// Cilium's group is served only where Cilium is installed, so a cluster without it is a normal case with no read error.
+// netatlas reads its policies at v2 alone, and a cluster that serves the group without v2 has none it can read. Every
+// row's fake refuses AuthorizationPolicies, as all fakes of this file do.
+it.each<[string, 'v2' | 'v2alpha1' | undefined, { ciliumPolicies: ReturnType<typeof ciliumRefsOf>; readErrors: string[] }]>([
+  ['serves no cilium.io', undefined, { ciliumPolicies: 'not-installed', readErrors: ['authorizationpolicies'] }],
+  ['serves cilium.io at v2alpha1 only', 'v2alpha1', { ciliumPolicies: 'not-installed', readErrors: ['authorizationpolicies'] }],
+  [
+    'serves cilium.io/v2',
+    'v2',
+    {
+      ciliumPolicies: [
+        ['CiliumClusterwideNetworkPolicy', '', 'refuse-legacy-to-cart'],
+        ['CiliumNetworkPolicy', 'shop', 'cart-in'],
+      ],
+      readErrors: ['authorizationpolicies'],
+    },
+  ],
+])("reads Cilium's policies from a cluster that %s", async (_name, cilium, expected) => {
+  const first = await firstResources({ cilium });
+
+  expect({ ciliumPolicies: ciliumRefsOf(first.ciliumPolicies), readErrors: first.readErrors.map((e) => e.kind) }).toStrictEqual(expected);
+});
+
+// cilium.io/v2 is served by Cilium's other kinds too (CiliumEndpoint, CiliumIdentity), so a cluster may serve the group
+// without the CRD of one policy kind: a managed dataplane installs the cluster-wide kind only once that feature is turned
+// on. The missing kind is not installed, which is no read error, and the cluster is read with the other kind.
+it.each<['ciliumnetworkpolicies' | 'ciliumclusterwidenetworkpolicies', { ciliumPolicies: ReturnType<typeof ciliumRefsOf>; readErrors: string[] }]>([
+  ['ciliumclusterwidenetworkpolicies', { ciliumPolicies: [['CiliumNetworkPolicy', 'shop', 'cart-in']], readErrors: ['authorizationpolicies'] }],
+  ['ciliumnetworkpolicies', { ciliumPolicies: [['CiliumClusterwideNetworkPolicy', '', 'refuse-legacy-to-cart']], readErrors: ['authorizationpolicies'] }],
+])('reads a cluster that serves cilium.io/v2 and answers not found for the list of %s, with the other kind', async (ciliumMissing, expected) => {
+  const first = await firstResources({ cilium: 'v2', ciliumMissing });
+
+  expect({ ciliumPolicies: ciliumRefsOf(first.ciliumPolicies), readErrors: first.readErrors.map((e) => e.kind) }).toStrictEqual(expected);
+});
+
+// A role from before netatlas read Cilium's kinds refuses them in a cluster that serves them. Each is a read error, in
+// the order the source reads its kinds, and the policies read as an empty list beside them, never as not installed, so
+// that no page reads the refusal as having none.
+it("reports both of Cilium's policy kinds when the role refuses them", async () => {
+  const first = await firstResources({ cilium: 'forbidden' });
+
+  expect({ ciliumPolicies: first.ciliumPolicies, readErrors: first.readErrors.map((e) => e.kind) }).toStrictEqual({
+    ciliumPolicies: [],
+    readErrors: ['ciliumclusterwidenetworkpolicies', 'ciliumnetworkpolicies', 'authorizationpolicies'],
+  });
+});
+
+/** Cilium's agent as its chart deploys it in kube-system, which names no setting in its own flags. */
+const CILIUM_AGENT = {
+  metadata: { name: 'cilium', namespace: 'kube-system', labels: { 'k8s-app': 'cilium' }, resourceVersion: '1' },
+  spec: { template: { spec: { containers: [{ name: 'cilium-agent', args: ['--config-dir=/tmp/cilium/config-map'] }] } } },
+  status: { desiredNumberScheduled: 3, numberReady: 3 },
+};
+
+/** Cilium's settings ConfigMap where its chart writes it, setting the enforcement mode to always. */
+const CILIUM_CONFIG = { metadata: { name: 'cilium-config', namespace: 'kube-system', resourceVersion: '1' }, data: { 'enable-policy': 'always', 'kube-proxy-replacement': 'true' } };
+
+// Cilium's settings are no kind of their own, so a refusal to read them shows in the settings and never in readErrors.
+// netatlas reads them while the cluster serves cilium.io and not otherwise: a cluster that does not serve it has no
+// Cilium settings, whatever ConfigMap it holds.
+it.each<[string, Parameters<typeof fakeApiServer>[0], { ciliumSettings: CiliumSettings; readErrors: string[] }]>([
+  [
+    'netatlas reads them from the ConfigMap cilium-config',
+    { cilium: 'v2', ciliumConfig: [CILIUM_CONFIG], daemonSets: [CILIUM_AGENT] },
+    {
+      ciliumSettings: {
+        state: 'found',
+        mode: 'always',
+        audit: false,
+        k8sNetworkPolicy: true,
+        nonDefaultDeny: true,
+        l7Proxy: true,
+        nodeSelectorLabels: false,
+        hostFirewall: false,
+        cidrMatchNodes: false,
+        customLabels: false,
+        clusterName: 'default',
+        // The ConfigMap sets no allow-localhost, so it is auto, which the agent turns into always in Kubernetes.
+        allowLocalhost: 'always',
+      },
+      readErrors: ['authorizationpolicies'],
+    },
+  ],
+  ['netatlas finds no ConfigMap cilium-config', { cilium: 'v2', ciliumConfig: [], daemonSets: [CILIUM_AGENT] }, { ciliumSettings: { state: 'missing' }, readErrors: ['authorizationpolicies'] }],
+  ['netatlas may not read the ConfigMap cilium-config', { cilium: 'v2', ciliumConfig: 'forbidden', daemonSets: [CILIUM_AGENT] }, { ciliumSettings: { state: 'forbidden' }, readErrors: ['authorizationpolicies'] }],
+  ['the cluster serves no cilium.io', { ciliumConfig: [CILIUM_CONFIG], daemonSets: [CILIUM_AGENT] }, { ciliumSettings: { state: 'not-installed' }, readErrors: ['authorizationpolicies'] }],
+  [
+    'the cluster serves cilium.io at v2alpha1 only',
+    { cilium: 'v2alpha1', ciliumConfig: [CILIUM_CONFIG], daemonSets: [CILIUM_AGENT] },
+    { ciliumSettings: { state: 'not-installed' }, readErrors: ['authorizationpolicies'] },
+  ],
+  // Whether the agent's own flags override the ConfigMap is read from its DaemonSet, so without it the settings are
+  // not known even where the ConfigMap is there.
+  [
+    'netatlas may not read DaemonSets',
+    { cilium: 'v2', ciliumConfig: [CILIUM_CONFIG], daemonSets: 'forbidden' },
+    { ciliumSettings: { state: 'forbidden' }, readErrors: ['daemonsets', 'authorizationpolicies'] },
+  ],
+  // A role from before netatlas read Cilium refuses its two policy kinds and its settings alike.
+  [
+    "netatlas may read neither Cilium's policies nor its settings",
+    { cilium: 'forbidden', ciliumConfig: 'forbidden', daemonSets: [CILIUM_AGENT] },
+    { ciliumSettings: { state: 'forbidden' }, readErrors: ['ciliumclusterwidenetworkpolicies', 'ciliumnetworkpolicies', 'authorizationpolicies'] },
+  ],
+])("Cilium's settings in a cluster where %s", async (_name, api, expected) => {
+  const first = await firstResources(api);
+
+  expect({ ciliumSettings: first.ciliumSettings, readErrors: first.readErrors.map((e) => e.kind) }).toStrictEqual(expected);
 });

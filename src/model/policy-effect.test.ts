@@ -15,9 +15,10 @@ import {
   withoutPods,
   withPods,
 } from './fixtures/observed';
+import { ccnp, CILIUM, cnp, withCilium, withoutNetworkPolicies, withSettings } from './fixtures/cilium';
 import { app, networkPolicy, SHOP, WITH_ISTIOD, withPolicies } from './fixtures/shop';
-import { callersText, firstTen, policyEffect, selectedByParts, type PolicyEffect } from './policy-effect';
-import type { ClusterResources, IPBlock, NetworkPolicyObject, NetworkPolicySpec, PolicyPort } from './types';
+import { callersText, CANNOT_TELL_HEADING, CILIUM_ADDS_UP, firstTen, policyEffect, selectedByParts, type PolicyEffect } from './policy-effect';
+import type { CiliumEgressRule, ClusterResources, IPBlock, NetworkPolicyObject, NetworkPolicySpec, PolicyPort } from './types';
 
 const client = 'traffic/Deployment/client';
 const server = 'traffic/Deployment/server';
@@ -490,6 +491,9 @@ const NOTHING_READ = {
   outsideCallers: null,
   noEnforcer: false,
   cannotRead: "Cannot read NetworkPolicies: netatlas's role does not allow it.",
+  cannotTell: [],
+  ciliumAddsUp: false,
+  notEnforced: null,
 };
 
 describe('a cluster whose NetworkPolicies netatlas may not read', () => {
@@ -513,6 +517,118 @@ describe('a cluster whose NetworkPolicies netatlas may not read', () => {
       name: 'a cluster whose NetworkPolicies netatlas reads has no such sentence',
       actual: () => policyEffect(trafficResources(), client, CLIENT_DRAFT, null, null).cannotRead,
       expected: null,
+    },
+  ]);
+});
+
+// The draft is still a NetworkPolicy, judged beside Cilium's policies and settings as Cilium enforces them together.
+describe('what would change in a cluster that runs Cilium', () => {
+  const cart = 'shop/Deployment/cart';
+  const tcp8080 = { ports: [{ port: '8080', protocol: 'TCP' }] };
+  /** Cart open both ways: the Cilium cluster without cart-allow, so nothing restricts who may call cart. */
+  const cartOpen = () => withoutNetworkPolicies(CILIUM, 'cart-allow');
+  /** A draft for cart that lets in legacy's client on TCP 8080. */
+  const legacyClientIn = networkPolicy('shop', 'deployment-cart', {
+    podSelector: app('cart'),
+    policyTypes: ['Ingress'],
+    ingress: [{ from: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'legacy' } }, podSelector: app('client') }], ports: [{ protocol: 'TCP', port: 8080 }] }],
+  });
+  /** A draft for cart that lets in shop's client on every port. */
+  const shopClientIn = networkPolicy('shop', 'deployment-cart', { podSelector: app('cart'), policyTypes: ['Ingress'], ingress: [{ from: [{ podSelector: app('client') }] }] });
+  /**
+   * A cluster-wide deny of every caller in legacy to cart on TCP 8080. It turns default deny off for ingress, so cart's
+   * ingress stays open until the draft restricts it.
+   */
+  const refuseLegacy = ccnp('refuse-legacy-to-cart', {
+    spec: {
+      endpointSelector: app('cart'),
+      enableDefaultDeny: { ingress: false },
+      ingressDeny: [{ fromEndpoints: [{ matchLabels: { 'k8s:io.kubernetes.pod.namespace': 'legacy' } }], toPorts: [tcp8080] }],
+    },
+  });
+  /** A Cilium policy that puts cart's ingress in default deny and lets in shop's client on TCP 8080. */
+  const cartIn = cnp('shop', 'cart-in', { spec: { endpointSelector: app('cart'), ingress: [{ fromEndpoints: [app('client')], toPorts: [tcp8080] }] } });
+  /** shop's client calling cart through one egress rule of its own. */
+  const clientOut = (entry: CiliumEgressRule) => cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [entry] } });
+
+  rows([
+    {
+      // Cart is open, and the Cilium cluster runs 10 workloads, so 9 others may call cart now.
+      name: "a caller the draft lets in but a Cilium deny refuses is not counted among the callers the draft lets in, and is counted without the deny",
+      actual: () => [policyEffect(withCilium(cartOpen(), refuseLegacy), cart, legacyClientIn, null, null).callers, policyEffect(cartOpen(), cart, legacyClientIn, null, null).callers],
+      expected: [
+        { every: 9, only: [] },
+        { every: 9, only: ['legacy / client'] },
+      ],
+    },
+    {
+      // A Cilium policy already restricts the side, so the draft only adds to what it lets in and refuses none.
+      name: 'a workload a Cilium policy already restricts the callers of lists the callers it would refuse, and one nothing restricts counts them',
+      actual: () => [policyEffect(withCilium(cartOpen(), cartIn), cart, legacyClientIn, null, null).callers, policyEffect(cartOpen(), cart, legacyClientIn, null, null).callers],
+      expected: [[], { every: 9, only: ['legacy / client'] }],
+    },
+    {
+      // client's own egress rule holds a field netatlas does not know, so whether client may reach cart rests on it.
+      name: 'a caller the draft lets in whose own egress rests on a rule netatlas does not evaluate is one it cannot tell about, and a caller without that field is let in',
+      actual: () =>
+        [{ toEndpoints: [app('cart')], toFoo: [] }, { toEndpoints: [app('cart')] }].map((entry) => {
+          const { callers, cannotTell } = policyEffect(withCilium(cartOpen(), clientOut(entry)), cart, shopClientIn, null, null);
+          return { callers, cannotTell };
+        }),
+      expected: [
+        { callers: { every: 9, only: [] }, cannotTell: ['shop / client'] },
+        { callers: { every: 9, only: ['shop / client'] }, cannotTell: [] },
+      ],
+    },
+    {
+      name: 'a workload a Cilium policy selects says that Cilium policies add up with the draft, and one in a cluster without Cilium does not',
+      actual: () => [policyEffect(withCilium(CILIUM, cartIn), cart, legacyClientIn, null, null).ciliumAddsUp, policyEffect(SHOP, cart, legacyClientIn, null, null).ciliumAddsUp],
+      expected: [true, false],
+    },
+    {
+      name: 'what the page says where Cilium policies select the workload too, and above the callers and destinations it cannot tell about',
+      actual: () => [CILIUM_ADDS_UP, CANNOT_TELL_HEADING],
+      expected: [
+        "Cilium policies select this workload too. Their allows add up with this policy's, and a Cilium deny rule refuses a call whatever this policy allows.",
+        'netatlas cannot tell what changes for these, because a rule it does not evaluate decides them:',
+      ],
+    },
+    {
+      // A person must still find the policies that select the workload when Cilium enforces none of them.
+      name: 'a cluster where Cilium enforces nothing or only audits still names the policies that select the workload, and says they are not enforced',
+      actual: () =>
+        [withSettings(CILIUM, { mode: 'never' }), withSettings(CILIUM, { audit: true }), CILIUM, SHOP].map((r) => {
+          const { selectedBy, notEnforced } = policyEffect(r, cart, legacyClientIn, null, null);
+          return { selectedBy, notEnforced };
+        }),
+      expected: [
+        { selectedBy: [{ kind: 'NetworkPolicy', namespace: 'shop', name: 'cart-allow' }], notEnforced: "Not enforced: Cilium's policy enforcement mode is never." },
+        { selectedBy: [{ kind: 'NetworkPolicy', namespace: 'shop', name: 'cart-allow' }], notEnforced: 'Not enforced: Cilium is in audit mode.' },
+        { selectedBy: [{ kind: 'NetworkPolicy', namespace: 'shop', name: 'cart-allow' }], notEnforced: null },
+        { selectedBy: [{ kind: 'NetworkPolicy', namespace: 'shop', name: 'cart-allow' }], notEnforced: null },
+      ],
+    },
+    {
+      // A Cilium policy netatlas may not read could already restrict cart or refuse any caller, so nothing is worked out:
+      // the answer is the one for unread NetworkPolicies, with the line for the kind it may not read. With every kind read,
+      // the draft lets legacy's client in among callers that may all call cart now.
+      name: 'where the role may not list one Cilium kind, nothing is worked out and the line names that kind, and with both read the callers are counted',
+      actual: () =>
+        [...(['ciliumnetworkpolicies', 'ciliumclusterwidenetworkpolicies'] as const).map((kind) => ({ ...cartOpen(), readErrors: [{ kind, reason: 'forbidden' as const }] })), cartOpen()].map((r) => {
+          const { callers, cannotRead } = policyEffect(r, cart, legacyClientIn, null, null);
+          return { callers, cannotRead };
+        }),
+      expected: [
+        { callers: [], cannotRead: "Cannot read CiliumNetworkPolicies: netatlas's role does not allow it." },
+        { callers: [], cannotRead: "Cannot read CiliumClusterwideNetworkPolicies: netatlas's role does not allow it." },
+        { callers: { every: 9, only: ['legacy / client'] }, cannotRead: null },
+      ],
+    },
+    {
+      // The whole answer, as for unread NetworkPolicies: every list empty, the enforcer read from the DaemonSets.
+      name: 'where the role may not list CiliumClusterwideNetworkPolicies, the whole answer is the one for a kind it may not read',
+      actual: () => policyEffect({ ...withCilium(cartOpen(), cartIn), ciliumPolicies: [], readErrors: [{ kind: 'ciliumclusterwidenetworkpolicies', reason: 'forbidden' }] }, cart, legacyClientIn, null, null),
+      expected: { ...NOTHING_READ, cannotRead: "Cannot read CiliumClusterwideNetworkPolicies: netatlas's role does not allow it." },
     },
   ]);
 });

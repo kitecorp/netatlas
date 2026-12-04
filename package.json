@@ -1,6 +1,6 @@
 {
   "name": "netatlas",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "private": true,
   "description": "See the network policies of several Kubernetes clusters from one place.",
   "license": "Apache-2.0",
@@ -22,6 +22,7 @@
     "e2e:kind": "playwright test --config playwright.kind.config.ts",
     "e2e:proxy": "playwright test --config playwright.proxy.config.ts",
     "e2e:ambient": "playwright test --config playwright.ambient.config.ts",
+    "e2e:cilium": "playwright test --config playwright.cilium.config.ts",
     "screenshots": "playwright test --config playwright.screenshots.config.ts",
     "e2e:site": "playwright test --config playwright.site.config.ts",
     "social": "playwright test --config playwright.social.config.ts",

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { podClasses, type PodClass } from './classes';
+import { ccnp, CILIUM, classIn, cnp, validated, withCilium, withoutCiliumKinds, withSettings } from './fixtures/cilium';
 import { OUTBOUND, serviceEntry, sidecar, withSidecars } from './fixtures/outbound';
-import { networkPolicy, withPolicies } from './fixtures/shop';
-import { netpolEvaluator } from './netpol';
+import { app, networkPolicy, withPolicies } from './fixtures/shop';
+import { networkEvaluator } from './network';
 import { istioLayer, istioVerdict, netpolVerdict, serviceEntryTargets, type IstioLayer, type NetpolTarget, type Verdict } from './outbound-mode';
-import type { ClusterResources, MeshSettings, PodInfo, ServiceEntryObject, SidecarObject } from './types';
+import type { CiliumEgressRule, CiliumPolicyObject, ClusterResources, MeshSettings, PodInfo, ServiceEntryObject, SidecarObject } from './types';
 
 // Class ids: podClasses numbers each workload's classes in the order its pods come.
 const recommender = 'shop/Deployment/recommender#0';
@@ -63,6 +64,7 @@ const proxyPod = (namespace: string, name: string, labels: PodInfo['labels']): P
   containers: ['istio-proxy'],
   initContainers: [],
   ips: [],
+  hostNetwork: false,
 });
 
 const withPods = (r: ClusterResources, ...pods: readonly PodInfo[]): ClusterResources => ({ ...r, pods: [...r.pods, ...pods] });
@@ -103,6 +105,7 @@ const SHARED_ISTIOD: PodInfo = {
   containers: ['discovery'],
   initContainers: [],
   ips: [],
+  hostNetwork: false,
   sharedMeshConfig: 'istio-shared',
 };
 
@@ -498,7 +501,7 @@ describe('the NetworkPolicy verdict', () => {
     // Each block holds half of the range and neither holds all of it.
     ['api, a range two blocks split', API_SPLIT_RANGE, api, partnerRange, { outcome: 'depends', text: 'depends on which address of 203.0.113.0/24 it calls (api-allow and api-partner)' }],
   ])('%s', (_name, r, id, target, expected) => {
-    expect(netpolVerdict(classOf(r, id), netpolEvaluator(r), target)).toStrictEqual(expected);
+    expect(netpolVerdict(classOf(r, id), networkEvaluator(r), target)).toStrictEqual(expected);
   });
 });
 
@@ -614,4 +617,147 @@ it.each<[string, ServiceEntryObject, NetpolTarget[]]>([
   ],
 ])('serviceEntryTargets of %s', (_name, se, expected) => {
   expect(serviceEntryTargets(se)).toStrictEqual(expected);
+});
+
+// shop's client calling an address outside the cluster, where Cilium enforces NetworkPolicies and its own policies together.
+describe('the network verdict in a cluster that runs Cilium', () => {
+  const tcp443 = { number: 443, protocol: 'TCP' as const };
+  const port443 = { ports: [{ port: '443', protocol: 'TCP' }] };
+  const at = (address: string, port: NetpolTarget['port'] = tcp443): NetpolTarget => ({ addresses: [address], port });
+  /** client's egress through these rules of one CiliumNetworkPolicy, client-out. */
+  const clientOut = (...egress: CiliumEgressRule[]) => cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress } });
+  /** client's egress denied to 203.0.113.0/24 on TCP 443. */
+  const clientDeny = validated(cnp('shop', 'client-deny', { spec: { endpointSelector: app('client'), egressDeny: [{ toCIDR: ['203.0.113.0/24'], toPorts: [port443] }] } }));
+  const verdictOf = (r: ClusterResources, target: NetpolTarget) => netpolVerdict(classIn(r, 'shop/client'), networkEvaluator(r), target);
+  const inCilium = (...policies: CiliumPolicyObject[]) => withCilium(CILIUM, ...policies);
+
+  // A rule with names is never matched by an address: netatlas does not resolve the names, so it cannot tell whether
+  // the address is one of theirs. Each sentence names the policy by its own kind.
+  it.each<[string, CiliumPolicyObject, Verdict]>([
+    [
+      'a CiliumNetworkPolicy that allows the addresses of a name',
+      validated(clientOut({ toFQDNs: [{ matchName: 'api.example.com' }], toPorts: [port443] })),
+      { outcome: 'depends', text: 'depends: its CiliumNetworkPolicy client-out allows the addresses of api.example.com, which netatlas does not resolve' },
+    ],
+    [
+      'a CiliumClusterwideNetworkPolicy that allows the addresses of a name',
+      validated(ccnp('clients-out', { spec: { endpointSelector: app('client'), egress: [{ toFQDNs: [{ matchName: 'api.example.com' }], toPorts: [port443] }] } })),
+      { outcome: 'depends', text: 'depends: its CiliumClusterwideNetworkPolicy clients-out allows the addresses of api.example.com, which netatlas does not resolve' },
+    ],
+    [
+      'a rule that names a CiliumCIDRGroup',
+      validated(clientOut({ toCIDRSet: [{ cidrGroupRef: 'partners' }], toPorts: [port443] })),
+      { outcome: 'depends', text: 'depends: its CiliumNetworkPolicy client-out names a CiliumCIDRGroup, which netatlas does not read' },
+    ],
+    [
+      'a rule that names the API server',
+      clientOut({ toEntities: ['kube-apiserver'], toPorts: [port443] }),
+      { outcome: 'depends', text: 'depends: its CiliumNetworkPolicy client-out names the API server, whose addresses netatlas does not know' },
+    ],
+  ])('cannot tell whether %s lets client reach 203.0.113.9 on TCP 443, and says why', (_name, policy, expected) => {
+    expect(verdictOf(inCilium(policy), at('203.0.113.9'))).toStrictEqual(expected);
+  });
+
+  // The entity cluster holds the API server, whose address may be outside the cluster (a managed control plane), and so
+  // does cluster-mesh: netatlas cannot tell whether an address is the API server's. host is the pod's own node and
+  // remote-node every other node, whose addresses netatlas does not know either. world-ipv6 holds no IPv4 address.
+  it.each<[string, string, Verdict['outcome'] | Verdict]>([
+    [
+      'the entity cluster',
+      'cluster',
+      { outcome: 'depends', text: 'depends: its CiliumNetworkPolicy client-out names the entity cluster, which holds the API server, whose addresses netatlas does not know' },
+    ],
+    [
+      'the entity cluster-mesh',
+      'cluster-mesh',
+      { outcome: 'depends', text: 'depends: its CiliumNetworkPolicy client-out names the entity cluster-mesh, which holds the API server, whose addresses netatlas does not know' },
+    ],
+    [
+      'the entity host',
+      'host',
+      { outcome: 'depends', text: 'depends: its CiliumNetworkPolicy client-out names the entity host, which holds its own node, whose addresses netatlas does not know' },
+    ],
+    [
+      'the entity remote-node',
+      'remote-node',
+      { outcome: 'depends', text: 'depends: its CiliumNetworkPolicy client-out names the entity remote-node, which holds the other nodes, whose addresses netatlas does not know' },
+    ],
+    ['the entity world-ipv6', 'world-ipv6', 'blocked'],
+  ])('a rule that allows %s toward 198.51.100.10 on TCP 443', (_name, entity, expected) => {
+    const verdict = verdictOf(inCilium(clientOut({ toEntities: [entity], toPorts: [port443] })), at('198.51.100.10'));
+    expect(typeof expected === 'string' ? verdict.outcome : verdict).toStrictEqual(expected);
+  });
+
+  // Under a custom label filter netatlas cannot tell whether a selector by label selects a pod, NetworkPolicies included,
+  // as Cilium translates them: client's and frontend's egress may be restricted or open, so an address they do not admit
+  // depends on the filter. With the filter read as Cilium's default, their policies restrict them and admit no such address.
+  it('cannot tell whether a workload a policy may select reaches an address its rules do not admit under a custom label filter, and blocks it with the filter read', () => {
+    const toFrontend = inCilium(clientOut({ toEndpoints: [app('frontend')] }));
+    const filtered = withSettings(toFrontend, { customLabels: true });
+    const verdicts = (r: ClusterResources) => ['shop/client', 'shop/frontend'].map((w) => netpolVerdict(classIn(r, w), networkEvaluator(r), at('203.0.113.9')));
+    const dependsOnFilter = { outcome: 'depends', text: expect.stringContaining("Cilium's settings change which labels its selectors see, and netatlas does not read that list") };
+    expect([verdicts(filtered), verdicts(toFrontend).map((v) => v.outcome)]).toStrictEqual([
+      [dependsOnFilter, dependsOnFilter],
+      ['blocked', 'blocked'],
+    ]);
+  });
+
+  // An address range in a policy Cilium has not marked valid may be one Cilium refuses; the verdict says why once.
+  it('gives the reason of a policy with an address range and no Valid condition once in the verdict for an address of the range', () => {
+    const reason = 'Cilium has not said whether it takes it, and netatlas does not check its address ranges as Cilium does';
+    const { outcome, text } = verdictOf(inCilium(clientOut({ toCIDR: ['203.0.113.0/24'], toPorts: [port443] })), at('203.0.113.9'));
+    expect({ outcome, times: text.split(reason).length - 1 }).toStrictEqual({ outcome: 'depends', times: 1 });
+  });
+
+  // A deny of a part of an allowed range leaves the rest of the range allowed: an address in the denied part is blocked.
+  it('blocks an address of the part of an allowed range that a cluster-wide deny refuses', () => {
+    const toAll = validated(clientOut({ toCIDR: ['0.0.0.0/0'], toPorts: [port443] }));
+    const noPrivate = validated(ccnp('no-private', { spec: { endpointSelector: {}, enableDefaultDeny: { egress: false, ingress: false }, egressDeny: [{ toCIDR: ['10.0.0.0/8'] }] } }));
+    expect(verdictOf(inCilium(toAll, noPrivate), at('10.1.2.3')).outcome).toBe('blocked');
+  });
+
+  // The rule opens TCP 443 only, so a call on TCP 80 is one no rule may let through, whatever addresses the name has.
+  it('blocks a call on a port the rule with a name does not open', () => {
+    expect(verdictOf(inCilium(validated(clientOut({ toFQDNs: [{ matchName: 'api.example.com' }], toPorts: [port443] }))), at('203.0.113.9', { number: 80, protocol: 'TCP' })).outcome).toBe('blocked');
+  });
+
+  // A deny that holds refuses the call before any allow lets it through.
+  it('blocks an address a Cilium deny refuses on the port called though an allow of every address opens that port, and allows it without the deny', () => {
+    const toWorld = clientOut({ toEntities: ['world'], toPorts: [port443] });
+    expect([verdictOf(inCilium(toWorld, clientDeny), at('203.0.113.9')).outcome, verdictOf(inCilium(toWorld), at('203.0.113.9')).outcome]).toStrictEqual(['blocked', 'allowed']);
+  });
+
+  it('blocks an IPv6 address and allows an IPv4 one through the entity world-ipv4', () => {
+    const r = inCilium(clientOut({ toEntities: ['world-ipv4'] }));
+    expect([verdictOf(r, at('2001:db8::9')).outcome, verdictOf(r, at('203.0.113.9')).outcome]).toStrictEqual(['blocked', 'allowed']);
+  });
+
+  // Cilium's settings could restrict every side, policy or not, and netatlas cannot read them.
+  it("cannot tell whether a workload no policy restricts may reach an address when netatlas cannot read Cilium's settings", () => {
+    expect(verdictOf(withSettings(CILIUM, { state: 'forbidden' }), at('203.0.113.9'))).toStrictEqual({ outcome: 'depends', text: "depends: netatlas cannot read Cilium's settings" });
+  });
+
+  // The settings could let every call through or refuse every one, so a side the policies restrict is no more certain
+  // than one they leave open: an address they admit and one they refuse both depend on the settings.
+  it("cannot tell whether an address the policies admit or one they refuse is reached when netatlas cannot read Cilium's settings, and allows and blocks them where it reads them", () => {
+    // An empty endpoint selector selects every pod of shop whatever labels Cilium's settings let its selectors see, so
+    // client's egress is restricted for certain even with the settings unread.
+    const toRange = inCilium(validated(cnp('shop', 'shop-out', { spec: { endpointSelector: {}, egress: [{ toCIDR: ['203.0.113.0/24'], toPorts: [port443] }] } })));
+    const unread = withSettings(toRange, { state: 'forbidden' });
+    const dependsOnSettings = { outcome: 'depends', text: expect.stringContaining("netatlas cannot read Cilium's settings") };
+    expect([
+      verdictOf(unread, at('203.0.113.9')),
+      verdictOf(unread, at('198.51.100.9')),
+      verdictOf(toRange, at('203.0.113.9')).outcome,
+      verdictOf(toRange, at('198.51.100.9')).outcome,
+    ]).toStrictEqual([dependsOnSettings, dependsOnSettings, 'allowed', 'blocked']);
+  });
+
+  // A cluster that does not serve Cilium's kinds shows no Cilium word.
+  it("names Cilium's policies beside NetworkPolicies when no policy restricts the egress, only where the cluster serves Cilium's kinds", () => {
+    expect([verdictOf(CILIUM, at('203.0.113.9')), verdictOf(withoutCiliumKinds(CILIUM), at('203.0.113.9'))]).toStrictEqual([
+      { outcome: 'any', text: 'any address: no NetworkPolicy or Cilium policy restricts its egress' },
+      { outcome: 'any', text: 'any address: no NetworkPolicy restricts its egress' },
+    ]);
+  });
 });

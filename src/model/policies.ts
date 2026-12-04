@@ -1,17 +1,32 @@
-import { compareText, refOf, uniqueRefs, workloadIdOf } from './classes';
+import { checksOf, ciliumEnforced, ciliumEntries, ciliumStates, enforcementOf, labelViewsOf, networkPoliciesEnforced, NO_AGENT_REASON, REASON, SETTINGS_REASON, subjectOf } from './cilium';
+import { compareText, podClasses, refOf, uniqueRefs, workloadIdOf } from './classes';
 import { lastData } from './findings-status';
-import { cannotReadLine, count, forbidden, installedPolicyKinds, joinNames, kindName, notReadYet } from './format';
-import { clusterGraph } from './graph';
+import { cannotReadLine, count, forbidden, installedPolicyKinds, joinNames, kindName, notReadYet, POLICY_KIND_TEXT } from './format';
+import { ciliumRefusedEditNote, ciliumRefusedNote, clusterGraph, HOST_POLICY_NOTE } from './graph';
 import { appliesTo, attachedByTarget } from './istio';
 import { observedModel, recordStateWord } from './observed';
 import { suggestionHref } from './observed-common';
 import { matchesSelector } from './selectors';
 import { suggestionName } from './suggestion';
-import type { AuthorizationPolicyObject, ClusterResources, ClusterSnapshot, LabelSelector, NetworkPolicyObject, PodInfo, PolicyRef } from './types';
+import type {
+  AuthorizationPolicyObject,
+  CiliumPolicyObject,
+  CiliumRule,
+  ClusterResources,
+  ClusterSnapshot,
+  LabelSelector,
+  NetworkPolicyObject,
+  PodInfo,
+  PolicyRef,
+  WatchedKind,
+} from './types';
 import { coveredWorkloads, targetOutcomes } from './waypoints';
 
 export interface PolicyRow {
+  /** `''` for a cluster-wide policy, which sorts it first. */
   readonly namespace: string;
+  /** The namespace cell: the namespace, or `cluster-wide`. */
+  readonly namespaceText: string;
   readonly name: string;
   readonly kind: PolicyRef['kind'];
   /** The workloads the policy selects now, as `<kind> <name>`. */
@@ -60,13 +75,50 @@ export function morePodsWords(n: number): string {
 
 const NOT_ENFORCED = 'Istio not enforced';
 
-type AnyPolicy = NetworkPolicyObject | AuthorizationPolicyObject;
+/** What the policy list and what would change say of Cilium's policies where Cilium enforces none of them. */
+export const CILIUM_NOT_ENFORCED = {
+  never: "Not enforced: Cilium's policy enforcement mode is never.",
+  audit: 'Not enforced: Cilium is in audit mode.',
+} as const;
+
+/**
+ * Cilium's agent may run under a name netatlas does not know, as a managed dataplane names its DaemonSet, so finding
+ * none is no proof that nothing enforces Cilium's policies.
+ */
+const NO_AGENT_NOTE = 'Cannot tell whether enforced: netatlas found no Cilium agent it knows in this cluster.';
+
+/** On each NetworkPolicy where Cilium, the enforcer, is set to leave NetworkPolicies to no one. */
+const NETWORK_POLICIES_IGNORED = 'Not enforced: Cilium does not enforce NetworkPolicies in this cluster (enable-k8s-networkpolicy is false).';
+
+const notEvaluated = (reason: string) => `Not evaluated: ${reason}`;
+
+type AnyPolicy = NetworkPolicyObject | AuthorizationPolicyObject | CiliumPolicyObject;
+
+const isCilium = (p: AnyPolicy): p is CiliumPolicyObject => {
+  const { kind } = refOf(p);
+  return kind === 'CiliumNetworkPolicy' || kind === 'CiliumClusterwideNetworkPolicy';
+};
+
+/** Every rule a Cilium object holds, whether or not Cilium takes the object: a person reads what its selectors name. */
+const ciliumRules = (p: CiliumPolicyObject): readonly CiliumRule[] => [...(p.spec ? [p.spec] : []), ...(p.specs ?? [])];
+
+/**
+ * The pods a Cilium object's rules may select, as Cilium's selectors see them. A pod netatlas cannot tell about (a label
+ * filter it does not read may hide the label a selector names) is counted: the list shows what a policy is about, and
+ * its notes say what netatlas could not evaluate.
+ */
+function ciliumPodsOf(p: CiliumPolicyObject, r: ClusterResources): PodInfo[] {
+  const viewOf = labelViewsOf(r), subjects = ciliumRules(p).map((rule) => subjectOf(p, rule, viewOf));
+  const selected = new Set(podClasses(r.pods).flatMap((c) => (subjects.some((holds) => holds(c) !== 'no') ? c.pods.map((name) => `${c.namespace}/${name}`) : [])));
+  return r.pods.filter((pod) => selected.has(`${pod.namespace}/${pod.name}`));
+}
 
 /**
  * The pods a policy covers now: those its selector selects, or, for one attached by targetRef or targetRefs, the pods
  * of the workloads a waypoint applies it to.
  */
 export function podsOf(p: AnyPolicy, r: ClusterResources): PodInfo[] {
+  if (isCilium(p)) return ciliumPodsOf(p, r);
   if (refOf(p).kind === 'NetworkPolicy') {
     const np = p as NetworkPolicyObject;
     return r.pods.filter((pod) => pod.namespace === np.metadata.namespace && matchesSelector(np.spec.podSelector, pod.labels));
@@ -77,22 +129,91 @@ export function podsOf(p: AnyPolicy, r: ClusterResources): PodInfo[] {
   return r.pods.filter((pod) => covered.has(workloadIdOf(pod)));
 }
 
-const policiesOf = (r: ClusterResources): AnyPolicy[] => [...r.networkPolicies, ...(r.authorizationPolicies === 'not-installed' ? [] : r.authorizationPolicies)];
+/** Every policy of the cluster, of each kind it serves. */
+const policiesOf = (r: ClusterResources): AnyPolicy[] => [
+  ...r.networkPolicies,
+  ...(r.ciliumPolicies === 'not-installed' ? [] : r.ciliumPolicies),
+  ...(r.authorizationPolicies === 'not-installed' ? [] : r.authorizationPolicies),
+];
 
 const workloadText = (pod: PodInfo) => `${pod.workload.kind} ${pod.workload.name}`;
 
-const selectorLabels = (p: AnyPolicy) => {
-  const labels = 'podSelector' in p.spec ? (p.spec as NetworkPolicyObject['spec']).podSelector.matchLabels : (p.spec as AuthorizationPolicyObject['spec']).selector?.matchLabels;
-  return Object.entries(labels ?? {}).map(([k, v]) => `${k}=${v}`);
-};
+function selectorLabels(p: AnyPolicy): string[] {
+  const selectors = isCilium(p)
+    ? ciliumRules(p).flatMap((rule) => (rule.endpointSelector ? [rule.endpointSelector] : []))
+    : ['podSelector' in p.spec ? (p.spec as NetworkPolicyObject['spec']).podSelector : (p.spec as AuthorizationPolicyObject['spec']).selector];
+  return selectors.flatMap((sel) => Object.entries(sel?.matchLabels ?? {}).map(([k, v]) => `${k}=${v}`));
+}
 
-const PLURAL: Readonly<Record<PolicyRef['kind'], string>> = { NetworkPolicy: 'networkpolicies', AuthorizationPolicy: 'authorizationpolicies' };
+/** Each policy kind as the API names its resource, which is also its segment in a policy page's address. */
+const POLICY_KINDS = {
+  NetworkPolicy: 'networkpolicies',
+  AuthorizationPolicy: 'authorizationpolicies',
+  CiliumNetworkPolicy: 'ciliumnetworkpolicies',
+  CiliumClusterwideNetworkPolicy: 'ciliumclusterwidenetworkpolicies',
+} as const satisfies Record<PolicyRef['kind'], WatchedKind>;
 
-/** The page of one policy: the editor for a NetworkPolicy, the view for an AuthorizationPolicy. */
+/**
+ * The page of one policy: the editor for a NetworkPolicy, the view for the other kinds. A cluster-wide policy belongs
+ * to no namespace, so its address has no namespace segment.
+ */
 export const policyHref = (cluster: string, r: PolicyRef): string =>
-  `/policies/${encodeURIComponent(cluster)}/${encodeURIComponent(r.namespace)}/${PLURAL[r.kind]}/${encodeURIComponent(r.name)}`;
+  `/policies/${encodeURIComponent(cluster)}/${r.kind === 'CiliumClusterwideNetworkPolicy' ? '' : `${encodeURIComponent(r.namespace)}/`}${POLICY_KINDS[r.kind]}/${encodeURIComponent(r.name)}`;
 
-function rowOf(cluster: string, p: AnyPolicy, r: ClusterResources): PolicyRow {
+/**
+ * A policy as the picker names it: `<namespace> / <name>`, a cluster-wide one by its name alone, since it has no
+ * namespace. Policies of different kinds may share a namespace and name, so those that do carry their kind.
+ */
+export function pickerLabel(p: PolicyRef, all: readonly PolicyRef[]): string {
+  const name = p.namespace ? `${p.namespace} / ${p.name}` : p.name;
+  const shared = all.some((q) => q.kind !== p.kind && q.namespace === p.namespace && q.name === p.name);
+  return shared ? `${name} (${POLICY_KIND_TEXT[p.kind]})` : name;
+}
+
+/** Whether Cilium's kinds hold policies and netatlas found no Cilium agent it knows, so it cannot tell whether they are enforced. */
+export const ciliumAgentUnknown = (r: ClusterResources): boolean => enforcementOf(r).reason === NO_AGENT_REASON;
+
+/** What Cilium's enforcement makes of every one of its policies; null where it enforces them. */
+function ciliumNotEnforced(r: ClusterResources): string | null {
+  if (ciliumAgentUnknown(r)) return NO_AGENT_NOTE;
+  const enforced = ciliumEnforced(r);
+  return enforced === 'never' || enforced === 'audit' ? CILIUM_NOT_ENFORCED[enforced] : null;
+}
+
+/**
+ * The notes of each Cilium policy, by `kind/namespace/name`: Cilium's refusal first, since a refused policy does nothing
+ * whatever else holds, or, after an edit, may still be enforced as before; then why Cilium enforces none of them, or
+ * that netatlas cannot tell whether it does; then a host policy; then each reason netatlas cannot tell what a rule does,
+ * once each and sorted. A reason a note above already gives is not repeated: the version before after a refused edit,
+ * and the settings where no agent was found, since the settings belong to the agent.
+ */
+function ciliumNotesOf(r: ClusterResources): ReadonlyMap<string, readonly string[]> {
+  const key = (ref: PolicyRef) => `${ref.kind}/${ref.namespace}/${ref.name}`;
+  const reasons = new Map<string, Set<string>>();
+  for (const entry of ciliumEntries(r, checksOf(r))) {
+    if (entry.why === undefined) continue;
+    const own = reasons.get(key(entry.policy)) ?? new Set<string>();
+    reasons.set(key(entry.policy), own.add(entry.why));
+  }
+  const notEnforced = ciliumNotEnforced(r);
+  const told = new Set<string>(ciliumAgentUnknown(r) ? [NO_AGENT_REASON, SETTINGS_REASON] : []);
+  return new Map(
+    ciliumStates(r).map((s) => {
+      const own = [...new Set([...s.reasons, ...(reasons.get(key(s.ref)) ?? [])])].filter((reason) => !told.has(reason) && !(s.earlierVersion && reason === REASON.earlierVersion));
+      return [
+        key(s.ref),
+        [
+          ...(s.refused === undefined ? [] : [(s.earlierVersion ? ciliumRefusedEditNote : ciliumRefusedNote)(s.refused)]),
+          ...(notEnforced === null ? [] : [notEnforced]),
+          ...(s.host ? [HOST_POLICY_NOTE] : []),
+          ...own.sort(compareText).map(notEvaluated),
+        ],
+      ];
+    }),
+  );
+}
+
+function rowOf(cluster: string, p: AnyPolicy, r: ClusterResources, ciliumNotes: ReadonlyMap<string, readonly string[]>): PolicyRow {
   const ref = refOf(p), pods = podsOf(p, r);
   const ap = ref.kind === 'AuthorizationPolicy' ? (p as AuthorizationPolicyObject) : undefined;
   const targeted = ap !== undefined && attachedByTarget(ap);
@@ -101,12 +222,16 @@ function rowOf(cluster: string, p: AnyPolicy, r: ClusterResources): PolicyRow {
     ...(ap && targeted ? new Set(targetOutcomes(r, ap).map((o) => o.note)) : []),
     // A selector policy needs a proxy beside the pod to enforce it; the waypoint enforces one attached to it.
     ...(ap && !targeted && pods.some((pod) => pod.mesh === 'none') ? [NOT_ENFORCED] : []),
+    ...(ref.kind === 'NetworkPolicy' && !networkPoliciesEnforced(r) ? [NETWORK_POLICIES_IGNORED] : []),
+    ...(ciliumNotes.get(`${ref.kind}/${ref.namespace}/${ref.name}`) ?? []),
   ];
   return {
     namespace: ref.namespace,
+    namespaceText: ref.kind === 'CiliumClusterwideNetworkPolicy' ? 'cluster-wide' : ref.namespace,
     name: ref.name,
     kind: ref.kind,
-    covers: [...new Set(pods.map(workloadText))].sort(compareText),
+    // A cluster-wide policy covers workloads of several namespaces, whose names may be the same: each is listed.
+    covers: [...new Map(pods.map((pod) => [workloadIdOf(pod), workloadText(pod)])).values()].sort(compareText),
     notes,
     href: policyHref(cluster, ref),
   };
@@ -121,8 +246,6 @@ export interface PolicyGroupRows {
   readonly empty: string;
 }
 
-const POLICY_KINDS = { NetworkPolicy: 'networkpolicies', AuthorizationPolicy: 'authorizationpolicies' } as const;
-
 /**
  * The policy list, grouped by cluster in the registry's order. A query matches, ignoring case, part of a
  * policy's name or namespace, a workload it covers, or a `key=value` label of its selector. A kind netatlas
@@ -135,13 +258,15 @@ export function policyRows(clusters: readonly ClusterSnapshot[], filter: { reado
     .map((c) => {
       const r = c.resources;
       if (!r) return { cluster: c.name, rows: [], cannotRead: [], empty: notReadYet(c.name) };
+      const ciliumNotes = ciliumNotesOf(r);
+      // A cluster-wide policy's namespace is empty, so it sorts before every namespaced one.
       const rows = policiesOf(r)
         .filter((p) => !query || [p.metadata.name, p.metadata.namespace, ...selectorLabels(p), ...podsOf(p, r).map((pod) => pod.workload.name)].some((t) => t.toLowerCase().includes(query)))
-        .map((p) => rowOf(c.name, p, r))
+        .map((p) => rowOf(c.name, p, r, ciliumNotes))
         .sort((a, b) => compareText(a.namespace, b.namespace) || compareText(a.name, b.name) || compareText(a.kind, b.kind));
       const refused = installedPolicyKinds(r).filter((k) => forbidden(r, k));
       const readable = installedPolicyKinds(r).filter((k) => !forbidden(r, k));
-      const empty = query ? 'No policy matches the search.' : !refused.length ? 'This cluster has no policies.' : readable.length ? `No ${joinNames(readable.map(kindName))} in this cluster.` : '';
+      const empty = query ? 'No policy matches the search.' : !refused.length ? 'This cluster has no policies.' : readable.length ? `No ${joinNames(readable.map(kindName), 'or')} in this cluster.` : '';
       return { cluster: c.name, rows, cannotRead: refused.map(cannotReadLine), empty };
     });
 }
@@ -222,6 +347,15 @@ function chipsOf(sel: LabelSelector): string[] {
   ];
 }
 
+/**
+ * The refs by kind, in the order every page lists the kinds (installedPolicyKinds), and by name within a kind: the sort
+ * is stable, and uniqueRefs gives them by name.
+ */
+function byKindThenName(refs: readonly PolicyRef[], r: ClusterResources): PolicyRef[] {
+  const order = installedPolicyKinds(r);
+  return uniqueRefs(refs).toSorted((a, b) => order.indexOf(POLICY_KINDS[a.kind]) - order.indexOf(POLICY_KINDS[b.kind]));
+}
+
 /** The middle card of the editor: what the policy's selector says, the pods it matches now, and who else covers them. */
 export function coverage(p: NetworkPolicyObject, r: ClusterResources): Coverage {
   const matched = podsOf(p, r);
@@ -249,6 +383,6 @@ export function coverage(p: NetworkPolicyObject, r: ClusterResources): Coverage 
     matchLine: matched.length === 1 ? '1 pod matches now' : `${matched.length} pods match now`,
     workloadsLine: parts.join(' '),
     notCovered: notCovered.sort(compareText),
-    alsoCoveredBy: uniqueRefs(others.map(refOf)),
+    alsoCoveredBy: byKindThenName(others.map(refOf), r),
   };
 }

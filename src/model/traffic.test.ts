@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { ccnp, CILIUM, cnp, withCilium, withNodeAgent, withSettings } from './fixtures/cilium';
 import {
   AMBIENT_SHOP,
+  app,
   authorizationPolicy,
   deployment,
   gateway as gatewayObject,
@@ -19,7 +21,7 @@ import {
 import { AMBIENT, bytes, call, closed, EGRESS_GATEWAY, INGRESS, requests, SHOP_ROWS, SHOP_TRAFFIC, WAYPOINT, withFigures, type TrafficCase } from './fixtures/traffic';
 import { measuredPairs, trafficModel, type EdgeFigures, type ExtraNode, type StandsOutGroup, type TrafficEdge, type TrafficMark } from './traffic';
 import type { TrafficSnapshot } from './traffic-status';
-import type { ClusterResources, Mesh, PolicyRef } from './types';
+import type { CiliumEgressRule, ClusterResources, Mesh, PolicyRef } from './types';
 
 const gateway = 'ingress/Deployment/gateway';
 const frontend = 'shop/Deployment/frontend';
@@ -927,4 +929,160 @@ describe('a measured call straight to the pods of a workload behind a waypoint',
 // INGRESS's gateway with no figures: nothing was forwarded, so nothing is drawn from the Internet to it.
 it('draws no edge from the Internet to an ingress gateway that forwarded nothing', () => {
   expect(trafficModel(INGRESS.resources, withFigures({}))?.edges.filter((e) => e.from === 'outside')).toStrictEqual([]);
+});
+
+// Measured calls in a cluster that runs Cilium, judged against NetworkPolicies and Cilium's policies together.
+describe('a measured call in a cluster that runs Cilium', () => {
+  const shopClient = 'shop/Deployment/client';
+  const legacyClient = 'legacy/Deployment/client';
+  const tcp8080 = { ports: [{ port: '8080', protocol: 'TCP' }] };
+  /** shop's client calling out through one egress rule of its own. */
+  const clientOut = (entry: CiliumEgressRule) => cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [entry] } });
+  /** A NetworkPolicy that lets every caller in legacy into cart on TCP 8080. */
+  const cartFromLegacy = networkPolicy('shop', 'cart-from-legacy', {
+    podSelector: app('cart'),
+    policyTypes: ['Ingress'],
+    ingress: [{ from: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'legacy' } } }], ports: [{ protocol: 'TCP', port: 8080 }] }],
+  });
+  /** A cluster-wide deny of every caller in legacy to cart on TCP 8080. */
+  const refuseLegacy = ccnp('refuse-legacy-to-cart', {
+    spec: { endpointSelector: app('cart'), ingressDeny: [{ fromEndpoints: [{ matchLabels: { 'k8s:io.kubernetes.pod.namespace': 'legacy' } }], toPorts: [tcp8080] }] },
+  });
+  /**
+   * The Cilium cluster with legacy let into cart by a NetworkPolicy and with no Istio policy on cart, whose cart-callers
+   * would refuse legacy's client on its own: the Cilium deny alone then decides.
+   */
+  const legacyLetIn = withPolicies({ ...CILIUM, authorizationPolicies: (CILIUM.authorizationPolicies === 'not-installed' ? [] : CILIUM.authorizationPolicies).filter((p) => p.metadata.name !== 'cart-callers') }, cartFromLegacy);
+  const edgeOf = (r: ClusterResources, figures: TrafficSnapshot, from: string, to: string) => {
+    const e = trafficModel(r, figures)?.edges.find((x) => x.from === from && x.to === to);
+    return { mark: e?.mark, notes: e?.notes };
+  };
+
+  it('marks a call whose caller may reach the callee only by a rule netatlas does not evaluate as not evaluated, with why, and allows it without that field', () => {
+    const figures = withFigures({ requests: [requests(call('source', 'shop/client', 'shop/recommender'), '200', '-', 2)] });
+    expect([
+      edgeOf(withCilium(CILIUM, clientOut({ toEndpoints: [app('recommender')], toFoo: [] })), figures, shopClient, recommender),
+      edgeOf(withCilium(CILIUM, clientOut({ toEndpoints: [app('recommender')] })), figures, shopClient, recommender),
+    ]).toStrictEqual([
+      { mark: 'not-evaluated', notes: ['netatlas cannot tell whether the network lets it through: it uses toFoo, which netatlas does not know'] },
+      { mark: 'allowed', notes: [] },
+    ]);
+  });
+
+  // legacy's client runs outside the mesh, so only cart's sidecar reports its calls.
+  it('marks an answered call that a cluster-wide Cilium deny refuses on every port the policies let through as answered though denied, and allows it without the deny', () => {
+    const figures = withFigures({ requests: [requests(call('destination', 'legacy/client', 'shop/cart'), '200', '-', 2)] });
+    expect([edgeOf(withCilium(legacyLetIn, refuseLegacy), figures, legacyClient, cart), edgeOf(legacyLetIn, figures, legacyClient, cart)]).toStrictEqual([
+      { mark: 'answered-denied', notes: [] },
+      { mark: 'allowed', notes: [] },
+    ]);
+  });
+});
+
+// The map's lines in a cluster that runs Cilium as Traffic reads them: a line of a Cilium policy counts as a
+// NetworkPolicy's does, and a line netatlas cannot tell lets nothing through for certain.
+describe("the map's Cilium lines in Traffic", () => {
+  const shopClient = 'shop/Deployment/client';
+  const tcp8080 = { ports: [{ port: '8080', protocol: 'TCP' }] };
+  /** shop's client calling out through one egress rule of its own. */
+  const clientOut = (entry: CiliumEgressRule) => cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [entry] } });
+  const toRecommender = clientOut({ toEndpoints: [app('recommender')], toPorts: [tcp8080] });
+
+  // Unread settings could restrict recommender's ingress, which no policy selects, so the line to it is one netatlas cannot tell.
+  it("marks a measured call over a line netatlas cannot tell because it cannot read Cilium's settings as not evaluated, with why, and allows it where it reads them", () => {
+    const figures = withFigures({ requests: [requests(call('source', 'shop/client', 'shop/recommender'), '200', '-', 2)] });
+    const edgeOf = (r: ClusterResources) => {
+      const e = trafficModel(r, figures)?.edges.find((x) => x.from === shopClient && x.to === recommender);
+      return { mark: e?.mark, notes: e?.notes };
+    };
+    expect([edgeOf(withSettings(withCilium(CILIUM, toRecommender), { state: 'forbidden' })), edgeOf(withCilium(CILIUM, toRecommender))]).toStrictEqual([
+      { mark: 'not-evaluated', notes: ["netatlas cannot tell whether the network lets it through: netatlas cannot read Cilium's settings"] },
+      { mark: 'allowed', notes: [] },
+    ]);
+  });
+
+  // No call was measured, so each line from client the policies allow is an idle edge; one netatlas cannot tell allows nothing for certain.
+  it("draws an idle edge for a Cilium policy's line with that line's ports, and none for a line netatlas cannot tell", () => {
+    const idleFromClient = (r: ClusterResources) =>
+      (trafficModel(r, withFigures({}))?.edges ?? []).filter((e) => e.from === shopClient && e.figures === null).map((e) => [e.to, e.mark, e.label]);
+    expect([idleFromClient(withCilium(CILIUM, toRecommender)), idleFromClient(withCilium(CILIUM, clientOut({ toEndpoints: [app('recommender')], toPorts: [tcp8080], toFoo: [] })))]).toStrictEqual([
+      [[recommender, 'unused', 'TCP 8080']],
+      [],
+    ]);
+  });
+});
+
+// A role kept from an earlier release lists neither Cilium kind where the cluster serves cilium.io. A Cilium policy
+// netatlas may not read could allow or deny any pair, so Traffic reads a refused Cilium kind as it reads refused
+// NetworkPolicies: no measured call is judged, no idle edge is drawn, and each note names every policy kind it may not read.
+describe('Traffic where netatlas may not read the Cilium kinds', () => {
+  const shopClient = 'shop/Deployment/client';
+  const tcp8080 = { ports: [{ port: '8080', protocol: 'TCP' }] };
+  const toRecommender = cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [{ toEndpoints: [app('recommender')], toPorts: [tcp8080] }] } });
+  const READABLE = withCilium(CILIUM, toRecommender);
+  type Refused = 'networkpolicies' | 'ciliumnetworkpolicies' | 'ciliumclusterwidenetworkpolicies';
+  /** READABLE as the reader gives it when the role may not list these kinds: none of each, and each in readErrors. */
+  const refusing = (...kinds: Refused[]): ClusterResources => ({
+    ...READABLE,
+    ...(kinds.includes('networkpolicies') ? { networkPolicies: [] } : {}),
+    ciliumPolicies: [],
+    readErrors: kinds.map((kind) => ({ kind, reason: 'forbidden' as const })),
+  });
+  const figures = withFigures({ requests: [requests(call('source', 'shop/client', 'shop/recommender'), '200', '-', 2)] });
+  const edgeOf = (r: ClusterResources) => {
+    const e = trafficModel(r, figures)?.edges.find((x) => x.from === shopClient && x.to === recommender);
+    return { mark: e?.mark, notes: e?.notes };
+  };
+
+  it.each<[string, ClusterResources, { mark: TrafficMark | undefined; notes: string[] | undefined }]>([
+    ['CiliumNetworkPolicies refused', refusing('ciliumnetworkpolicies'), { mark: 'not-evaluated', notes: ["depends: netatlas's role may not read CiliumNetworkPolicies"] }],
+    [
+      'both Cilium kinds refused, given cluster-wide first',
+      refusing('ciliumclusterwidenetworkpolicies', 'ciliumnetworkpolicies'),
+      { mark: 'not-evaluated', notes: ["depends: netatlas's role may not read CiliumNetworkPolicies and CiliumClusterwideNetworkPolicies"] },
+    ],
+    [
+      'NetworkPolicies and both Cilium kinds refused, in another order',
+      refusing('ciliumclusterwidenetworkpolicies', 'networkpolicies', 'ciliumnetworkpolicies'),
+      { mark: 'not-evaluated', notes: ["depends: netatlas's role may not read NetworkPolicies, CiliumNetworkPolicies and CiliumClusterwideNetworkPolicies"] },
+    ],
+    ['every kind readable', READABLE, { mark: 'allowed', notes: [] }],
+  ])('marks the measured call from client to recommender: %s', (_name, r, expected) => {
+    expect(edgeOf(r)).toStrictEqual(expected);
+  });
+
+  // No call was measured: the line client-out draws is an idle edge only where every policy kind can be read.
+  it('draws no idle edge from client where the role may not list CiliumNetworkPolicies, and the line to recommender where it may', () => {
+    const idleFromClient = (r: ClusterResources) =>
+      (trafficModel(r, withFigures({}))?.edges ?? []).filter((e) => e.from === shopClient && e.figures === null).map((e) => [e.to, e.mark, e.label]);
+    expect([idleFromClient(refusing('ciliumnetworkpolicies')), idleFromClient(READABLE)]).toStrictEqual([[], [[recommender, 'unused', 'TCP 8080']]]);
+  });
+});
+
+// Cilium lets a node reach the pods on it whatever policy restricts them (allow-localhost, on unless set to policy), and a
+// pod on the node's network calls as its node: its call into a restricted pod is allowed on that pod's node and refused on
+// any other, and netatlas does not know which node either runs on.
+describe("a measured call from a workload on the node's network in a cluster that runs Cilium", () => {
+  const nodeAgent = 'shop/Deployment/node-agent';
+  /** The Cilium cluster with shop/node-agent and without cart-callers, so that the network alone decides who reaches cart. */
+  const onNodeNetwork = (() => {
+    const r = withNodeAgent(CILIUM);
+    return { ...r, authorizationPolicies: (r.authorizationPolicies === 'not-installed' ? [] : r.authorizationPolicies).filter((p) => p.metadata.name !== 'cart-callers') };
+  })();
+  /** The same node-agent as an ordinary pod. */
+  const asPod: ClusterResources = { ...onNodeNetwork, pods: onNodeNetwork.pods.map((p) => (p.workload.name === 'node-agent' ? { ...p, hostNetwork: false } : p)) };
+  const figures = withFigures({ requests: [requests(call('source', 'shop/node-agent', 'shop/cart'), '200', '-', 2)] });
+  const edgeOf = (r: ClusterResources) => {
+    const e = trafficModel(r, figures)?.edges.find((x) => x.from === nodeAgent && x.to === cart);
+    return { mark: e?.mark, notes: e?.notes };
+  };
+
+  // cart-allow lets in frontend only. With allow-localhost set to policy, only policy lets the node in, so the refusal is certain.
+  it('marks an answered call into a restricted pod as not evaluated, with why, where the caller is on the node network, and as answered though denied where allow-localhost is policy or the caller is a pod', () => {
+    expect([edgeOf(onNodeNetwork), edgeOf(withSettings(onNodeNetwork, { allowLocalhost: 'policy' })), edgeOf(asPod)]).toStrictEqual([
+      { mark: 'not-evaluated', notes: ["netatlas cannot tell whether the network lets it through: shop / node-agent uses the node's network, and netatlas does not know which node it runs on"] },
+      { mark: 'answered-denied', notes: [] },
+      { mark: 'answered-denied', notes: [] },
+    ]);
+  });
 });

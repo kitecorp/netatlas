@@ -10,7 +10,7 @@ export const COOKIE = 'netatlas-layout',
 export type Fold = 'expanded' | 'collapsed';
 export type MapView = 'map' | 'grid';
 export type GroupState = 'open' | 'folded';
-export type PanelGroupId = 'may-call-it' | 'it-may-call' | 'selected-by' | 'findings' | 'waypoint' | 'mesh-egress' | 'kubescape-saw';
+export type PanelGroupId = 'may-call-it' | 'it-may-call' | 'no-port' | 'selected-by' | 'findings' | 'waypoint' | 'mesh-egress' | 'kubescape-saw';
 
 export interface LayoutChoices {
   /** Absent until the person folds or opens the menu: until then the frame decides from the window's width. */
@@ -30,7 +30,7 @@ export interface LayoutChoices {
 export const DEFAULT_CHOICES: LayoutChoices = { legend: 'expanded', legendFull: 'collapsed', views: {}, groups: {}, rest: [] };
 
 /** The groups in the order the drawer shows them, which is also the order they are written in. */
-const PANEL_GROUPS: readonly PanelGroupId[] = ['may-call-it', 'it-may-call', 'selected-by', 'findings', 'waypoint', 'mesh-egress', 'kubescape-saw'];
+const PANEL_GROUPS: readonly PanelGroupId[] = ['may-call-it', 'it-may-call', 'no-port', 'selected-by', 'findings', 'waypoint', 'mesh-egress', 'kubescape-saw'];
 const FOLDS: readonly string[] = ['expanded', 'collapsed'] satisfies Fold[];
 const MAP_VIEWS: readonly string[] = ['map', 'grid'] satisfies MapView[];
 const GROUP_STATES: readonly string[] = ['open', 'folded'] satisfies GroupState[];

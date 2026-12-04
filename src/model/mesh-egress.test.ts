@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
-import { networkPolicy, SHOP, WITH_ISTIOD, withPolicies } from './fixtures/shop';
+import { CILIUM, cnp, validated } from './fixtures/cilium';
+import { app, networkPolicy, SHOP, WITH_ISTIOD, withPolicies } from './fixtures/shop';
 import { meshEgressGaps, meshEgressText, type MeshEgressGap } from './mesh-egress';
-import { netpolEvaluator } from './netpol';
+import { networkEvaluator } from './network';
 import type { ClusterResources, PodInfo, PolicyPort, PolicyRef } from './types';
 
 const api = 'payments/Deployment/api';
@@ -32,6 +33,7 @@ const lookalike: PodInfo = {
   containers: ['discovery'],
   initContainers: [],
   ips: [],
+  hostNetwork: false,
 };
 
 /** Closes CoreDNS's egress, so only the rule that a target's own pods are not checked keeps it off the list. */
@@ -54,7 +56,7 @@ const recommenderClosed = networkPolicy('shop', 'recommender-closed', { podSelec
 type Gaps = [string, ['istiod' | 'kube-dns', string[]][]][];
 
 /** Each workload's gaps as [target, policy names], in the map's order. */
-const gapsOf = (r: ClusterResources) => [...meshEgressGaps(r, netpolEvaluator(r))].map(([id, gaps]) => [id, gaps.map((g) => [g.target, g.via.map((v) => v.name)])]);
+const gapsOf = (r: ClusterResources) => [...meshEgressGaps(r, networkEvaluator(r))].map(([id, gaps]) => [id, gaps.map((g) => [g.target, g.via.map((v) => v.name)])]);
 
 it.each<[string, ClusterResources, Gaps]>([
   [
@@ -156,4 +158,28 @@ it.each<[string, MeshEgressGap, string]>([
   ],
 ])('meshEgressText %#: %s', (_name, gap, expected) => {
   expect(meshEgressText(gap)).toBe(expected);
+});
+
+// A deny takes precedence over every allow, so an address the egress allows on UDP 53 and a deny refuses on that port
+// answers no names: the kube-dns gap stays. The allows and the deny are one CiliumNetworkPolicy, recommender-out.
+it('keeps the kube-dns gap of a workload whose address allowed on UDP 53 a Cilium deny refuses on that port, and clears it without the deny', () => {
+  const udp53 = { ports: [{ port: '53', protocol: 'UDP' }] };
+  const recommenderOut = (deny: boolean) =>
+    cnp('shop', 'recommender-out', {
+      spec: {
+        endpointSelector: app('recommender'),
+        egress: [
+          { toCIDR: ['169.254.20.10/32'], toPorts: [udp53] },
+          { toEndpoints: [{ matchLabels: { 'k8s:io.kubernetes.pod.namespace': 'istio-system', app: 'istiod' } }], toPorts: [{ ports: [{ port: '15012', protocol: 'TCP' }] }] },
+        ],
+        ...(deny && { egressDeny: [{ toCIDR: ['169.254.20.10/32'], toPorts: [udp53] }] }),
+      },
+    });
+  const inCilium = (deny: boolean): ClusterResources => ({ ...WITH_ISTIOD, enforcer: 'Cilium', ciliumPolicies: [validated(recommenderOut(deny))], ciliumSettings: CILIUM.ciliumSettings });
+  const istiodGaps: Gaps = [
+    [api, [['istiod', ['api-allow']]]],
+    [cart, [['istiod', ['cart-allow']]]],
+    [frontend, [['istiod', ['frontend-allow']]]],
+  ];
+  expect([gapsOf(inCilium(true)), gapsOf(inCilium(false))]).toStrictEqual([[...istiodGaps, [recommender, [['kube-dns', ['recommender-out']]]]], istiodGaps]);
 });

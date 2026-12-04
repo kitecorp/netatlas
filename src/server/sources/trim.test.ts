@@ -24,7 +24,7 @@ import {
 } from '@/model/fixtures/shop';
 import type { ClusterResources, MeshSettings, PodInfo } from '@/model/types';
 import { ambientWaysIn, workloadWays } from '@/model/waypoints';
-import { trimDaemonSet, trimEndpointSlice, trimGateway, trimGatewayClass, trimMeshConfig, trimPod, trimPolicy, trimService } from './trim';
+import { trimCiliumConfig, trimDaemonSet, trimEndpointSlice, trimGateway, trimGatewayClass, trimMeshConfig, trimPod, trimPolicy, trimService } from './trim';
 
 /** A cart pod as the API returns it, with the fields netatlas must not keep: env from a Secret, volumes, status detail. */
 const cartPod = (): V1Pod => ({
@@ -85,6 +85,7 @@ it('keeps only what the model reads from a pod', () =>
     containers: ['cart', 'istio-init', 'istio-proxy'],
     initContainers: ['istio-init', 'istio-proxy'],
     ips: ['10.244.1.17'],
+    hostNetwork: false,
   }));
 
 /** The cart pod with this status in place of its own. */
@@ -189,6 +190,16 @@ it.each<[string, (p: V1Pod) => V1Pod, Record<string, string>]>([
   ['no istio-proxy container', (p) => ({ ...p, spec: { ...spec(p), initContainers: [] } }), {}],
 ])("keeps the role of a pod's Istio proxy as proxyRole: %s", (_case, change, expected) => expect(roleOf(change)).toStrictEqual(expected));
 
+/** What the pod keeps of hostNetwork: `{}` when the key is absent, so a key holding undefined fails too. */
+const hostNetworkOf = (change: (p: V1Pod) => V1Pod) => Object.fromEntries(Object.entries(trimPod(change(cartPod()))).filter(([key]) => key === 'hostNetwork'));
+
+// A pod on the host network has the node's address, so Cilium treats it as the node and not as a pod; a pod that does not
+// say is not on the host network (Kubernetes defaults the field to false).
+it.each<[string, (p: V1Pod) => V1Pod, Record<string, boolean>]>([
+  ['on the host network', (p) => ({ ...p, spec: { ...spec(p), hostNetwork: true } }), { hostNetwork: true }],
+  ['without the field', (p) => p, { hostNetwork: false }],
+])('keeps whether a pod runs on the host network as hostNetwork: %s', (_case, change, expected) => expect(hostNetworkOf(change)).toStrictEqual(expected));
+
 it.each<[Record<string, string> | undefined, MeshSettings]>([
   [undefined, { state: 'missing' }],
   [{ mesh: 'outboundTrafficPolicy:\n  mode: REGISTRY_ONLY\n' }, { state: 'found', outbound: 'REGISTRY_ONLY' }],
@@ -242,6 +253,53 @@ it.each<[Record<string, string> | undefined, MeshSettings]>([
   [{ mesh: 'a: [' }, { state: 'unparsable' }],
 ])("reads the mesh config's outbound settings %#", (data, expected) => expect(trimMeshConfig(data)).toStrictEqual(expected));
 
+// Cilium's settings ConfigMap holds every flag of the agent; netatlas keeps only the settings that change what Cilium
+// lets through, and the namespace, which tells two such ConfigMaps apart.
+it.each<[string, Record<string, string> | undefined, { namespace: string; data: Record<string, string> }]>([
+  [
+    'drops a setting that changes no verdict',
+    { 'enable-policy': 'always', 'policy-audit-mode': 'true', 'cluster-name': 'prod', 'kube-proxy-replacement': 'true' },
+    { namespace: 'kube-system', data: { 'enable-policy': 'always', 'policy-audit-mode': 'true', 'cluster-name': 'prod' } },
+  ],
+  [
+    'keeps every setting that changes what Cilium lets through',
+    {
+      'enable-policy': 'default',
+      'policy-audit-mode': 'false',
+      'enable-k8s-networkpolicy': 'true',
+      'enable-non-default-deny-policies': 'true',
+      'enable-l7-proxy': 'true',
+      'enable-node-selector-labels': 'false',
+      'policy-cidr-match-mode': 'nodes',
+      'enable-host-firewall': 'false',
+      'cluster-name': 'prod',
+      labels: 'k8s:app',
+      'label-prefix-file': '/etc/cilium/labels.json',
+      'allow-localhost': 'policy',
+      'enable-ipv6': 'false',
+      'tunnel-protocol': 'vxlan',
+    },
+    {
+      namespace: 'kube-system',
+      data: {
+        'enable-policy': 'default',
+        'policy-audit-mode': 'false',
+        'enable-k8s-networkpolicy': 'true',
+        'enable-non-default-deny-policies': 'true',
+        'enable-l7-proxy': 'true',
+        'enable-node-selector-labels': 'false',
+        'policy-cidr-match-mode': 'nodes',
+        'enable-host-firewall': 'false',
+        'cluster-name': 'prod',
+        labels: 'k8s:app',
+        'label-prefix-file': '/etc/cilium/labels.json',
+        'allow-localhost': 'policy',
+      },
+    },
+  ],
+  ['reads a ConfigMap with no data as one that sets nothing', undefined, { namespace: 'kube-system', data: {} }],
+])("trims Cilium's settings ConfigMap: %s", (_case, data, expected) => expect(trimCiliumConfig('kube-system', data)).toStrictEqual(expected));
+
 it('drops managedFields and status from a listed policy and names its kind', () =>
   expect(
     trimPolicy(
@@ -257,6 +315,50 @@ it('drops managedFields and status from a listed policy and names its kind', () 
     kind: 'NetworkPolicy',
     metadata: { name: 'cart-allow', namespace: 'shop', resourceVersion: '7' },
     spec: { podSelector: { matchLabels: { app: 'cart' } }, futureField: 'kept' },
+  }));
+
+// Cilium writes in a policy's status whether it took the policy and, when not, why: the condition Valid is all netatlas
+// shows of it. The rest of the status, such as the policies Cilium derived from it, can be large and says nothing more.
+it("keeps a Cilium policy's spec whole and, of its status, only the Valid condition's type, status and message", () =>
+  expect(
+    trimPolicy(
+      {
+        metadata: { name: 'cart-in', namespace: 'shop', resourceVersion: '9', managedFields: [{ manager: 'kubectl' }] },
+        spec: { endpointSelector: { matchLabels: { app: 'cart' } }, x: 1 },
+        status: {
+          conditions: [
+            { type: 'Valid', status: 'False', message: 'm', lastTransitionTime: '2026-12-04T09:00:00Z' },
+            { type: 'Other', status: 'True' },
+          ],
+          derivativePolicies: { 'cart-in-derived': { enforcing: true } },
+        },
+      },
+      { apiVersion: 'cilium.io/v2', kind: 'CiliumNetworkPolicy' },
+    ),
+  ).toStrictEqual({
+    apiVersion: 'cilium.io/v2',
+    kind: 'CiliumNetworkPolicy',
+    metadata: { name: 'cart-in', namespace: 'shop', resourceVersion: '9' },
+    spec: { endpointSelector: { matchLabels: { app: 'cart' } }, x: 1 },
+    status: { conditions: [{ type: 'Valid', status: 'False', message: 'm' }] },
+  }));
+
+// A policy Cilium has not judged yet has no Valid condition, and netatlas keeps no status for it.
+it.each<[string, Record<string, unknown>]>([
+  ['no status', {}],
+  ['no conditions', { status: { conditions: [] } }],
+  ['only conditions of another type', { status: { conditions: [{ type: 'Other', status: 'True' }] } }],
+])('keeps no status of a Cilium policy with %s', (_case, status) =>
+  expect(
+    trimPolicy(
+      { metadata: { name: 'cart-in', namespace: 'shop', resourceVersion: '9' }, spec: { endpointSelector: { matchLabels: { app: 'cart' } } }, ...status },
+      { apiVersion: 'cilium.io/v2', kind: 'CiliumNetworkPolicy' },
+    ),
+  ).toStrictEqual({
+    apiVersion: 'cilium.io/v2',
+    kind: 'CiliumNetworkPolicy',
+    metadata: { name: 'cart-in', namespace: 'shop', resourceVersion: '9' },
+    spec: { endpointSelector: { matchLabels: { app: 'cart' } } },
   }));
 
 /** Kubescape's node agent as the API returns its DaemonSet: scheduled on 3 nodes, ready on 2, with what netatlas does not keep. */
@@ -280,6 +382,42 @@ const nodeAgentDaemonSet = (): V1DaemonSet => ({
   },
   status: { currentNumberScheduled: 3, desiredNumberScheduled: 3, numberMisscheduled: 0, numberReady: 2, numberAvailable: 2, numberUnavailable: 1 },
 });
+
+// Cilium's agent takes a setting from a variable of its environment named CILIUM_ and the setting's name, so the names
+// of such variables are kept. No value is kept, since a variable may hold a secret, and no other variable's name.
+it("keeps of a container's environment only the names of the variables Cilium's agent reads", () =>
+  expect(
+    trimDaemonSet({
+      metadata: { name: 'cilium', namespace: 'kube-system', labels: { 'k8s-app': 'cilium' }, resourceVersion: '5120' },
+      spec: {
+        selector: { matchLabels: { 'k8s-app': 'cilium' } },
+        template: {
+          spec: {
+            containers: [
+              {
+                name: 'cilium-agent',
+                image: 'quay.io/cilium/cilium:v1.20.5',
+                args: ['--config-dir=/tmp/cilium/config-map'],
+                env: [
+                  { name: 'CILIUM_ENABLE_POLICY', value: 'never' },
+                  { name: 'CILIUM_K8S_NAMESPACE', value: 'kube-system' },
+                  { name: 'GOMEMLIMIT', value: '1073741824' },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      status: { currentNumberScheduled: 3, desiredNumberScheduled: 3, numberMisscheduled: 0, numberReady: 3 },
+    }),
+  ).toStrictEqual({
+    namespace: 'kube-system',
+    name: 'cilium',
+    labels: { 'k8s-app': 'cilium' },
+    containers: [{ name: 'cilium-agent', args: ['--config-dir=/tmp/cilium/config-map'], envNames: ['CILIUM_ENABLE_POLICY', 'CILIUM_K8S_NAMESPACE'] }],
+    desired: 3,
+    ready: 3,
+  }));
 
 it("keeps a DaemonSet's labels and how many of its pods are scheduled and ready", () =>
   expect(trimDaemonSet(nodeAgentDaemonSet())).toStrictEqual({

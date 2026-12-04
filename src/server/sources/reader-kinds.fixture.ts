@@ -6,6 +6,8 @@ export const EXPECTED = [
   'apps/daemonsets',
   'apps/replicasets',
   'batch/jobs',
+  'cilium.io/ciliumclusterwidenetworkpolicies',
+  'cilium.io/ciliumnetworkpolicies',
   'discovery.k8s.io/endpointslices',
   'gateway.networking.k8s.io/gatewayclasses',
   'gateway.networking.k8s.io/gateways',
@@ -39,12 +41,15 @@ export const KUBESCAPE_RESULTS: Rule[] = [
   { apiGroups: ['spdx.softwarecomposition.kubescape.io'], resources: ['workloadconfigurationscans', 'generatednetworkpolicies'], verbs: ['get'] },
 ];
 
-/** The objects every reader role may read by name only: the mesh config, the ConfigMap `istio`. */
-export const NAMED: [string, string[], string[]][] = [['/configmaps', ['get', 'list', 'watch'], ['istio']]];
+/**
+ * The objects every reader role may read by name only: Istio's mesh config, the ConfigMap `istio`, and Cilium's
+ * settings, the ConfigMap `cilium-config`.
+ */
+export const NAMED: [string, string[], string[]][] = [['/configmaps', ['get', 'list', 'watch'], ['istio', 'cilium-config']]];
 
 /**
- * Every reader role grants exactly these, in its rules' order: no write verb, the ConfigMap `istio` by
- * name, the watched kinds with watch, Kubescape's results without it, and no other kind (so no Secrets
+ * Every reader role grants exactly these, in its rules' order: no write verb, the ConfigMaps `istio` and
+ * `cilium-config` by name, the watched kinds with watch, Kubescape's results without it, and no other kind (so no Secrets
  * and no other ConfigMap).
  */
 export const READER_GRANTS: [string, string[], string[]][] = [

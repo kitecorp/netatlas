@@ -3,14 +3,15 @@
 // an address block are different kinds of rule and netatlas cannot join them. What netatlas cannot
 // evaluate reads "depends", with its reason, never as a verdict it cannot prove.
 import { blockAdmits, blockMayAdmit } from './cidr';
-import { compareText, type PodClass } from './classes';
-import { cannotReadDepends, forbidden, joinNames } from './format';
+import { compareText, uniqueRefs, type PodClass } from './classes';
+import { cannotReadDepends, forbidden, joinNames, POLICY_KIND_TEXT } from './format';
 import { isGatewayOrWaypoint } from './istio-proxies';
 import { PUBLIC_VISIBILITY, istiodSharedMeshConfig } from './mesh-config';
-import { cidrText, type AddressRule, type NetpolEvaluator } from './netpol';
+import { cidrText } from './netpol';
+import { oncePerReason, type AddressRule, type NetworkEvaluator } from './network';
 import { admits, formatPorts, NONE, union } from './ports';
 import { matchesSelector } from './selectors';
-import type { ClusterResources, IPBlock, MeshSettings, OutboundSetting, Protocol, ServiceEntryObject, ServiceEntrySpec, SidecarObject } from './types';
+import type { ClusterResources, IPBlock, MeshSettings, OutboundSetting, PolicyRef, Protocol, ServiceEntryObject, ServiceEntrySpec, SidecarObject } from './types';
 
 export type Outcome = 'allowed' | 'blocked' | 'depends' | 'any';
 
@@ -226,48 +227,100 @@ export function istioVerdict(layer: IstioLayer, host: string | null, podNamespac
   }
 }
 
-type BlockRule = AddressRule & { readonly block: IPBlock };
+type BlockRule = AddressRule & { readonly block: IPBlock; readonly via: PolicyRef };
 
 const portText = (p: NonNullable<NetpolTarget['port']>) => `${p.protocol} ${p.number}`;
 
-export function netpolVerdict(c: PodClass, e: NetpolEvaluator, t: NetpolTarget): Verdict {
+/** Where only Cilium's mode always restricts the egress: no policy is there to name. */
+const ALWAYS_BLOCKED = "blocked: Cilium's mode is always, and no policy allows its egress";
+
+/**
+ * A rule netatlas cannot tell holds for an address: one that names hosts, whose addresses netatlas does not resolve, or
+ * one with a reason, as a CIDR group, the API server or settings netatlas cannot read.
+ */
+export const isUnsure = (rule: AddressRule): boolean => rule.cannotTell !== undefined || rule.names !== undefined;
+
+/** Why an unsure rule leaves the verdict open: `its CiliumNetworkPolicy client-out allows the addresses of ...`, or the reason. */
+function unsureText(rule: AddressRule): string {
+  const reason = rule.cannotTell ?? '';
+  if (!rule.via) return reason;
+  return reason.startsWith('it ') ? `its ${POLICY_KIND_TEXT[rule.via.kind]} ${rule.via.name} ${reason.slice('it '.length)}` : `${reason} (${rule.via.name})`;
+}
+
+/** `depends: <why>` for each distinct reason the rules give, each once; null where they give none. */
+function dependsOn(rules: readonly AddressRule[]): Verdict | null {
+  const why = [...new Set(oncePerReason(rules, (rule) => rule.cannotTell ?? '', (rule) => rule.via !== undefined).map(unsureText))].filter((text) => text !== '');
+  return why.length ? { outcome: 'depends', text: `depends: ${joinNames(why)}` } : null;
+}
+
+/**
+ * The network verdict on one destination outside the cluster, by its addresses and port. A deny that holds refuses before
+ * any allow lets through. A rule netatlas cannot tell holds for the address (a name, a CIDR group, the API server, unread
+ * settings) leaves it `depends`, with why; it never counts as a rule of every address.
+ */
+export function netpolVerdict(c: PodClass, e: NetworkEvaluator, t: NetpolTarget): Verdict {
   const rules = e.addresses(c);
-  if (rules === 'any') return { outcome: 'any', text: 'any address: no NetworkPolicy restricts its egress' };
-  // restrictedBy names the policies that select c's egress whichever class is asked about, so c itself serves.
-  const names = joinNames(e.egress(c, c).restrictedBy.map((p) => p.name));
+  if (rules === 'any') return { outcome: 'any', text: `any address: no ${e.ciliumServed ? 'NetworkPolicy or Cilium policy' : 'NetworkPolicy'} restricts its egress` };
+  // Settings netatlas cannot read could let every call through or refuse every one, whatever the rules admit or deny.
+  const unread = rules.find((rule) => rule.settings);
+  if (unread) return { outcome: 'depends', text: `depends: ${unsureText(unread)}` };
+  // restrictedBy names the policies that select c's egress whichever class is asked about, so c itself serves. A deny
+  // refuses whether or not its policy restricts the side, so its policy is named too.
+  const names = joinNames(uniqueRefs([...e.egress(c, c).restrictedBy, ...rules.flatMap((rule) => (rule.deny && rule.via ? [rule.via] : []))]).map((p) => p.name));
+  // With no policy to name, only the settings restrict the side.
+  const blockedBy = (what: string): Verdict => ({ outcome: 'blocked', text: names ? `blocked by ${names}: ${what}` : ALWAYS_BLOCKED });
+  const noAddress: Verdict = { outcome: 'blocked', text: names ? `blocked: its egress admits no address outside the cluster (${names})` : ALWAYS_BLOCKED };
   const { port } = t;
   // Whether a rule may open the target's port. Without a port (STATIC endpoints that disagree on it), the
   // port matters only when a rule names ports: any rule may open it, and only one that opens every port proves it does.
   const opens = (rule: AddressRule) => port === undefined || admits(rule.ports, port.number, port.protocol);
   const proves = (rule: AddressRule) => (port === undefined ? rule.ports === 'all' : opens(rule));
-  const peerless = rules.filter((rule) => rule.block === null);
-  if (peerless.some(proves)) return { outcome: 'any', text: `any address on ${formatPorts(peerless.reduce((p, rule) => union(p, rule.ports), NONE))} (${names})` };
-  // From here a rule with no peers that may open the port is one that names ports, for a target without one.
-  const blocks = rules.filter((rule): rule is BlockRule => rule.block !== null);
+  const allows = rules.filter((rule) => !rule.deny), denies = rules.filter((rule) => rule.deny && opens(rule));
+  const sure = allows.filter((rule) => !isUnsure(rule)), unsure = allows.filter((rule) => isUnsure(rule) && opens(rule));
+  const peerless = sure.filter((rule) => rule.block === null);
+  if (!denies.length && peerless.some(proves)) return { outcome: 'any', text: `any address on ${formatPorts(peerless.reduce((p, rule) => union(p, rule.ports), NONE))} (${names})` };
+  // From here a rule with no peers that may open the port is one that names ports, for a target without one, or one
+  // that a deny may take some addresses from.
+  const blocks = sure.filter((rule): rule is BlockRule => rule.block !== null);
   // An empty list is no address known, as null is.
   if (!t.addresses?.length) {
-    if (blocks.some(opens)) return { outcome: 'depends', text: `depends on the address the name resolves to (${names})` };
+    if (denies.some((rule) => !isUnsure(rule) && rule.block === null && proves(rule))) return noAddress;
+    if (blocks.some(opens) || (denies.length && peerless.some(opens))) return { outcome: 'depends', text: `depends on the address the name resolves to (${names})` };
     if (peerless.some(opens)) return { outcome: 'depends', text: `depends on the port it calls (${names})` };
+    const open = dependsOn(unsure);
+    if (open) return open;
     // Address rules that open other ports only: the port is what no rule admits, not every address.
-    if (rules.length && port) return { outcome: 'blocked', text: `blocked by ${names}: no egress rule admits ${portText(port)} to an address outside the cluster` };
-    return { outcome: 'blocked', text: `blocked: its egress admits no address outside the cluster (${names})` };
+    if (rules.length && port) return blockedBy(`no egress rule admits ${portText(port)} to an address outside the cluster`);
+    return noAddress;
   }
   const each = t.addresses.map((address) => {
+    const holds = (rule: AddressRule) => rule.block === null || blockAdmits(rule.block, address);
+    const mayHold = (rule: AddressRule) => rule.block === null || blockMayAdmit(rule.block, address);
     // A rule with no peers admits every address, on the ports it names.
-    const admitting = [...peerless, ...blocks.filter((rule) => blockAdmits(rule.block, address))];
+    const admitting = [...peerless, ...blocks.filter(holds)];
     // A rule that admits the address on other ports only refuses it on this port, so the text names the port.
-    const refusedAs = admitting.length && port ? `${address} on ${portText(port)}` : address;
+    const refusedAs = (admitting.length || denies.length) && port ? `${address} on ${portText(port)}` : address;
+    const denied = denies.some((rule) => !isUnsure(rule) && holds(rule) && proves(rule));
+    // A deny that holds for part of the range or on some of the ports, and one netatlas cannot tell holds.
+    const deniedInPart = !denied && denies.some((rule) => !isUnsure(rule) && mayHold(rule));
+    const unsureDenies = denied ? [] : denies.filter((rule) => isUnsure(rule) && mayHold(rule));
     // A range a block admits only part of: calls to some of its addresses pass and to the others do not.
     // Blocks that split a range between them still admit it only in part each, so the range depends too.
-    const inPart = blocks.some((rule) => opens(rule) && !blockAdmits(rule.block, address) && blockMayAdmit(rule.block, address));
-    return { address, refusedAs, rule: admitting.find((rule): rule is BlockRule => rule.block !== null && proves(rule)), maybe: admitting.some(opens), inPart };
+    const inPart = deniedInPart || blocks.some((rule) => opens(rule) && !blockAdmits(rule.block, address) && blockMayAdmit(rule.block, address));
+    const rule = admitting.find((x): x is BlockRule => x.block !== null && proves(x));
+    const maybe = admitting.some(opens);
+    // A rule with names is never matched by an address: netatlas cannot tell whether the address is one of theirs.
+    const unsureAllows = rule ? [] : unsure.filter((x) => x.names !== undefined || mayHold(x));
+    return { address, refusedAs, denied, rule, maybe, inPart, unsure: [...(rule || maybe ? unsureDenies : []), ...unsureAllows] };
   });
   // Only the addresses no rule admits on any port it may call are named, so the text never calls an admitted one refused.
-  const refused = each.filter((a) => !a.rule && !a.maybe && !a.inPart).map((a) => a.refusedAs);
-  if (refused.length === each.length) return { outcome: 'blocked', text: `blocked by ${names}: no egress rule admits ${refused.join(', ')}` };
+  const refused = each.filter((a) => a.denied || (!a.rule && !a.maybe && !a.inPart && !a.unsure.length)).map((a) => a.refusedAs);
+  if (refused.length === each.length) return blockedBy(`no egress rule admits ${refused.join(', ')}`);
+  const open = dependsOn(each.filter((a) => !a.denied).flatMap((a) => a.unsure));
+  if (open) return open;
   // Calls to the admitted addresses pass: a STATIC entry spreads its calls over its endpoints, and a NONE one passes the address the app dialled.
   if (refused.length) return { outcome: 'depends', text: `depends on which address it calls: no egress rule of ${names} admits ${refused.join(', ')}` };
-  const partly = each.filter((a) => !a.rule && !a.maybe).map((a) => a.address);
+  const partly = each.filter((a) => (!a.rule && !a.maybe) || a.inPart).map((a) => a.address);
   if (partly.length) return { outcome: 'depends', text: `depends on which address of ${joinNames(partly)} it calls (${names})` };
   // Reached only without a port: a rule admits the address on some ports, and netatlas does not know which one is called.
   if (each.some((a) => !a.rule)) return { outcome: 'depends', text: `depends on the port it calls (${names})` };
@@ -332,7 +385,7 @@ export const serviceEntryTargets = (se: ServiceEntryObject): PortTargets => targ
  * stands, with each distinct text once, in the entry's order. Else it depends on the port, since each call goes
  * to one of them.
  */
-export function netpolVerdictOnPorts(c: PodClass, e: NetpolEvaluator, [first, ...others]: PortTargets): Verdict {
+export function netpolVerdictOnPorts(c: PodClass, e: NetworkEvaluator, [first, ...others]: PortTargets): Verdict {
   const verdict = netpolVerdict(c, e, first), rest = others.map((t) => netpolVerdict(c, e, t));
   const texts = [...new Set([verdict, ...rest].map((v) => v.text))];
   if (texts.length === 1) return verdict;

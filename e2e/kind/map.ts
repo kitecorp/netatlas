@@ -618,6 +618,24 @@ export async function enterFullScreen(page: Page): Promise<void> {
   await settled(page);
 }
 
+/** The summary of the toolbar's Lines dropdown, whose words say how many of the kinds it lists the map draws. */
+export const linesSummary = (page: Page) => page.locator('summary').filter({ hasText: /^Lines: / });
+
+/** The Lines dropdown, the disclosure around that summary, whose `open` says whether its checkboxes show. */
+export const linesDropdown = (page: Page) => linesSummary(page).locator('xpath=ancestor::details[1]');
+
+/** The group of the Lines dropdown's checkboxes. A closed dropdown hides it, so it is found only while the dropdown is open. */
+export const linesGroup = (page: Page) => page.getByRole('group', { name: 'Lines', exact: true });
+
+/** One kind of line's checkbox in the Lines dropdown, by its name. */
+export const lineCheckbox = (page: Page, name: string) => linesGroup(page).getByRole('checkbox', { name, exact: true });
+
+/** Opens the Lines dropdown with a press on its summary, as a person does, and waits until it is open. */
+export async function openLines(page: Page): Promise<void> {
+  await linesSummary(page).click();
+  await expect(linesDropdown(page)).toHaveAttribute('open', '');
+}
+
 /**
  * How far the map's box of the workload `id` reaches under the open drawer, in CSS pixels: the box's right edge less
  * the drawer's left edge, 0 when the box ends at or left of it, and NaN while no drawer is open. Read once the drawer

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
-import { bytesWords, cannotReadLine, formatAge, formatBytes, formatRequests, formatShare, requestWords, shareWords } from './format';
-import type { WatchedKind } from './types';
+import { SHOP } from './fixtures/shop';
+import { bytesWords, cannotReadLine, formatAge, formatBytes, formatRequests, formatShare, installedPolicyKinds, requestWords, shareWords } from './format';
+import type { ClusterResources, WatchedKind } from './types';
 
 it.each<[number, 'short' | 'long', string]>([
   [4000, 'short', '4 s ago'],
@@ -22,8 +23,28 @@ it.each<[WatchedKind, string]>([
   ['services', "Cannot read Services: netatlas's role does not allow it."],
   ['gateways', "Cannot read Gateways: netatlas's role does not allow it."],
   ['gatewayclasses', "Cannot read GatewayClasses: netatlas's role does not allow it."],
+  ['ciliumnetworkpolicies', "Cannot read CiliumNetworkPolicies: netatlas's role does not allow it."],
+  ['ciliumclusterwidenetworkpolicies', "Cannot read CiliumClusterwideNetworkPolicies: netatlas's role does not allow it."],
 ])('cannotReadLine(%s) names the kind as people read it', (kind, expected) => {
   expect(cannotReadLine(kind)).toBe(expected);
+});
+
+// A cluster that serves Cilium's kinds has them as policy kinds even when the role refuses them, so the policy count
+// says it cannot read them instead of none; a cluster that does not serve them has no Cilium kind at all.
+it.each<[string, ClusterResources, WatchedKind[]]>([
+  [
+    "serves Cilium's two kinds and not Istio's",
+    { ...SHOP, authorizationPolicies: 'not-installed', ciliumPolicies: [] },
+    ['networkpolicies', 'ciliumnetworkpolicies', 'ciliumclusterwidenetworkpolicies'],
+  ],
+  [
+    "serves Istio's kind and Cilium's two",
+    { ...SHOP, ciliumPolicies: [] },
+    ['networkpolicies', 'ciliumnetworkpolicies', 'ciliumclusterwidenetworkpolicies', 'authorizationpolicies'],
+  ],
+  ['serves neither Istio nor Cilium', { ...SHOP, authorizationPolicies: 'not-installed', ciliumPolicies: 'not-installed' }, ['networkpolicies']],
+])('installedPolicyKinds of a cluster that %s', (_name, r, expected) => {
+  expect(installedPolicyKinds(r)).toStrictEqual(expected);
 });
 
 const REQUESTS = { formatRequests, requestWords };

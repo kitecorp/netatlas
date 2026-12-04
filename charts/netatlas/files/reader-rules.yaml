@@ -3,12 +3,13 @@
 # watch of them carries emptied bodies. Nothing else: no Secrets, and no verb that changes anything.
 # A test compares this file with the list the source watches, so the two change together.
 #
-# The one ConfigMap netatlas reads is Istio's mesh config, named istio. RBAC lets a list or watch
-# read a ConfigMap named in resourceNames only when it selects metadata.name=istio, so no other
-# ConfigMap is readable.
+# The ConfigMaps netatlas reads are Istio's mesh config, named istio, and Cilium's settings, named
+# cilium-config. RBAC lets a list or watch read a ConfigMap named in resourceNames only when it
+# selects that name with metadata.name, so no other ConfigMap is readable. Of cilium-config,
+# netatlas keeps only the settings that change what Cilium lets through.
 - apiGroups: [""]
   resources: [configmaps]
-  resourceNames: [istio]
+  resourceNames: [istio, cilium-config]
   verbs: [get, list, watch]
 - apiGroups: [""]
   resources: [namespaces, pods, services]
@@ -18,6 +19,9 @@
   verbs: [get, list, watch]
 - apiGroups: [batch]
   resources: [jobs]
+  verbs: [get, list, watch]
+- apiGroups: [cilium.io]
+  resources: [ciliumclusterwidenetworkpolicies, ciliumnetworkpolicies]
   verbs: [get, list, watch]
 - apiGroups: [discovery.k8s.io]
   resources: [endpointslices]

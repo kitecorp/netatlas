@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ccnp, CILIUM, cnp, validated, withCilium, withSettings } from './fixtures/cilium';
 import { withStatus } from './fixtures/findings';
 import { dataOf, MESH_RECORDS, meshResources, RECORDS, trafficResources, withSpec } from './fixtures/observed';
 import { callOut, OUTBOUND, OUTBOUND_TRAFFIC, serviceEntry } from './fixtures/outbound';
@@ -1214,5 +1215,162 @@ describe('what Kubescape saw in the Outbound rows', () => {
     ['a search for a workload Kubescape saw call a destination keeps that row', () => searchOutboundRows([HOST_UNSEEN, HOST_SEEN], 'client').map((x) => x.destination), ['outside-http.example']],
   ])('%s', (_name, actual, expected) => {
     expect(actual()).toStrictEqual(expected);
+  });
+});
+
+// Cilium's address rules on the Outbound rows: shop's client is in the mesh, which lets it reach any domain.
+describe('the Outbound rows in a cluster that runs Cilium', () => {
+  const port443 = { ports: [{ port: '443', protocol: 'TCP' }] };
+  const anyRowWorkloads = (r: ClusterResources) => rowsTo(outboundRows(r, undefined), ANY_ROW).flatMap((x) => x.mayCall.map((m) => m.workload));
+  /** client's lines on the row of 203.0.113.0/24. */
+  const clientOnRange = (r: ClusterResources) =>
+    rowsTo(outboundRows(r, undefined), '203.0.113.0/24')
+      .flatMap((x) => x.mayCall)
+      .filter((m) => m.workload === 'shop / client');
+
+  // netatlas does not resolve the name, so it never counts the rule as one that reaches any address.
+  it('leaves a workload whose egress reaches only the addresses of a name off the row of any other address, and lists it there without the rule', () => {
+    const toName = withCilium(CILIUM, validated(cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [{ toFQDNs: [{ matchName: 'api.example.com' }], toPorts: [port443] }] } })));
+    expect([anyRowWorkloads(toName).includes('shop / client'), anyRowWorkloads(CILIUM).includes('shop / client')]).toStrictEqual([false, true]);
+  });
+
+  // A range row lists who may call the range, and a deny lets no one call it.
+  it('lists no workload as allowed to call a range a Cilium deny refuses, and the workload an allow of the range lets call it', () => {
+    const denied = withCilium(CILIUM, validated(cnp('shop', 'client-deny', { spec: { endpointSelector: app('client'), egressDeny: [{ toCIDR: ['203.0.113.0/24'], toPorts: [port443] }] } })));
+    const allowed = withCilium(CILIUM, validated(cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [{ toCIDR: ['203.0.113.0/24'], toPorts: [port443] }] } })));
+    expect([clientOnRange(denied), clientOnRange(allowed)]).toStrictEqual([[], [{ workload: 'shop / client', netpol: 'allowed by client-out (203.0.113.0/24) on TCP 443', istio: ALLOW_ANY_DEFAULT }]]);
+  });
+
+  // A deny takes precedence over every allow, of any kind: a deny of world, or of the range itself, refuses what the allow
+  // opens, so the row lists client as allowed only where no deny holds. The deny turns default deny off, so it restricts
+  // nothing on its own.
+  it('lists no workload as allowed to call a range that an allow opens and a cluster-wide deny of world or of the same range refuses, and lists the allow without the deny', () => {
+    const allow = validated(cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [{ toCIDR: ['203.0.113.0/24'], toPorts: [port443] }] } }));
+    const denyOf = (peer: { toEntities: string[] } | { toCIDR: string[] }) =>
+      validated(ccnp('no-outside', { spec: { endpointSelector: {}, enableDefaultDeny: { egress: false, ingress: false }, egressDeny: [peer] } }));
+    expect([
+      clientOnRange(withCilium(CILIUM, allow, denyOf({ toEntities: ['world'] }))),
+      clientOnRange(withCilium(CILIUM, allow, denyOf({ toCIDR: ['203.0.113.0/24'] }))),
+      clientOnRange(withCilium(CILIUM, allow)),
+    ]).toStrictEqual([[], [], [{ workload: 'shop / client', netpol: 'allowed by client-out (203.0.113.0/24) on TCP 443', istio: ALLOW_ANY_DEFAULT }]]);
+  });
+
+  // With Cilium's settings unread, a NetworkPolicy may be one Cilium does not enforce while a mode or a policy it cannot see
+  // refuses the range, so its range is left out; a Cilium policy's own allow lets the range through in every setting. Both
+  // select every pod of shop, which no setting can hide.
+  it("leaves out the range of a NetworkPolicy while Cilium's settings are unread and lists it where they are read, and keeps a Cilium policy's allow of the range", () => {
+    const networkPolicyOut = networkPolicy('shop', 'shop-out', { podSelector: {}, policyTypes: ['Egress'], egress: [{ to: [{ ipBlock: { cidr: '203.0.113.0/24' } }], ports: [{ protocol: 'TCP', port: 443 }] }] });
+    const ciliumOut = validated(cnp('shop', 'shop-out', { spec: { endpointSelector: {}, egress: [{ toCIDR: ['203.0.113.0/24'], toPorts: [port443] }] } }));
+    const clientLine = { workload: 'shop / client', netpol: 'allowed by shop-out (203.0.113.0/24) on TCP 443', istio: ALLOW_ANY_DEFAULT };
+    expect([
+      rowsTo(outboundRows(withSettings(withPolicies(CILIUM, networkPolicyOut), { state: 'forbidden' }), undefined), '203.0.113.0/24'),
+      clientOnRange(withPolicies(CILIUM, networkPolicyOut)),
+      clientOnRange(withSettings(withCilium(CILIUM, ciliumOut), { state: 'forbidden' })),
+    ]).toStrictEqual([[], [clientLine], [clientLine]]);
+  });
+
+  // Calico enforces the NetworkPolicy, but Cilium's agent may run under another name, as in a managed dataplane, with
+  // settings that refuse the range, so no workload may reach it for certain. A Cilium policy elsewhere marks Cilium as
+  // present; with its agent found and its settings read, the NetworkPolicy's allow is listed.
+  it('lists no workload on the row of a range a NetworkPolicy allows where no Cilium agent is known, and lists the allow with the agent found', () => {
+    const networkPolicyOut = networkPolicy('shop', 'shop-out', { podSelector: {}, policyTypes: ['Egress'], egress: [{ to: [{ ipBlock: { cidr: '203.0.113.0/24' } }], ports: [{ protocol: 'TCP', port: 443 }] }] });
+    const recommenderIn = cnp('shop', 'recommender-in', { spec: { endpointSelector: app('recommender'), ingress: [{ fromEndpoints: [app('client')] }] } });
+    const withShopOut = (r: ClusterResources) => withPolicies(withCilium(r, recommenderIn), networkPolicyOut);
+    expect([
+      rowsTo(outboundRows(withShopOut({ ...CILIUM, enforcer: 'Calico' }), undefined), '203.0.113.0/24').flatMap((x) => x.mayCall),
+      clientOnRange(withShopOut(CILIUM)),
+    ]).toStrictEqual([[], [{ workload: 'shop / client', netpol: 'allowed by shop-out (203.0.113.0/24) on TCP 443', istio: ALLOW_ANY_DEFAULT }]]);
+  });
+
+  // A deny of a part of an allowed range takes only that part: the row of the range keeps the allow.
+  it('keeps the allow of a range on its row beside a cluster-wide deny of a part of it', () => {
+    const toAll = validated(cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [{ toCIDR: ['0.0.0.0/0'], toPorts: [port443] }] } }));
+    const noPrivate = validated(ccnp('no-private', { spec: { endpointSelector: {}, enableDefaultDeny: { egress: false, ingress: false }, egressDeny: [{ toCIDR: ['10.0.0.0/8'] }] } }));
+    const onAll = rowsTo(outboundRows(withCilium(CILIUM, toAll, noPrivate), undefined), '0.0.0.0/0').flatMap((x) => x.mayCall).filter((m) => m.workload === 'shop / client');
+    expect(onAll).toStrictEqual([{ workload: 'shop / client', netpol: 'allowed by client-out (0.0.0.0/0) on TCP 443', istio: ALLOW_ANY_DEFAULT }]);
+  });
+
+  // Under a custom label filter netatlas cannot tell whether a policy that selects by label selects its pods, NetworkPolicies
+  // included, as Cilium translates them: client, frontend, gateway, cart and api may each be restricted, so none of them may
+  // reach any address for certain. The workloads no policy selects stay: coredns, legacy's two, postgres (its policy
+  // restricts ingress only) and recommender. With the filter read as Cilium's default, the row is the same.
+  it('leaves every workload a policy may restrict off the row of any other address under a custom label filter, as with the filter read', () => {
+    const toFrontend = withCilium(CILIUM, cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [{ toEndpoints: [app('frontend')] }] } }));
+    const unrestricted = ['kube-system / coredns', 'legacy / cart', 'legacy / client', 'payments / postgres', 'shop / recommender'];
+    expect([anyRowWorkloads(withSettings(toFrontend, { customLabels: true })), anyRowWorkloads(toFrontend)]).toStrictEqual([unrestricted, unrestricted]);
+  });
+});
+
+// A role kept from an earlier release lists neither Cilium kind where the cluster serves cilium.io. A Cilium policy
+// netatlas may not read could allow or deny any address for any workload, so Outbound reads a refused Cilium kind as it
+// reads refused NetworkPolicies: each workload's network line depends on what it may not read, and no workload is said to
+// reach any address.
+describe('the Outbound rows where netatlas may not read the Cilium kinds', () => {
+  /** OUTBOUND run by Cilium at its default settings, holding no Cilium policy. */
+  const CILIUM_OUTBOUND: ClusterResources = { ...OUTBOUND, enforcer: 'Cilium', ciliumPolicies: [], ciliumSettings: CILIUM.ciliumSettings };
+  type Refused = 'networkpolicies' | 'ciliumnetworkpolicies' | 'ciliumclusterwidenetworkpolicies';
+  /** CILIUM_OUTBOUND as the reader gives it when the role may not list these kinds: none of each, and each in readErrors. */
+  const refusing = (...kinds: Refused[]): ClusterResources => ({
+    ...CILIUM_OUTBOUND,
+    ...(kinds.includes('networkpolicies') ? { networkPolicies: [] } : {}),
+    readErrors: kinds.map((kind) => ({ kind, reason: 'forbidden' as const })),
+  });
+  /** The partner's row as refused NetworkPolicies leave it, with these words on each workload's network line. */
+  const partnerDepending = (netpol: string): OutboundRow => ({
+    kind: 'named',
+    destination: 'api.partner.example',
+    ports: 'TLS 443',
+    mayCall: [
+      { workload: 'payments / api', netpol, istio: listed('payments/partner') },
+      { workload: 'payments / postgres', netpol, istio: listed('payments/partner') },
+      { workload: 'shop / cart', netpol, istio: listed('payments/partner') },
+    ],
+    othersMay: 4,
+    doCall: [],
+    seen: [],
+    addresses: [],
+  });
+
+  // A refused Cilium kind could hold an allow for frontend, gateway, recommender and coredns too, so all four are counted.
+  it.each<[string, ClusterResources, OutboundRow]>([
+    ['CiliumNetworkPolicies refused', refusing('ciliumnetworkpolicies'), partnerDepending("depends: netatlas's role may not read CiliumNetworkPolicies")],
+    [
+      'both Cilium kinds refused, given cluster-wide first',
+      refusing('ciliumclusterwidenetworkpolicies', 'ciliumnetworkpolicies'),
+      partnerDepending("depends: netatlas's role may not read CiliumNetworkPolicies and CiliumClusterwideNetworkPolicies"),
+    ],
+    [
+      'NetworkPolicies and both Cilium kinds refused, in another order',
+      refusing('ciliumclusterwidenetworkpolicies', 'networkpolicies', 'ciliumnetworkpolicies'),
+      partnerDepending("depends: netatlas's role may not read NetworkPolicies, CiliumNetworkPolicies and CiliumClusterwideNetworkPolicies"),
+    ],
+  ])("the partner's row: %s", (_name, r, expected) => {
+    expect(rowsTo(outboundRows(r, undefined), expected.destination)).toStrictEqual([expected]);
+  });
+
+  // Listed as the rows of OUTBOUND are: the address range and the row of any other address only where every kind can be read.
+  it.each<[string, ClusterResources, (readonly [OutboundKind, string] | readonly [OutboundKind, string, readonly string[]])[]]>([
+    [
+      'CiliumClusterwideNetworkPolicies refused',
+      refusing('ciliumclusterwidenetworkpolicies'),
+      [
+        ['named', '*.fonts.example'],
+        ['named', 'api.partner.example'],
+        ['named', 'static.example'],
+      ],
+    ],
+    [
+      'every kind readable',
+      CILIUM_OUTBOUND,
+      [
+        ['named', '*.fonts.example'],
+        ['named', 'api.partner.example'],
+        ['named', 'static.example'],
+        ['address-range', RANGE],
+        ['any', ANY_ROW, ['kube-system / coredns', 'shop / recommender']],
+      ],
+    ],
+  ])('the rows in order: %s', (_name, r, expected) => {
+    expect(outboundRows(r, undefined).map((x) => (x.kind === 'any' ? [x.kind, x.destination, x.mayCall.map((m) => m.workload)] : [x.kind, x.destination]))).toStrictEqual(expected);
   });
 });

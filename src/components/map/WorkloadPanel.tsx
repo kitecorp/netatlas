@@ -1,8 +1,9 @@
 import { FocusHeading } from '@/components/frame/FocusHeading';
 import { LocalTime } from '@/components/frame/LocalTime';
+import { KIND_TEXT_LOOK } from '@/components/policies/kind-look';
 import { workloadFindingsHref, type PanelFindings } from '@/model/findings';
 import { count, POLICY_KIND_TEXT } from '@/model/format';
-import { SUGGESTS_A_POLICY, type WorkloadDetail, type WorkloadNode } from '@/model/graph';
+import { protocolLine, protocolNote, SUGGESTS_A_POLICY, type WorkloadDetail, type WorkloadNode } from '@/model/graph';
 import type { LayoutChoices } from '@/model/layout-choices';
 import { policyHref } from '@/model/policies';
 import { KubescapeSection, type KubescapeNote } from './KubescapeSection';
@@ -56,8 +57,9 @@ export interface WorkloadPanelProps {
 /**
  * The panel of one workload, in the drawer: a head that stays while the rest scrolls, with its namespace, its name, its
  * kind and pods; then why it is open, the policy Kubescape suggests, and what the NetworkPolicies do to it; then its
- * groups, in the order a person asks: what may call it, what it may call, the policies that select it, its findings,
- * its waypoint, what its egress keeps it from, and what Kubescape saw it do.
+ * groups, in the order a person asks: what may call it, what it may call, what is allowed with no port to draw (only
+ * where a rule allows such a call), the policies that select it, its findings, its waypoint, what its egress keeps it
+ * from, and what Kubescape saw it do.
  */
 export function WorkloadPanel({ cluster, node, detail, findings, kubescape, choices, observedShown }: WorkloadPanelProps) {
   const n = detail.selectedBy.length;
@@ -89,13 +91,31 @@ export function WorkloadPanel({ cluster, node, detail, findings, kubescape, choi
         <PanelGroup id="it-may-call" title="It may call" count={detail.itMayCall.length} {...group}>
           <LinesOrEmpty lines={detail.itMayCall} />
         </PanelGroup>
+        {/* ICMP and other protocols have no port to draw a line for, so they are listed here and nowhere on the map. */}
+        {detail.protocols.length ? (
+          <PanelGroup id="no-port" title="Allowed with no port" count={detail.protocols.length} {...group}>
+            <ul className="panel-lines">
+              {/* A row netatlas cannot tell is muted and says why, as a line netatlas cannot tell is in the groups above. */}
+              {detail.protocols.map((p, i) => {
+                const note = protocolNote(p);
+                return (
+                  <li key={`${p.side}-${p.peer}-${p.text}-${i}`}>
+                    <span className={note === undefined ? undefined : 'line-text-cannot-tell'}>{protocolLine(p)}</span>
+                    {note === undefined ? null : <span className="panel-note"> ({note})</span>}
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="panel-note">Not drawn on the map.</p>
+          </PanelGroup>
+        ) : null}
         <PanelGroup id="selected-by" title={n ? `Selected by ${count(n, 'policy', 'policies')}` : 'Selected by no policy'} {...group}>
           {n ? (
             <div className="policy-grid">
               {detail.selectedBy.map((r) => (
                 <a key={`${r.kind}/${r.namespace}/${r.name}`} className="panel-policy" href={policyHref(cluster, r)}>
                   <span className="mono">{r.name}</span>
-                  <span className={r.kind === 'NetworkPolicy' ? 'line-text-networkpolicy' : 'line-text-istio'}>{POLICY_KIND_TEXT[r.kind]}</span>
+                  <span className={KIND_TEXT_LOOK[r.kind]}>{POLICY_KIND_TEXT[r.kind]}</span>
                 </a>
               ))}
             </div>

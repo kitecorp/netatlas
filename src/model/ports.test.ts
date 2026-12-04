@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { podClasses } from './classes';
 import { SHOP } from './fixtures/shop';
-import { admits, ALL, EACH_DESTINATION, formatPorts, intersect, NONE, portsOfRule, union, type PortSet } from './ports';
+import { admits, ALL, EACH_DESTINATION, formatPorts, intersect, minus, NONE, portsOfRule, union, type PortSet } from './ports';
 import type { PolicyPort, Protocol } from './types';
 
 // A function, so that a failure to build the class shows on each test rather than on loading the file.
@@ -60,6 +60,12 @@ describe('port sets', () => {
   ])('union %#: %s', (_name, a, b, expected) => {
     expect(union(a, b)).toEqual(expected);
   });
+
+  // Cilium's deny rules and its allow-all-but rules take ports away from every port, which no list of ports holds.
+  it('every port less one port is the rest of that protocol and every port of the others', () =>
+    expect(formatPorts(minus(ALL, [{ protocol: 'TCP', from: 8080, to: 8080 }]))).toBe('TCP 1-8079, TCP 8081-65535, every UDP port, every SCTP port'));
+
+  it('every port less every port is none, and less none is every port', () => expect([minus(ALL, ALL), minus(ALL, NONE)]).toEqual([[], 'all']));
 
   // istiod serves its sidecars on TCP 15012, which the mesh check asks each egress side for.
   it.each<[string, PortSet, Protocol, boolean]>([

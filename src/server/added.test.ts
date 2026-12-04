@@ -267,7 +267,7 @@ const NO_VERSION: readonly [name: string, file: string, json: string][] = [
  */
 const CURRENT_NO_VERSION: readonly [name: string, file: string, json: string][] = [
   ['a record with both times whose version is a sentence', 'atlas-b-current-version-sentence', JSON.stringify({ ...RECORD, version: 'version-under-test, set by hand' })],
-  ['a record with both times whose version holds a line break', 'atlas-b-current-version-break', JSON.stringify({ ...RECORD, version: '0.7.1\nversion-under-test' })],
+  ['a record with both times whose version holds a line break', 'atlas-b-current-version-break', JSON.stringify({ ...RECORD, version: '0.8.0\nversion-under-test' })],
   ['a record with both times whose version is empty', 'atlas-b-current-version-empty', JSON.stringify({ ...RECORD, version: '' })],
   ['a record with both times whose version is two numbers', 'atlas-b-current-version-two', JSON.stringify({ ...RECORD, version: '0.6' })],
 ];

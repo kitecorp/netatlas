@@ -16,8 +16,9 @@ import { OUTSIDE } from '@/model/classes';
 import { connectionsNote, shownRecords } from '@/model/connections-note';
 import { lastFindings, legendFindings, panelFindings, vulnerableIds } from '@/model/findings';
 import { firstValue, mapState, toFlow } from '@/model/flow';
-import { clusterGraph, defaultHidden, mapPolicyLines, workloadDetail } from '@/model/graph';
+import { clusterGraph, defaultHidden, mapPolicyLines, mapWarningLine, workloadDetail } from '@/model/graph';
 import { DEFAULT_MAP_WIDTH, viewOf } from '@/model/layout-choices';
+import { listedKinds } from '@/model/line-kinds';
 import { startingView } from '@/model/map-view';
 import { observedModel } from '@/model/observed';
 import { internetShortList, outboundRows } from '@/model/outbound';
@@ -105,14 +106,18 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
   const kubescape = { note, hints: config ? grantHint(config, serverSettings().mode) : [], unshown: observed?.unshownUnreadable ?? null };
   // The view this page opens in: the person's last pick for this cluster, else by whether its map, as chosen now, has a line.
   const start = startingView(viewOf(choices, cluster),flow.edges.length > 0);
-  const notes = [...cannotReadLines(c.resources), ...mapPolicyLines(c.resources, state.hidden)];
+  const policyLines = mapPolicyLines(c.resources, state.hidden);
+  const notes = [...cannotReadLines(c.resources), ...policyLines];
+  // Where Cilium enforces no policy, or only logs what it would refuse, every line on the map overstates what is
+  // refused, so the line saying so warns.
+  const warning = mapWarningLine(c.resources);
   return (
     <Frame signedIn={signedIn} {...frame} traffic={internet} findings connections>
       <div className="frame-body">
         <main className="page">
           <ClusterNote c={c} renderedAt={renderedAt} />
           {notes.map((n) => (
-            <p key={n} className="banner">
+            <p key={n} className={n === warning ? 'banner banner-warn' : 'banner'}>
               {n}
             </p>
           ))}
@@ -123,6 +128,7 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
                 counts={flow.counts}
                 namespaces={all.map((name) => ({ name, shown: !state.hidden.has(name) }))}
                 show={state.show}
+                listed={listedKinds(g.ciliumServed)}
                 end={
                   <Drawer control="Workload panel" {...(chosen ? { chosen } : {})} openAtStart={firstValue(query.w) !== undefined}>
                     {chosen && internet ? (
@@ -170,7 +176,7 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
                 <MapGrid flow={flow} hrefs={hrefs} highlighted={highlighted} {...(selected ? { selected } : {})} />
               </ViewPane>
               <LegendFold choices={choices}>
-                <Legend findings={legendFindings(c)} observed={state.show.observed ? note : null} />
+                <Legend findings={legendFindings(c)} observed={state.show.observed ? note : null} ciliumServed={g.ciliumServed} />
               </LegendFold>
             </MapViews>
           </MapRoom>

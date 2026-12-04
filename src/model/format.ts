@@ -1,4 +1,4 @@
-import type { ClusterResources, WatchedKind } from './types';
+import type { ClusterResources, PolicyRef, WatchedKind } from './types';
 
 const UNITS = [
   { ms: 86_400_000, short: 'd', long: 'day' },
@@ -14,14 +14,14 @@ export function formatAge(ms: number, style: 'short' | 'long'): string {
   return style === 'short' ? `${n} ${unit.short} ago` : `${n} ${unit.long}${n === 1 ? '' : 's'} ago`;
 }
 
-/** `a`, `a and b`, `a, b and c`. */
-export function joinNames(names: readonly string[]): string {
-  return joinedParts(names, (words) => words).join('');
+/** `a`, `a and b`, `a, b and c`; with `or`, `a, b or c`, for a sentence that says none of them is there. */
+export function joinNames(names: readonly string[], last: 'and' | 'or' = 'and'): string {
+  return joinedParts(names, (words) => words, last).join('');
 }
 
 /** The names with the words joinNames puts between them as parts of their own, so a page can make each name a link. */
-export function joinedParts<T>(names: readonly T[], words: (text: string) => T): T[] {
-  return names.flatMap((n, i) => (i === 0 ? [n] : [words(i === names.length - 1 ? ' and ' : ', '), n]));
+export function joinedParts<T>(names: readonly T[], words: (text: string) => T, last: 'and' | 'or' = 'and'): T[] {
+  return names.flatMap((n, i) => (i === 0 ? [n] : [words(i === names.length - 1 ? ` ${last} ` : ', '), n]));
 }
 
 /** The text with its first letter capitalised, so that the rest of a sentence stands on its own. */
@@ -47,6 +47,8 @@ const KIND_NAMES: Readonly<Record<WatchedKind, string>> = {
   gateways: 'Gateways',
   gatewayclasses: 'GatewayClasses',
   endpointslices: 'EndpointSlices',
+  ciliumnetworkpolicies: 'CiliumNetworkPolicies',
+  ciliumclusterwidenetworkpolicies: 'CiliumClusterwideNetworkPolicies',
 };
 
 /** `NetworkPolicies`, `AuthorizationPolicies`: a kind as people read it. */
@@ -67,14 +69,33 @@ export const cannotReadDepends = (kinds: readonly WatchedKind[]): string => `dep
 /** Whether the API server refused to let netatlas list this kind. */
 export const forbidden = (r: ClusterResources, kind: WatchedKind): boolean => r.readErrors.some((e) => e.kind === kind);
 
-/** The policy kinds a cluster has, read or not: AuthorizationPolicies only where Istio is installed. */
-export const installedPolicyKinds = (r: ClusterResources): WatchedKind[] => ['networkpolicies', ...(r.authorizationPolicies === 'not-installed' ? [] : ['authorizationpolicies' as const])];
+/**
+ * The policy kinds a cluster has, read or not, in the order of the kinds of line: Cilium's two only where the cluster
+ * serves them, AuthorizationPolicies only where Istio is installed.
+ */
+export const installedPolicyKinds = (r: ClusterResources): WatchedKind[] => [
+  'networkpolicies',
+  ...(r.ciliumPolicies === 'not-installed' ? [] : (['ciliumnetworkpolicies', 'ciliumclusterwidenetworkpolicies'] as const)),
+  ...(r.authorizationPolicies === 'not-installed' ? [] : ['authorizationpolicies' as const]),
+];
+
+/**
+ * The network's policy kinds netatlas may not read, in the order of the kinds of line: NetworkPolicies, then Cilium's
+ * two where the cluster serves them. A policy of any of them could allow or refuse any call, so no network verdict
+ * holds while one is unread.
+ */
+export const unreadNetworkPolicyKinds = (r: ClusterResources): WatchedKind[] => installedPolicyKinds(r).filter((k) => k !== 'authorizationpolicies' && forbidden(r, k));
 
 /** What a page of a cluster says before netatlas has read it once. */
 export const notReadYet = (cluster: string): string => `netatlas has not read ${cluster} yet.`;
 
 /** What every list and side panel calls each policy kind. */
-export const POLICY_KIND_TEXT: Readonly<Record<'NetworkPolicy' | 'AuthorizationPolicy', string>> = { NetworkPolicy: 'NetworkPolicy', AuthorizationPolicy: 'Istio AuthorizationPolicy' };
+export const POLICY_KIND_TEXT: Readonly<Record<PolicyRef['kind'], string>> = {
+  NetworkPolicy: 'NetworkPolicy',
+  AuthorizationPolicy: 'Istio AuthorizationPolicy',
+  CiliumNetworkPolicy: 'CiliumNetworkPolicy',
+  CiliumClusterwideNetworkPolicy: 'CiliumClusterwideNetworkPolicy',
+};
 
 /** What Apply says, in the editor and in the route's answer, for a cluster netatlas cannot reach now. */
 export const CANNOT_APPLY = 'netatlas cannot reach this cluster now, so it cannot apply. Copy YAML still works.';

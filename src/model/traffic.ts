@@ -13,12 +13,13 @@ import {
   joinNames,
   requestWords,
   shareWords,
+  unreadNetworkPolicyKinds,
 } from './format';
 import { byOrder, clusterGraph, type GraphEdge, type WorkloadNode } from './graph';
 import { noAllowPolicyText, STRAIGHT } from './istio';
 import { isIngressGateway, isWaypoint } from './istio-proxies';
 import { isKubeDns } from './mesh-egress';
-import { netpolEvaluator, type NetpolEvaluator } from './netpol';
+import { networkEvaluator, type NetworkEvaluator } from './network';
 import { hasProtocol, isEmpty } from './ports';
 import type { PromSample } from './prometheus-answer';
 import { readableNames } from './readable-names';
@@ -109,7 +110,11 @@ const NOTES = {
   udpOnly: 'UDP only: Istio does not measure UDP',
   unseen: 'not running now',
   behindWaypoint: 'depends: traffic through waypoints is not attributed yet',
+  networkCannotTell: (reason: string) => `netatlas cannot tell whether the network lets it through: ${reason}`,
 } as const;
+
+/** Whether a line is one of the network's policies, NetworkPolicies' or Cilium's, which judge ports, unlike Istio's. */
+export const isNetworkLine = (kind: GraphEdge['kind']): boolean => kind === 'networkpolicy' || kind === 'cilium';
 
 /** The node of every caller Istio cannot name; Outbound names such a caller by its label too. */
 export const OUTSIDE_MESH_NODE: ExtraNode = { id: OUTSIDE_MESH, label: 'Callers outside the mesh', sub: 'no proxy, so no workload name' };
@@ -257,7 +262,7 @@ const plus = (a: EdgeFigures, b: EdgeFigures): EdgeFigures => ({
 /** What the marks read about the cluster, worked out once per model. */
 interface Context {
   readonly w: WorkloadIndex;
-  readonly e: NetpolEvaluator;
+  readonly e: NetworkEvaluator;
   readonly nodes: ReadonlyMap<string, WorkloadNode>;
   /** The (caller, callee) pairs Istio refuses, as its evaluator decides. */
   readonly istioDenied: ReadonlySet<string>;
@@ -294,21 +299,27 @@ const waypointUnreadNote = (c: Context, from: string, to: string): string[] =>
   c.waypointUnread && c.w.mesh(from) === 'ambient' && c.w.mesh(to) === 'ambient' && !isWaypointWorkload(c, to) ? [c.waypointUnread] : [];
 
 /** Each pair of a class of workload a and a class of workload b, which the judges of calls seen and of calls measured both read. */
-export const classPairs = (a: string, b: string, e: NetpolEvaluator) =>
+export const classPairs = (a: string, b: string, e: NetworkEvaluator) =>
   e.classes.filter((x) => x.workloadId === a).flatMap((ca) => e.classes.filter((y) => y.workloadId === b).map((cb) => [ca, cb] as const));
 
 /**
  * Whether the policies cover a measured call from workload a to workload b, and whether they deny it. Ports are not
- * compared: Istio's metrics carry no destination port. ztunnel names the waypoint as the destination of a call through
- * it, so a call that names b went straight to its pods, where only b's selector policies decide.
+ * compared: Istio's metrics carry no destination port. So the network denies the call only where it refuses every port
+ * for certain, and netatlas cannot tell (`netpolCannotTell`, why in `netpolReasons`) where no port passes for certain
+ * and some may. ztunnel names the waypoint as the destination of a call through it, so a call that names b went straight
+ * to its pods, where only b's selector policies decide.
  */
 function verdict(a: string, b: string, { e, nodes, istioDeniedStraight }: Context) {
-  const pairs = classPairs(a, b, e);
-  const netpolCovers = pairs.some(([ca, cb]) => e.egress(ca, cb).restrictedBy.length > 0 || e.ingress(cb, ca).restrictedBy.length > 0);
-  const netpolDenies = netpolCovers && pairs.every(([ca, cb]) => isEmpty(e.between(ca, cb)));
+  const pairs = classPairs(a, b, e).map(([ca, cb]) => e.pair(ca, cb));
+  const netpolCovers = pairs.some((p) => p.covered);
+  const noSurePort = pairs.every((p) => isEmpty(p.sure));
+  const netpolDenies = netpolCovers && noSurePort && pairs.every((p) => isEmpty(p.maybe));
+  const unsure = pairs.filter((p) => !isEmpty(p.maybe));
+  const netpolCannotTell = noSurePort && unsure.length > 0;
+  const netpolReasons = netpolCannotTell ? [...new Set(unsure.flatMap((p) => p.reasons))].filter((reason) => reason !== '') : [];
   const istioCovers = (nodes.get(b)?.istioEnforced.length ?? 0) > 0;
   const istioDenies = istioDeniedStraight.has(pairKey(a, b));
-  return { covered: netpolCovers || istioCovers, denied: netpolDenies || istioDenies, istioDenies, netpolCovers, netpolDenies };
+  return { covered: netpolCovers || istioCovers, denied: netpolDenies || istioDenies, istioDenies, netpolCovers, netpolDenies, netpolCannotTell, netpolReasons };
 }
 
 /**
@@ -341,11 +352,16 @@ export function allowedText(policies: string, e: TrafficEdge, callee: string): s
 /** Which rule found Istio's refusal: every answer a 403, ztunnel's DENY, or every connection closed with nothing sent back. */
 type Refusal = 'forbidden' | 'deny' | 'closed';
 
-/** An edge's mark, with the rule that found a refusal, whether an unread policy kind left the pair not compared, and why Istio lets an allowed call in where no ALLOW policy selects the callee. */
+/**
+ * An edge's mark, with the rule that found a refusal, whether an unread policy kind left the pair not compared, why
+ * netatlas cannot tell whether the network lets the call through, and why Istio lets an allowed call in where no ALLOW
+ * policy selects the callee.
+ */
 interface Judged {
   readonly mark: TrafficMark;
   readonly refusal?: Refusal;
   readonly unread?: boolean;
+  readonly cannotTell?: readonly string[];
   readonly noAllowPolicy?: NoAllowPolicy;
 }
 
@@ -371,6 +387,7 @@ function judge({ caller, destination, to, sums: t }: Tally, c: Context): Judged 
   // The refusals stay: they are read from the figures. Allowed, uncovered or denied need every policy.
   if (c.unread) return { mark: 'not-evaluated', unread: true };
   if (v.denied) return { mark: 'answered-denied' };
+  if (v.netpolCannotTell) return { mark: 'not-evaluated', cannotTell: v.netpolReasons };
   if (!v.covered) return { mark: 'uncovered' };
   const n = noAllowPolicy(caller.id, destination.id, v.netpolCovers, c, c.istioEdgesStraight);
   return { mark: 'allowed', ...(n ? { noAllowPolicy: n } : {}) };
@@ -389,6 +406,7 @@ function trafficNotes({ caller, destination, sums }: Tally, judged: Judged, c: C
     ...(caller.kind === 'mesh-cluster' ? [NOTES.otherCluster] : []),
     ...(destination.kind === 'unseen' ? [NOTES.unseen] : []),
     ...(judged.unread && c.unread ? [c.unread] : []),
+    ...(judged.cannotTell ?? []).map(NOTES.networkCannotTell),
     ...(caller.kind === 'workload' && callee !== undefined ? waypointUnreadNote(c, caller.id, callee) : []),
   ];
 }
@@ -435,7 +453,8 @@ function idleEdges(graphEdges: readonly GraphEdge[], busy: ReadonlySet<string>, 
   const { w, e } = c;
   const byPair = new Map<string, GraphEdge[]>();
   for (const x of graphEdges) {
-    if (x.from === OUTSIDE || x.to === OUTSIDE) continue;
+    // A line netatlas cannot tell lets nothing through for certain, so it claims no call that could have been made.
+    if (x.from === OUTSIDE || x.to === OUTSIDE || x.cannotTell !== undefined) continue;
     const key = pairKey(x.from, x.to);
     byPair.set(key, [...(byPair.get(key) ?? []), x]);
   }
@@ -445,7 +464,7 @@ function idleEdges(graphEdges: readonly GraphEdge[], busy: ReadonlySet<string>, 
     // no pair to it is judged idle.
     if (!first || busy.has(key) || w.mesh(first.from) === 'none' || w.pods(first.to).some((p) => isKubeDns(p.labels))) return [];
     if (verdict(first.from, first.to, c).netpolDenies || c.istioDenied.has(key)) return [];
-    const netpol = list.find((x) => x.kind === 'networkpolicy');
+    const netpol = list.find((x) => isNetworkLine(x.kind));
     // A call through a waypoint names the waypoint as its destination, so an ambient callee's pairs say nothing.
     const behindWaypoint = waypoints && w.mesh(first.to) === 'ambient';
     // Istio's proxies carry no UDP (pkg/config/protocol/instance.go:48-50), so a pair the NetworkPolicies allow
@@ -635,10 +654,10 @@ function modelNotes(edges: readonly TrafficEdge[], c: Context): string[] {
 export function trafficModel(r: ClusterResources, t: TrafficSnapshot): TrafficModel | undefined {
   if (!t.figures) return undefined;
   const w = workloadIndex(r), g = clusterGraph(r), workloads = g.namespaces.flatMap((n) => n.workloads);
-  const unread = (['networkpolicies', 'authorizationpolicies'] as const).filter((k) => forbidden(r, k));
+  const unread = [...unreadNetworkPolicyKinds(r), ...(forbidden(r, 'authorizationpolicies') ? (['authorizationpolicies'] as const) : [])];
   const c: Context = {
     w,
-    e: netpolEvaluator(r),
+    e: networkEvaluator(r),
     nodes: new Map(workloads.map((n) => [n.id, n])),
     istioDenied: new Set(g.istioDenied.map((p) => pairKey(p.from, p.to))),
     istioDeniedStraight: new Set(g.istioDeniedStraight.map((p) => pairKey(p.from, p.to))),

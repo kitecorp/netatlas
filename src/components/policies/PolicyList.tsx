@@ -4,6 +4,7 @@ import { SuggestedList } from '@/components/suggestion/SuggestedList';
 import { count, POLICY_KIND_TEXT } from '@/model/format';
 import type { PolicyGroupRows, SuggestedRow } from '@/model/policies';
 import type { ClusterSnapshot } from '@/model/types';
+import { KIND_TEXT_LOOK } from './kind-look';
 
 export interface PolicyGroup extends PolicyGroupRows {
   readonly snapshot: ClusterSnapshot;
@@ -44,8 +45,15 @@ export function PolicyList({ groups, renderedAt }: { groups: readonly PolicyGrou
                       <td className="name">
                         <a href={r.href}>{r.name}</a>
                       </td>
-                      <td className="mono">{r.namespace}</td>
-                      <td className={r.kind === 'NetworkPolicy' ? 'line-text-networkpolicy' : 'line-text-istio'}>{POLICY_KIND_TEXT[r.kind]}</td>
+                      {/* A cluster-wide policy has no namespace (`''`): its cell says so in words, never in a namespace's monospace. */}
+                      {r.namespace ? (
+                        <td className="mono">{r.namespaceText}</td>
+                      ) : (
+                        <td>
+                          <span className="ns-wide">{r.namespaceText}</span>
+                        </td>
+                      )}
+                      <td className={KIND_TEXT_LOOK[r.kind]}>{POLICY_KIND_TEXT[r.kind]}</td>
                       <td>
                         <span title={r.covers.join(', ')}>covers {count(r.covers.length, 'workload', 'workloads')}</span>
                         {r.notes.map((n) => (

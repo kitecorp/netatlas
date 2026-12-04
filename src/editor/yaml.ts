@@ -1,5 +1,5 @@
 import { stringify } from 'yaml';
-import type { AuthorizationPolicyObject, NetworkPolicyObject, Peer, PolicyPort, PolicyRule } from '@/model/types';
+import type { AuthorizationPolicyObject, CiliumPolicyObject, NetworkPolicyObject, ObjectMeta, Peer, PolicyPort, PolicyRule } from '@/model/types';
 
 /** The annotation `kubectl apply` writes: a copy of the whole policy, which is noise in a review. */
 const LAST_APPLIED = 'kubectl.kubernetes.io/last-applied-configuration';
@@ -34,13 +34,29 @@ export function displayRule(rule: PolicyRule): Obj {
  * untouched draft shows no difference.
  */
 export function forDisplay(p: NetworkPolicyObject | AuthorizationPolicyObject): unknown {
-  const metaFields = Object.entries(p.metadata).filter(([k]) => !SERVER_FIELDS.has(k) && k !== 'annotations');
-  const annotations = Object.entries(p.metadata.annotations ?? {}).filter(([k]) => k !== LAST_APPLIED);
-  const metadata = ordered(Object.fromEntries([...metaFields, ...(annotations.length ? [['annotations', Object.fromEntries(annotations)]] : [])]), ['name', 'namespace', 'labels', 'annotations']);
   const rules = (rs: readonly PolicyRule[]) => rs.map(displayRule);
   // An AuthorizationPolicy has none of these keys, so its spec stays as written.
   const spec = ordered(mapKey(mapKey(p.spec as Obj, 'ingress', rules), 'egress', rules), ['podSelector', 'policyTypes', 'ingress', 'egress']);
-  return ordered({ ...p, metadata, spec }, ['apiVersion', 'kind', 'metadata', 'spec']);
+  return ordered({ ...p, metadata: displayMetadata(p.metadata), spec }, ['apiVersion', 'kind', 'metadata', 'spec']);
+}
+
+/**
+ * A Cilium policy as its page shows it: its metadata as `forDisplay` writes it, and its rules and status as Cilium
+ * holds them. Its rules are not NetworkPolicy rules, and it may hold `specs` with no `spec`, so nothing in them is
+ * reordered.
+ */
+export function ciliumForDisplay(p: CiliumPolicyObject): unknown {
+  return ordered({ ...p, metadata: displayMetadata(p.metadata) }, ['apiVersion', 'kind', 'metadata', 'spec', 'specs']);
+}
+
+/**
+ * The metadata without the fields the server keeps for itself and the last-applied annotation, its known keys first. A
+ * cluster-wide object is read with an empty namespace, which the API never writes, so the copy has none.
+ */
+function displayMetadata(meta: ObjectMeta): Obj {
+  const fields = Object.entries(meta).filter(([k, v]) => !SERVER_FIELDS.has(k) && k !== 'annotations' && !(k === 'namespace' && v === ''));
+  const annotations = Object.entries(meta.annotations ?? {}).filter(([k]) => k !== LAST_APPLIED);
+  return ordered(Object.fromEntries([...fields, ...(annotations.length ? [['annotations', Object.fromEntries(annotations)]] : [])]), ['name', 'namespace', 'labels', 'annotations']);
 }
 
 /** YAML 1.1, so every string a 1.1 reader would take for another type (yes, on, 0123, null) is quoted. */

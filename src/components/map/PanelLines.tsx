@@ -1,30 +1,46 @@
 import type { DetailLine } from '@/model/graph';
 
 /** What draws each kind of line, as its short line in the panel is named: the picture carries no text of its own. */
-const KIND_NAME: Readonly<Record<DetailLine['kind'], string>> = { networkpolicy: 'NetworkPolicy', istio: 'Istio AuthorizationPolicy', observed: 'Kubescape saw it' };
+const KIND_NAME: Readonly<Record<DetailLine['kind'], string>> = {
+  networkpolicy: 'NetworkPolicy',
+  cilium: 'Cilium policy',
+  istio: 'Istio AuthorizationPolicy',
+  observed: 'Kubescape saw it',
+};
 
 /**
  * A panel's lines, one row each: the peer, with what it says about the call under it, then a short line drawn as the
  * map draws its kind and the ports or the request in its kind's colour. A row's text stays the peer, the note and the
- * rule, since the drawn line is a picture named by its kind.
+ * rule, since the drawn line is a picture named by its kind. A line netatlas cannot tell is drawn and named as the map
+ * draws it, its kind's pattern thin and muted, and its note says why.
  */
 export function LineList({ lines }: { lines: readonly DetailLine[] }) {
   return (
     <ul className="panel-lines">
-      {lines.map((l, i) => (
-        <li key={`${l.peer}-${l.kind}-${l.label}-${i}`}>
-          <span className="line-peer">
-            {l.peer}
-            {l.note ? <span className="panel-note"> ({l.note})</span> : null}
-          </span>
-          <span className="line-rule">
-            <svg role="img" aria-label={KIND_NAME[l.kind]} width="24" height="8" viewBox="0 0 24 8" className={`line-${l.kind}`}>
-              <path d="M1 4 L23 4" />
-            </svg>
-            <span className={`mono line-text-${l.kind}`}>{l.label}</span>
-          </span>
-        </li>
-      ))}
+      {lines.map((l, i) => {
+        const unsure = !!l.cannotTell;
+        return (
+          <li key={`${l.peer}-${l.kind}-${l.label}-${i}`}>
+            <span className="line-peer">
+              {l.peer}
+              {l.note ? <span className="panel-note"> ({l.note})</span> : null}
+            </span>
+            <span className="line-rule">
+              <svg
+                role="img"
+                aria-label={unsure ? `${KIND_NAME[l.kind]}, cannot tell` : KIND_NAME[l.kind]}
+                width="24"
+                height="8"
+                viewBox="0 0 24 8"
+                className={unsure ? `line-${l.kind} line-cannot-tell` : `line-${l.kind}`}
+              >
+                <path d="M1 4 L23 4" />
+              </svg>
+              <span className={`mono ${unsure ? 'line-text-cannot-tell' : `line-text-${l.kind}`}`}>{l.label}</span>
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }

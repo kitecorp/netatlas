@@ -5,5 +5,8 @@
  * script on the repository's Chart.yaml. Written once here, so the next release changes one list.
  */
 export const CHANGES = [
-  'The Policy map keeps its zoom and place when the Grid is shown and the Map again',
+  "In a cluster that runs Cilium, netatlas reads CiliumNetworkPolicies, CiliumClusterwideNetworkPolicies and Cilium's settings, and judges them with NetworkPolicies the way Cilium does",
+  'The Policy map draws what a Cilium policy allows as lines of their own, and says cannot tell where a rule netatlas does not evaluate decides a call',
+  'The kinds of line are one Lines dropdown, which lists only the kinds the cluster can have',
+  "The workload's panel, the policy list, the Overview, what would change, Traffic and Outbound name Cilium policies, and each Cilium policy has a page of its own",
 ];

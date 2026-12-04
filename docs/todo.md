@@ -1,6 +1,6 @@
 # What netatlas does not do yet
 
-netatlas 0.7.1 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It shows the network policies of your clusters, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
+netatlas 0.8.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It reads and shows the network policies of your clusters, Cilium's as well, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
 
 ## Signing in and adding clusters
 
@@ -49,7 +49,6 @@ netatlas 0.7.1 signs people in with a password or through your identity provider
 
 ## The map
 
-- A single control for the kinds of line when there are more than three. The toolbar has one button for each of the three kinds of line, `NetworkPolicy`, `Istio` and `Kubescape saw`, at every window size. A fourth kind ([kitecorp/netatlas#104](https://github.com/kitecorp/netatlas/issues/104), [kitecorp/netatlas#105](https://github.com/kitecorp/netatlas/issues/105), [kitecorp/netatlas#106](https://github.com/kitecorp/netatlas/issues/106)) is what would need one control that holds them all. It is not built, because only a fourth kind would open it.
 - Packing, and a starting size where every name can be read, on the Traffic map. The Policy map packs the namespaces that no line touches into rows and starts no smaller than 11/12 of its full size. The Traffic map is not packed, and still fits its whole width however small that makes it.
 - A policy's name on each line of the workload panel ([kitecorp/netatlas#109](https://github.com/kitecorp/netatlas/issues/109)). The panel lists who may call a workload and what it may call, but not which policy allows each line.
 - The journeys' check of the scale of a map at 1440 by 900. The Traffic journey checks that the map fits its box at 60% or more, and Zoom In on both maps then waits for a scale above the one that was read. The read comes once the namespace checks pass, and those pass whether or not the browser has scaled the map, so it can come before the scaling: a read of 1.0 passes the 60% check, and Zoom In then waits for a scale above 1.0. On the Traffic map, the 375 px checks read no scale: they need every namespace box inside the map box, which holds only once the map is scaled down. Read from the code, not run.
@@ -57,7 +56,7 @@ netatlas 0.7.1 signs people in with a password or through your identity provider
   - Every address written as several blocks, for example two halves, or as an IPv4 range in IPv6 form.
   - A namespace selector that matches every namespace through its expressions.
 - A cluster where no enforcer is found still shows green boxes, while its Overview warns that the policies may do nothing.
-- Pods on the host's network are not told apart, and most network plugins do not apply policies to them.
+- In a cluster without Cilium, pods on the node's network are not told apart, and most network plugins do not apply policies to them. Where Cilium enforces, netatlas reads which pods use the node's network ([Pods on the node's network](cilium-network-policies.md#pods-on-the-nodes-network)).
 - A link that opens a workload's panel cannot close it with scripts off.
 - A workload whose pods differ: netatlas reads each layer across all the workload's pods, so a workload can read as open when one pod is open on the network and another in Istio.
 - Istio's tunnel port 15008 in the NetworkPolicy check ([kitecorp/netatlas#79](https://github.com/kitecorp/netatlas/issues/79)). In ambient mode, Istio carries a call to a pod through port 15008, so a NetworkPolicy that restricts the pod's ingress must admit that port for a caller in ambient mode to get in, and so must one on a pod with a sidecar that such a caller calls ([Istio: Ambient and Kubernetes NetworkPolicy](https://istio.io/latest/docs/ambient/usage/networkpolicy/)). netatlas does not check that port, so a policy that admits a call's port and not 15008 reads as letting such a caller in, on the Policy map and on the Traffic page.
@@ -94,7 +93,7 @@ netatlas 0.7.1 signs people in with a password or through your identity provider
 ## Other kinds and enforcers
 
 - Creating a policy from scratch, and deleting a policy. netatlas creates only the NetworkPolicy Kubescape suggests. Editing Istio policies.
-- The Calico, Cilium and AdminNetworkPolicy kinds.
+- The Calico and AdminNetworkPolicy kinds.
 - kindnet as an enforcer. The example kind clusters run kindnet (`kindest/kindnetd:v20260820`), which blocks what NetworkPolicies do not admit, but netatlas recognises only Calico, Cilium and the AWS VPC CNI, so its Overview says `none found: policies may not be enforced` for them.
 - Services as boxes or lines on the maps. netatlas reads Services only to find which waypoint takes the calls to a workload.
 - Telling whether a call through a waypoint gets in where that rests on what netatlas does not read. netatlas judges such a call in Istio's two steps, the waypoint's policies with the caller's identity and then the callee's own with the waypoint's identity, which it takes from the service accounts of the waypoint's pods. A waypoint that runs no pod netatlas sees has an identity netatlas does not know; istiod's `ENABLE_INGRESS_WAYPOINT_ROUTING` decides whether an ingress gateway's calls pass a waypoint; and Istio 1.32's code applies no policy attached to a Service to a call addressed to a pod, which Istio's documentation does not promise, so netatlas judges such a call under both readings, refused where both refuse and allowed where both let in any request. Where the answer rests on one of these, the line says `depends on the request` ([What netatlas does not evaluate yet](istio-authorization-policies.md#what-netatlas-does-not-evaluate-yet)).
@@ -104,6 +103,38 @@ netatlas 0.7.1 signs people in with a password or through your identity provider
 - Telling which waypoint takes the calls to a workload in these cases: a Service that sends a share of its calls to a second waypoint (`istio.io/use-waypoint-canary`), a waypoint with an inbound binding (`ambient.istio.io/waypoint-inbound-binding`), a Service with no cluster IP that uses a waypoint ([kitecorp/netatlas#98](https://github.com/kitecorp/netatlas/issues/98): a call to such a Service is addressed to a pod, and ztunnel's code sends it through the pod's own waypoint, or straight where the pod uses none, which the reason could say), a Service whose own waypoint does not take service traffic, a Gateway of a class Istio's waypoint controller does not run, a ServiceEntry on a waypoint of another namespace where the mesh config's `serviceEntryVisibility` has a policy, and a ServiceEntry with an AuthorizationPolicy attached to it. The panel says `netatlas cannot tell whether a waypoint decides calls to its Service <name>: <reason>.`, or `... to its ServiceEntry <name>: <reason>.`
 - Judging a call that reaches a pod through an EndpointSlice endpoint that lists the pod's address without naming it ([kitecorp/netatlas#96](https://github.com/kitecorp/netatlas/issues/96)). The call arrives in plain text with no identity, and a PeerAuthentication, which netatlas does not read, may refuse plain text; netatlas says it cannot tell instead. A caller with a sidecar, or an ingress gateway, may also call a pod in plain text: through such an endpoint where no pod of the EndpointSlice's namespace has that address, through a ServiceEntry with `location: MESH_EXTERNAL` whose addresses and endpoints do not give the pod's address, toward which a sidecar adds no mutual TLS, or where a DestinationRule turns TLS off. netatlas judges those calls by the caller's identity ([kitecorp/netatlas#95](https://github.com/kitecorp/netatlas/issues/95); [What netatlas does not evaluate yet](istio-authorization-policies.md#what-netatlas-does-not-evaluate-yet)).
 - Reading the mesh config of an istiod that runs with a revision, for the waypoints ([kitecorp/netatlas#102](https://github.com/kitecorp/netatlas/issues/102)). The waypoint model reads `serviceEntryVisibility` from the ConfigMap `istio`, and such an istiod reads `istio-<revision>`, so a ServiceEntry's waypoint of another namespace may be judged by a setting that istiod does not use.
+
+## Cilium policies
+
+- Evaluating these Cilium rules, each of which reads cannot tell ([What netatlas does not evaluate](cilium-network-policies.md#what-netatlas-does-not-evaluate)):
+  - `toFQDNs` for one address, since netatlas resolves no name. The Internet line names the names, and only Outbound's verdict says `depends`.
+  - CiliumCIDRGroups (`cidrGroupRef`, `cidrGroupSelector`) and AWS security groups (`fromGroups`, `toGroups`), outside the cluster.
+  - The entities `kube-apiserver`, `cluster` and `cluster-mesh` toward an address outside the cluster, since netatlas does not know the API server's addresses, and `host` and `remote-node`, since it does not know the nodes' addresses.
+  - A `reserved:` key beside other labels in a selector.
+  - Policies with no condition `Valid` that use ICMP rules, rules on requests, DNS names or address ranges, whose checks netatlas does not repeat.
+  - `toServices` that names no namespace, where Cilium's sources do not settle which namespace it reads.
+  - Mutual authentication (`authentication`), which Cilium 1.21 removes.
+  - A label filter of the cluster's own (`labels`, `label-prefix-file`), for a label Cilium may leave out.
+  - Selector keys of a source netatlas does not know, such as `container:`, and fields Cilium's rules do not have.
+  - `fromRequires` and `toRequires`, which Cilium 1.19 stopped reading.
+  - A port name that pods with the same labels give different numbers.
+- Host policies, the rules with a `nodeSelector`. They apply to nodes, and netatlas does not evaluate them. Where the host firewall may be on, a pod on its node's network reads cannot tell on both sides.
+- Reading CiliumCIDRGroups, CiliumNodeConfigs, audit mode set for one pod, Cilium's `enable-icmp-rules`, peers in other clusters of a Cluster Mesh, and Hubble's records of calls.
+- Cilium's agent under another name than the DaemonSet `cilium`. Where the Cilium kinds hold a policy and netatlas finds no agent it knows, every verdict those policies could change reads cannot tell.
+- A label filter that leaves out a namespace label: Cilium's default one does so for a key that holds `beta.kubernetes.io`, and netatlas reads every namespace label as kept.
+- An API server that runs as an ordinary pod, which netatlas reads as a pod the entity `kube-apiserver` does not name.
+- Writing Cilium policies. The editor and Kubescape's suggestions write NetworkPolicies only, also in a cluster where Cilium enforces.
+- ClusterNetworkPolicies under Cilium ([kitecorp/netatlas#106](https://github.com/kitecorp/netatlas/issues/106)). Cilium 1.20 enforces Kubernetes ClusterNetworkPolicies above NetworkPolicies when its Helm value `k8sClusterNetworkPolicy.enabled` is on, which it is not by default. netatlas reads no ClusterNetworkPolicy, so in such a cluster it judges a call as if none existed.
+- Node addresses. netatlas does not read them, so Outbound judges a node's address as any address outside the cluster: a rule of the entity `world` admits it there, while Cilium sees that address as `remote-node` and does not. An `ipBlock` is judged the same way.
+- The version Cilium may still enforce after an edit it refused. netatlas marks as cannot tell only the sides and pods the refused version names.
+- Whether a node reaches a pod no rule selects under mode `always`. netatlas follows Cilium's documentation, that a node reaches every pod on it.
+- Pods that Cilium does not manage, such as pods that started before Cilium. Nothing polices them, and the API does not say which they are, so netatlas judges them by their policies.
+- Cilium's refusals that netatlas does not repeat: rules on requests in a host policy, DNS rules on ingress, ICMP while Cilium's ICMP support is off, a port the rule leaves out where Cilium needs one, rules on requests on port 0, and Cilium's checks of mutual authentication. netatlas learns of them only from the condition `Valid` that Cilium's operator writes.
+- Calls with no port toward or from an address outside the cluster. The workload panel's group `Allowed with no port` lists the calls between workloads, and those a rule that names no peer allows, only.
+- Settings written in other spellings than Cilium's chart writes, such as `True` or `1`, read as settings netatlas cannot read, since how Cilium reads them was not checked in its source.
+- With the settings unread, Cilium's checks run with Cilium's defaults, so a policy that names nodes reads refused even where the cluster allows nodes to be named.
+- While netatlas may not read EndpointSlices, a `toServices` rule that names a Service with a selector reads cannot tell, though the Service alone would decide it.
+- A ConfigMap `cilium-config` kept in another namespace than the agent's, and two DaemonSets named `cilium` in two namespaces, each read as settings netatlas cannot read.
 
 ## The test setup
 

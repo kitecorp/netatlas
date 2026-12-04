@@ -63,7 +63,7 @@ test("map.png: atlas-b's policy map", async ({ page }) => {
 });
 
 test('connections.png: Connections: the calls Kubescape saw, beside what the policies allow', async ({ page }) => {
-  // Both kinds of policy and what Kubescape saw, as the toolbar's toggles write them (journey 17).
+  // Both kinds of policy and what Kubescape saw, as the Lines dropdown writes them (journey 17).
   await expectMapFits(page, '/map/atlas-b?show=networkpolicy,istio,observed');
   const map = page.getByRole('application', { name: 'Policy map of atlas-b', exact: true });
   // netatlas reads Kubescape's records when it starts and every 5 minutes after, so the first line they draw is waited

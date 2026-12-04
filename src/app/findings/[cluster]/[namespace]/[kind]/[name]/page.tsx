@@ -42,9 +42,8 @@ export default async function WorkloadFindingsPage({ params, searchParams }: { p
       </Frame>
     );
   }
-  const workload = clusterGraph(c.resources)
-    .namespaces.flatMap((n) => n.workloads)
-    .find((w) => w.namespace === namespace && w.kind === kind && w.name === name);
+  const g = clusterGraph(c.resources);
+  const workload = g.namespaces.flatMap((n) => n.workloads).find((w) => w.namespace === namespace && w.kind === kind && w.name === name);
   if (!workload) notFound();
   const last = lastData(entry.findings);
   const f = last ? clusterFindings(c.resources, last.data) : null;
@@ -68,7 +67,7 @@ export default async function WorkloadFindingsPage({ params, searchParams }: { p
         <WorkloadFindings
           cluster={cluster}
           workload={workload}
-          openText={openText(workload)}
+          openText={openText(workload, g.ciliumServed)}
           findings={entry.findings}
           hints={grantHint(entry.config, serverSettings().mode)}
           row={row}

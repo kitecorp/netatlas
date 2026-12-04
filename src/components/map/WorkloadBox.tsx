@@ -31,7 +31,8 @@ export interface WorkloadBoxProps {
 
 /**
  * A mark's look. Each vulnerable mark carries the red dot, with its words in full as its tooltip; the restricted mark is
- * green with a shield; any other mark is in amber, saying what is still allowed.
+ * green with a shield; any other mark is in amber, saying what is still allowed, or, as `not all evaluated`, that a rule
+ * netatlas does not evaluate decides some of its calls: both ask a person to look at the panel.
  */
 function markLook(mark: string): { readonly className: string; readonly title?: string } {
   if (mark === VULNERABLE_MARK) return { className: 'map-node-mark map-node-mark-vulnerable', title: VULNERABLE_TITLE };

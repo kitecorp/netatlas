@@ -1,0 +1,10 @@
+# The chart values of the Cilium journey (scripts/e2e/cilium.sh): netatlas reads the cluster it runs in,
+# netatlas-cilium, with its own ServiceAccount, under the name cilium, which the journey's pages carry (/map/cilium).
+# Reading it with that account is the point: the chart's role is what must let netatlas read Cilium's two policy kinds
+# and its settings. netatlas signs in with a password, as the chart does by default: cilium.sh passes login.password
+# with --set-file from the git-ignored e2e/.generated/login-password, which scripts/e2e/test-password.mjs makes, so none
+# is here.
+clusters:
+  - name: cilium
+    login:
+      type: inCluster

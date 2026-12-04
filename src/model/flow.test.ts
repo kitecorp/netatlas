@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { compareText } from './classes';
+import { CILIUM, cnp, validated, withCilium, withSettings } from './fixtures/cilium';
 import { CLIENT_TO_SERVER_ON_8078, dataOf, RECORDS, SERVER_CANARY, TRAFFIC_RECORDS, trafficResources } from './fixtures/observed';
 import {
+  app,
   authorizationPolicy,
   deployment,
   networkPolicy,
@@ -17,12 +19,28 @@ import {
   WAYPOINT_SHOP,
   withPolicies,
 } from './fixtures/shop';
-import { boxLines, boxText, EXCEPT_WAYPOINT_LEGEND, mapState, spokenMark, toFlow, VULNERABLE_MARK, type Flow, type FlowNode, type FlowOptions } from './flow';
+import {
+  boxLines,
+  boxText,
+  CANNOT_TELL_LEGEND,
+  CILIUM_LEGEND,
+  EXCEPT_WAYPOINT_LEGEND,
+  mapState,
+  NOT_ALL_EVALUATED_LEGEND,
+  NOT_ALL_EVALUATED_MARK,
+  openLegendText,
+  spokenMark,
+  toFlow,
+  VULNERABLE_MARK,
+  type Flow,
+  type FlowNode,
+  type FlowOptions,
+} from './flow';
 import { clusterGraph, defaultHidden } from './graph';
 import { observedModel } from './observed';
-import type { ClusterResources, NetworkPolicySpec } from './types';
+import type { CiliumPortRule, ClusterResources, NetworkPolicySpec } from './types';
 
-const BOTH = { networkpolicy: true, istio: true, observed: false };
+const BOTH = { networkpolicy: true, cilium: true, istio: true, observed: false };
 const shop = (show = BOTH, hidden = defaultHidden(SHOP)) => toFlow(clusterGraph(SHOP), { hidden, show });
 
 describe('toFlow', () => {
@@ -93,7 +111,7 @@ describe('toFlow', () => {
   });
 
   it('with Istio off, keeps only the NetworkPolicy edges', () => {
-    expect(shop({ networkpolicy: true, istio: false, observed: false }).edges.map((e) => e.kind)).toStrictEqual(Array(6).fill('networkpolicy'));
+    expect(shop({ networkpolicy: true, cilium: true, istio: false, observed: false }).edges.map((e) => e.kind)).toStrictEqual(Array(6).fill('networkpolicy'));
   });
 
   it('leaves out a hidden namespace, its workloads and their edges, and the Internet when no edge reaches it', () => {
@@ -355,7 +373,7 @@ describe('the restricted state on the map', () => {
   it.each<[string, Pick<FlowOptions, 'hidden' | 'show'>]>([
     ['payments, where cart calls api, hidden', { hidden: new Set([...defaultHidden(SHOP), 'payments']), show: BOTH }],
     ["the NetworkPolicies' lines switched off", { hidden: defaultHidden(SHOP), show: { ...BOTH, networkpolicy: false } }],
-    ['every namespace but shop hidden and every kind of line switched off', { hidden: new Set(['ingress', 'payments', 'kube-system']), show: { networkpolicy: false, istio: false, observed: false } }],
+    ['every namespace but shop hidden and every kind of line switched off', { hidden: new Set(['ingress', 'payments', 'kube-system']), show: { networkpolicy: false, cilium: false, istio: false, observed: false } }],
   ])('keeps cart restricted both ways with %s', (_name, o) => {
     expect(cartBoxOf(SHOP, o)).toStrictEqual(RESTRICTED);
   });
@@ -398,7 +416,7 @@ describe('observed lines', () => {
   /** The map of the observed fixture with the model of these records, its policy edges drawn and its observed lines as `observed` says. */
   const observedFlow = (records: readonly unknown[], observed = true, r: ClusterResources = trafficResources()) => {
     const g = clusterGraph(r), hidden = defaultHidden(r);
-    return toFlow(g, { hidden, show: { networkpolicy: true, istio: true, observed } }, observedModel(r, g, dataOf(records), hidden));
+    return toFlow(g, { hidden, show: { networkpolicy: true, cilium: true, istio: true, observed } }, observedModel(r, g, dataOf(records), hidden));
   };
   /** The observed edges by the fields the map reads off them; the id is the edge's place in the list. */
   const observedEdges = (f: Flow) => f.edges.filter((e) => e.kind === 'observed').map(({ kind, source, target, label, mark, ariaLabel }) => ({ kind, source, target, label, mark, ariaLabel }));
@@ -510,31 +528,38 @@ describe('observed lines', () => {
 
 describe('mapState', () => {
   const all = ['ingress', 'kube-system', 'payments', 'shop'];
+  /** The lines drawn when the address names none: every kind of policy, Cilium's included, and not what Kubescape saw. */
+  const AT_START = { networkpolicy: true, cilium: true, istio: true, observed: false };
   const state = (params: Record<string, string | string[] | undefined>) => {
     const s = mapState(params, all, new Set(['kube-system', 'istio-system']));
     return { hidden: [...s.hidden], show: s.show, selected: s.selected, query: s.query };
   };
 
   it.each<[string, Record<string, string | string[] | undefined>, ReturnType<typeof state>]>([
-    // What Kubescape saw is drawn only when show names it; the two kinds of policy are drawn by default.
+    // What Kubescape saw is drawn only when show names it; every kind of policy, Cilium's too, is drawn by default.
     [
-      'no parameters: every namespace but the default hidden ones, both kinds, no observed lines',
+      'no parameters: every namespace but the default hidden ones, every kind of policy, no observed lines',
       {},
-      { hidden: ['kube-system'], show: { networkpolicy: true, istio: true, observed: false }, selected: undefined, query: '' },
+      { hidden: ['kube-system'], show: AT_START, selected: undefined, query: '' },
     ],
-    ['the namespaces named in ns', { ns: 'shop,kube-system' }, { hidden: ['ingress', 'payments'], show: { networkpolicy: true, istio: true, observed: false }, selected: undefined, query: '' }],
-    ['an empty ns, which hides every namespace', { ns: '' }, { hidden: all, show: { networkpolicy: true, istio: true, observed: false }, selected: undefined, query: '' }],
-    ['show with one kind', { show: 'networkpolicy' }, { hidden: ['kube-system'], show: { networkpolicy: true, istio: false, observed: false }, selected: undefined, query: '' }],
-    ['show with both kinds and what Kubescape saw', { show: 'networkpolicy,istio,observed' }, { hidden: ['kube-system'], show: { networkpolicy: true, istio: true, observed: true }, selected: undefined, query: '' }],
+    ['the namespaces named in ns', { ns: 'shop,kube-system' }, { hidden: ['ingress', 'payments'], show: AT_START, selected: undefined, query: '' }],
+    ['an empty ns, which hides every namespace', { ns: '' }, { hidden: all, show: AT_START, selected: undefined, query: '' }],
+    ['show with one kind', { show: 'networkpolicy' }, { hidden: ['kube-system'], show: { networkpolicy: true, cilium: false, istio: false, observed: false }, selected: undefined, query: '' }],
+    // An address saved before Cilium's lines existed names no cilium, so on a cluster that runs Cilium its lines stay off.
+    [
+      'show with both kinds and what Kubescape saw',
+      { show: 'networkpolicy,istio,observed' },
+      { hidden: ['kube-system'], show: { networkpolicy: true, cilium: false, istio: true, observed: true }, selected: undefined, query: '' },
+    ],
     [
       'the chosen workload and the search',
       { w: 'shop/Deployment/cart', q: ' cart ' },
-      { hidden: ['kube-system'], show: { networkpolicy: true, istio: true, observed: false }, selected: 'shop/Deployment/cart', query: 'cart' },
+      { hidden: ['kube-system'], show: AT_START, selected: 'shop/Deployment/cart', query: 'cart' },
     ],
     [
       'a parameter given twice, of which the first counts',
       { w: ['shop/Deployment/cart', 'x'] },
-      { hidden: ['kube-system'], show: { networkpolicy: true, istio: true, observed: false }, selected: 'shop/Deployment/cart', query: '' },
+      { hidden: ['kube-system'], show: AT_START, selected: 'shop/Deployment/cart', query: '' },
     ],
   ])('reads %s', (_name, params, expected) => {
     expect(state(params)).toStrictEqual(expected);
@@ -582,4 +607,117 @@ it.each<[string, ClusterResources, string, number]>([
 ])("a workload box's lines on both views %#: %s", (_n, r, id, expected) => {
   const f = toFlow(clusterGraph(r), { hidden: new Set(), show: BOTH, vulnerable: new Set([id]) });
   expect(f.nodes.find((n) => n.id === id)?.lines).toBe(expected);
+});
+
+// Cilium's policies on the map of a cluster that runs Cilium: shop's workloads and NetworkPolicies, with shop/client and
+// the namespace legacy, which no policy selects. client shares its name with legacy's client, so the spoken labels read it
+// with its namespace; recommender and frontend have names of their own.
+describe("Cilium's lines and marks on the map", () => {
+  const client = 'shop/Deployment/client';
+  const recommender = 'shop/Deployment/recommender';
+  const frontend = 'shop/Deployment/frontend';
+  const cart = 'shop/Deployment/cart';
+  const tcpPort = (port: number) => ({ ports: [{ port: String(port), protocol: 'TCP' }] });
+  const flowOf = (r: ClusterResources, show: FlowOptions['show'] = BOTH, vulnerable?: ReadonlySet<string>) =>
+    toFlow(clusterGraph(r), { hidden: defaultHidden(r), show, ...(vulnerable ? { vulnerable } : {}) });
+  /** The policy edges between two workloads as the map draws them: kind, label and spoken label. */
+  const edgesOf = (f: Flow, source: string, target: string) => f.edges.filter((e) => e.source === source && e.target === target).map(({ kind, label, ariaLabel }) => ({ kind, label, ariaLabel }));
+  const boxOf = (f: Flow, id: string) => f.nodes.find((n) => n.id === id);
+
+  const recommenderIn = withCilium(CILIUM, cnp('shop', 'recommender-in', { spec: { endpointSelector: app('recommender'), ingress: [{ fromEndpoints: [app('client')], toPorts: [tcpPort(8080)] }] } }));
+  const cartIn = withCilium(CILIUM, cnp('shop', 'cart-in', { spec: { endpointSelector: app('cart'), ingress: [{ fromEndpoints: [app('frontend')], toPorts: [tcpPort(8080)] }] } }));
+  /** client's calls out decided by a rule with a field netatlas does not know. */
+  const clientOutUnknown = withCilium(CILIUM, cnp('shop', 'client-out', { spec: { endpointSelector: app('client'), egress: [{ toFoo: [] }] } }));
+  const HTTP_ON_8080: CiliumPortRule = { ports: [{ port: '8080', protocol: 'TCP' }], rules: { http: [{ method: 'GET', path: '/' }] } };
+  const frontendInByHttp = withCilium(CILIUM, validated(cnp('shop', 'frontend-in', { spec: { endpointSelector: app('frontend'), ingress: [{ fromEndpoints: [app('client')], toPorts: [HTTP_ON_8080] }] } })));
+  /** A deny of cart's calls in, alone on recommender's calls in, with default deny turned off for them. */
+  const recommenderRefuse = withCilium(
+    CILIUM,
+    cnp('shop', 'recommender-refuse', { spec: { endpointSelector: app('recommender'), enableDefaultDeny: { ingress: false }, ingressDeny: [{ fromEndpoints: [app('cart')] }] } }),
+  );
+
+  it('draws a call a Cilium policy lets in as a Cilium line, and says so in its spoken label', () => {
+    expect(edgesOf(flowOf(recommenderIn), client, recommender)).toStrictEqual([
+      { kind: 'cilium', label: 'TCP 8080', ariaLabel: 'From shop / client to recommender, TCP 8080, allowed by a Cilium policy' },
+    ]);
+  });
+
+  it('says a Cilium line with HTTP rules depends on the request, and a line netatlas cannot tell says so on the line and why in its spoken label', () => {
+    expect([edgesOf(flowOf(frontendInByHttp), client, frontend), edgesOf(flowOf(clientOutUnknown), client, recommender)]).toStrictEqual([
+      [{ kind: 'cilium', label: 'TCP 8080', ariaLabel: 'From shop / client to frontend, TCP 8080, allowed by a Cilium policy, depends on the request' }],
+      [
+        {
+          kind: 'cilium',
+          label: 'every port · cannot tell',
+          ariaLabel: 'From shop / client to recommender, every port, netatlas cannot tell whether a Cilium policy allows it: it uses toFoo, which netatlas does not know',
+        },
+      ],
+    ]);
+  });
+
+  // Two lines netatlas cannot tell between one pair on the same ports differ only by kind, so the spoken label names it.
+  // With Cilium's settings unread, the cluster may run a mode that enforces nothing, so no port of the NetworkPolicy line
+  // from frontend to cart is certain and every port may pass.
+  it("names the kind in the spoken label of a NetworkPolicy line netatlas cannot tell because it cannot read Cilium's settings", () => {
+    expect(edgesOf(flowOf(withSettings(CILIUM, { state: 'forbidden' })), frontend, cart).filter((e) => e.kind === 'networkpolicy')).toStrictEqual([
+      { kind: 'networkpolicy', label: 'every port · cannot tell', ariaLabel: "From frontend to shop / cart, every port, netatlas cannot tell whether a NetworkPolicy allows it: netatlas cannot read Cilium's settings" },
+    ]);
+  });
+
+  // The mark lets the map draw the unsure line apart without reading its label's words.
+  it('marks a line netatlas cannot tell as such, and gives a sure line no such mark', () => {
+    const marked = (f: Flow, source: string, target: string) =>
+      f.edges
+        .filter((e) => e.source === source && e.target === target)
+        .map((e) => ({ kind: e.kind, label: e.label, ...(Object.hasOwn(e, 'cannotTell') ? { cannotTell: e.cannotTell } : {}) }));
+    expect([marked(flowOf(clientOutUnknown), client, recommender), marked(flowOf(recommenderIn), client, recommender)]).toStrictEqual([
+      [{ kind: 'cilium', label: 'every port · cannot tell', cannotTell: true }],
+      [{ kind: 'cilium', label: 'TCP 8080' }],
+    ]);
+  });
+
+  it("draws no Cilium line while Cilium's lines are off, and keeps the NetworkPolicy line of the same call", () => {
+    const kinds = (show: FlowOptions['show']) => edgesOf(flowOf(cartIn, show), frontend, cart).map((e) => [e.kind, e.label]);
+    expect([kinds({ networkpolicy: true, cilium: false, istio: false, observed: false }), kinds({ networkpolicy: true, cilium: true, istio: false, observed: false })]).toStrictEqual([
+      [['networkpolicy', 'TCP 8080']],
+      [
+        ['cilium', 'TCP 8080'],
+        ['networkpolicy', 'TCP 8080'],
+      ],
+    ]);
+  });
+
+  // The mark of what netatlas cannot tell comes before the mark of a known vulnerability, which is always last.
+  it('marks a workload with a call netatlas cannot tell as not all evaluated, before the open and vulnerable mark', () => {
+    const marksEnd = (vulnerable?: ReadonlySet<string>) => {
+      const marks = boxOf(flowOf(clientOutUnknown, BOTH, vulnerable), client)?.marks ?? [];
+      return marks.slice(vulnerable ? -2 : -1);
+    };
+    expect([marksEnd(), marksEnd(new Set([client]))]).toStrictEqual([['not all evaluated'], ['not all evaluated', 'open and vulnerable']]);
+  });
+
+  it("counts a Cilium policy among a workload's policies on its box", () => {
+    expect([boxOf(flowOf(cartIn), cart)?.sub, boxOf(flowOf(SHOP), cart)?.sub]).toStrictEqual(['3 pods · 3 policies', '3 pods · 2 policies']);
+  });
+
+  // No rule restricts its calls in, so it is open, and the deny still refuses cart: the mark names it, as a DENY policy's.
+  it('marks an open workload with the Cilium deny that still refuses some of its callers', () => {
+    expect(boxOf(flowOf(recommenderRefuse), recommender)?.marks).toStrictEqual(['any caller recommender-refuse does not refuse', 'may call anything']);
+  });
+
+  it("gives the legend's open line its Cilium words only where the cluster serves Cilium's kinds", () => {
+    expect([openLegendText(false), openLegendText(true)]).toStrictEqual([
+      'open: no NetworkPolicy or ALLOW AuthorizationPolicy restricts who may call it',
+      'open: no NetworkPolicy, Cilium policy or ALLOW AuthorizationPolicy restricts who may call it',
+    ]);
+  });
+
+  it("gives the legend's words for Cilium's line, the line netatlas cannot tell and the not all evaluated mark", () => {
+    expect([CILIUM_LEGEND, CANNOT_TELL_LEGEND, NOT_ALL_EVALUATED_MARK, NOT_ALL_EVALUATED_LEGEND]).toStrictEqual([
+      'a Cilium policy allows it',
+      "netatlas cannot tell whether it is allowed: a rule it does not evaluate decides it. The line keeps its kind's pattern, thin and grey",
+      'not all evaluated',
+      'not all evaluated: a rule netatlas does not evaluate decides some of its calls, and its panel says which',
+    ]);
+  });
 });

@@ -24,7 +24,8 @@
 
 
 /* In the drawer a line is one row: who at the left, with its note on a line under it, and at the right a short line in
-   its kind's look (solid blue, dashed orange, dotted green) beside the rule in its kind's colour. */
+   its kind's look (solid blue, violet dash and dot, dashed orange, dotted green; thin and muted where netatlas cannot
+   tell) beside the rule in its kind's colour. */
 .drawer .panel-lines li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; }
 .drawer .panel-lines .panel-note { display: block; }
 .line-rule { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; text-align: right; }

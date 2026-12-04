@@ -3,7 +3,7 @@ import type { OpenParts } from '@/model/escape-order';
 
 /**
  * The page's dropdowns are disclosures drawn as pickers: the cluster picker, the editor's policy picker, the map's
- * Namespaces and the findings' filters. Only an open one is a dropdown a press outside or Escape closes.
+ * Namespaces and Lines, and the findings' filters. Only an open one is a dropdown a press outside or Escape closes.
  */
 const OPEN_DROPDOWN = 'details.picker[open]';
 

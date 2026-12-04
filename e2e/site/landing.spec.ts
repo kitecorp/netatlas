@@ -20,8 +20,9 @@ const docs = [
   { path: '/docs/access-mode.html', name: 'Access mode', line: 'the chart in a cluster netatlas reads: the read access, and the writer role when you turn it on.' },
   { path: '/docs/clusters.html', name: 'Clusters', line: 'adding a cluster on the page, removing it, the clusters value, and reading a cluster with a token.' },
   { path: '/docs/eks.html', name: 'EKS', line: "reading EKS clusters with the pod's AWS role." },
-  { path: '/docs/policy-map.html', name: 'Policy map', line: 'which workload may call which, by NetworkPolicy and by Istio, and how to move around the map.' },
+  { path: '/docs/policy-map.html', name: 'Policy map', line: 'which workload may call which, by NetworkPolicy, Cilium policy and Istio, and how to move around the map.' },
   { path: '/docs/open-workloads.html', name: 'Open workloads', line: 'what open means, where netatlas shows it, and how to close one.' },
+  { path: '/docs/cilium-network-policies.html', name: 'Cilium policies', line: "how netatlas reads CiliumNetworkPolicies and Cilium's settings beside NetworkPolicies, what it draws, and what it does not evaluate." },
   {
     path: '/docs/istio-authorization-policies.html',
     name: 'Istio AuthorizationPolicies',

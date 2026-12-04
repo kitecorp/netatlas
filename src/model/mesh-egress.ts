@@ -1,7 +1,8 @@
+import { blockAdmits } from './cidr';
 import { compareText, uniqueRefs, type PodClass } from './classes';
 import { joinNames, workloadText } from './format';
 import { isIstiod } from './istio-proxies';
-import type { NetpolEvaluator } from './netpol';
+import type { AddressRule, NetworkEvaluator } from './network';
 import { admits } from './ports';
 import type { ClusterResources, Labels, PolicyRef, Protocol } from './types';
 
@@ -71,7 +72,7 @@ const TARGETS: readonly Target[] = ['istiod', 'kube-dns'];
  * control plane, say) is not checked, and neither are the target's own pods: CoreDNS resolves through
  * its upstream, never through itself, and istiod does not ask itself for configuration.
  */
-export function meshEgressGaps(r: ClusterResources, e: NetpolEvaluator): ReadonlyMap<string, readonly MeshEgressGap[]> {
+export function meshEgressGaps(r: ClusterResources, e: NetworkEvaluator): ReadonlyMap<string, readonly MeshEgressGap[]> {
   const byWorkload = new Map<string, Map<Target, PolicyRef[]>>();
   for (const target of TARGETS) {
     const need = NEEDS[target];
@@ -96,10 +97,18 @@ export function meshEgressGaps(r: ClusterResources, e: NetpolEvaluator): Readonl
   );
 }
 
-/** Whether an address rule of a's egress, a peerless one or an ipBlock, admits the target's port. */
-function reachesByAddress(e: NetpolEvaluator, a: PodClass, need: Need): boolean {
+/**
+ * Whether an address rule of a's egress, a peerless one or an ipBlock, admits the target's port at some address no deny
+ * refuses on that port. A deny wins over every allow, so an allow whose whole block a deny on the port covers reaches
+ * nothing. A deny netatlas cannot tell holds is not counted: the gap is said only where it is certain.
+ */
+function reachesByAddress(e: NetworkEvaluator, a: PodClass, need: Need): boolean {
   const rules = e.addresses(a);
-  return rules === 'any' || rules.some((rule) => admits(rule.ports, need.port, need.protocol));
+  if (rules === 'any') return true;
+  const onPort = (rule: AddressRule) => admits(rule.ports, need.port, need.protocol);
+  const denies = rules.filter((rule) => rule.deny && rule.cannotTell === undefined && onPort(rule));
+  const covered = (allow: AddressRule) => denies.some((deny) => deny.block === null || (allow.block !== null && blockAdmits(deny.block, allow.block.cidr)));
+  return rules.some((rule) => !rule.deny && onPort(rule) && !covered(rule));
 }
 
 /** `cannot reach istiod on TCP 15012 (frontend-allow). New pods …`: the gap as the rest of a sentence about the workload. */

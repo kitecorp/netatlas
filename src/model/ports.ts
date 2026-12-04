@@ -86,11 +86,17 @@ export function intersect(a: PortSet, b: PortSet): PortSet {
   return normal(a.flatMap((x) => b.flatMap((y) => meet(x, y) ?? [])));
 }
 
-/** The ports of `a` that `b` does not hold. `a` is a list, since every port less some has no list form here. */
-export function minus(a: readonly PortEntry[], b: PortSet): PortSet {
+/** Every port written out as the whole range of each protocol, which `normal` folds back into ALL. */
+const WHOLE_RANGES: readonly PortRange[] = PROTOCOLS.map((protocol) => ({ protocol, from: FIRST_PORT, to: LAST_PORT }));
+
+/**
+ * The ports of `a` that `b` does not hold. A named port of `b` takes nothing from a range of `a`, because only a
+ * destination pod could tell which number it is.
+ */
+export function minus(a: PortSet, b: PortSet): PortSet {
   if (b === 'all') return NONE;
   const out: PortEntry[] = [];
-  for (const x of a) {
+  for (const x of a === 'all' ? WHOLE_RANGES : a) {
     if (isNamed(x)) {
       if (!b.some((y) => y.protocol === x.protocol && (isNamed(y) ? y.name === x.name : isWhole(y)))) out.push(x);
       continue;

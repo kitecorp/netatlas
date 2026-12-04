@@ -53,6 +53,7 @@ export const deployment = (namespace: string, name: string, podNames: readonly s
     // Istio injects both of its containers as init containers: istio-proxy runs as a native sidecar.
     initContainers: MESHED.has(namespace) ? ['istio-init', 'istio-proxy'] : [],
     ips: [],
+    hostNetwork: false,
   }));
 
 const inNamespace = (ns: string) => ({ matchLabels: { 'kubernetes.io/metadata.name': ns } });
@@ -155,6 +156,8 @@ export const SHOP: ClusterResources = {
   gateways: 'not-installed',
   gatewayClasses: 'not-installed',
   endpointSlices: [],
+  ciliumPolicies: 'not-installed',
+  ciliumSettings: { state: 'not-installed' },
 };
 
 /**
@@ -220,6 +223,7 @@ export const SHOP_LISTED: { readonly pods: readonly RawPod[]; readonly replicaSe
     containers: p.containers,
     initContainers: p.initContainers,
     ips: p.ips,
+    hostNetwork: p.hostNetwork,
   })),
   replicaSets: [...new Map(SHOP.pods.map((p) => [`${p.namespace}/${replicaSetOf(p)}`, { namespace: p.namespace, name: replicaSetOf(p), owner: p.workload }])).values()],
   daemonSets: [{ namespace: 'calico-system', name: 'calico-node', labels: { 'k8s-app': 'calico-node' }, containers: [{ name: 'calico-node', args: [] }], desired: 3, ready: 3 }],
