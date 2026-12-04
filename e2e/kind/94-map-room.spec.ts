@@ -160,3 +160,24 @@ test.describe('the map in its room', () => {
     await expect.poll(async () => start.y - (await placeOnCanvas(page, CART)).y).toBeGreaterThan(30);
   });
 });
+
+// Every box of a map is a link, so on a large cluster the boxes are hundreds of Tab stops between the toolbar and what
+// follows the map. A link before the canvas skips them, to the first control after the canvas: the bar under it, which
+// starts with Zoom In.
+for (const [path, name] of [
+  ['/map/atlas-b', 'Policy map of atlas-b'],
+  ['/traffic/atlas-b', 'Traffic map of atlas-b'],
+] as const) {
+  test(`on ${path} the keyboard meets Skip the map just before the boxes, and it moves the focus to Zoom In`, async ({ page }) => {
+    await openSettled(page, path, WIDE);
+    const skip = page.getByRole('link', { name: 'Skip the map', exact: true });
+
+    // The first box in the document is the first Tab stop on the canvas, so the stop before it is the one before the canvas.
+    await page.getByRole('application', { name, exact: true }).getByRole('link').first().focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(skip).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: 'Zoom In', exact: true })).toBeFocused();
+  });
+}

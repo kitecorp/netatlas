@@ -1,21 +1,17 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
+import { MENU, viewHref, type View } from '@/model/menu';
+import type { SpanKey } from '@/model/span';
 import type { SignedInBy } from '@/server/signed-in';
-import type { FrameData } from '@/server/views';
 import { LinkPicker, type PickerChoice } from './LinkPicker';
 import { MenuToggle } from './MenuToggle';
 import { SignOut } from './SignOut';
-import { StateDot } from './StateDot';
-
-export type View = 'overview' | 'map' | 'policies' | 'traffic' | 'findings';
 
 export interface NavProps {
   readonly view: View;
   /** The cluster the page shows, which the views that show one cluster at a time open. */
   readonly cluster?: string;
-  readonly clusters: number;
-  readonly reachable: number;
-  readonly trafficSources: FrameData['trafficSources'];
-  readonly findingsSources: FrameData['findingsSources'];
+  /** The time the page shows, which the links to the views that show a time keep. */
+  readonly time?: SpanKey;
   /** The cluster dropdown's choices, which open the same view for another cluster. */
   readonly choices: readonly PickerChoice[];
   /** Who the page is for (SignedIn.by): a session's tag, which is shown nowhere, or the name the proxy gave. */
@@ -24,8 +20,6 @@ export interface NavProps {
 
 /** The views column's id, which the Menu button names as the part it folds. */
 const NAV_ID = 'views-column';
-
-const href = (view: View, cluster?: string) => (view === 'overview' ? '/' : cluster ? `/${view}/${encodeURIComponent(cluster)}` : `/${view}`);
 
 /** The drawing before each view's name. It takes the name's colour; the name alone says the view. */
 const ICONS: Record<View, ReactNode> = {
@@ -56,6 +50,8 @@ const ICONS: Record<View, ReactNode> = {
   ),
   // A measured line that goes on as an arrow: every call measured, inside the cluster and leaving it.
   traffic: <path d="M1.5 8 H3.5 L5.25 3.5 L8 12.5 L9.75 8 H14.5 M12.25 5.75 L14.5 8 L12.25 10.25" />,
+  // An arrow leaving a box through its open side: what leaves the cluster.
+  outbound: <path d="M7 2.5 H3.75 A1.5 1.5 0 0 0 2.25 4 V12 A1.5 1.5 0 0 0 3.75 13.5 H7 M6.5 8 H14.25 M11.75 5.5 L14.25 8 L11.75 10.5" />,
   // A shield with a warning mark: the security findings.
   findings: (
     <>
@@ -101,19 +97,6 @@ export function Logo() {
   );
 }
 
-/**
- * A data source's line: a filled dot while any of its sources answers, an empty ring otherwise. A folded menu shows the
- * dot alone, so the line's words are its tooltip too.
- */
-function Source({ live, label }: { live: boolean; label: string }) {
-  return (
-    <div className="dot-line" title={label}>
-      <StateDot live={live} size={8} />
-      <span className="nav-text">{label}</span>
-    </div>
-  );
-}
-
 /** The cluster picker's drawing, a stack of layers: a folded menu shows it in place of the cluster's name. */
 const CLUSTER_ICON = (
   <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" className="icon-stroke cluster-icon">
@@ -123,14 +106,15 @@ const CLUSTER_ICON = (
 );
 
 /**
- * The views column: the cluster dropdown under the name, the views, where the data comes from, and Sign out. With
- * login.type proxy, the name the proxy gave stands above Sign out, as login.proxy.writers must write it. The Menu
- * button folds it to a rail of icons, or to a bar above the page on a phone: every word stays in the DOM, hidden from
- * the eye only, so each item keeps its name for assistive technology, and a view's name is its tooltip.
+ * The views column: the cluster dropdown under the name, the views, and Sign out. Where the data comes from is in the
+ * header, which every page shows, so the column has room for more views. With login.type proxy, the name the
+ * proxy gave stands above Sign out, as login.proxy.writers must write it. The Menu button folds it to a rail of icons,
+ * or to a bar above the page on a phone: every word stays in the DOM, hidden from the eye only, so each item keeps its
+ * name for assistive technology, and a view's name is its tooltip.
  */
-export function Nav({ view, cluster, clusters, reachable, trafficSources, findingsSources, choices, by }: NavProps) {
+export function Nav({ view, cluster, time, choices, by }: NavProps) {
   const link = (to: View, label: string) => (
-    <a className="nav-link" href={href(to, cluster)} aria-current={to === view ? 'page' : undefined} title={label}>
+    <a key={to} className="nav-link" href={viewHref(to, cluster, time)} aria-current={to === view ? 'page' : undefined} title={label}>
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" className="icon-stroke">
         {ICONS[to]}
       </svg>
@@ -154,34 +138,19 @@ export function Nav({ view, cluster, clusters, reachable, trafficSources, findin
         />
       </div>
       <div className="nav-links">
-        {link('overview', 'Overview')}
-        <div className="nav-label nav-group">
-          <span className="nav-text">Network</span>
-        </div>
-        {link('map', 'Policy map')}
-        {link('policies', 'Policies')}
-        {link('traffic', 'Traffic')}
-        <div className="nav-label nav-group">
-          <span className="nav-text">Security</span>
-        </div>
-        {link('findings', 'Findings')}
-      </div>
-      <div className="nav-sources">
-        <div className="nav-label">Data sources</div>
-        <Source live={reachable > 0} label={`Kubernetes API, ${reachable} of ${clusters}`} />
-        {trafficSources ? <Source live={trafficSources.live} label={trafficSources.label} /> : null}
-        <Source live={findingsSources.live} label={findingsSources.label} />
+        {MENU.map(({ group, items }) => (
+          <Fragment key={group ?? ''}>
+            {group ? (
+              <div className="nav-label nav-group">
+                <span className="nav-text">{group}</span>
+              </div>
+            ) : null}
+            {items.map((item) => link(item.view, item.label))}
+          </Fragment>
+        ))}
       </div>
       {'user' in by ? <div className="nav-user">{`Signed in as ${by.user}`}</div> : null}
       <SignOut proxy={'user' in by} />
     </nav>
   );
-}
-
-/** The picker's choices: All clusters, then each cluster, opening the same view for it. */
-export function clusterChoices(view: View, names: readonly string[], current?: string) {
-  return [
-    { label: 'All clusters', href: href(view), current: current === undefined },
-    ...names.map((name) => ({ label: name, href: href(view === 'overview' ? 'map' : view, name), current: name === current })),
-  ];
 }

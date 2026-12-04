@@ -34,7 +34,7 @@ const docs = [
   {
     path: '/docs/outbound.html',
     name: 'Outbound',
-    line: 'the part of the Traffic page for what leaves a cluster: each destination, the workloads that may call it and the ones that do.',
+    line: 'the page of what leaves a cluster: each destination, the workloads that may call it and the ones that do.',
   },
   { path: '/docs/findings.html', name: 'Findings', line: "Kubescape's results per workload, installing Kubescape for netatlas, and what each state means." },
   { path: '/docs/kubescape.html', name: 'Kubescape', line: "installing Kubescape with netatlas's chart, and what its node agent needs from each node." },

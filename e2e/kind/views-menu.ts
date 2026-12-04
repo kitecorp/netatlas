@@ -1,16 +1,38 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
 /** The views the column lists, in its order. */
-export const VIEWS = ['Overview', 'Policy map', 'Policies', 'Traffic', 'Findings'];
+export const VIEWS = ['Overview', 'Policy map', 'Policies', 'Traffic', 'Outbound', 'Findings'];
 
 /** The views column. */
 export const viewsColumn = (page: Page) => page.getByRole('navigation', { name: 'Views', exact: true });
 
+/** The column's last control, which a column that scrolls on its own must still bring into view. */
+export const signOut = (page: Page) => viewsColumn(page).getByRole('button', { name: 'Sign out', exact: true });
+
 /**
- * The last line of the column's Data sources block, whichever source it names: the last element after the block's
- * label. The block has no name of its own to find it by, and its lines' words change with what each cluster answers.
+ * The summary of the header's Data sources disclosure. A summary has no role of its own to find it by, so it is the
+ * header's summary whose words are Data sources.
  */
-export const lastSourceLine = (page: Page) => viewsColumn(page).getByText('Data sources', { exact: true }).locator('xpath=following-sibling::*[last()]');
+export const dataSourcesSummary = (page: Page) => page.getByRole('banner').locator('summary').filter({ hasText: /^\s*Data sources\s*$/ });
+
+/**
+ * The mark the Data sources summary carries while a source answers for no cluster: a ring, drawn as the list draws
+ * that source's line, named for assistive technology. It is named by `aria-label`, not by text, so the summary's words
+ * stay Data sources and `dataSourcesSummary` still finds it by them.
+ */
+export const sourceDownMark = (page: Page) => dataSourcesSummary(page).getByRole('img', { name: 'A source does not answer', exact: true });
+
+/** The disclosure around that summary, whose `open` says whether its list shows. */
+export const dataSourcesPicker = (page: Page) => dataSourcesSummary(page).locator('xpath=ancestor::details[1]');
+
+/** The list of where the data comes from, one line per source. A closed disclosure hides it. */
+export const dataSourcesList = (page: Page) => page.getByRole('banner').getByRole('list', { name: 'Data sources', exact: true });
+
+/** Opens the header's Data sources list with a press on its summary, as a person does. */
+export async function openDataSources(page: Page): Promise<void> {
+  await dataSourcesSummary(page).click();
+  await expect(dataSourcesPicker(page)).toHaveAttribute('open', '');
+}
 
 /** kitecorp/netatlas#56: where an element's box is against the window's top and bottom edges. */
 export async function whereInWindow(target: Locator): Promise<string> {
@@ -36,7 +58,7 @@ export async function columnPlace(page: Page): Promise<{ readonly top: number; r
 }
 
 /**
- * kitecorp/netatlas#37: in the Views navigation, the five views and no other link, each with one visible icon hidden
+ * kitecorp/netatlas#37: in the Views navigation, the six views and no other link, each with one visible icon hidden
  * from assistive technology, so a link is still named by its words alone. Journey 22 runs it, and the README's
  * pictures run it before each is taken.
  */

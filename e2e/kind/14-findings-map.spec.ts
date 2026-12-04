@@ -32,11 +32,11 @@ test("atlas-a's legends say why no workload is marked open and vulnerable", asyn
 
 test('the Traffic map carries the same mark, every line on it lies inside its box, and a long name is drawn on the lines the model gives it', async ({ page }) => {
   await page.goto('/traffic/atlas-b');
-  // The Traffic map's boxes are neither links nor labelled; recommender is atlas-b's one open and vulnerable workload.
+  // The mark is found by its drawn words: recommender is atlas-b's one open and vulnerable workload.
   const map = page.getByRole('application', { name: 'Traffic map of atlas-b', exact: true });
   await expect(map.getByText('open and vulnerable', { exact: true })).toHaveCount(1, { timeout: FIGURES_WAIT });
   // The Traffic map draws the Policy map's boxes, sized for the lines of both maps, with other lines under the names,
-  // so each box must hold the lines of both. Its boxes are not links: each is the element around a name.
+  // so each box must hold the lines of both. Each box is the element around a name: the link that chooses its workload.
   const boxes = await map.locator('xpath=.//b/..').all();
   const names = await Promise.all(boxes.map((box) => box.locator('xpath=./b').textContent()));
   expect(names).toEqual(
@@ -49,8 +49,11 @@ test('the Traffic map carries the same mark, every line on it lies inside its bo
   expect(await drawnLinesOf(longName.locator('xpath=./b'))).toStrictEqual([['local-path-provisioner', ['local-path-', 'provisioner']]]);
   expect(await longName.evaluate((box) => ({ overHeight: box.scrollHeight - box.clientHeight, overWidth: box.scrollWidth - box.clientWidth }))).toStrictEqual({ overHeight: 0, overWidth: 0 });
   // Its drawn lines are blocks, so a screen reader would hear `local-path- provisioner`: the box gives its whole text
-  // once, as the accessibility tree reads it.
-  await expect(longName).toMatchAriaSnapshot('- text: local-path-provisioner 1 pod · not in the mesh · open');
+  // once, as the accessibility tree reads it, as the name of its link, which chooses the workload through `w`.
+  await expect(longName).toMatchAriaSnapshot(`
+    - link "local-path-provisioner 1 pod · not in the mesh · open":
+      - /url: /traffic/atlas-b?w=local-path-storage%2FDeployment%2Flocal-path-provisioner
+  `);
   const outside: string[] = [];
   for (const box of boxes) outside.push(...(await linesOutside(box)));
   expect(outside).toStrictEqual([]);

@@ -1,14 +1,14 @@
 'use client';
 
-import { BaseEdge, type Edge, type EdgeProps } from '@xyflow/react';
+import { BaseEdge, EdgeText, type Edge, type EdgeProps } from '@xyflow/react';
 import type { Point } from '@/model/label-spots';
 import { curvePath, edgeCurve, routePath } from './edge-labels';
 
 /**
  * An edge of either map, with the point its label is centred at (the middle of the rectangle `edgeLabelBoxes` gives
- * it), and the route the layout gave it, on the whole map, when it gave one.
+ * it), the route the layout gave it, on the whole map, when it gave one, and its label's tooltip, when it has one.
  */
-export type MapFlowEdge = Edge<{ labelAt?: Point; route?: readonly Point[] }, 'map'>;
+export type MapFlowEdge = Edge<{ labelAt?: Point; route?: readonly Point[]; title?: string }, 'map'>;
 
 /**
  * A routed edge along its route, which goes around the boxes in its way; any other edge as React Flow's
@@ -18,5 +18,16 @@ export type MapFlowEdge = Edge<{ labelAt?: Point; route?: readonly Point[] }, 'm
 export function MapEdge({ sourceX, sourceY, targetX, targetY, data, markerEnd, style, label, labelStyle }: EdgeProps<MapFlowEdge>) {
   const route = data?.route;
   const path = route?.length ? routePath(route) : curvePath(edgeCurve({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }));
-  return <BaseEdge path={path} markerEnd={markerEnd} style={style} label={label} labelX={data?.labelAt?.x} labelY={data?.labelAt?.y} labelStyle={labelStyle} />;
+  const at = data?.labelAt;
+  if (!data?.title || !label || !at) return <BaseEdge path={path} markerEnd={markerEnd} style={style} label={label} labelX={at?.x} labelY={at?.y} labelStyle={labelStyle} />;
+  // An SVG text takes its tooltip from a title element, which inside the text would join its words: it goes beside
+  // the text, in the label's group, so the label reads as before and the pointer still gets the names.
+  return (
+    <>
+      <BaseEdge path={path} markerEnd={markerEnd} style={style} />
+      <EdgeText x={at.x} y={at.y} label={label} labelStyle={labelStyle}>
+        <title>{data.title}</title>
+      </EdgeText>
+    </>
+  );
 }

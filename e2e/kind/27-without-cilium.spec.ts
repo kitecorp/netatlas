@@ -21,18 +21,26 @@ async function saidOnPage(page: Page, pattern: RegExp): Promise<string[]> {
 }
 
 /**
- * Waits until the page says `NetworkPolicy`, the word each of these pages has once it shows the cluster's policies, so
- * the check below reads a page that holds its data and not one still loading. The first read of a cluster can take
- * up to 90 s.
+ * Waits until the page says `known`, which it says once it shows the cluster's data (by default `NetworkPolicy`, the
+ * word a page of policies has), so the check below reads a page that holds its data and not one still loading. The
+ * first read of a cluster can take up to 90 s.
  */
-async function expectKnownHit(page: Page): Promise<void> {
-  await expect.poll(() => saidOnPage(page, /NetworkPolicy/), { timeout: 90_000 }).toContain('NetworkPolicy');
+async function expectKnownHit(page: Page, known = 'NetworkPolicy'): Promise<void> {
+  await expect.poll(() => saidOnPage(page, new RegExp(known)), { timeout: 90_000 }).toContain(known);
 }
 
-for (const path of ['/', '/policies', '/traffic/atlas-b', '/policies/atlas-a/shop/networkpolicies/cart-allow']) {
-  test(`${path} says NetworkPolicy and never Cilium`, async ({ page }) => {
+// The Traffic map speaks of calls, not policy kinds, so its known hit is the line from client to server it draws once the
+// cluster is read; Outbound, a page of its own, names NetworkPolicy beside each workload that may call out.
+for (const [path, known] of [
+  ['/', 'NetworkPolicy'],
+  ['/policies', 'NetworkPolicy'],
+  ['/traffic/atlas-b', 'From client to server'],
+  ['/outbound/atlas-b', 'NetworkPolicy'],
+  ['/policies/atlas-a/shop/networkpolicies/cart-allow', 'NetworkPolicy'],
+] as const) {
+  test(`${path} says ${known} and never Cilium`, async ({ page }) => {
     await page.goto(path);
-    await expectKnownHit(page);
+    await expectKnownHit(page, known);
 
     expect(await saidOnPage(page, /cilium/i)).toStrictEqual([]);
   });

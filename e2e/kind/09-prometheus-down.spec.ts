@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { kubectl } from './kube';
+import { dataSourcesList, openDataSources, sourceDownMark } from './views-menu';
 
 // Stops atlas-b's Prometheus (Istio's sample, the Deployment istio-system/prometheus) while the traffic
 // view is open. The cluster itself stays reachable, so the overview still reads it; only the traffic
@@ -20,7 +21,7 @@ test.afterAll(() => {
   restorePrometheus();
 });
 
-test('Prometheus scaled to zero shows "traffic unavailable since"', async ({ page }) => {
+test('Prometheus scaled to zero shows "traffic unavailable since", and the header marks Data sources and counts Prometheus at 0 of 1', async ({ page }) => {
   test.setTimeout(150_000);
   await page.goto('/traffic/atlas-b');
   // Named by its mark: a call that failed while server was starting draws a second edge from client to a box
@@ -37,6 +38,12 @@ test('Prometheus scaled to zero shows "traffic unavailable since"', async ({ pag
       page.getByText(/^Traffic unavailable since \d\d:\d\d: Prometheus (refused the connection|stopped answering)\. Showing figures from (\d+ seconds|1 minute|\d+ minutes) ago\.$/),
     ).toBeVisible({ timeout: 90_000 });
     await expect(toServer).toBeVisible();
+
+    // The header says it on every page, before its list is opened: the Data sources summary carries a mark while a
+    // source answers for no cluster, and the list counts the clusters whose Prometheus answers.
+    await expect(sourceDownMark(page)).toHaveCount(1);
+    await openDataSources(page);
+    await expect(dataSourcesList(page).getByRole('listitem').filter({ hasText: /^\s*Prometheus,/ })).toHaveText('Prometheus, 0 of 1');
 
     await page.goto('/');
     await expect(page.getByRole('row', { name: /^atlas-b/ }).getByRole('cell').nth(6)).toHaveText('sidecars');

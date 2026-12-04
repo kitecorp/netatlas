@@ -1,0 +1,33 @@
+# Six alike callers of atlas-b's server, more than one row of the Traffic map holds at 1440 px, so the map draws them
+# as one block of rows with one line to server. e2e/kind/traffic-rows.ts applies this file for journey 28 and deletes
+# the namespace after it: it writes one Deployment per caller with CALLER replaced by caller-1 to caller-6, and
+# FORTIO_IMAGE by the image traffic/client runs. Each caller is one fortio load to server, as traffic.template.yaml's
+# client makes, at a rate low enough for six. Their sidecars request what istio.sh gives every sidecar
+# (global.proxy.resources.requests), written on each pod with Istio's annotations, so six more pods fit the battery.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rows
+  labels:
+    istio-injection: enabled
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: CALLER
+  namespace: rows
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: CALLER }
+  template:
+    metadata:
+      labels: { app: CALLER }
+      annotations:
+        sidecar.istio.io/proxyCPU: 10m
+        sidecar.istio.io/proxyMemory: 32Mi
+    spec:
+      containers:
+        - name: to-server
+          image: FORTIO_IMAGE
+          args: [load, -qps, '0.5', -c, '1', -t, '0', -allow-initial-errors, 'http://server.traffic:8080/']

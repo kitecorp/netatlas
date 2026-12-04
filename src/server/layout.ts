@@ -1,18 +1,23 @@
 import ELK, { type ElkExtendedEdge, type ElkNode } from 'elkjs/lib/elk.bundled.js';
-import { boxLines, type Flow, type FlowEdge, type FlowNode } from '@/model/flow';
+import { alikeSets, besideRoute, type AlikeSet } from '@/model/alike';
+import { boxLines, namespaceNodeId, type Flow, type FlowEdge, type FlowNode } from '@/model/flow';
 import { byOrder } from '@/model/graph';
+import { memberRoute } from '@/model/traffic-focus';
 import { placedOnMap, type Point } from '@/model/label-spots';
 import { NODE_HEIGHT, NODE_WIDTH } from '@/model/map-text';
-import { FRAME_SIDE, FRAME_TOP, GAP, MAP_PADDING, titledWidth, type GroupedFlow, type LaidGroup, type LooseNamespace, type PositionedFlow, type PositionedNode } from '@/model/pack';
+import { boxRows, FRAME_SIDE, FRAME_TOP, GAP, MAP_PADDING, titledWidth, type GroupedFlow, type LaidGroup, type LooseNamespace, type PositionedFlow, type PositionedNode, type RowsBlock } from '@/model/pack';
 import { keptPromises } from './kept-promises';
 
-export type { GroupedFlow, LaidGroup, LooseNamespace, PositionedFlow, PositionedNode } from '@/model/pack';
+export type { GroupedFlow, LaidGroup, LooseNamespace, PositionedFlow, PositionedNode, RowsBlock } from '@/model/pack';
 
 /** A call the Traffic page draws, which the layout routes from its caller to its callee. */
 export type Call = Pick<FlowEdge, 'source' | 'target'>;
 
 /** The key of a call's route in `PositionedFlow.routes`. */
 const routeKey = (c: Call): string => JSON.stringify([c.source, c.target]);
+
+/** Each pair once, by its two ends only, so the figures in a call's label never start a new layout. */
+const onePerPair = (calls: readonly Call[]): Call[] => [...new Map(calls.map((c): [string, Call] => [routeKey(c), { source: c.source, target: c.target }])).values()];
 
 /**
  * The lines a 64 px box holds: inside its 1 px border and 6 px padding (`.map-node`, border-box), 50 px take
@@ -86,7 +91,13 @@ const namespaceOptions = (n: FlowNode) => ({
   'elk.nodeSize.minimum': `(0,${Math.ceil(titledWidth(n.label))})`,
 });
 
-/** The last layouts, by their flow and calls: a map renders again on every probe and traffic poll, and the same flow and calls give the same layout. */
+/**
+ * The room a block of alike workloads keeps around its rows. ELK routes a block's lines from the block's edge, so with
+ * this room a line leaves the block's outline and never one of its boxes.
+ */
+const OUTLINE_ROOM = 12;
+
+/** The last layouts, by their flow, calls and row width: a map renders again on every probe and traffic poll, and the same three give the same layout. */
 const KEPT_LAYOUTS = 32;
 const laidOut = keptPromises<PositionedFlow>(KEPT_LAYOUTS);
 
@@ -101,13 +112,17 @@ const laidOut = keptPromises<PositionedFlow>(KEPT_LAYOUTS);
  * from the caller's box to the callee's, which keeps off every other box, where a curve drawn between the
  * boxes crossed some. Given calls, the Traffic page's, it lays them out as edges too and returns each one's
  * route in routes. The Policy map gives none, so its boxes are where they were before calls were laid out.
+ *
+ * Given `columns` too, the boxes a row holds at the map's readable start, each set of alike workloads too many for one
+ * row (`alikeSets`) is laid out as one block, its boxes in rows of `columns` by label, and its calls as one line from the
+ * block to each peer and from each caller to it, keyed by the block's id in routes. Without it, or without calls, nothing
+ * is folded and every box keeps its place.
  */
-export function layoutFlow(f: Flow, calls: readonly Call[] = []): Promise<PositionedFlow> {
+export function layoutFlow(f: Flow, calls: readonly Call[] = [], columns?: number): Promise<PositionedFlow> {
   const ids = new Set(f.nodes.map((n) => n.id));
-  // ELK throws on an edge to a node it does not have, so a call to a node not drawn is left out. Only the
-  // two ends are kept, so the figures in a call's label never start a new layout.
-  const pairs = [...new Map(calls.filter((c) => ids.has(c.source) && ids.has(c.target)).map((c): [string, Call] => [routeKey(c), { source: c.source, target: c.target }])).values()];
-  return laidOut.get(JSON.stringify([f, pairs]), () => place(f, pairs));
+  // ELK throws on an edge to a node it does not have, so a call to a node not drawn is left out.
+  const pairs = onePerPair(calls.filter((c) => ids.has(c.source) && ids.has(c.target)));
+  return laidOut.get(JSON.stringify([f, pairs, columns]), () => place(f, pairs, columns));
 }
 
 const grouped = keptPromises<GroupedFlow>(KEPT_LAYOUTS);
@@ -170,25 +185,112 @@ async function groupAndPlace(f: Flow): Promise<GroupedFlow> {
   return { edges: f.edges.map((e) => routed.get(e.id) ?? e), counts: f.counts, order: f.nodes.map((n) => n.id), groups: laid.map((l) => l.group), loose, lonely };
 }
 
-/** Each edge, with its route from the layout when the layout routed its pair. */
+/**
+ * Each edge, with its route from the layout when the layout routed its pair. A block's lines to one peer that stand for
+ * its members share the pair's one route, so each after the first is drawn beside the one before. These are the lines
+ * the browser gets, and it never reads a line's members (its title names them) or whether the 24-hour pairs saw its
+ * calls (its label and spoken name say so), so both are left out.
+ */
 export function withRoutes(p: PositionedFlow, edges: readonly FlowEdge[]): FlowEdge[] {
-  return edges.map((e) => {
-    const route = p.routes[routeKey(e)];
-    return route ? { ...e, route } : e;
+  const bundled = new Map<string, number>();
+  return edges.map(({ members, seenInLastDay: _seen, ...e }) => {
+    const key = routeKey(e);
+    const route = p.routes[key];
+    if (!route) return e;
+    if (members === undefined) return { ...e, route };
+    const k = bundled.get(key) ?? 0;
+    bundled.set(key, k + 1);
+    return { ...e, route: besideRoute(route, k) };
+  });
+}
+
+/**
+ * The lines of the chosen box, each on its route. A box the layout placed on its own, or a peer of a block, has the
+ * layout's routes. A member of a block has none of its own, since the layout routed the block's one line to each peer:
+ * each of its lines leaves the box inside the outline and joins the block's line to the same peer (`memberRoute`).
+ * They are numbered by the x where the block's route ends, left to right, because the number sets where a line leaves
+ * the box and its place in the gutter, so the line to the leftmost peer keeps furthest left out of the box. In the first
+ * column the gutter is right of the box, so there the turns under the box are numbered from the right: the line that
+ * leaves furthest right turns highest and reaches the gutter first. With rows of four no two of a member's lines then
+ * cross. With rows of five a block's line can start between the gutters, and a line that joins it there crosses the
+ * gutter of another line: two crossings remain, which numbering alone cannot avoid. A line into the block is the same line on the reversed route, reversed back.
+ */
+export function linesOfChosen(placed: PositionedFlow, edges: readonly FlowEdge[], chosen: string, sets: readonly AlikeSet[]): FlowEdge[] {
+  const routed = withRoutes(placed, edges);
+  const set = sets.find((s) => s.members.includes(chosen));
+  const box = placedOnMap(placed.nodes).get(chosen);
+  if (!set || !box) return routed;
+  const blockOf = new Map(sets.flatMap((s) => s.members.map((id): [string, string] => [id, s.id])));
+  const end = (id: string): string => blockOf.get(id) ?? id;
+  // Every member's place is relative to the same namespace box, so the smallest of them is the first column.
+  const at = new Map(placed.nodes.map((n) => [n.id, n.x]));
+  const firstColumn = at.get(chosen) === Math.min(...set.members.flatMap((id) => at.get(id) ?? []));
+  const lines = routed.map((e) => {
+    const out = e.source === chosen;
+    const route = placed.routes[JSON.stringify(out ? [set.id, end(e.target)] : [end(e.source), set.id])];
+    return { e, out, fromBlock: route && (out ? route : route.toReversed()) };
+  });
+  const order = lines.filter((l) => l.fromBlock).toSorted((a, b) => (a.fromBlock?.at(-1)?.x ?? 0) - (b.fromBlock?.at(-1)?.x ?? 0));
+  return lines.map((l) => {
+    if (!l.fromBlock) return l.e;
+    const route = memberRoute(box, firstColumn, l.fromBlock, order.indexOf(l), order.length);
+    return { ...l.e, route: l.out ? route : route.toReversed() };
   });
 }
 
 /** The edge id ELK knows the call at `i` by; toFlow's edge ids never start with `call-`. */
 const callId = (i: number): string => `call-${i}`;
 
-async function place(f: Flow, calls: readonly Call[]): Promise<PositionedFlow> {
+/** A set of alike workloads as one box for ELK: its members' rows, with the outline's room around them. */
+interface Fold {
+  readonly set: AlikeSet;
+  readonly frame: string;
+  readonly rows: ReturnType<typeof boxRows>;
+}
+
+/**
+ * The sets `layoutFlow` folds into blocks for these calls and row width: the page draws the calls of exactly these sets as
+ * one line from each block, so it asks here rather than repeating the rule. A call to a node not drawn is not laid out,
+ * so it makes no workload alike or unlike another.
+ */
+export function foldedSets(f: Flow, calls: readonly Call[], columns: number | undefined): readonly AlikeSet[] {
+  const ids = new Set(f.nodes.map((n) => n.id));
+  const drawn = calls.filter((c) => ids.has(c.source) && ids.has(c.target));
+  // A flow without calls is the Policy map's, whose namespaces with no line are packed in rows already (packFlow).
+  return columns === undefined || drawn.length === 0 ? [] : alikeSets(f, drawn, columns);
+}
+
+function folds(f: Flow, calls: readonly Call[], columns: number | undefined): readonly Fold[] {
+  if (columns === undefined) return [];
+  const byId = new Map(f.nodes.map((n) => [n.id, n]));
+  return foldedSets(f, calls, columns).map((set) => ({
+    set,
+    frame: namespaceNodeId(set.namespace),
+    rows: boxRows(set.members.flatMap((id) => byId.get(id) ?? []).map(heightOf), columns),
+  }));
+}
+
+async function place(f: Flow, pairs: readonly Call[], columns?: number): Promise<PositionedFlow> {
+  const folded = folds(f, pairs, columns);
+  const blockOf = new Map(folded.flatMap((b) => b.set.members.map((id): [string, string] => [id, b.set.id])));
+  const end = (id: string): string => blockOf.get(id) ?? id;
+  // A block's calls are laid out as calls of the block, each pair once, so ELK routes one line where its members had one each.
+  const calls = onePerPair(pairs.map((c) => ({ source: end(c.source), target: end(c.target) })));
+  // ELK throws on an edge to a node it does not have, and a member is not one. Such an edge of the flow is a policy
+  // line the Traffic map does not draw, so it is left out and comes back with no route.
+  const edges = f.edges.filter((e) => !blockOf.has(e.source) && !blockOf.has(e.target));
   const box = (n: FlowNode): ElkNode => ({ id: n.id, width: NODE_WIDTH, height: heightOf(n) });
+  const blockBox = (b: Fold): ElkNode => ({ id: b.set.id, width: b.rows.width + 2 * OUTLINE_ROOM, height: b.rows.height + 2 * OUTLINE_ROOM });
   const roots = f.nodes.filter((n) => n.parent === undefined);
   const graph: ElkNode = {
     id: 'map',
     layoutOptions: ROOT_OPTIONS,
-    children: roots.map((r) => (r.type === 'namespace' ? { id: r.id, layoutOptions: namespaceOptions(r), children: f.nodes.filter((n) => n.parent === r.id).map(box) } : box(r))),
-    edges: [...f.edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })), ...calls.map((c, i) => ({ id: callId(i), sources: [c.source], targets: [c.target] }))],
+    children: roots.map((r) =>
+      r.type === 'namespace'
+        ? { id: r.id, layoutOptions: namespaceOptions(r), children: [...f.nodes.filter((n) => n.parent === r.id && !blockOf.has(n.id)).map(box), ...folded.filter((b) => b.frame === r.id).map(blockBox)] }
+        : box(r),
+    ),
+    edges: [...edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })), ...calls.map((c, i) => ({ id: callId(i), sources: [c.source], targets: [c.target] }))],
   };
   const laid = await elk.layout(graph);
   const placed = new Map<string, ElkNode>();
@@ -196,7 +298,22 @@ async function place(f: Flow, calls: readonly Call[]): Promise<PositionedFlow> {
     placed.set(r.id, r);
     for (const c of r.children ?? []) placed.set(c.id, c);
   }
+  const blocks = folded.map((b): RowsBlock => {
+    const p = placed.get(b.set.id);
+    return { id: b.set.id, members: b.set.members, x: p?.x ?? 0, y: p?.y ?? 0, width: p?.width ?? 0, height: p?.height ?? 0 };
+  });
+  // A member's place is relative to its namespace frame, as the block's is, so it is the block's corner and its rows' place.
+  const inRows = new Map(
+    blocks.flatMap((b, i) =>
+      b.members.map((id, j): [string, Point] => {
+        const [x, y] = folded[i]?.rows.places[j] ?? [0, 0];
+        return [id, { x: b.x + OUTLINE_ROOM + x, y: b.y + OUTLINE_ROOM + y }];
+      }),
+    ),
+  );
   const nodes = f.nodes.map((n): PositionedNode => {
+    const member = inRows.get(n.id);
+    if (member) return { ...n, ...member, width: NODE_WIDTH, height: heightOf(n) };
     const p = placed.get(n.id);
     return { ...n, x: p?.x ?? 0, y: p?.y ?? 0, width: p?.width ?? NODE_WIDTH, height: p?.height ?? heightOf(n) };
   });
@@ -210,7 +327,7 @@ async function place(f: Flow, calls: readonly Call[]): Promise<PositionedFlow> {
     const at = (e.container === undefined ? undefined : onMap.get(e.container)) ?? { x: 0, y: 0 };
     return e.sections.flatMap((s) => [s.startPoint, ...(s.bendPoints ?? []), s.endPoint]).map((p) => ({ x: p.x + at.x, y: p.y + at.y }));
   };
-  const edges = f.edges.map((e) => {
+  const routed = f.edges.map((e) => {
     const route = routeOf(e.id);
     return route ? { ...e, route } : e;
   });
@@ -219,5 +336,5 @@ async function place(f: Flow, calls: readonly Call[]): Promise<PositionedFlow> {
     const route = routeOf(callId(i));
     if (route) routes[routeKey(c)] = route;
   });
-  return { ...f, nodes, edges, width: laid.width ?? 0, height: laid.height ?? 0, routes };
+  return { ...f, nodes, edges: routed, width: laid.width ?? 0, height: laid.height ?? 0, routes, ...(columns === undefined ? {} : { blocks }) };
 }

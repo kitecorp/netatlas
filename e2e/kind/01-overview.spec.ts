@@ -29,7 +29,6 @@ test('the overview lists both clusters with their counts', async ({ page }) => {
     ['atlas-b Remove', '1.37', '19', '9', '12', 'none found: policies may not be enforced', 'sidecars', '0 · 9', '0 · 25', UPDATED],
     { timeout: 90_000, useInnerText: true },
   );
-  await expect(page.getByRole('navigation', { name: 'Views' })).toContainText('Kubernetes API, 2 of 2');
 });
 
 // A row's actions sit in its first cell, under the cluster's name, so they take no column of their own: the head names

@@ -1,9 +1,8 @@
 import { ClusterLinks } from '@/components/frame/ChooseCluster';
 import { Frame } from '@/components/frame/Frame';
-import { OutboundPart } from '@/components/outbound/OutboundPart';
 import { TrafficJump } from '@/components/traffic/TrafficJump';
 import { TrafficMapPart } from '@/components/traffic/TrafficMapPart';
-import { firstValue } from '@/model/flow';
+import { spanOf } from '@/model/span';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { frameOf } from '@/server/views';
@@ -12,24 +11,24 @@ export const dynamic = 'force-dynamic';
 
 /**
  * The Traffic page with All clusters chosen. A map lays out one cluster's workloads, so the Traffic map part asks for
- * a cluster, linking each; Outbound lists every cluster, each with its own notes, as the old all-clusters address did.
+ * a cluster, linking each; the jump list's Outbound link opens every cluster's Outbound. A time in the address, from
+ * the menu's link, is kept in every link, so it reaches the page chosen next.
  */
-export default async function TrafficIndex({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
+export default async function TrafficIndex({ searchParams }: { searchParams: Promise<{ time?: string | string[] }> }) {
   const signedIn = await requireSession();
-  const { q } = await searchParams;
+  const time = spanOf((await searchParams).time).key;
   const renderedAt = new Date().toISOString();
   const { names } = frameOf(getStore(signedIn));
   return (
-    <Frame signedIn={signedIn} view="traffic" title="Traffic" traffic connections renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="traffic" title="Traffic" time={time} renderedAt={renderedAt}>
       <main className="parts">
         <div className="parts-top">
-          <TrafficJump />
+          <TrafficJump time={time} />
         </div>
         <TrafficMapPart>
           <p>Choose a cluster to see its traffic.</p>
-          <ClusterLinks view="traffic" names={names} />
+          <ClusterLinks view="traffic" names={names} time={time} />
         </TrafficMapPart>
-        <OutboundPart signedIn={signedIn} query={firstValue(q) ?? ''} renderedAt={renderedAt} />
       </main>
     </Frame>
   );

@@ -85,11 +85,11 @@ it.each<[string, ClusterResources, string[]]>([
 });
 
 // Outbound reads where a pod's calls go, never which Service sends calls into it.
-it('the Outbound part never lists EndpointSlices', () => {
+it('the Outbound page never lists EndpointSlices', () => {
   expect(outboundCannotReadLines(REFUSING_SLICES_IN_AMBIENT)).toStrictEqual([]);
 });
 
-// Outbound rests on none of the kinds that place a waypoint, so its part names none of their lines, even with pods in
+// Outbound rests on none of the kinds that place a waypoint, so its page names none of their lines, even with pods in
 // ambient mode; it still names a kind it rests on (here ServiceEntries).
 it('outboundCannotReadLines: the waypoint kinds and ServiceEntries refused, with pods in ambient mode', () => {
   expect(outboundCannotReadLines(refusingIn(AMBIENT_SHOP, 'gatewayclasses', 'services', 'serviceentries', 'gateways'))).toStrictEqual([

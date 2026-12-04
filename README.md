@@ -28,7 +28,7 @@ Three steps get netatlas running:
 1. **Install it** in the cluster netatlas should run in.
 
    ```sh
-   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.8.0 --namespace netatlas --create-namespace
+   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --namespace netatlas --create-namespace
    ```
 
 2. **Open it** at http://localhost:3000 through a port-forward.
@@ -64,7 +64,7 @@ The default: step 1 installed it. Whoever signs in may apply a NetworkPolicy wit
 netatlas shows the same pages, and its account changes no NetworkPolicy: Apply takes your own token.
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.8.0 --namespace netatlas --create-namespace --set mode=viewer
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --namespace netatlas --create-namespace --set mode=viewer
 ```
 
 ### access
@@ -72,7 +72,7 @@ helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.8.0 --n
 Pick it to add a cluster on the page without pasting an admin kubeconfig into netatlas.
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.8.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
 ```
 
 `access.writer=true` lets netatlas apply NetworkPolicies there. Leave it out for mode viewer.
@@ -96,7 +96,7 @@ Then:
 2. Upgrade netatlas with that file:
 
    ```sh
-   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.8.0 --kube-context <netatlas-cluster> --namespace netatlas --reset-then-reuse-values -f values.yaml
+   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --kube-context <netatlas-cluster> --namespace netatlas --reset-then-reuse-values -f values.yaml
    ```
 
 3. On the Overview, press Add it under `<name>`. Paste the cluster's kubeconfig, and in the token box the token this command prints:
@@ -116,7 +116,7 @@ Each command below is a complete install. To combine them, put their flags on on
 Is netatlas already installed? Use `helm upgrade` with the same flags and `--reset-then-reuse-values`, which keeps the values you set. To turn Kubescape on, apply its CRDs first ([Turn Kubescape on](docs/kubescape.md#turn-kubescape-on)), then run:
 
 ```sh
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.8.0 --namespace netatlas --reset-then-reuse-values --set kubescape-operator.enabled=true
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --namespace netatlas --reset-then-reuse-values --set kubescape-operator.enabled=true
 ```
 
 ### Kubescape's findings
@@ -126,14 +126,14 @@ Adds Kubescape, so netatlas shows each workload's findings, the calls Kubescape'
 Kubescape's accounts can then read every Secret of the cluster, netatlas's password and tokens among them. Add `--set kubescape-operator.global.enableClusterWideSecretAccess=false` to take that away. [Kubescape and Secrets](docs/kubescape.md#kubescape-and-secrets) says what you lose.
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.8.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true
 ```
 
 A cluster that already runs a Kubescape installed with Kubescape's own chart keeps it, and leaves this flag off ([Install Kubescape](docs/findings.md#install-kubescape)).
 
 ### Traffic from a Prometheus
 
-Shows the calls Istio measured, on the Traffic page and in its Outbound part. It needs Istio and a Prometheus that scrapes Istio's proxies.
+Shows the calls Istio measured, on the Traffic and Outbound pages. It needs Istio and a Prometheus that scrapes Istio's proxies.
 
 Save this as `values.yaml`, with your cluster's name and Prometheus address:
 
@@ -149,7 +149,7 @@ clusters:
 The chart's default list holds only the cluster netatlas runs in. Your list replaces it, so it names that cluster again. Install with that file:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.8.0 --namespace netatlas --create-namespace -f values.yaml
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --namespace netatlas --create-namespace -f values.yaml
 ```
 
 To show the traffic of a cluster added on the page, list it with clusters[].login.type: added and its Prometheus. For a Prometheus with a login or a private CA, or one for several clusters, see [Connect netatlas to Prometheus](docs/traffic.md#connect-netatlas-to-prometheus).
@@ -161,7 +161,7 @@ Adds an Ingress, so you open netatlas at a host name instead of a port-forward. 
 Replace `nginx`, `netatlas.example.com` and `netatlas-tls` with your ingress class, host and Secret:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.8.0 --namespace netatlas --create-namespace --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=netatlas.example.com --set ingress.tls.secretName=netatlas-tls
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --namespace netatlas --create-namespace --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=netatlas.example.com --set ingress.tls.secretName=netatlas-tls
 ```
 
 If netatlas helps you, a star on GitHub helps other engineers find it.
@@ -174,7 +174,7 @@ Upgrade netatlas with the flags you installed it with and `--reset-then-reuse-va
 2. Upgrade each access release ([Upgrades](docs/access-mode.md#upgrades) says more). The upgrade grants the new rules there:
 
    ```sh
-   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.8.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
+   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
    ```
 
 A cluster that does not run Cilium needs neither step. A cluster that netatlas reads with a role of your own making needs the rules added to that role by hand ([The rules the role needs](docs/cilium-network-policies.md#the-rules-the-role-needs)).
@@ -212,15 +212,15 @@ Suggested NetworkPolicy: Kubescape's policy for one workload, what it would chan
 
 ![The Traffic view of the example cluster atlas-b: its workloads in namespace boxes, laid out top to bottom, each call with its requests or bytes a second, a dashed line where no policy covers a call and a dotted one where a policy allows a call nobody made](docs/screenshots/traffic.png)
 
-Traffic: the calls Istio measured in the last 5 minutes, each marked against the policies.
+Traffic: the calls Istio measured over the time you choose, from 5 minutes to 7 days, each marked against the policies.
 
 ![The Overview of the two example clusters, atlas-a and atlas-b: the totals, a row per cluster with its Kubernetes version, workloads, policies, open workloads, enforcer, Istio mode and the critical and high vulnerabilities and failed controls Kubescape found, and the list of what needs attention](docs/screenshots/overview.png)
 
 Overview: every cluster in one table, and what needs attention in each.
 
-![Outbound, the second part of the Traffic page of atlas-b: the ServiceEntry host outside-http.example with the workloads that may call it and the one that does, the TCP calls Istio cannot name, and the workloads that may call any other address or domain](docs/screenshots/outbound.png)
+![The Outbound page of atlas-b: the ServiceEntry host outside-http.example with the workloads that may call it and the one that does, the TCP calls Istio cannot name, and the workloads that may call any other address or domain](docs/screenshots/outbound.png)
 
-Outbound, on the Traffic page: each destination outside the cluster, who may call it and who does.
+Outbound: each destination outside the cluster, who may call it and who does.
 
 ![The Findings view of atlas-b: a row per workload, grouped by namespace with each namespace's totals, with its critical, high, medium and low vulnerabilities and failed controls and the time of each scan, the open workloads marked, not scanned where Kubescape has no result, and the filters above the table](docs/screenshots/findings.png)
 
@@ -232,11 +232,13 @@ Findings: each workload's vulnerabilities and failed controls from Kubescape, th
 
 0.3.1 also counts a workload as open when a policy selects it but lets every caller in: NetworkPolicies whose rules let any caller in on every port no longer count as restricting it, and neither does an ALLOW AuthorizationPolicy with an empty rule.
 
+The views column lists the views in this order: Overview; under Network, Policy map, Policies, Traffic and Outbound; under Security, Findings. A view's link keeps the cluster you chose, except the Overview's, which shows every cluster, and the links of Traffic and Outbound keep the time you chose too. The list `Data sources`, in the header of every page, counts the clusters each source answers for: `Kubernetes API, 2 of 2`, `Prometheus, 1 of 2` while a cluster names a Prometheus, and `Kubescape, 1 of 2`. While a source answers for no cluster, the summary shows a small empty ring.
+
 - **Overview**: a row per cluster with its Kubernetes version, workloads, policies, open workloads (a workload is open when no NetworkPolicy, no Cilium policy and no ALLOW AuthorizationPolicy restricts who may call it and no DENY AuthorizationPolicy refuses every request to it, so Istio lets in every request its DENY and CUSTOM policies do not refuse: [Open workloads](docs/open-workloads.md)), the enforcer it found, its Istio mode, the critical and high vulnerabilities and failed controls Kubescape found in its workloads, and a list of what needs attention. The list names the open workloads that have a critical or high vulnerability. It also warns when an egress NetworkPolicy keeps a workload from istiod, so new pods do not become ready, or from the cluster's DNS, so names do not resolve ([Egress the mesh needs](docs/mesh-egress.md)).
 - **Policy map**: one cluster's workloads by namespace, the Internet as one node, and a line for each call a NetworkPolicy, a Cilium policy or an Istio AuthorizationPolicy allows ([Cilium policies](docs/cilium-network-policies.md)). An open workload is marked open, and its mark names the DENY and CUSTOM policies that still refuse some callers, for example `any caller recommender-deny does not refuse`; the workload panel says why it is open and shows its findings. A DENY policy with an empty rule refuses every request, so a workload it selects is not open. A workload that only a policy at its waypoint restricts is open except through its waypoint: a call straight to its pods skips the waypoint, so its mark says `any caller not through its waypoint`, and its panel names the waypoint and gives Istio's remedy ([Open workloads](docs/open-workloads.md)). An open workload with a critical or high vulnerability in its own containers is also marked `open and vulnerable`. The map and the workload panel draw each layer's own lines, so an Istio line can be drawn for a pair a NetworkPolicy refuses, and the Traffic view's Allowed, not used lists a pair only when neither layer refuses it. The Internet node opens a short list of what leaves the cluster. The map is laid out top to bottom, with a caller above what it calls, and starts at a size where every name can be read, so a tall map makes the page longer. A bar under the map has Zoom In, Zoom Out, Fit View and Minimap buttons, you drag the map to move it, and Full screen fills the window with it ([the map](docs/policy-map.md#moving-around-the-map)). Its View switch shows the workloads as the drawn Map or as a Grid of tiles by namespace, and a workload that NetworkPolicies or Cilium policies restrict both ways, with no rule that leaves it open and no critical or high vulnerability known, has a green box that says `restricted both ways` ([what the green says](docs/policy-map.md#restricted-workloads-on-the-map)). The `Lines` dropdown shows or hides each kind of line, and the calls Kubescape saw are off until you turn them on ([Connections](docs/connections.md)).
 - **Policies**: every policy, grouped by cluster, and the editor for one NetworkPolicy, with a line difference before anything is saved. Istio policies are shown, not edited. Under each cluster, `Suggested by Kubescape` lists the NetworkPolicy Kubescape suggests for each workload it learned, with what it would change, to create with netatlas's account or your own token ([Suggested policies](docs/suggested-policies.md)).
-- **Traffic**: one cluster's calls, read from Istio's metrics in Prometheus: requests, errors and bytes per second over the last 5 minutes. Each call is marked against the policies: allowed, covered by no policy, refused by Istio, refused by the network, or answered though the policies deny it, and a call that leaves the cluster goes to the Internet node. A dotted line is a call a policy allows that was not seen, and a grey dotted one, labelled `not measured`, is a call behind a waypoint that could not be measured. A drawer lists what stands out. Where netatlas may not read a kind of policy, it says so and leaves the calls that need it unmarked ([Traffic](docs/traffic.md)). Outbound is the part of the page under the map.
-- **Outbound**: a row for each destination outside the cluster, with the workloads that may call it, by NetworkPolicy (IP addresses) and by Istio (host names) side by side, and the workloads that do call it, from the same metrics. A fifth column, Kubescape saw, names the workloads Kubescape's node agent saw call it. A search box finds a destination or a workload ([Outbound](docs/outbound.md)).
+- **Traffic**: one cluster's calls, read from Istio's metrics in Prometheus: requests, errors and bytes per second over the time you choose, from the last 5 minutes to the last 7 days. Each call is marked against the policies: allowed, covered by no policy, refused by Istio, refused by the network, or answered though the policies deny it, and a call that leaves the cluster goes to the Internet node. A dotted line is a call a policy allows that was not seen, and a grey dotted one, labelled `not measured`, is a call behind a waypoint that could not be measured. The map starts at a size where every name can be read, alike workloads of a namespace stand in rows with one line to each peer, and a press on a workload shows only its calls. A drawer lists what stands out. Where netatlas may not read a kind of policy, it says so and leaves the calls that need it unmarked ([Traffic](docs/traffic.md)).
+- **Outbound**: a page of its own, linked from the Traffic page, with a row for each destination outside the cluster, with the workloads that may call it, by NetworkPolicy (IP addresses) and by Istio (host names) side by side, and the workloads that do call it, from the same metrics. A fifth column, Kubescape saw, names the workloads Kubescape's node agent saw call it. A search box finds a destination or a workload ([Outbound](docs/outbound.md)).
 - **Findings**: what Kubescape found in each workload of one cluster, read from the results Kubescape stores in the cluster: the vulnerabilities in the images of its own containers and the controls its configuration fails, counted by severity. A workload's page lists each image's vulnerabilities with the version that fixes them, and each failed control with the paths to change. The containers Istio adds are listed apart, and Kubescape's results about things that are not workloads are under Other resources. A side that Kubescape has no result for says so, and never shows a zero ([Findings](docs/findings.md)).
 
 netatlas watches namespaces, pods, Services, ReplicaSets, Jobs, DaemonSets, EndpointSlices, Gateways, GatewayClasses, NetworkPolicies, AuthorizationPolicies, ServiceEntries and Sidecars, and the ConfigMap istio, which is Istio's mesh config. Where the cluster serves Cilium's kinds, it also watches CiliumNetworkPolicies, CiliumClusterwideNetworkPolicies and the ConfigMap cilium-config, which holds Cilium's settings, and keeps of it only the settings that change what Cilium lets through. No other ConfigMap is read. Services, EndpointSlices, ServiceEntries, Gateways and GatewayClasses tell it which Istio waypoint, if any, decides calls to a workload, and it reads the Gateways and GatewayClasses only where the cluster serves the Gateway API. Where Kubescape is installed, it lists and reads Kubescape's results, the connections it saw and the NetworkPolicies it suggests, six kinds of the API group `spdx.softwarecomposition.kubescape.io`, and never watches them ([what netatlas reads from Kubescape](docs/findings.md#what-netatlas-reads-from-kubescape)). It keeps no token of yours: Apply and Create policy use netatlas's own account, which is the default in mode writer, or the token you paste, which is used for that one request and not kept. Traffic comes from the Prometheus you name for a cluster. netatlas runs in your own cluster, needs no account with us and sends nothing to us.
@@ -261,7 +263,7 @@ netatlas runs once, in one cluster, and reaches every cluster you add on the pag
 - [Egress the mesh needs](docs/mesh-egress.md): egress policies that cut a workload off from istiod or DNS, and the rule that fixes each.
 - [Editing and Apply](docs/editing.md): the editor, Copy YAML, and Apply with netatlas's account or your own token.
 - [Traffic](docs/traffic.md): Prometheus access, what the figures and marks mean, and what Istio's metrics cannot tell.
-- [Outbound](docs/outbound.md): the part of the Traffic page for what leaves a cluster: each destination, the workloads that may call it and the ones that do.
+- [Outbound](docs/outbound.md): the page of what leaves a cluster: each destination, the workloads that may call it and the ones that do.
 - [Findings](docs/findings.md): Kubescape's results per workload, installing Kubescape for netatlas, and what each state means.
 - [Kubescape](docs/kubescape.md): installing Kubescape with netatlas's chart, and what its node agent needs from each node.
 - [Connections](docs/connections.md): the calls Kubescape saw, on the Policy map, in the panel and in Outbound, and what it cannot see.

@@ -5,8 +5,9 @@
  * script on the repository's Chart.yaml. Written once here, so the next release changes one list.
  */
 export const CHANGES = [
-  "In a cluster that runs Cilium, netatlas reads CiliumNetworkPolicies, CiliumClusterwideNetworkPolicies and Cilium's settings, and judges them with NetworkPolicies the way Cilium does",
-  'The Policy map draws what a Cilium policy allows as lines of their own, and says cannot tell where a rule netatlas does not evaluate decides a call',
-  'The kinds of line are one Lines dropdown, which lists only the kinds the cluster can have',
-  "The workload's panel, the policy list, the Overview, what would change, Traffic and Outbound name Cilium policies, and each Cilium policy has a page of its own",
+  'The Traffic map starts at a size where every name can be read, draws alike workloads of a namespace in rows with one line to each peer, and shows only the calls of a workload you choose',
+  'Traffic and Outbound have a Time choice, from the last 5 minutes to the last 7 days, kept in the address',
+  'Outbound is a page of its own, under Network in the menu',
+  'The data sources moved from the menu to a list in the header',
+  'A double click on a map no longer selects its text',
 ];

@@ -8,7 +8,12 @@ import type { LineKind } from './line-kinds';
 import { addressText, OBSERVED_WORDS, oneOfWorkloads, type ObservedLine, type ObservedMark, type OutsideDestination } from './observed-common';
 import { readableNames } from './readable-names';
 import { restrictedState } from './restricted';
+import { addressWith, firstValue } from './span';
 import type { TrafficMark } from './traffic';
+
+// The address helpers live with the times, since every link they write applies the rule for a time; the pages read them
+// from here too.
+export { addressWith, firstValue, keepsParam } from './span';
 
 export interface FlowNode {
   readonly id: string;
@@ -36,6 +41,19 @@ interface EdgeBase {
    * on every line Traffic measured or Kubescape saw.
    */
   readonly cannotTell?: true;
+  /**
+   * The workloads a bundled line stands for, when its caller is a block of alike workloads: such lines of one pair share
+   * the block's one route, each drawn beside the one before (`withRoutes`). Only the server reads them.
+   */
+  readonly members?: readonly string[];
+  /** The names of the workloads a bundled line stands for, which a person reads by pointing at its label; absent on every other line. */
+  readonly title?: string;
+  /**
+   * Set on a Traffic line that is quiet but whose calls the 24-hour pairs name, on a time that holds the last 24 hours
+   * (TrafficEdge `seenInLastDay`): its mark stays quiet, but calls were made, so the line above the map must not count it
+   * as one without calls. Only the server reads it.
+   */
+  readonly seenInLastDay?: true;
 }
 
 /** A call Kubescape saw, which always carries how it compares with the policies now. */
@@ -299,8 +317,8 @@ export interface MapState extends FlowOptions {
   readonly query: string;
 }
 
-/** A URL parameter's value as every page reads it: a parameter given twice counts once, by its first value. */
-export const firstValue = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
+/** A box's link on either map: it chooses its workload, or clears the choice given undefined, through `w`. */
+export const chooseHref = (path: string, query: Readonly<Record<string, string | string[] | undefined>>, id: string | undefined): string => addressWith(path, query, 'w', id);
 const list = (v: string) => new Set(v.split(',').map((s) => s.trim()).filter(Boolean));
 
 /**

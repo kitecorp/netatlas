@@ -2,8 +2,8 @@ apiVersion: v2
 name: netatlas
 description: "Open-source security UI for all your Kubernetes clusters: NetworkPolicies, Cilium policies, Istio AuthorizationPolicies, traffic and Kubescape findings."
 type: application
-version: 0.8.0
-appVersion: "0.8.0"
+version: 0.9.0
+appVersion: "0.9.0"
 # Off by default (values.yaml). Helm drops a dependency whose condition is false before it renders anything, with its
 # CRDs and its own subcharts, and passes the values section named after the chart to it, so Kubescape's value names
 # stay as its docs give them.
@@ -15,7 +15,7 @@ dependencies:
 home: https://github.com/kitecorp/netatlas
 # Artifact Hub downloads the icon when it indexes a version and never reads that version again, so the address names the
 # release's tag, as the screenshots do; scripts/release-versions.sh holds it there.
-icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.8.0/docs/logo/netatlas-icon.svg
+icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.9.0/docs/logo/netatlas-icon.svg
 sources:
   - https://github.com/kitecorp/netatlas
 keywords:
@@ -64,7 +64,7 @@ annotations:
   # login.type proxy.
   artifacthub.io/images: |
     - name: netatlas
-      image: ghcr.io/kitecorp/netatlas:0.8.0
+      image: ghcr.io/kitecorp/netatlas:0.9.0
       platforms:
         - linux/amd64
         - linux/arm64
@@ -90,25 +90,26 @@ annotations:
       image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
       whitelisted: true
   artifacthub.io/screenshots: |
-    - title: "Traffic: the calls Istio measured in the last 5 minutes, each marked against the policies"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.8.0/docs/screenshots/traffic.png
+    - title: "Traffic: the calls Istio measured over the time you choose, from 5 minutes to 7 days, each marked against the policies"
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.9.0/docs/screenshots/traffic.png
     - title: "Overview: every cluster in one table, and what needs attention in each"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.8.0/docs/screenshots/overview.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.9.0/docs/screenshots/overview.png
     - title: "Policy map: which workload may call which, by NetworkPolicy, Cilium policy and Istio"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.8.0/docs/screenshots/map.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.9.0/docs/screenshots/map.png
     - title: "Connections: the calls Kubescape saw, beside what the policies allow"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.8.0/docs/screenshots/connections.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.9.0/docs/screenshots/connections.png
     - title: "Suggested NetworkPolicy: Kubescape's policy for one workload, what it would change, and creating it with netatlas's account or your own token"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.8.0/docs/screenshots/suggestion.png
-    - title: "Outbound, on the Traffic page: each destination outside the cluster, who may call it and who does"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.8.0/docs/screenshots/outbound.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.9.0/docs/screenshots/suggestion.png
+    - title: "Outbound: each destination outside the cluster, who may call it and who does"
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.9.0/docs/screenshots/outbound.png
     - title: "Findings: each workload's vulnerabilities and failed controls from Kubescape, the most severe first in each namespace"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.8.0/docs/screenshots/findings.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.9.0/docs/screenshots/findings.png
   artifacthub.io/changes: |
-    - "In a cluster that runs Cilium, netatlas reads CiliumNetworkPolicies, CiliumClusterwideNetworkPolicies and Cilium's settings, and judges them with NetworkPolicies the way Cilium does"
-    - "The Policy map draws what a Cilium policy allows as lines of their own, and says cannot tell where a rule netatlas does not evaluate decides a call"
-    - "The kinds of line are one Lines dropdown, which lists only the kinds the cluster can have"
-    - "The workload's panel, the policy list, the Overview, what would change, Traffic and Outbound name Cilium policies, and each Cilium policy has a page of its own"
+    - "The Traffic map starts at a size where every name can be read, draws alike workloads of a namespace in rows with one line to each peer, and shows only the calls of a workload you choose"
+    - "Traffic and Outbound have a Time choice, from the last 5 minutes to the last 7 days, kept in the address"
+    - "Outbound is a page of its own, under Network in the menu"
+    - "The data sources moved from the menu to a list in the header"
+    - "A double click on a map no longer selects its text"
   # Kubescape's chart alone: netatlas reads its findings. oauth2-proxy's own chart runs the proxy in a pod of its own,
   # and netatlas takes a person's name only from the oauth2-proxy this chart runs in netatlas's pod.
   artifacthub.io/recommendations: |

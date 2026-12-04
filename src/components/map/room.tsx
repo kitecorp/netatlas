@@ -128,15 +128,30 @@ export function MapRoom({ children }: { readonly children: ReactNode }) {
 
 /**
  * A map's toolbar, in the order the keyboard and a screen reader take it: `start`, the lead (the counts, or what the
- * map measures, which carries the class `toolbar-lead`), the choices, then `end`. On the page the stylesheet puts the
- * start, the lead and the end in the first row and the choices in the second; in full screen it is one row.
+ * map measures, which carries the class `toolbar-lead`), the choices, what follows them (`after`, a row of its own
+ * that spans the toolbar), then `end`. On the page the stylesheet puts the start, the lead and the end in the first row
+ * and the choices in the second; in full screen the choices come first, then the lead and the end, and what follows
+ * the choices keeps a row of its own in both.
  */
-export function ToolbarFrame({ start, lead, end, children }: { readonly start?: ReactNode; readonly lead: ReactNode; readonly end?: ReactNode; readonly children: ReactNode }) {
+export function ToolbarFrame({
+  start,
+  lead,
+  after,
+  end,
+  children,
+}: {
+  readonly start?: ReactNode;
+  readonly lead?: ReactNode;
+  readonly after?: ReactNode;
+  readonly end?: ReactNode;
+  readonly children: ReactNode;
+}) {
   return (
     <div className="map-toolbar" {...(start ? { 'data-start': '' } : {})}>
       {start ? <div className="toolbar-start">{start}</div> : null}
       {lead}
       <div className="map-controls">{children}</div>
+      {after}
       {end ? <div className="toolbar-end">{end}</div> : null}
     </div>
   );

@@ -3,21 +3,34 @@ import { ClusterNote, ClusterNotRead } from '@/components/frame/ClusterNote';
 import { ClusterSection } from '@/components/frame/ClusterSection';
 import { SearchBox } from '@/components/frame/SearchBox';
 import { NoteText, ReadAt } from '@/components/map/KubescapeSection';
+import { TimeNote, TimePicker } from '@/components/traffic/TimePicker';
 import { TrafficNote } from '@/components/traffic/TrafficNote';
 import { outboundCannotReadLines } from '@/model/cannot-read';
 import { compareText } from '@/model/classes';
 import { connectionsNote, shownRecords, type ConnectionsNote } from '@/model/connections-note';
+import { firstValue } from '@/model/flow';
 import { clusterGraph } from '@/model/graph';
+import { viewHref } from '@/model/menu';
 import { observedModel } from '@/model/observed';
 import { noDestinationText, outboundRows, searchOutboundRows } from '@/model/outbound';
-import { OUTBOUND_PART } from '@/model/traffic-page';
-import { trafficNote } from '@/model/traffic-status';
+import type { Span } from '@/model/span';
+import { spanAgeLine, spanView, trafficNote } from '@/model/traffic-status';
 import type { ClusterSnapshot } from '@/model/types';
 import { serverSettings } from '@/server/settings';
 import type { SignedIn } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { grantHint, RELEASE_VERSIONS, snapshots, type GrantHint } from '@/server/views';
 import { OutboundTable } from './OutboundTable';
+
+export interface OutboundPageProps {
+  readonly signedIn: SignedIn;
+  /** The cluster shown; every cluster when absent. */
+  readonly cluster?: string;
+  /** The page's address parameters: the search, the time, and any other, which the Time picker's links keep. */
+  readonly address: Readonly<Record<string, string | string[] | undefined>>;
+  readonly span: Span;
+  readonly renderedAt: string;
+}
 
 /** No namespace is hidden here: what a workload called outside does not depend on what the map shows. */
 const NONE_HIDDEN: ReadonlySet<string> = new Set();
@@ -52,37 +65,36 @@ function KubescapeState({ note, hints }: { note: ConnectionsNote; hints: readonl
 
 /**
  * One cluster's Outbound: why its data or figures may be old, the kinds netatlas may not read, whose absence would
- * otherwise read as none, what the Kubescape saw column rests on, then its destinations the search keeps. A page that
- * shows one cluster says the three notes once above all its parts, so it leaves them out here (`notes`); the Do call
- * column's own note stays, since it is read with the column.
+ * otherwise read as none, what the Kubescape saw column rests on, then its destinations the search keeps. The Do call
+ * column says the traffic note again, since it is read with the column.
  */
-function ClusterPart({ c, hints, query, notes, renderedAt }: { c: ClusterSnapshot; hints: readonly GrantHint[]; query: string; notes: boolean; renderedAt: string }) {
+function ClusterPart({ c, hints, query, span, renderedAt }: { c: ClusterSnapshot; hints: readonly GrantHint[]; query: string; span: Span; renderedAt: string }) {
   if (!c.resources) return <ClusterNotRead c={c} renderedAt={renderedAt} />;
-  const note = trafficNote(c.name, c.traffic);
+  // The source's state is the poll's whatever the time; the figures, and the age the note gives them, are the time's
+  // own, and none until it has them.
+  const note = trafficNote(c.name, c.traffic, span.key);
+  const view = c.traffic && spanView(c.traffic, span.key);
   const connections = connectionsNote(c, RELEASE_VERSIONS);
   const records = shownRecords(c, connections);
   const outside = records ? observedModel(c.resources, clusterGraph(c.resources), records, NONE_HIDDEN).outside : [];
-  const all = outboundRows(c.resources, c.traffic, outside);
+  const all = outboundRows(c.resources, view?.traffic, outside);
   const rows = searchOutboundRows(all, query);
   const empty = all.length ? 'No destination matches the search.' : noDestinationText(c.resources);
   return (
     <>
-      {notes ? (
-        <>
-          <ClusterNote c={c} renderedAt={renderedAt} />
-          {outboundCannotReadLines(c.resources).map((n) => (
-            <p key={n} className="banner">
-              {n}
-            </p>
-          ))}
-        </>
-      ) : null}
+      <ClusterNote c={c} renderedAt={renderedAt} />
+      {outboundCannotReadLines(c.resources).map((n) => (
+        <p key={n} className="banner">
+          {n}
+        </p>
+      ))}
       <KubescapeState note={connections} hints={hints} />
-      {notes ? <TrafficNote note={note} renderedAt={renderedAt} /> : null}
+      <TrafficNote note={note} renderedAt={renderedAt} />
+      <TimeNote note={view?.note} span={span} age={view && spanAgeLine(view.traffic, span, new Date(renderedAt))} />
       {rows.length ? (
         // Without figures no cell can say that nothing called, so the cells stay empty: the note above says
         // why, and for a cluster with no traffic source the column's header says it too.
-        <OutboundTable cluster={c.name} rows={rows} measured={c.traffic?.figures !== undefined} {...(note.kind === 'none' ? { doCallNote: note.text } : {})} />
+        <OutboundTable cluster={c.name} rows={rows} measured={view?.traffic.figures !== undefined} {...(note.kind === 'none' ? { doCallNote: note.text } : {})} />
       ) : (
         empty !== undefined && <p className="empty">{empty}</p>
       )}
@@ -91,11 +103,14 @@ function ClusterPart({ c, hints, query, notes, renderedAt }: { c: ClusterSnapsho
 }
 
 /**
- * Outbound, the last part of the Traffic page: what leaves one cluster, or every cluster in name order, each under a
- * heading of its name with its own notes. Its search is the URL's `q`, so it sits in this part, the only one it filters.
- * The page renders again on each traffic poll and each change of the connections Kubescape saw.
+ * The Outbound page's body: what leaves one cluster, or every cluster in name order, each under a heading of its name
+ * with its own notes. The header's title names the page, so the body has no heading of its own and each cluster's
+ * heading is the next level under it. Its search (`q`) and its time (`time`) are in the address, which a link or a
+ * reload keeps. The page renders again on each traffic poll, each answer for the time and each change of the
+ * connections Kubescape saw.
  */
-export function OutboundPart({ signedIn, cluster, query, renderedAt }: { signedIn: SignedIn; cluster?: string; query: string; renderedAt: string }) {
+export function OutboundPage({ signedIn, cluster, address, span, renderedAt }: OutboundPageProps) {
+  const query = firstValue(address.q) ?? '';
   const store = getStore(signedIn);
   const clusters = store ? snapshots(store) : [];
   const shown = cluster === undefined ? [...clusters].sort((a, b) => compareText(a.name, b.name)) : clusters.filter((c) => c.name === cluster);
@@ -103,24 +118,26 @@ export function OutboundPart({ signedIn, cluster, query, renderedAt }: { signedI
     const config = store?.clusters.get(name)?.config;
     return config ? grantHint(config, serverSettings().mode) : [];
   };
-  const title = `${OUTBOUND_PART}-title`;
+  // Where no cluster shown names a Prometheus there are no figures over any time, so the page offers and names none;
+  // each cluster's note says it has no traffic source.
+  const timed = shown.some((c) => c.traffic !== undefined);
   return (
-    <section id={OUTBOUND_PART} className="part part-outbound" aria-labelledby={title}>
-      <h2 className="part-title" id={title}>
-        Outbound
-      </h2>
-      {/* The search is the part's first control, so one Tab after the jump to this part reaches it. */}
+    <main className="page">
       <div className="outbound-head">
-        <p className="muted outbound-lead">What leaves {cluster ?? 'each cluster'}: what the policies allow out, and what Istio measured over the last 5 minutes.</p>
+        <p className="muted outbound-lead">
+          What leaves {cluster ?? 'each cluster'}: what the policies allow out{timed ? `, and what Istio measured over ${span.phrase}` : ''}.
+        </p>
+        {timed ? <TimePicker path={viewHref('outbound', cluster)} query={address} span={span} /> : null}
         <SearchBox value={query} placeholder="workload or destination" />
       </div>
       {cluster === undefined
         ? shown.map((c) => (
-            <ClusterSection key={c.name} cluster={c.name} level={3}>
-              <ClusterPart c={c} hints={hintsOf(c.name)} query={query} notes renderedAt={renderedAt} />
+            <ClusterSection key={c.name} cluster={c.name}>
+              <ClusterPart c={c} hints={hintsOf(c.name)} query={query} span={span} renderedAt={renderedAt} />
             </ClusterSection>
           ))
-        : shown.map((c) => <ClusterPart key={c.name} c={c} hints={hintsOf(c.name)} query={query} notes={false} renderedAt={renderedAt} />)}
-    </section>
+        : shown.map((c) => <ClusterPart key={c.name} c={c} hints={hintsOf(c.name)} query={query} span={span} renderedAt={renderedAt} />)}
+      {timed ? <p className="muted">The time chosen changes only what Istio measured. What the policies allow and what Kubescape saw do not depend on it.</p> : null}
+    </main>
   );
 }

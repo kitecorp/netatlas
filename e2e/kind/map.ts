@@ -1,8 +1,7 @@
 import { expect, type Browser, type BrowserContext, type Locator, type Page, type ViewportSize } from '@playwright/test';
 
 /**
- * A laptop screen. `SCALED` and `FULL_SIZE` below are the sizes that tell a map well scaled down from one at 100%, as
- * the 375 pixel rows do (`expectFitsPhone`).
+ * A laptop screen. `SCALED` and `FULL_SIZE` below are the sizes that tell a map well scaled down from one at 100%.
  */
 export const WIDE = { width: 1440, height: 900 };
 
@@ -211,8 +210,7 @@ async function expectNamespacesInMapBox(page: Page): Promise<void> {
 /**
  * Opens a map of atlas-b at 1440 by 900 and checks that every namespace box lies whole inside the map box. The
  * server draws the map at 100% from the top left, where atlas-b's maps are a little wider than this box, so the
- * check runs again until the browser has fitted the map (`expectWholeInMapBox`); `expectFitsPhone` is the check
- * that needs it well scaled down.
+ * check runs again until the browser has fitted the map (`expectWholeInMapBox`).
  */
 export async function expectMapFits(page: Page, path: string): Promise<void> {
   await page.setViewportSize(WIDE);
@@ -234,20 +232,6 @@ export async function expectMapFitsAndZooms(page: Page, path: string): Promise<n
   await page.getByRole('button', { name: 'Zoom In', exact: true }).click();
   await expect.poll(() => scaleOf(page)).toBeGreaterThan(fitted);
   return fitted;
-}
-
-/**
- * Opens a map of atlas-b on a 375 pixel wide phone and checks that the page scrolls no wider than the screen,
- * and that every namespace box lies whole inside the map box. At this width the map at 100% is wider than its
- * box, which clips it, so the boxes lie inside only once the browser has scaled the map down to fit.
- */
-export async function expectFitsPhone(page: Page, path: string): Promise<void> {
-  await page.setViewportSize({ width: 375, height: 800 });
-  await page.goto(path);
-  await expectAtlasBNamespaces(page);
-
-  expect(await pageWidths(page)).toStrictEqual([375, 375]);
-  await expectNamespacesInMapBox(page);
 }
 
 /** The height the map's box is drawn at, in CSS pixels, once the map is on the screen. */
@@ -718,6 +702,29 @@ export async function placeOnCanvas(page: Page, id: string): Promise<{ readonly 
     return { x: r.x - a.x, y: r.y - a.y, width: r.width, height: r.height };
   }, id);
 }
+
+/**
+ * A box's place on the map itself, in the map's own pixels: the position React Flow gave its node, which the view's zoom
+ * and pan leave as it is, so two pages whose start views differ still compare. React Flow 12 draws every node at that
+ * position with a translate on the element it tests as `rf__node-<id>` (node_modules/@xyflow/react/dist/esm/index.mjs,
+ * NodeWrapper's `positionAbsolute`), read here as the browser computes it.
+ */
+export async function placeOnMap(page: Page, id: string): Promise<{ readonly x: number; readonly y: number }> {
+  return page
+    .getByRole('application')
+    .getByTestId(`rf__node-${id}`)
+    .evaluate((node) => {
+      const at = new DOMMatrixReadOnly(getComputedStyle(node).transform);
+      return { x: at.e, y: at.f };
+    });
+}
+
+/** The id of every node the map draws, sorted: its boxes, the namespaces' frames and their titles. */
+export const drawnNodeIds = (page: Page): Promise<string[]> =>
+  page
+    .getByRole('application')
+    .locator('[data-testid^="rf__node-"]')
+    .evaluateAll((nodes) => nodes.map((node) => (node.getAttribute('data-testid') ?? '').slice('rf__node-'.length)).toSorted());
 
 /**
  * A point of the map's empty ground in the window, where the browser finds React Flow's pane (`.react-flow__pane`) and

@@ -12,11 +12,11 @@ const RECORDS_WAIT = 90_000;
 // That wait is as long as the config's test timeout, so each test here has room for its other steps.
 test.describe.configure({ timeout: 150_000 });
 
-/** atlas-b's table, in the Outbound part of its Traffic page. */
+/** atlas-b's table, on its Outbound page. */
 const destinations = (page: Page) => page.getByRole('table', { name: 'Destinations of atlas-b', exact: true });
 
 test("atlas-b's Outbound says what Kubescape saw of the ServiceEntry host, with the address under the host", async ({ page }) => {
-  await page.goto('/traffic/atlas-b');
+  await page.goto('/outbound/atlas-b');
 
   // The column follows Do call, so a row's cells are Ports, May call, Do call and Kubescape saw.
   await expect(destinations(page).getByRole('columnheader')).toHaveText(['Destination', 'Ports', 'May call', 'Do call', 'Kubescape saw']);
@@ -27,7 +27,7 @@ test("atlas-b's Outbound says what Kubescape saw of the ServiceEntry host, with 
 });
 
 test('an address Kubescape saw that no ServiceEntry names is a row of its own, which says Istio has no record of it', async ({ page }) => {
-  await page.goto('/traffic/atlas-b');
+  await page.goto('/outbound/atlas-b');
 
   const row = destinations(page).getByRole('row', { name: /^172\.18\.0\.3/ });
   await expect(row).toHaveCount(1, { timeout: RECORDS_WAIT });
@@ -44,17 +44,17 @@ test('an address Kubescape saw that no ServiceEntry names is a row of its own, w
 
 // The panel is the short form of Outbound, which always lists what Kubescape saw, so the map's toggle for the lines
 // Kubescape saw is left as it is.
-test("the Internet node's panel counts the destinations only Kubescape saw and links to Outbound on the Traffic page", async ({ page }) => {
+test("the Internet node's panel counts the destinations only Kubescape saw and links to the Outbound page", async ({ page }) => {
   await page.goto('/map/atlas-b');
   await page.getByRole('link', { name: /^Internet/ }).click();
 
   const panel = page.getByRole('complementary', { name: 'Outside the cluster', exact: true });
-  await expect(panel.getByRole('link', { name: '1 destination only Kubescape saw', exact: true })).toHaveAttribute('href', '/traffic/atlas-b#outbound', { timeout: RECORDS_WAIT });
+  await expect(panel.getByRole('link', { name: '1 destination only Kubescape saw', exact: true })).toHaveAttribute('href', '/outbound/atlas-b', { timeout: RECORDS_WAIT });
 });
 
 // atlas-a has no Kubescape, so its part of Outbound with All clusters chosen says so, with the way to install it.
 test("atlas-a's part of Outbound says that Kubescape is not installed there", async ({ page }) => {
-  await page.goto('/traffic');
+  await page.goto('/outbound');
 
   const atlasA = page.getByRole('region', { name: 'atlas-a', exact: true });
   await expect(atlasA.getByText('Kubescape is not installed in this cluster', { exact: true })).toBeVisible({ timeout: RECORDS_WAIT });

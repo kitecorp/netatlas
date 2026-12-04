@@ -20,9 +20,11 @@ import {
   withPolicies,
 } from './fixtures/shop';
 import {
+  addressWith,
   boxLines,
   boxText,
   CANNOT_TELL_LEGEND,
+  chooseHref,
   CILIUM_LEGEND,
   EXCEPT_WAYPOINT_LEGEND,
   mapState,
@@ -564,6 +566,33 @@ describe('mapState', () => {
   ])('reads %s', (_name, params, expected) => {
     expect(state(params)).toStrictEqual(expected);
   });
+});
+
+// A box on either map chooses its workload through the address: every other parameter is kept in its order, so the
+// namespaces shown and the time stay, and `w` comes last, or goes when the choice is cleared.
+it.each<[string, string, Record<string, string | string[] | undefined>, string | undefined, string]>([
+  ['chooses a workload on the Traffic map, keeping the namespaces and the time', '/traffic/atlas-b', { ns: 'shop', time: '1h', w: 'x' }, 'traffic/Deployment/client', '/traffic/atlas-b?ns=shop&time=1h&w=traffic%2FDeployment%2Fclient'],
+  ['clears the choice and keeps the rest', '/traffic/atlas-b', { ns: 'shop', time: '1h', w: 'x' }, undefined, '/traffic/atlas-b?ns=shop&time=1h'],
+  ['clears the only parameter, leaving the bare page', '/traffic/atlas-b', { w: 'x' }, undefined, '/traffic/atlas-b'],
+  ['chooses a workload on the Policy map', '/map/atlas-b', { ns: 'shop', w: 'a' }, 'b', '/map/atlas-b?ns=shop&w=b'],
+  ['puts the choice last when the address named one first', '/map/atlas-b', { w: 'a', ns: 'shop' }, 'b', '/map/atlas-b?ns=shop&w=b'],
+  ['keeps the first of a parameter given twice, and drops one with no value', '/traffic/atlas-b', { ns: ['shop', 'payments'], q: undefined }, 'b', '/traffic/atlas-b?ns=shop&w=b'],
+])('chooseHref %#: %s', (_name, path, query, id, expected) => {
+  expect(chooseHref(path, query, id)).toBe(expected);
+});
+
+// A page reads any time but the six, and `5m`, as the last 5 minutes, which an address shows with no time; so every
+// link the page writes drops such a time, as the Time dropdown does, and keeps one of the other five.
+it.each<[string, Record<string, string | string[] | undefined>, string, string | undefined, string]>([
+  ['a box that chooses, from an address with a time netatlas does not offer', { ns: 'shop', time: '2h' }, 'w', 'b', '/traffic/atlas-b?ns=shop&w=b'],
+  ['a box that chooses, from an address that names the last 5 minutes', { time: '5m', ns: 'shop' }, 'w', 'b', '/traffic/atlas-b?ns=shop&w=b'],
+  ['a box that chooses, from an address whose first time is not offered', { time: ['2h', '1h'] }, 'w', 'b', '/traffic/atlas-b?w=b'],
+  ['a box that clears the choice, leaving only the last 5 minutes', { time: '5m', w: 'b' }, 'w', undefined, '/traffic/atlas-b'],
+  ['a box that chooses, from an address with the last 6 hours', { time: '6h' }, 'w', 'b', '/traffic/atlas-b?time=6h&w=b'],
+  ['Compare off, from an address with a time netatlas does not offer', { time: '2h', ns: 'shop' }, 'compare', '0', '/traffic/atlas-b?ns=shop&compare=0'],
+  ['Compare off, from an address with the last 7 days', { time: '7d', ns: 'shop' }, 'compare', '0', '/traffic/atlas-b?time=7d&ns=shop&compare=0'],
+])('addressWith %#: %s', (_name, query, key, value, expected) => {
+  expect(addressWith('/traffic/atlas-b', query, key, value)).toBe(expected);
 });
 
 // A box's name, the line under it and each mark take the lines they are drawn on at the box's inner width, 21

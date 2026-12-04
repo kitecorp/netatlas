@@ -1,14 +1,28 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { WIDE } from './map';
-import { columnPlace, expectLogo, expectViewIcons, lastSourceLine, VIEWS, viewsColumn, whereInWindow } from './views-menu';
+import { boxOf, SHORT } from './frame';
+import { pageWidths, WIDE } from './map';
+import {
+  columnPlace,
+  dataSourcesList,
+  dataSourcesPicker,
+  dataSourcesSummary,
+  expectLogo,
+  expectViewIcons,
+  openDataSources,
+  signOut,
+  sourceDownMark,
+  VIEWS,
+  viewsColumn,
+  whereInWindow,
+} from './views-menu';
 
 // kitecorp/netatlas#37: each view in the views column has its icon before its name, the group labels read as labels and
 // not as views, and the keyboard still goes through the views in the order the column shows them. The icons are hidden
 // from assistive technology, so a link is still named by its words alone.
 
-test('the views menu lists five views, each with one icon hidden from assistive technology', async ({ page }) => {
+test('the views menu lists six views, each with one icon hidden from assistive technology', async ({ page }) => {
   await page.goto('/');
   await expectViewIcons(page);
 });
@@ -18,13 +32,13 @@ test('the group labels are not links', async ({ page }) => {
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Views' });
 
-  for (const label of ['Network', 'Security', 'Data sources']) {
+  for (const label of ['Network', 'Security']) {
     await expect(nav.getByText(label, { exact: true })).toBeVisible();
   }
-  await expect(nav.getByRole('link', { name: /^(Network|Security|Data sources)$/ })).toHaveCount(0);
+  await expect(nav.getByRole('link', { name: /^(Network|Security)$/ })).toHaveCount(0);
 });
 
-test('the keyboard reaches the five views in order', async ({ page }) => {
+test('the keyboard reaches the six views in order', async ({ page }) => {
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Views' });
 
@@ -57,51 +71,47 @@ test("the browser tab shows netatlas's mark", async ({ page }) => {
 });
 
 // kitecorp/netatlas#56: where the column stands beside the page, it stays in view while the page scrolls, so the views
-// and where the data comes from are on screen at every part of a long page, and a window shorter than the column
+// and Sign out are on screen at every part of a long page, and a window shorter than the column
 // scrolls the column on its own. Where the column stands above the page, on a phone, it stays where it is and scrolls
-// away with the page, as before. atlas-b's Traffic page is a long page: 3143 px at 1440 by 900, over three windows
-// (measured at 48a0db1).
-
-/** A wide window shorter than the column's content, which is 611 px tall (measured at 48a0db1). */
-const SHORT = { width: 1440, height: 500 };
+// away with the page, as before. atlas-b's Traffic page is longer than a 1440 by 900 window: the Traffic map's box alone
+// is taller than the window (e2e/kind/map.ts).
 
 /** A phone's window, too narrow for the column to stand beside the page. */
 const PHONE = { width: 390, height: 844 };
 
-/** The Data sources block's last line, which names Kubescape's sources; its counts are the battery's state. */
-const KUBESCAPE_LINE = /^\s*Kubescape, \d+ of \d+\s*$/;
-
 /** How far the page itself is scrolled. */
 const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
 
-test("after the jump to Outbound, the column's first view and its last data source are inside the window", async ({ page }) => {
+test("at the end of atlas-b's Traffic page, the column's first view and Sign out are inside the window", async ({ page }) => {
   await page.setViewportSize(WIDE);
   await page.goto('/traffic/atlas-b');
-  await page.getByRole('navigation', { name: 'On this page', exact: true }).getByRole('link', { name: 'Outbound: what leaves atlas-b', exact: true }).click();
+  await expect(page.getByRole('application', { name: 'Traffic map of atlas-b', exact: true })).toBeVisible();
 
-  // The jump took the page about two windows down, to Outbound's heading.
-  await expect(page.getByRole('heading', { name: 'Outbound', level: 2, exact: true })).toBeInViewport();
-  await expect(lastSourceLine(page)).toHaveText(KUBESCAPE_LINE);
+  // The page is longer than the window, so the scroll to its end moves it, and a column that scrolled with the page
+  // would have left the window.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => scrollY(page)).toBeGreaterThan(0);
   const overview = viewsColumn(page).getByRole('link', { name: 'Overview', exact: true });
-  await expect.poll(async () => ({ overview: await whereInWindow(overview), lastSource: await whereInWindow(lastSourceLine(page)) })).toStrictEqual({
+  await expect.poll(async () => ({ overview: await whereInWindow(overview), signOut: await whereInWindow(signOut(page)) })).toStrictEqual({
     overview: 'inside the window',
-    lastSource: 'inside the window',
+    signOut: 'inside the window',
   });
 });
 
-test('on a window shorter than the column, the wheel over the column brings its last data source into view and the page stays put', async ({ page }) => {
+// A short laptop window, shorter than the column's content with the six views and Sign out.
+test('on a window shorter than the column, the wheel over the column brings Sign out into view and the page stays put', async ({ page }) => {
   await page.setViewportSize(SHORT);
   await page.goto('/traffic/atlas-b');
-  const line = lastSourceLine(page);
-  await expect(line).toHaveText(KUBESCAPE_LINE);
-  expect({ lastSource: await whereInWindow(line), scrollY: await scrollY(page) }).toStrictEqual({ lastSource: 'below the window', scrollY: 0 });
+  const line = signOut(page);
+  await expect(line).toHaveCount(1);
+  expect({ signOut: await whereInWindow(line), scrollY: await scrollY(page) }).toStrictEqual({ signOut: 'below the window', scrollY: 0 });
 
   // One turn of the wheel, longer than the whole column. Chromium keeps one turn on the box it started in (measured on
   // a page of its own at Playwright 1.65), so a column that scrolls takes all of it and the page does not move.
   await viewsColumn(page).getByText('Network', { exact: true }).hover();
   await page.mouse.wheel(0, 1_000);
 
-  await expect.poll(async () => ({ lastSource: await whereInWindow(line), scrollY: await scrollY(page) })).toStrictEqual({ lastSource: 'inside the window', scrollY: 0 });
+  await expect.poll(async () => ({ signOut: await whereInWindow(line), scrollY: await scrollY(page) })).toStrictEqual({ signOut: 'inside the window', scrollY: 0 });
 });
 
 // A guard, as at 48a0db1: where the column's content fits the window, there is nothing in the column to scroll, so a
@@ -147,4 +157,59 @@ test('on a phone, the column stays above the page and scrolls away with it', asy
 
   await page.evaluate(() => window.scrollTo(0, 40));
   await expect.poll(() => columnPlace(page)).toStrictEqual({ top: -40, left: 0, main: 'below the column' });
+});
+
+// Where the data comes from is a list in the header, opened from its summary, so the column holds the views alone. The
+// counts are the battery's: both clusters answer, atlas-b's Prometheus answers, and Kubescape is read in atlas-b only,
+// which can take up to 90 s after an install.
+test("the header's Data sources list names each source with its count, and the column names none", async ({ page }) => {
+  await page.goto('/');
+  await openDataSources(page);
+
+  await expect(dataSourcesList(page).getByRole('listitem')).toHaveText(['Kubernetes API, 2 of 2', 'Prometheus, 1 of 1', 'Kubescape, 1 of 2'], { timeout: 90_000 });
+  await expect(viewsColumn(page)).not.toContainText('Kubernetes API');
+  // Each source answers for at least one cluster, so the summary carries no mark; journey 09 reads it with one that does not.
+  await expect(sourceDownMark(page)).toHaveCount(0);
+});
+
+test('Escape closes the Data sources list and gives the focus back to its summary, and a press on the page title closes it too', async ({ page }) => {
+  await page.goto('/');
+  await openDataSources(page);
+
+  await page.keyboard.press('Escape');
+  await expect(dataSourcesPicker(page)).not.toHaveAttribute('open');
+  await expect(dataSourcesSummary(page)).toBeFocused();
+
+  await openDataSources(page);
+  await page.getByRole('banner').getByRole('heading', { level: 1 }).click();
+  await expect(dataSourcesPicker(page)).not.toHaveAttribute('open');
+});
+
+// Sign out ends the column. Data sources is drawn at the header's right end, so it comes after the header's controls
+// and the search in the document too: the keyboard meets the header's parts in the order the eye does. The Overview's
+// header holds the search and no other control.
+test('the keyboard reaches the search after Sign out, then the Data sources summary, and opens the list with Enter', async ({ page }) => {
+  await page.goto('/');
+  await signOut(page).focus();
+
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('banner').getByRole('searchbox', { name: 'Search', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dataSourcesSummary(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dataSourcesPicker(page)).toHaveAttribute('open', '');
+});
+
+test('on a phone the open Data sources list lies inside the window, and the page does not scroll sideways', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto('/');
+  await openDataSources(page);
+
+  // A side outside the window prints where it is.
+  const sides = async () => {
+    const box = await boxOf(dataSourcesList(page));
+    return { left: box.x >= 0 ? 'inside' : box.x, right: box.x + box.width <= PHONE.width ? 'inside' : box.x + box.width };
+  };
+  await expect.poll(sides).toStrictEqual({ left: 'inside', right: 'inside' });
+  await expect.poll(() => pageWidths(page)).toStrictEqual([PHONE.width, PHONE.width]);
 });

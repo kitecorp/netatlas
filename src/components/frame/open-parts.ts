@@ -29,6 +29,8 @@ export function readOpenParts(doc: Document): OpenParts {
     dialog: openDialog(doc),
     dropdown: doc.querySelector(OPEN_DROPDOWN) !== null,
     drawer: doc.querySelector('[data-drawer="open"]') !== null,
+    // The Traffic map's row for a chosen workload is always there, and carries this mark only while one is chosen.
+    chosen: doc.querySelector('[data-chosen-line]') !== null,
     full: doc.documentElement.hasAttribute('data-full'),
     searchWithText: focused instanceof HTMLInputElement && focused.type === 'search' && focused.value !== '',
   };

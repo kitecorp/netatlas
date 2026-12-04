@@ -7,7 +7,8 @@
 .nav-name { display: flex; align-items: center; gap: 4px; padding: 0 12px 0 8px; font-family: var(--display); font-size: 20px; line-height: 28px; font-weight: 600; }
 .nav-name svg { flex: none; color: var(--link); }
 .nav-sub { font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--muted); }
-.nav-links { display: flex; flex-direction: column; gap: 4px; }
+/* The views take the room left in the column, so the person and Sign out stay at its foot, apart from the views. */
+.nav-links { display: flex; flex-direction: column; gap: 4px; margin-bottom: auto; }
 .nav-link { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; color: var(--muted); text-decoration: none; }
 /* A view's icon keeps its 16px beside a name of any length. */
 .nav-link .icon-stroke { flex: none; }
@@ -22,12 +23,11 @@
    breaks anywhere rather than widen the column. */
 .nav-user { padding: 0 12px; color: var(--muted); overflow-wrap: anywhere; }
 .eyebrow { font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
-/* The column's labels, a group's and Data sources, are smaller and quieter than a view, so each reads as the heading
-   of the lines under it and not as one more view. */
+/* The column's group labels are smaller and quieter than a view, so each reads as the heading of the views under it
+   and not as one more view. */
 .nav-label { font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--quiet); }
 /* A group's label sits under a hairline, at the icons' edge rather than the names'. */
 .nav-group { margin-top: 8px; padding: 12px 12px 4px; border-top: 1px solid var(--line); }
-.nav-sources { display: flex; flex-direction: column; gap: 8px; margin-top: auto; padding: 16px 12px 0; border-top: 1px solid var(--line); }
 .dot-line { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 /* The cluster dropdown under the name fills the column's width, and its menu opens inside the column, so
    neither covers the page. A cluster's name longer than the column is cut, with its end shown as an ellipsis. */
@@ -36,7 +36,7 @@
 .nav .picker-menu { right: 0; min-width: 0; }
 .nav .picker-menu a { display: block; line-height: 40px; }
 /* In the wide layout, where the column stands beside the page, it stays in view while a long page scrolls, so its
-   views and Data sources are always on screen. It is as tall as the window shows now (dvh, so a tablet's toolbar does
+   views and Sign out are always on screen. It is as tall as the window shows now (dvh, so a tablet's toolbar does
    not hide its foot), and a window shorter than its content scrolls it on its own. 784px is where the column's 224px
    and the page's 560px fit side by side (their flex bases above). The row stops wrapping at the same width, because a
    media query counts a classic scrollbar and the row does not: between the two, the column would stay in view above
@@ -60,13 +60,13 @@
 .nav .picker .cluster-icon { display: none; }
 
 /* Folded, every word of the column stays for assistive technology and leaves the eye: the views, the logo's name, the
-   group labels, the cluster's name, the data sources and Sign out. Each item's tooltip says its name to the pointer. */
-.frame[data-menu='collapsed'] .nav-text, .frame[data-menu='collapsed'] .nav-sources > .nav-label, .frame[data-menu='collapsed'] .nav-user {
+   group labels, the cluster's name and Sign out. Each item's tooltip says its name to the pointer. */
+.frame[data-menu='collapsed'] .nav-text, .frame[data-menu='collapsed'] .nav-user {
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
 }
 
 /* Folded beside the page: a 64 px rail of icons, the logo's mark over the Menu button, the cluster picker's drawing,
-   the views, the sources' dots and Sign out's door, each in a 44 px square. The rail's right padding is 1 px less than
+   the views and Sign out's door, each in a 44 px square. The rail's right padding is 1 px less than
    its left, so the border and the squares make exactly 64 px and nothing in it scrolls sideways. */
 @media (min-width: 784px) {
   .frame[data-menu='collapsed'] .nav { flex: 0 0 64px; width: 64px; padding: 16px 9px 16px 10px; align-items: center; gap: 16px; }
@@ -82,13 +82,14 @@
   .frame[data-menu='collapsed'] .nav-links { align-items: center; }
   .frame[data-menu='collapsed'] .nav-link { width: 44px; padding: 0; justify-content: center; }
   .frame[data-menu='collapsed'] .nav-group { width: 44px; margin-top: 4px; padding: 4px 0 0; }
-  .frame[data-menu='collapsed'] .nav-sources { align-items: center; width: 44px; padding: 12px 0 0; }
-  .frame[data-menu='collapsed'] .nav-sources .dot-line { justify-content: center; min-height: 16px; }
 }
 
 /* Folded above the page on a phone, as the menu starts there: one bar of the mark, the cluster picker's drawing, the
-   five views and Menu, 61 px tall with its border. The data sources, the person and Sign out are under Menu. The
-   chevrons point up to fold the bar away and down to open it. */
+   six views and Menu, 61 px tall with its border. The person and Sign out are under Menu. The
+   chevrons point up to fold the bar away and down to open it. A 390 px phone leaves the bar 366 px inside its
+   padding: the mark's 32, the picker's 40, Menu's 40 and eight gaps of 4 leave 222 px, so the six views take 36 px
+   each (216 px). The views are the only items that shrink, so they keep the 32 px a finger needs from a 360 px phone;
+   narrower, they shrink under it. */
 @media not all and (min-width: 784px) {
   .menu-icon { transform: rotate(90deg); }
   .frame:not([data-menu='expanded']) .menu-icon { transform: rotate(-90deg); }
@@ -100,22 +101,31 @@
   .frame:not([data-menu='expanded']) .nav .picker summary .chevron { display: none; }
   .frame:not([data-menu='expanded']) .nav .picker .cluster-icon { display: block; }
   .frame:not([data-menu='expanded']) .nav .picker-menu { right: auto; min-width: 220px; }
-  .frame:not([data-menu='expanded']) .nav-link { width: 40px; padding: 0; justify-content: center; }
-  .frame:not([data-menu='expanded']) :is(.nav-group, .nav-sources, .nav-user, .nav-sign-out) { display: none; }
+  .frame:not([data-menu='expanded']) .nav-link { width: 36px; padding: 0; justify-content: center; }
+  .frame:not([data-menu='expanded']) :is(.nav-group, .nav-user, .nav-sign-out) { display: none; }
   .frame:not([data-menu='expanded']) .menu-toggle { order: 1; margin-left: auto; }
 }
 
-/* The header row: the title, the controls, the search and the live status at its end. The title and the status share
-   a box that only a narrow header draws: there they make the first row, the status at its right, and the controls and
-   the search wrap under them. Under 784 px the menu is above the page, so the header is as wide as the window, and 560 px
-   is about where the title, the narrowest search and the dot stop fitting one row. Wider, the menu beside it leaves the
-   header room for one row. */
+/* The header row: the title, the controls, the search, then the live status and the Data sources list at its end. The
+   document has the list last, and the status right after the title; the order here draws the status before the list.
+   Wider than 560 px, the search or the gap takes a row's spare room, so the list's auto left margin takes room only
+   where the list wrapped onto a row of its own: it then still ends its row, and its menu, which opens from its right
+   edge, stays inside the window. */
 .header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 12px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .header-lead { display: contents; }
-.header-lead > .live-status { order: 1; }
+.header-lead > .live-status, .header > .sources { order: 1; }
+.header > .sources { margin-left: auto; }
+/* Under 784 px the menu is above the page, so the header is as wide as the window, and 560 px is about where the title,
+   the narrowest search and the dot stop fitting one row. Here the title, the status and the list make the first row,
+   the status and the list at its right, and the controls and the search each take a row under it. A long title wraps
+   in its column rather than pushing the list onto a row of its own, so the list's summary always ends the first row,
+   and its menu, opened from the summary's right edge, stays inside the window. */
 @media (max-width: 559.98px) {
-  .header-lead { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; min-width: 0; }
-  .header-lead > .live-status { margin-left: auto; }
+  .header { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+  .header > * { grid-column: 1 / -1; }
+  .header-lead > .header-title { grid-area: 1 / 1; overflow-wrap: anywhere; }
+  .header-lead > .live-status { grid-area: 1 / 2; }
+  .header > .sources { grid-area: 1 / 3; margin-left: 0; }
   .header-gap { display: none; }
 }
 .header-title { font-family: var(--display); font-size: 18px; line-height: 28px; font-weight: 600; margin: 0 8px 0 0; }
@@ -135,5 +145,11 @@
 .picker-menu { position: absolute; z-index: 20; top: 48px; left: 0; min-width: 220px; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
 .picker-menu a { display: flex; align-items: center; min-height: 40px; padding: 0 12px; border-radius: 6px; color: var(--text); text-decoration: none; }
 .picker-menu a[aria-current='page'] { background: var(--selected); font-weight: 600; }
+/* The header's Data sources list. Its summary ends the header's row, so the list opens under it from its right edge,
+   towards the page, and never past the window's right edge. Both classes, so it wins over the picker's own left edge
+   wherever either rule stands. */
+.picker-menu.sources-list { left: auto; right: 0; display: flex; flex-direction: column; gap: 8px; min-width: 240px; padding: 12px; }
+/* The ring a source that answers for no cluster has in the list, beside the summary's words. */
+.sources-down { display: inline-flex; }
 .chevron { flex: none; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 

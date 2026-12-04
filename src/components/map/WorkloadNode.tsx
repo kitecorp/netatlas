@@ -22,17 +22,28 @@ export type WorkloadFlowNode = Node<WorkloadNodeData, 'workload' | 'outside'>;
 export const HANDLE_OFFSET: Readonly<Record<FlowEdge['kind'], number>> = { networkpolicy: -44, cilium: 66, istio: 44, traffic: 0, observed: 0 };
 export const EDGE_KINDS: readonly FlowEdge['kind'][] = ['networkpolicy', 'cilium', 'istio', 'traffic', 'observed'];
 
+/** The handles along one edge of a box: where its lines arrive (`target`, the top) or leave (`source`, the bottom). */
+export function BoxHandles({ type }: { readonly type: 'target' | 'source' }) {
+  return EDGE_KINDS.map((k) => (
+    <Handle
+      key={k}
+      id={`${type}-${k}`}
+      type={type}
+      position={type === 'target' ? Position.Top : Position.Bottom}
+      isConnectable={false}
+      className="map-handle"
+      style={{ left: `calc(50% + ${HANDLE_OFFSET[k]}px)` }}
+    />
+  ));
+}
+
 /** A workload's box, or the Internet's, on the map: the box between the handles its lines arrive at and leave from. */
 export function WorkloadNode({ id, data, type }: NodeProps<WorkloadFlowNode>) {
   return (
     <>
-      {EDGE_KINDS.map((k) => (
-        <Handle key={k} id={`target-${k}`} type="target" position={Position.Top} isConnectable={false} className="map-handle" style={{ left: `calc(50% + ${HANDLE_OFFSET[k]}px)` }} />
-      ))}
+      <BoxHandles type="target" />
       <WorkloadBox id={id} outside={type === 'outside'} data={data} />
-      {EDGE_KINDS.map((k) => (
-        <Handle key={k} id={`source-${k}`} type="source" position={Position.Bottom} isConnectable={false} className="map-handle" style={{ left: `calc(50% + ${HANDLE_OFFSET[k]}px)` }} />
-      ))}
+      <BoxHandles type="source" />
     </>
   );
 }

@@ -15,7 +15,7 @@ import { cannotReadLines } from '@/model/cannot-read';
 import { OUTSIDE } from '@/model/classes';
 import { connectionsNote, shownRecords } from '@/model/connections-note';
 import { lastFindings, legendFindings, panelFindings, vulnerableIds } from '@/model/findings';
-import { firstValue, mapState, toFlow } from '@/model/flow';
+import { chooseHref, firstValue, mapState, toFlow } from '@/model/flow';
 import { clusterGraph, defaultHidden, mapPolicyLines, mapWarningLine, workloadDetail } from '@/model/graph';
 import { DEFAULT_MAP_WIDTH, viewOf } from '@/model/layout-choices';
 import { listedKinds } from '@/model/line-kinds';
@@ -84,17 +84,9 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
   const choices = await readLayoutChoices();
   const mapWidth = choices.mapWidth ?? DEFAULT_MAP_WIDTH;
   const flow = packFlow(grouped, mapWidth);
-  // A box's link chooses its workload through the URL, keeping the namespaces, kinds and search as they are.
-  const hrefOf = (id: string) => {
-    const next = new URLSearchParams();
-    for (const [k, v] of Object.entries(query)) {
-      const value = firstValue(v);
-      if (value !== undefined && k !== 'w') next.set(k, value);
-    }
-    next.set('w', id);
-    return `?${next.toString()}`;
-  };
-  const hrefs = Object.fromEntries(flow.nodes.filter((n) => n.type === 'workload' || n.id === OUTSIDE).map((n) => [n.id, hrefOf(n.id)]));
+  // A box's link chooses its workload through the URL, keeping the namespaces, kinds and search as they are. It is the
+  // query alone, which stays on this page, as the links have always been written.
+  const hrefs = Object.fromEntries(flow.nodes.filter((n) => n.type === 'workload' || n.id === OUTSIDE).map((n) => [n.id, chooseHref('', query, n.id)]));
   const q = state.query.toLowerCase();
   const highlighted = q ? workloads.filter((w) => [w.name, ...w.policies.map((p) => p.name)].some((t) => t.toLowerCase().includes(q))).map((w) => w.id) : [];
   const detail = node ? workloadDetail(g, node.id, state.hidden, observed && { cluster, model: observed }) : undefined;
@@ -135,7 +127,7 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
                       <InternetPanel
                         cluster={cluster}
                         list={internetShortList(outboundRows(c.resources, c.traffic, observed?.outside))}
-                        note={trafficNote(cluster, c.traffic)}
+                        note={trafficNote(cluster, c.traffic, '5m')}
                         measured={c.traffic?.figures !== undefined}
                         renderedAt={renderedAt}
                       />

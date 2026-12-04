@@ -106,6 +106,7 @@ const HOLDERS = [
   ['src/server/sessions.ts', 'sessions'],
   ['src/server/setup.ts', 'setup-slots'],
   ['src/server/signed-in.ts', 'signed-in'],
+  ['src/server/spans.ts', 'span-clients'],
   ['src/server/start.ts', 'registry'],
   ['src/server/store.ts', 'store'],
 ];

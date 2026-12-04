@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { linesOf } from './lines';
-import { edgeLabelsOn, expectFitsPhone, expectMapFitsAndZooms, labelsOffTheirLines, linesBesideFrames, linesOverBoxes, namespaceTitles, WIDE } from './map';
+import { edgeLabelsOn, expectMapFitsAndZooms, labelsOffTheirLines, leastNameSize, linesBesideFrames, linesOverBoxes, namespaceTitles, openSettled, pageWidths, WIDE } from './map';
 import { FIGURES_WAIT, IDLE_EDGE } from './traffic';
 
 // atlas-b's client calls server (which server-allow covers), the shop's recommender (which no policy
@@ -14,7 +14,7 @@ test("the traffic view shows the generator's edges with their figures and marks"
     /^From client to recommender, \d+(\.\d)? requests? a second, covered by no policy$/,
     // Only the HTTP load to outside-http.example, a ServiceEntry host, brings requests to this edge; the TCP
     // load brings bytes alone. So the requests figure fails when the HTTP calls are drawn anywhere else.
-    /^From client to Internet, \d+(\.\d)? requests? a second(, .+)?, leaves the cluster: see Outbound below the map$/,
+    /^From client to Internet, \d+(\.\d)? requests? a second(, .+)?, leaves the cluster: see Outbound$/,
   ]) {
     await expect(page.getByLabel(edge)).toBeVisible({ timeout: FIGURES_WAIT });
   }
@@ -27,16 +27,28 @@ test("the traffic view shows the generator's edges with their figures and marks"
     .getByRole('listitem')
     .filter({ hasText: /^client calls recommender, \d+(\.\d)? requests? a second\./ });
   await expect(uncovered).toContainText('No policy restricts calls out of client or into recommender.');
-  await expect(page.getByRole('navigation', { name: 'Views' })).toContainText('Prometheus, 1 of 1');
 });
 
-// The page says it once, above the Traffic map and Outbound, and Outbound's table says it again under its Do call
-// heading, read with the column. atlas-a's Outbound has a table: its Any other address or domain row (measured before
-// the change on atlas-a's own Outbound page, which said the sentence in those same two places).
-test('the cluster with no Prometheus says "no traffic source"', async ({ page }) => {
+// With no Prometheus there are no figures over any time, so the page offers no time to choose and names none. The
+// toolbar is read first, since the Time dropdown would stand in it.
+test("atlas-a's Traffic page, with no Prometheus, has no Time dropdown and names no time", async ({ page }) => {
   await page.goto('/traffic/atlas-a');
+  await expect(page.getByText('No traffic source for atlas-a: its registry entry names no Prometheus.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
 
+  await expect(page.locator('summary').filter({ hasText: /^\s*Time: / })).toHaveCount(0);
+  await expect(page.getByRole('main').getByText(/the last (5 minutes|15 minutes|hour|6 hours|24 hours|7 days)/)).toHaveCount(0);
+});
+
+// The Traffic page says it once, above the map. The Outbound page says it above its table, and the table says it again
+// under its Do call heading, read with the column. atlas-a's Outbound has a table: its Any other address or domain row.
+test('the cluster with no Prometheus says "no traffic source"', async ({ page }) => {
   const sentence = page.getByText('No traffic source for atlas-a: its registry entry names no Prometheus.', { exact: true });
+  await page.goto('/traffic/atlas-a');
+  await expect(sentence).toHaveCount(1);
+  await expect(sentence).toBeVisible();
+
+  await page.goto('/outbound/atlas-a');
   await expect(sentence).toHaveCount(2);
   await expect(sentence.first()).toBeVisible();
   await expect(page.getByRole('columnheader', { name: /^Do call/ })).toContainText('No traffic source for atlas-a: its registry entry names no Prometheus.');
@@ -115,8 +127,13 @@ test('at 1440 by 900 every namespace title is on one line', async ({ page }) => 
   );
 });
 
-test('on a 375 pixel screen the traffic page scrolls no wider than the screen, and its map is scaled down to fit', async ({ page }) => {
-  await expectFitsPhone(page, '/traffic/atlas-b');
+// The Traffic map starts at a size its names can be read at, and a person moves it to see the rest, so on a 375 pixel
+// screen the map is not scaled down to show it whole.
+test('on a phone the Traffic page fits the screen and its names are 11 px or more', async ({ page }) => {
+  await openSettled(page, '/traffic/atlas-b', { width: 375, height: 800 });
+
+  expect(await pageWidths(page)).toStrictEqual([375, 375]);
+  expect(await leastNameSize(page)).toBeGreaterThanOrEqual(11);
 });
 
 test('the traffic map has a name for assistive technology', async ({ page }) => {

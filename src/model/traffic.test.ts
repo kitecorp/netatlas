@@ -19,7 +19,9 @@ import {
   withServices,
 } from './fixtures/shop';
 import { AMBIENT, bytes, call, closed, EGRESS_GATEWAY, INGRESS, requests, SHOP_ROWS, SHOP_TRAFFIC, WAYPOINT, withFigures, type TrafficCase } from './fixtures/traffic';
+import { spanOf, type SpanKey } from './span';
 import { measuredPairs, trafficModel, type EdgeFigures, type ExtraNode, type StandsOutGroup, type TrafficEdge, type TrafficMark } from './traffic';
+import { trafficEdges } from './traffic-flow';
 import type { TrafficSnapshot } from './traffic-status';
 import type { CiliumEgressRule, ClusterResources, Mesh, PolicyRef } from './types';
 
@@ -31,6 +33,9 @@ const api = 'payments/Deployment/api';
 const postgres = 'payments/Deployment/postgres';
 const egressGateway = 'istio-system/Deployment/istio-egressgateway';
 
+/** The time a page shows with none chosen, which every row here reads unless it names another. */
+const LAST_5_MINUTES = spanOf('5m');
+
 const np = (namespace: string, name: string): PolicyRef => ({ kind: 'NetworkPolicy', namespace, name });
 const requestsOnly = (requests: number, errors = 0) => ({ requests, errors, requestBytes: 0, responseBytes: 0, connections: 0 });
 /** The id of an edge, which keys its item under What stands out: its two ends' ids as a JSON pair. */
@@ -41,7 +46,7 @@ const RECOMMENDER_UNMESHED: ClusterResources = { ...SHOP, pods: SHOP.pods.map((p
 
 it('edges of the shop\'s traffic', () => {
   // The gateway-to-frontend and every to-coredns edge are absent: the gateway is not meshed, and coredns is kube-dns.
-  expect(trafficModel(SHOP, SHOP_TRAFFIC)?.edges.map((e) => [e.from, e.to, e.mark, e.figures, e.notes, e.label])).toStrictEqual([
+  expect(trafficModel(SHOP, SHOP_TRAFFIC, LAST_5_MINUTES)?.edges.map((e) => [e.from, e.to, e.mark, e.figures, e.notes, e.label])).toStrictEqual([
     ['outside-mesh', frontend, 'not-evaluated', requestsOnly(52), ['the callers are outside the mesh, so netatlas cannot tell which workloads they are'], ''],
     [api, 'outside', 'outbound', requestsOnly(0.5), [], ''],
     [api, postgres, 'quiet', null, [], 'TCP 5432'],
@@ -59,7 +64,7 @@ it('edges of the shop\'s traffic', () => {
 // Every group of What stands out, each in its tone: the open colour for traffic no policy covers, the
 // warning one for refusals and denied answers.
 it('what stands out in the shop\'s traffic', () => {
-  const model = trafficModel(SHOP, SHOP_TRAFFIC);
+  const model = trafficModel(SHOP, SHOP_TRAFFIC, LAST_5_MINUTES);
   expect({ standsOut: model?.standsOut, extraNodes: model?.extraNodes }).toStrictEqual({
     standsOut: [
       {
@@ -98,6 +103,15 @@ it('what stands out in the shop\'s traffic', () => {
       { id: 'unseen:shop/search', label: 'search', sub: 'shop · not running now' },
     ],
   });
+});
+
+// An error share is measured over the time chosen, so its reason names that time.
+it("names the time chosen in the reason of an Errors item", () => {
+  const errorsOver = (span: string) => trafficModel(SHOP, SHOP_TRAFFIC, spanOf(span))?.standsOut.find((g) => g.title === 'Errors');
+  expect([errorsOver('5m'), errorsOver('1h')]).toStrictEqual([
+    { title: 'Errors', tone: 'normal', items: [{ id: edgeId(cart, api), text: 'cart calls api: 2.1% of requests fail.', reason: '6 requests a second over the last 5 minutes.' }] },
+    { title: 'Errors', tone: 'normal', items: [{ id: edgeId(cart, api), text: 'cart calls api: 2.1% of requests fail.', reason: '6 requests a second over the last hour.' }] },
+  ]);
 });
 
 const TCP_ONLY = 'TCP only: no waypoint';
@@ -207,7 +221,7 @@ it.each<[string, TrafficCase, Drawn]>([
   // Not a node for the endpoint: the call goes to the Internet node.
   ['a call to a ServiceEntry host, its endpoint named as Istio names it', { resources: WITH_CLIENT, traffic: withFigures({ requests: [requests(toServiceEntry, '200', '-', 0.499)] }) }, { edges: [[client, 'outside', 'outbound', requestsOnly(0.499), []]], extraNodes: [] }],
 ])('edges with figures, and extra nodes, in other meshes %#: %s', (_name, { resources, traffic }, expected) => {
-  const model = trafficModel(resources, traffic);
+  const model = trafficModel(resources, traffic, LAST_5_MINUTES);
   expect({ edges: model?.edges.filter((e) => e.figures).map((e) => [e.from, e.to, e.mark, e.figures, e.notes]), extraNodes: model?.extraNodes }).toStrictEqual(expected);
 });
 
@@ -242,7 +256,7 @@ describe('the note TCP only on a call into a workload in ambient mode', () => {
       [TCP_ONLY, "depends: netatlas's role may not read Services"],
     ],
   ])('postgres to recommender: %s', (_name, r, expected) => {
-    const model = trafficModel(r, withFigures({ requestBytes: [postgresToRecommender], responseBytes: [postgresToRecommender] }));
+    const model = trafficModel(r, withFigures({ requestBytes: [postgresToRecommender], responseBytes: [postgresToRecommender] }), LAST_5_MINUTES);
     expect(model?.edges.find((e) => e.from === postgres && e.to === recommender)?.notes).toStrictEqual(expected);
   });
 });
@@ -321,7 +335,51 @@ it.each<[string, ClusterResources, TrafficSnapshot, TrafficEdge]>([
     },
   ],
 ])('idle edges without the 24-hour pairs, and behind waypoints %#: %s', (_name, resources, traffic, expected) => {
-  expect(trafficModel(resources, traffic)?.edges.find((e) => e.from === expected.from && e.to === expected.to)).toStrictEqual(expected);
+  expect(trafficModel(resources, traffic, LAST_5_MINUTES)?.edges.find((e) => e.from === expected.from && e.to === expected.to)).toStrictEqual(expected);
+});
+
+// SHOP_TRAFFIC's 24-hour pairs name api to postgres, which has no figure. A time of 24 hours or 7 days holds the last
+// 24 hours, so there "no calls in the time shown" and "called in the last 24 hours" cannot both be true: the time's
+// answer is older than the pairs (it is kept up to 30 minutes, the pairs 10), and the line says the call was seen. On a
+// shorter time both can be true, and the line keeps saying no traffic in that time. Pairs netatlas does not judge by,
+// none yet or too old, name nothing.
+describe('an allowed pair the 24-hour pairs name, with no figure in the time shown', () => {
+  /** The api's line to postgres on the Traffic map, compared with the policies: its label and its spoken words. */
+  const lineOf = (t: TrafficSnapshot, span: SpanKey): [string, string] | undefined => {
+    const m = trafficModel(SHOP, t, spanOf(span));
+    const names = new Map([
+      [api, 'api'],
+      [postgres, 'postgres'],
+    ]);
+    const e = m && trafficEdges(m, { compare: true, visible: new Set([api, postgres]), names, span: spanOf(span) }).find((x) => x.source === api && x.target === postgres);
+    return e && [e.label, e.ariaLabel];
+  };
+
+  it.each<[string, TrafficSnapshot, SpanKey, [string, string]]>([
+    ['the last 5 minutes', SHOP_TRAFFIC, '5m', ['no traffic, 5 min', 'From api to postgres, allowed by a policy, no calls in the last 5 minutes']],
+    ['the last 6 hours', SHOP_TRAFFIC, '6h', ['no traffic, 6 h', 'From api to postgres, allowed by a policy, no calls in the last 6 hours']],
+    [
+      'the last 24 hours',
+      SHOP_TRAFFIC,
+      '24h',
+      ['seen in the last 24 hours', 'From api to postgres, allowed by a policy, calls seen in the last 24 hours, not yet in the figures for the last 24 hours'],
+    ],
+    [
+      'the last 7 days',
+      SHOP_TRAFFIC,
+      '7d',
+      ['seen in the last 24 hours', 'From api to postgres, allowed by a policy, calls seen in the last 24 hours, not yet in the figures for the last 7 days'],
+    ],
+    ['the last 7 days, with no 24-hour pairs yet', WITHOUT_RECENT, '7d', ['no traffic, 7 days', 'From api to postgres, allowed by a policy, no calls in the last 7 days']],
+    [
+      'the last 7 days, with 24-hour pairs read 30 minutes and 1 second before the figures',
+      pairsReadAt('2026-11-28T09:29:59Z'),
+      '7d',
+      ['no traffic, 7 days', 'From api to postgres, allowed by a policy, no calls in the last 7 days'],
+    ],
+  ])('what its line says on %s', (_name, traffic, span, expected) => {
+    expect(lineOf(traffic, span)).toStrictEqual(expected);
+  });
 });
 
 /** SHOP_TRAFFIC's one 24-hour pair, by the ids of its two workloads. */
@@ -353,7 +411,7 @@ it.each<[string, TrafficSnapshot, { from: string; to: string }[] | null]>([
 
 // The layout claims nothing, so it keeps the calls of an answer of any age: a call that comes and goes moves no box.
 it('the Traffic map is still laid out with the calls of a 24-hour answer too old to judge a policy by', () => {
-  expect(trafficModel(SHOP, pairsReadAt('2026-11-28T09:29:59Z'))?.recentCalls).toStrictEqual(API_TO_POSTGRES);
+  expect(trafficModel(SHOP, pairsReadAt('2026-11-28T09:29:59Z'), LAST_5_MINUTES)?.recentCalls).toStrictEqual(API_TO_POSTGRES);
 });
 
 it.each<[string, ClusterResources, string[]]>([
@@ -365,11 +423,11 @@ it.each<[string, ClusterResources, string[]]>([
     ["recommender is not in the mesh, so its traffic is measured from the callers' side only.", 'Callers outside the mesh are drawn as one node: they have no proxy, so Istio cannot name them.'],
   ],
 ])('notes %#: %s', (_name, resources, expected) => {
-  expect(trafficModel(resources, SHOP_TRAFFIC)?.notes).toStrictEqual(expected);
+  expect(trafficModel(resources, SHOP_TRAFFIC, LAST_5_MINUTES)?.notes).toStrictEqual(expected);
 });
 
 it('is undefined until the first figures', () => {
-  expect(trafficModel(SHOP, { status: { state: 'connecting' }, clusterDomain: 'cluster.local' })).toBe(undefined);
+  expect(trafficModel(SHOP, { status: { state: 'connecting' }, clusterDomain: 'cluster.local' }, LAST_5_MINUTES)).toBe(undefined);
 });
 
 // postgres has no egress policy and recommender no NetworkPolicy, so between them only an Istio policy on
@@ -741,7 +799,7 @@ it.each<[string, ClusterResources, TrafficSnapshot, string, string, { mark: Traf
     },
   ],
 ])('marks by each clause of the rules %#: %s', (_name, resources, traffic, from, to, expected) => {
-  const model = trafficModel(resources, traffic);
+  const model = trafficModel(resources, traffic, LAST_5_MINUTES);
   expect({ mark: model?.edges.find((e) => e.from === from && e.to === to)?.mark, standsOut: model?.standsOut }).toStrictEqual(expected);
 });
 
@@ -822,7 +880,7 @@ it.each<[string, ClusterResources, TrafficSnapshot, Judged]>([
   // could not read may refuse them, so neither gets an idle edge, and neither is listed as allowed and not used.
   ['NetworkPolicies unreadable, no calls in 24 hours', unreadable('networkpolicies'), NOTHING_IN_24_HOURS, { edges: [], standsOut: [] }],
 ])('a policy kind netatlas may not read is not read as none %#: %s', (_name, resources, traffic, expected) => {
-  const model = trafficModel(resources, traffic);
+  const model = trafficModel(resources, traffic, LAST_5_MINUTES);
   expect({ edges: model?.edges.map((e) => [e.from, e.to, e.mark, e.notes]), standsOut: model?.standsOut }).toStrictEqual(expected);
 });
 
@@ -865,7 +923,7 @@ describe('an edge between workloads in ambient mode, where a waypoint cannot be 
     ['no Gateway API, EndpointSlices refused, the caller with a sidecar', postgresSidecar(refusing(NO_GATEWAY_API, 'endpointslices')), []],
     ['Gateways refused, the caller with a sidecar', postgresSidecar(refusing(WAYPOINT_SHOP, 'gateways')), []],
   ])('postgres to recommender: %s', (_name, r, expected) => {
-    const model = trafficModel(r, withFigures({ requests: [postgresToRecommender] }));
+    const model = trafficModel(r, withFigures({ requests: [postgresToRecommender] }), LAST_5_MINUTES);
     expect(model?.edges.find((e) => e.from === postgres && e.to === recommender)?.notes).toStrictEqual(expected);
   });
 
@@ -873,7 +931,7 @@ describe('an edge between workloads in ambient mode, where a waypoint cannot be 
   // and postgres-allow admits it. Its first note is the one every idle edge into a workload in ambient mode carries in
   // a cluster with a waypoint.
   it('an idle edge carries it too', () => {
-    const model = trafficModel(refusing(WAYPOINT_SHOP, 'gateways'), withFigures({}));
+    const model = trafficModel(refusing(WAYPOINT_SHOP, 'gateways'), withFigures({}), LAST_5_MINUTES);
     expect(model?.edges.find((e) => e.from === recommender && e.to === postgres)).toStrictEqual({
       from: recommender,
       to: postgres,
@@ -890,7 +948,7 @@ describe('an edge between workloads in ambient mode, where a waypoint cannot be 
   // CNI never marks it ambient.istio.io/redirection: enabled and the reader gives it mesh sidecar, as WAYPOINT_SHOP
   // does: the edge is not one between two workloads in ambient mode either.
   it('an edge into the waypoint itself carries none', () => {
-    const model = trafficModel(refusing(WAYPOINT.resources, 'gateways'), WAYPOINT.traffic);
+    const model = trafficModel(refusing(WAYPOINT.resources, 'gateways'), WAYPOINT.traffic, LAST_5_MINUTES);
     expect(model?.edges.find((e) => e.from === frontend && e.to === 'shop/Deployment/waypoint')?.notes).toStrictEqual([THROUGH_WAYPOINT]);
   });
 });
@@ -909,7 +967,7 @@ describe('a measured call straight to the pods of a workload behind a waypoint',
     // require-waypoint refuses postgres straight to the pods, whatever happens to its calls through the waypoint.
     ['refused that way, though answered', withPolicies(WAYPOINT_SHOP, recommenderForPostgres, REQUIRE_WAYPOINT), 'answered-denied'],
   ])('%s', (_name, r, expected) => {
-    const model = trafficModel(r, withFigures({ requestBytes: [postgresToRecommender], responseBytes: [postgresToRecommender] }));
+    const model = trafficModel(r, withFigures({ requestBytes: [postgresToRecommender], responseBytes: [postgresToRecommender] }), LAST_5_MINUTES);
     expect(model?.edges.find((e) => e.from === postgres && e.to === recommender)?.mark).toBe(expected);
   });
 
@@ -917,7 +975,7 @@ describe('a measured call straight to the pods of a workload behind a waypoint',
   // Service lets postgres in through the waypoint. The measured call went straight to the pods, where no ALLOW policy
   // selects recommender, so that is why it gets in, whatever lets it in through the waypoint.
   it('allowed that way because no ALLOW policy selects it, though a policy at the waypoint lets it in through the waypoint', () => {
-    const model = trafficModel(withPolicies(WAYPOINT_SHOP, recommenderForPostgres, RECOMMENDER_DENY), withFigures({ requestBytes: [postgresToRecommender], responseBytes: [postgresToRecommender] }));
+    const model = trafficModel(withPolicies(WAYPOINT_SHOP, recommenderForPostgres, RECOMMENDER_DENY), withFigures({ requestBytes: [postgresToRecommender], responseBytes: [postgresToRecommender] }), LAST_5_MINUTES);
     const edge = model?.edges.find((e) => e.from === postgres && e.to === recommender);
     expect({ mark: edge?.mark, noAllowPolicy: edge?.noAllowPolicy }).toStrictEqual({
       mark: 'allowed',
@@ -928,7 +986,7 @@ describe('a measured call straight to the pods of a workload behind a waypoint',
 
 // INGRESS's gateway with no figures: nothing was forwarded, so nothing is drawn from the Internet to it.
 it('draws no edge from the Internet to an ingress gateway that forwarded nothing', () => {
-  expect(trafficModel(INGRESS.resources, withFigures({}))?.edges.filter((e) => e.from === 'outside')).toStrictEqual([]);
+  expect(trafficModel(INGRESS.resources, withFigures({}), LAST_5_MINUTES)?.edges.filter((e) => e.from === 'outside')).toStrictEqual([]);
 });
 
 // Measured calls in a cluster that runs Cilium, judged against NetworkPolicies and Cilium's policies together.
@@ -954,7 +1012,7 @@ describe('a measured call in a cluster that runs Cilium', () => {
    */
   const legacyLetIn = withPolicies({ ...CILIUM, authorizationPolicies: (CILIUM.authorizationPolicies === 'not-installed' ? [] : CILIUM.authorizationPolicies).filter((p) => p.metadata.name !== 'cart-callers') }, cartFromLegacy);
   const edgeOf = (r: ClusterResources, figures: TrafficSnapshot, from: string, to: string) => {
-    const e = trafficModel(r, figures)?.edges.find((x) => x.from === from && x.to === to);
+    const e = trafficModel(r, figures, LAST_5_MINUTES)?.edges.find((x) => x.from === from && x.to === to);
     return { mark: e?.mark, notes: e?.notes };
   };
 
@@ -992,7 +1050,7 @@ describe("the map's Cilium lines in Traffic", () => {
   it("marks a measured call over a line netatlas cannot tell because it cannot read Cilium's settings as not evaluated, with why, and allows it where it reads them", () => {
     const figures = withFigures({ requests: [requests(call('source', 'shop/client', 'shop/recommender'), '200', '-', 2)] });
     const edgeOf = (r: ClusterResources) => {
-      const e = trafficModel(r, figures)?.edges.find((x) => x.from === shopClient && x.to === recommender);
+      const e = trafficModel(r, figures, LAST_5_MINUTES)?.edges.find((x) => x.from === shopClient && x.to === recommender);
       return { mark: e?.mark, notes: e?.notes };
     };
     expect([edgeOf(withSettings(withCilium(CILIUM, toRecommender), { state: 'forbidden' })), edgeOf(withCilium(CILIUM, toRecommender))]).toStrictEqual([
@@ -1004,7 +1062,7 @@ describe("the map's Cilium lines in Traffic", () => {
   // No call was measured, so each line from client the policies allow is an idle edge; one netatlas cannot tell allows nothing for certain.
   it("draws an idle edge for a Cilium policy's line with that line's ports, and none for a line netatlas cannot tell", () => {
     const idleFromClient = (r: ClusterResources) =>
-      (trafficModel(r, withFigures({}))?.edges ?? []).filter((e) => e.from === shopClient && e.figures === null).map((e) => [e.to, e.mark, e.label]);
+      (trafficModel(r, withFigures({}), LAST_5_MINUTES)?.edges ?? []).filter((e) => e.from === shopClient && e.figures === null).map((e) => [e.to, e.mark, e.label]);
     expect([idleFromClient(withCilium(CILIUM, toRecommender)), idleFromClient(withCilium(CILIUM, clientOut({ toEndpoints: [app('recommender')], toPorts: [tcp8080], toFoo: [] })))]).toStrictEqual([
       [[recommender, 'unused', 'TCP 8080']],
       [],
@@ -1030,7 +1088,7 @@ describe('Traffic where netatlas may not read the Cilium kinds', () => {
   });
   const figures = withFigures({ requests: [requests(call('source', 'shop/client', 'shop/recommender'), '200', '-', 2)] });
   const edgeOf = (r: ClusterResources) => {
-    const e = trafficModel(r, figures)?.edges.find((x) => x.from === shopClient && x.to === recommender);
+    const e = trafficModel(r, figures, LAST_5_MINUTES)?.edges.find((x) => x.from === shopClient && x.to === recommender);
     return { mark: e?.mark, notes: e?.notes };
   };
 
@@ -1054,7 +1112,7 @@ describe('Traffic where netatlas may not read the Cilium kinds', () => {
   // No call was measured: the line client-out draws is an idle edge only where every policy kind can be read.
   it('draws no idle edge from client where the role may not list CiliumNetworkPolicies, and the line to recommender where it may', () => {
     const idleFromClient = (r: ClusterResources) =>
-      (trafficModel(r, withFigures({}))?.edges ?? []).filter((e) => e.from === shopClient && e.figures === null).map((e) => [e.to, e.mark, e.label]);
+      (trafficModel(r, withFigures({}), LAST_5_MINUTES)?.edges ?? []).filter((e) => e.from === shopClient && e.figures === null).map((e) => [e.to, e.mark, e.label]);
     expect([idleFromClient(refusing('ciliumnetworkpolicies')), idleFromClient(READABLE)]).toStrictEqual([[], [[recommender, 'unused', 'TCP 8080']]]);
   });
 });
@@ -1073,7 +1131,7 @@ describe("a measured call from a workload on the node's network in a cluster tha
   const asPod: ClusterResources = { ...onNodeNetwork, pods: onNodeNetwork.pods.map((p) => (p.workload.name === 'node-agent' ? { ...p, hostNetwork: false } : p)) };
   const figures = withFigures({ requests: [requests(call('source', 'shop/node-agent', 'shop/cart'), '200', '-', 2)] });
   const edgeOf = (r: ClusterResources) => {
-    const e = trafficModel(r, figures)?.edges.find((x) => x.from === nodeAgent && x.to === cart);
+    const e = trafficModel(r, figures, LAST_5_MINUTES)?.edges.find((x) => x.from === nodeAgent && x.to === cart);
     return { mark: e?.mark, notes: e?.notes };
   };
 

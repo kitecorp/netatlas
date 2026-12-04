@@ -1,16 +1,17 @@
 /* The traffic view. A traffic edge's colour and dashes come from its mark (components/traffic/look.ts). */
 .toolbar-lead { margin: 0; }
-.toolbar-text { display: flex; align-items: center; height: 44px; padding: 0 6px; color: var(--muted); }
 .toggle-compare[aria-pressed='true'] { border-color: var(--text); background: #1e2d47; color: var(--text); }
 .line-traffic { fill: none; stroke-width: 2; stroke-linecap: round; }
+/* The legend's sample of the outline around a row of alike workloads: the map's dashed, quiet outline (.map-rows). */
+.legend-rows { fill: none; stroke: var(--quiet); stroke-width: 1.5; stroke-dasharray: 3 3; }
 .map-edge-traffic path.react-flow__edge-path { stroke-width: 2; }
 .map-edge-traffic .react-flow__edge-text { font-family: var(--mono); font-size: 12px; }
 .stands-out-item { display: flex; flex-direction: column; gap: 2px; }
 .stands-out-reason, .stands-out-note { font-size: 13px; color: var(--muted); }
 .stands-out-note { margin: 0; }
 
-/* The Traffic page, read top to bottom: the jump list with the page's notes, the Traffic map with What stands out in
-   a drawer over it, then Outbound. The parts' headings are larger than What stands out's, so they read above it. */
+/* The Traffic page, read top to bottom: the jump list with the page's notes, then the Traffic map with What stands out
+   in a drawer over it. The map's heading is larger than What stands out's, so it reads above it. */
 .parts { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .parts-top { display: flex; flex-direction: column; gap: 12px; padding: 12px 24px; border-bottom: 1px solid var(--line); }
 .jump-list { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; }
@@ -19,13 +20,28 @@
 .jump-list svg { flex: none; }
 .jump-list b { font-weight: 600; }
 .part-map { display: flex; flex-wrap: wrap; }
-.part { display: flex; flex-direction: column; gap: 16px; padding: 24px; }
-.part-outbound { border-top: 1px solid var(--line); }
-/* With All clusters, each cluster's Outbound is a section of its own, set further apart. */
-.part-outbound:has(> .section) { gap: 24px; }
+/* The time's status, between the page's notes. Empty, it is taken out of the flow, so the column's gap does not open
+   twice around nothing; it is still drawn, so it stays a status that a screen reader hears filled. */
+.time-status:empty { position: absolute; }
+/* The workload chosen on the Traffic map: the chosen box's 2 px border and 1 px more around it, 3 px in all, so it
+   stands out from the boxes tied to it, which keep their own look. */
+.part-map .map-node-selected { box-shadow: 0 0 0 1px var(--text); }
+/* The row of a chosen workload: under the toolbar's controls, across every column of the toolbar's grid, and there with
+   no choice too, as tall as Show all calls. The sentence wraps beside the button, and two of its lines fit in that
+   height, which holds the usual sentence at a phone's width too: then a choice that comes or goes moves no box below.
+   A workload that is not in the mesh gets a second sentence, which on a phone can take a third line: the row is then a
+   line taller while that workload is chosen, and the map under it moves by that line. The sentence and the button
+   start at the row's left, where the open drawer, which covers the toolbar's right end, never covers them. The mark is
+   drawn only with a choice: the padding beside it changes no height. */
+.map-choice { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 44px; }
+.map-choice[data-chosen-line] { padding-left: 12px; border-left: 2px solid var(--link); }
+.map-choice p { flex: 0 1 auto; min-width: 0; margin: 0; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.map-choice button { flex: none; }
+/* Full screen draws the toolbar as wrapping rows: the chosen workload's row still takes one of its own, after the rest. */
+.map-room[data-full] .map-choice { order: 3; flex: 1 1 100%; }
 
-/* Outbound, the last part of the Traffic page: its lead sentence beside its search, then the table, where a cell lists
-   its workloads one under another, each with its verdicts or its figure. */
+/* The Outbound page: its lead sentence beside its search, then the table, where a cell lists its workloads one under
+   another, each with its verdicts or its figure. */
 .outbound-lead { margin: 0; flex: 1 1 420px; min-width: 0; }
 .outbound-head .search { flex: 0 1 380px; }
 .outbound-table td, .outbound-table th[scope='row'] { vertical-align: top; }

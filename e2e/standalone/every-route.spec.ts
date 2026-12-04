@@ -19,6 +19,8 @@ const PAGES: readonly (readonly [file: string, path: string])[] = [
   ['findings/page.tsx', '/findings'],
   ['map/[cluster]/page.tsx', '/map/no-such-cluster'],
   ['map/page.tsx', '/map'],
+  ['outbound/[cluster]/page.tsx', '/outbound/no-such-cluster'],
+  ['outbound/page.tsx', '/outbound'],
   ['page.tsx', '/'],
   ['policies/[cluster]/[namespace]/authorizationpolicies/[name]/page.tsx', '/policies/no-such-cluster/default/authorizationpolicies/allow-api'],
   ['policies/[cluster]/[namespace]/ciliumnetworkpolicies/[name]/page.tsx', '/policies/no-such-cluster/default/ciliumnetworkpolicies/allow-api'],
@@ -42,8 +44,6 @@ const ROUTES: readonly (readonly [path: string, method: string])[] = [
   ['/api/clusters/no-such-cluster', 'DELETE'],
   ['/api/clusters', 'GET'],
   ['/api/events?cluster=no-such-cluster', 'GET'],
-  ['/outbound/no-such-cluster', 'GET'],
-  ['/outbound', 'GET'],
   ['/api/session', 'POST'],
   ['/api/session', 'DELETE'],
 ];

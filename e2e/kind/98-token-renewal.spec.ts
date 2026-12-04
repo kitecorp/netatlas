@@ -87,8 +87,8 @@ test("atlas-b's values entry waits after Remove, and Add it with a token of neta
   });
 
   // The Prometheus comes from atlas-b's values entry, and netatlas reads it only while atlas-b has a record.
-  await test.step("atlas-b's Traffic page shows the client's calls again", async () => {
-    await page.goto('/traffic/atlas-b');
+  await test.step("atlas-b's Outbound page shows the client's calls again", async () => {
+    await page.goto('/outbound/atlas-b');
     await expect(await doCallCell(page, /^outside-http\.example/)).toHaveText(/^\s*traffic \/ client\s*\d+(\.\d)? req\/s\s*$/, { timeout: FIGURES_WAIT });
   });
 });

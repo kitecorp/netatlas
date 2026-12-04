@@ -1,10 +1,10 @@
 import { coversAddress } from './cidr';
 import { compareText, workloadIdOf } from './classes';
 import { cannotReadDepends, forbidden, mayNotReadText, workloadText } from './format';
-import { GATEWAY_NAME } from './istio-proxies';
+import { GATEWAY_NAME, isWaypoint } from './istio-proxies';
 import { PUBLIC_VISIBILITY, istiodSharedMeshConfig } from './mesh-config';
 import { matchesSelector } from './selectors';
-import type { AuthorizationPolicyObject, ClusterResources, GatewayClassInfo, GatewayInfo, IstioTargetRef, Labels, PodInfo, ServiceEntryObject, ServiceInfo } from './types';
+import type { AuthorizationPolicyObject, ClusterResources, GatewayClassInfo, GatewayInfo, IstioTargetRef, Labels, Mesh, PodInfo, ServiceEntryObject, ServiceInfo } from './types';
 
 // Which waypoint takes the calls to a Service or a pod follows Istio 1.32's documentation where it is clear
 // (https://istio.io/latest/docs/ambient/usage/waypoint/ and the labels reference
@@ -844,6 +844,16 @@ function waysOf(
 
 /** How calls reach the workload: which waypoints take some of them, and what netatlas cannot tell. */
 export const workloadWays = (r: ClusterResources, workloadId: string): WorkloadWays => indexOf(r).ways(workloadId);
+
+/** Whether the cluster runs a waypoint. It reads every pod, so a caller asks it once and passes the answer to `behindWaypoint`. */
+export const runsWaypoint = (r: ClusterResources): boolean => r.pods.some(isWaypoint);
+
+/**
+ * Whether calls to a workload of mesh `mesh` may pass a waypoint, given whether the cluster runs one (`runsWaypoint`):
+ * it does and the workload is in ambient mode. Istio then names the waypoint as the calls' destination, not the
+ * workload, so no figure says whether the workload was called.
+ */
+export const behindWaypoint = (waypoints: boolean, mesh: Mesh): boolean => waypoints && mesh === 'ambient';
 
 /** Whether netatlas knows that no waypoint takes calls to the workload: none takes any, and none of its bindings is left untold. */
 export function takesNoWaypoint(r: ClusterResources, workloadId: string): boolean {
