@@ -1,12 +1,15 @@
 import type { ReactNode } from 'react';
+import { dataSourceLines } from '@/model/data-sources';
 import { allClustersLabel, clusterLabel } from '@/model/freshness';
+import { clusterChoices, type View } from '@/model/menu';
+import type { SpanKey } from '@/model/span';
 import { readLayoutChoices } from '@/server/layout-choices';
 import type { SignedIn } from '@/server/signed-in';
 import { getStore, renderedVersion } from '@/server/store';
 import { frameOf, snapshotOf } from '@/server/views';
 import { FrameShell } from './FrameShell';
 import { Header } from './Header';
-import { clusterChoices, Nav, type View } from './Nav';
+import { Nav } from './Nav';
 import { OutsidePress } from './OutsidePress';
 
 export interface FrameProps {
@@ -16,6 +19,8 @@ export interface FrameProps {
   readonly title: string;
   /** The cluster the page shows; every cluster when absent. */
   readonly cluster?: string;
+  /** The time the page shows, which the menu and the cluster dropdown keep in their links. */
+  readonly time?: SpanKey;
   /** Whether the page shows traffic: only then does a traffic poll render it again. */
   readonly traffic?: boolean;
   /** Whether the page shows findings: only then does a findings change render it again. */
@@ -23,6 +28,8 @@ export interface FrameProps {
   /** Whether the page shows the connections Kubescape saw: only then does a change of them render it again. */
   readonly connections?: boolean;
   readonly search?: { readonly value: string; readonly placeholder: string };
+  /** The search of a page that has one in its body (Outbound's `q`), which the cluster dropdown keeps. */
+  readonly query?: string;
   /** Controls after the page's title, such as the policy picker. */
   readonly picker?: ReactNode;
   /** When the server rendered the page, which every age on it counts from. */
@@ -30,8 +37,11 @@ export interface FrameProps {
   readonly children: ReactNode;
 }
 
-/** Every page's frame: the views column with the cluster dropdown under the name, and the header with the search and the live status. */
-export async function Frame({ signedIn, view, title, cluster, traffic, findings, connections, search, picker, renderedAt, children }: FrameProps) {
+/**
+ * Every page's frame: the views column with the cluster dropdown under the name, and the header with the search, the
+ * live status and where the data comes from.
+ */
+export async function Frame({ signedIn, view, title, cluster, time, traffic, findings, connections, search, query, picker, renderedAt, children }: FrameProps) {
   const store = getStore(signedIn);
   // The version taken at the request's first read of the store, before the page read any of what it shows.
   const since = renderedVersion();
@@ -55,15 +65,12 @@ export async function Frame({ signedIn, view, title, cluster, traffic, findings,
       <Nav
         view={view}
         {...(cluster === undefined ? {} : { cluster })}
-        clusters={names.length}
-        reachable={reachable}
-        trafficSources={trafficSources}
-        findingsSources={findingsSources}
-        choices={clusterChoices(view, names, cluster)}
+        {...(time === undefined ? {} : { time })}
+        choices={clusterChoices(view, names, cluster, time, query)}
         by={signedIn.by}
       />
       <div className="frame-main">
-        <Header title={title} {...(search ? { search } : {})} live={live}>
+        <Header title={title} {...(search ? { search } : {})} live={live} sources={dataSourceLines(reachable, names.length, trafficSources ?? undefined, findingsSources)}>
           {picker}
         </Header>
         {children}

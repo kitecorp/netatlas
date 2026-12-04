@@ -55,12 +55,21 @@ svg.line-cannot-tell { stroke: var(--muted); stroke-width: 1.25; }
 /* The map's box: the canvas, then the bar under it. The canvas never scrolls; the map moves inside it. The box is a
    size container, so the canvas's height can be worked out from its width (`100cqw`, fittedHeightCss in
    src/model/map-height.ts) before any script has measured it. */
-.map-box { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-deep); container-type: inline-size; }
+.map-box { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-deep); container-type: inline-size; }
+/* Skip the map: drawn only while it has the focus, over the canvas's top left corner, above the boxes; at other times
+   it takes no room and covers nothing, yet stays a link the keyboard and a screen reader meet. */
+.map-skip { position: absolute; z-index: 10; top: 8px; left: 8px; display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--link); border-radius: 8px; background: var(--button); color: var(--text); text-decoration: none; }
+.map-skip:not(:focus) { width: 1px; height: 1px; min-height: 0; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .map-box .react-flow {
   --xy-background-color: var(--bg-deep);
   --xy-minimap-background-color: var(--card);
   --xy-minimap-mask-background-color: rgb(11 17 27 / 0.6);
   background: var(--bg-deep);
+  /* The library makes only a node and a line's label text unselectable; a double click on the rectangle behind a
+     label (or on the ground) still selects across the canvas. The canvas holds nothing a person copies; the text
+     around the map (toolbar, notes, legend, the bar under it) stays selectable. */
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* The zoom buttons, Minimap and the library's credit, under the canvas, where they cover no box: 47 px tall. */
 .map-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; border-top: 1px solid var(--line-soft); background: var(--bg-deep); }
@@ -86,7 +95,7 @@ svg.line-cannot-tell { stroke: var(--muted); stroke-width: 1.25; }
 .map-box .react-flow__minimap-node.map-minimap-box { fill: var(--line-strong); }
 .map-box .react-flow__minimap-node.map-minimap-open { fill: var(--open); }
 .map-box .react-flow__minimap-node.map-minimap-restricted { fill: var(--ok); }
-.map-box .react-flow__minimap-node.map-minimap-title { fill: none; }
+.map-box .react-flow__minimap-node:is(.map-minimap-title, .map-minimap-rows) { fill: none; }
 /* React Flow's pane takes every touch (touch-action: none in @xyflow/react/dist/style.css), which would
    stop a phone from scrolling the page over the map. Up and down scroll the page; a sideways drag or a
    pinch moves the map. */
@@ -117,10 +126,24 @@ a.map-node:hover { color: var(--text); border-color: var(--link); }
 .map-node-restricted.map-node-selected { border: 2px solid var(--text); }
 .map-node-mark-restricted { color: var(--ok-text); }
 .map-node-mark-restricted > .map-node-line:first-child::before { content: ''; display: inline-block; width: 9px; height: 11px; margin-right: 4px; vertical-align: -1px; background: var(--ok-text); clip-path: polygon(50% 0, 100% 18%, 100% 55%, 50% 100%, 0 55%, 0 18%); }
+/* While a workload is chosen on the Traffic map, a box with no call to or from it turns hollow and quiet, so it reads
+   apart from the boxes that matter without colour. It is still a link that chooses its workload, so its words keep the
+   contrast a link's text needs: --quiet is 5.58:1 on a namespace box's --card and 6.05:1 on the map's ground, where
+   fading the whole box would bring its name under 4.5:1. Its border keeps its style, so an open box keeps its dashes. */
+.map-node.map-node-faded { background: none; border-color: var(--line); color: var(--quiet); }
+.map-node.map-node-faded :is(.map-node-sub, .map-node-mark) { color: var(--quiet); }
+.map-node.map-node-faded .map-node-mark > .map-node-line:first-child::before { background: var(--quiet); }
+a.map-node.map-node-faded:hover { border-color: var(--link); }
+@media (prefers-reduced-motion: no-preference) {
+  .map-node { transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease; }
+}
 .map-node-match { --match-band: 3px; box-shadow: 0 0 0 var(--match-band) var(--link); }
 /* A matched node's band has the ring's colour, so its ring stands outside the band, with the ring's gap between them. */
 .map-node-match:focus-visible { outline-offset: calc(var(--match-band) + var(--ring-gap)); }
 .map-handle { opacity: 0; pointer-events: none; }
+/* The outline around a block of alike workloads on the Traffic map, 12 px outside its rows (the layout's room): dashed
+   and quiet, so it reads as a grouping and not as one more box. */
+.map-rows { width: 100%; height: 100%; border: 1.5px dashed var(--quiet); border-radius: 12px; }
 .map-edge-networkpolicy path.react-flow__edge-path { stroke: var(--link); stroke-width: 2; }
 .map-edge-istio path.react-flow__edge-path { stroke: var(--warn-line); stroke-width: 2; stroke-dasharray: 6 6; }
 .map-edge .react-flow__edge-textbg { fill: var(--bg-deep); }

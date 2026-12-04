@@ -20,7 +20,7 @@ export const TRAFFIC_LOOK: Readonly<Record<TrafficMark | 'seen', EdgeLook>> = {
   seen: { line: '#5fd3c4', text: '#8fe3d8' },
   allowed: { line: '#5fd3c4', text: '#8fe3d8' },
   uncovered: { line: '#ffb3bd', text: '#ffb3bd', dash: '6 6' },
-  // Both say "allowed by a policy, no traffic seen"; the label tells 24 hours from 5 minutes.
+  // Both say "allowed by a policy, no traffic seen"; the label tells 24 hours from the time shown.
   unused: IDLE,
   quiet: IDLE,
   'refused-istio': { line: '#ffb454', text: '#ffc97a', dash: '12 4' },

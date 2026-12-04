@@ -12,9 +12,9 @@ test('the Overview names the open and vulnerable first, linked to their findings
   await expect(page.getByRole('complementary').getByRole('heading', { level: 3 }).first()).toHaveText('Open and vulnerable');
 });
 
-test('the navigation has Findings, and Kubescape as a data source', async ({ page }) => {
+// Kubescape's count is in the header's Data sources list, which journey 22 reads.
+test('the navigation has Findings', async ({ page }) => {
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Views' });
   await expect(nav.getByRole('link', { name: 'Findings' })).toBeVisible();
-  await expect(nav).toContainText('Kubescape, 1 of 2', { timeout: 90_000 });
 });

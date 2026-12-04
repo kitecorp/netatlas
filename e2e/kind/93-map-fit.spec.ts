@@ -200,3 +200,23 @@ test.describe('the Policy map at its start', () => {
     expect([Math.abs(after.x - moved.x) <= 1, Math.abs(after.y - moved.y) <= 1]).toStrictEqual([true, true]);
   });
 });
+
+// The Traffic map starts at a size its names can be read at too, with alike workloads in rows, and its page does not
+// scroll sideways on any of these windows.
+test.describe('the Traffic map at its start', () => {
+  for (const size of SIZES) {
+    test(`at ${atBy(size)} every workload name on atlas-b's Traffic map is drawn at 11 px or more`, async ({ page }) => {
+      await openSettled(page, '/traffic/atlas-b', size);
+
+      expect(await leastNameSize(page)).toBeGreaterThanOrEqual(11);
+    });
+  }
+
+  for (const size of [...SIZES, PHONE]) {
+    test(`at ${atBy(size)} atlas-b's Traffic page does not scroll sideways`, async ({ page }) => {
+      await openSettled(page, '/traffic/atlas-b', size);
+
+      expect(await pageWidths(page)).toStrictEqual([size.width, size.width]);
+    });
+  }
+});

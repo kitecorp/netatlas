@@ -8,8 +8,9 @@ export const READABLE = 11 / 12;
 export const MIN_ZOOM = 0.001;
 
 /**
- * How a map starts. The Traffic map fits its whole width, however small that makes it; the Policy map never starts
- * under READABLE, and what does not fit is reached by scrolling the page or moving the map.
+ * How a map starts. `width` fits the map's whole width, however small that makes its names. `readable`, how the Policy
+ * map and the Traffic map start, never goes under READABLE, and what does not fit is reached by scrolling the page or
+ * moving the map; the Traffic map puts alike workloads in rows to need less of that.
  */
 export type Fit = 'width' | 'readable';
 

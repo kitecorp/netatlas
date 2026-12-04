@@ -2,16 +2,20 @@
 
 import { MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type Edge, type EdgeTypes, type Node, type NodeTypes } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { updateChoices } from '@/components/frame/choices-cookie';
 import { TRAFFIC_LOOK } from '@/components/traffic/look';
+import { useClearChoice } from '@/components/traffic/TrafficChoice';
 import type { FlowEdge } from '@/model/flow';
+import { alikeColumns } from '@/model/alike-columns';
 import { moveIntoSight } from '@/model/keep-in-sight';
 import type { Point, Rect } from '@/model/label-spots';
 import { canvasHeight, type Fit, fittedHeightCss, MIN_ZOOM, packWidth, READABLE, startZoom } from '@/model/map-height';
 import { namespaceTitleBox } from '@/model/map-text';
 import { NO_NAMESPACE } from '@/model/map-view';
 import type { ObservedMark } from '@/model/observed';
+import type { Tie } from '@/model/traffic-focus';
 import { type GroupedFlow, MAP_PADDING, packFlow, type PositionedFlow } from '@/model/pack';
 import { edgeLabelBoxes } from './edge-labels';
 import { MapBar } from './MapBar';
@@ -19,10 +23,11 @@ import { MapEdge, type MapFlowEdge } from './MapEdge';
 import { NamespaceGroup, NamespaceTitle, type NamespaceFlowNode, type NamespaceTitleFlowNode } from './NamespaceGroup';
 import { useRoom } from './room';
 import { coveredFrom, useDrawer } from './Drawer';
+import { RowsOutline, type RowsFlowNode } from './RowsOutline';
 import { EDGE_KINDS, HANDLE_OFFSET, WorkloadNode, type WorkloadFlowNode } from './WorkloadNode';
 
 // The Internet and the traffic view's extra nodes (callers outside the mesh, workloads not running now) share one look.
-const nodeTypes: NodeTypes = { workload: WorkloadNode, outside: WorkloadNode, namespace: NamespaceGroup, namespaceTitle: NamespaceTitle };
+const nodeTypes: NodeTypes = { workload: WorkloadNode, outside: WorkloadNode, namespace: NamespaceGroup, namespaceTitle: NamespaceTitle, rows: RowsOutline };
 // Every edge, of either kind of policy or of traffic, is drawn by one component, which puts its label where the placement put it.
 const edgeTypes: EdgeTypes = { map: MapEdge };
 
@@ -34,15 +39,25 @@ const CANNOT_TELL_COLOUR = '#c3cfe0';
 const OBSERVED_COLOURS: Readonly<Record<ObservedMark, string>> = { allowed: '#7bd88f', uncovered: '#ffb3bd', refused: '#ff7b72', 'not-evaluated': '#7f93b2' };
 
 /**
- * The drawing order, set by hand (`zIndexMode="manual"`): namespace boxes, then the workload boxes, then
- * edge lines and labels, then the namespace boxes' titles. The lines of both maps follow the routes the layout
+ * The drawing order, set by hand (`zIndexMode="manual"`): namespace boxes, then the outlines of the Traffic map's
+ * rows of alike workloads, then the workload boxes, then edge lines and labels, then the namespace boxes' titles. The lines of both maps follow the routes the layout
  * gives them, around the boxes. A line the layout gave no route is drawn as a curve between its two boxes, over
  * any box between them, so it is seen passing that box: drawn under, it would seem to end at a box it does not
  * reach. Each label sits on its own line, and its place keeps it clear of the boxes, the titles, the namespace
  * boxes' borders and the other labels (`edgeLabelBoxes`). A title is drawn above the lines on its box's
  * background, so a line that enters a box from above passes behind the title instead of striking its text through.
  */
-const LAYER = { namespace: 0, box: 1, edge: 2, title: 3 } as const;
+const LAYER = { namespace: 0, rows: 1, box: 2, edge: 3, title: 4 } as const;
+
+/**
+ * The handles WorkloadNode and RowsOutline draw, given with the node, so the server can draw the edges before the
+ * browser measures them: calls arrive at the top edge and leave from the bottom edge.
+ */
+const boxHandles = (width: number, height: number) =>
+  EDGE_KINDS.flatMap((k) => [
+    { id: `target-${k}`, type: 'target' as const, position: Position.Top, x: width / 2 + HANDLE_OFFSET[k], y: 0 },
+    { id: `source-${k}`, type: 'source' as const, position: Position.Bottom, x: width / 2 + HANDLE_OFFSET[k], y: height },
+  ]);
 
 /** The id of a namespace box's title node; it starts with neither a workload id nor `namespace:`, so it is never taken for either. */
 const titleId = (namespaceId: string): string => `title:${namespaceId}`;
@@ -165,7 +180,7 @@ function StartView({ moved, fit, full, boxWidth, bounds, onPlaced }: StartViewPr
   return null;
 }
 
-/** The box link an event came from, if it came from one: the Policy map's boxes are links, the Traffic map's are not. */
+/** The box link an event came from, if it came from one: every workload's box and the Internet's is a link on both maps. */
 const boxLinkOf = (target: EventTarget | null): HTMLElement | null => (target instanceof Element ? target.closest<HTMLElement>('.react-flow__node a[href]') : null);
 
 /**
@@ -255,10 +270,11 @@ function MapMoves({ onMoved, full, selected, placed }: { readonly onMoved: () =>
   return null;
 }
 
-/** A box on the minimap as on the map: frames as frames, an open or a restricted workload in its colour, and no titles. */
+/** A box on the minimap as on the map: frames as frames, an open or a restricted workload in its colour, and no titles or row outlines. */
 function minimapClass(n: Node): string {
   if (n.type === 'namespace') return 'map-minimap-frame';
   if (n.type === 'namespaceTitle') return 'map-minimap-title';
+  if (n.type === 'rows') return 'map-minimap-rows';
   return n.data['tone'] === 'open' ? 'map-minimap-open' : n.data['tone'] === 'restricted' ? 'map-minimap-restricted' : 'map-minimap-box';
 }
 
@@ -286,11 +302,22 @@ export interface PolicyMapProps {
    */
   readonly grouped?: GroupedFlow;
   readonly packedFor?: number;
+  /**
+   * The width the server laid the rows of alike workloads out for, when the map has them (the Traffic map), which only
+   * the server lays out: for a width whose rows hold another number of boxes the browser asks it for the map again.
+   */
+  readonly rowsFor?: number;
+  /** What a member of a row of alike workloads adds to its box's spoken name, by the member's id. */
+  readonly alike?: Readonly<Record<string, string>>;
   readonly fit: Fit;
   /** Each node's link, a workload's or the Internet's, which opens the drawer on it. */
   readonly hrefs: Readonly<Record<string, string>>;
   readonly selected?: string;
   readonly highlighted: readonly string[];
+  /** Whether a box's link opens the drawer on it: the Traffic map's drawer holds What stands out, which no box opens. */
+  readonly opensDrawer?: boolean;
+  /** The workload chosen on the Traffic map, the boxes its kept lines reach and how, and the boxes it has no call with. */
+  readonly choice?: { readonly chosen: string; readonly ties: Readonly<Record<string, Tie>>; readonly faded: readonly string[] };
 }
 
 /**
@@ -316,7 +343,7 @@ export function PolicyMap(props: PolicyMapProps) {
  * buttons, or with a pinch or Ctrl and the wheel, and move it by dragging or with a sideways wheel, while an upright
  * wheel still scrolls the page. Nothing is dragged, connected or selected.
  */
-function DrawnMap({ name, flow, grouped, packedFor, fit, hrefs, selected, highlighted }: PolicyMapProps) {
+function DrawnMap({ name, flow, grouped, packedFor, rowsFor, alike, fit, hrefs, selected, highlighted, opensDrawer = true, choice }: PolicyMapProps) {
   // In full screen the map fills the room: it is packed and fitted to the room, and the wheel moves it.
   const { full } = useRoom();
   const box = useRef<HTMLDivElement>(null);
@@ -327,24 +354,40 @@ function DrawnMap({ name, flow, grouped, packedFor, fit, hrefs, selected, highli
   const moved = useRef(false);
   const [minimap, setMinimap] = useState(false);
   const minimapId = useId();
+  const zoomInId = useId();
   // The server packed the map for the width the browser wrote last; the browser packs it again only for another width,
   // and the same width gives the same map, so a page seen at this width before is drawn once.
-  const packFor = grouped && boxWidth !== undefined ? packWidth(boxWidth, full) : undefined;
+  const widthFor = boxWidth === undefined ? undefined : packWidth(boxWidth, full);
+  const packFor = grouped ? widthFor : undefined;
   const drawn = useMemo(() => (grouped && packFor !== undefined && packFor !== packedFor ? packFlow(grouped, packFor) : flow), [grouped, packFor, packedFor, flow]);
   // A new packing moves every box, so the place the person moved the map to is gone and the map starts again. A layout
   // effect, so the start view's own effect, run after it, already sees the map as not moved.
   useLayoutEffect(() => {
     moved.current = false;
   }, [packFor]);
-  // The next page's server packs for this width. Full screen's width is the room's, not the page's. A hidden map's width
-  // is the one it was last shown at, which a full screen left while the Grid is shown no longer matches.
+  // The next page's server packs the Policy map for this width, and puts as many alike workloads in a row of the Traffic
+  // map as it shows. Full screen's width is the room's, not the page's. A hidden map's width is the one it was last
+  // shown at, which a full screen left while the Grid is shown no longer matches.
+  // Rows of another length would be laid out again by the next live refresh, which moves boxes under a person in the
+  // middle of reading; so the map asks for that render at once, right after the width it is laid out for is written.
+  // Only a change in the boxes a row holds asks, so a window's edge dragged across asks once per change, not per pixel.
+  // Once per length: a browser that refuses the cookie gets the same rows back, and must not ask again.
+  const router = useRouter();
+  const refreshedFor = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (packFor === undefined || full || !shown) return;
-    updateChoices((c) => (c.mapWidth === packFor ? c : { ...c, mapWidth: packFor }));
-  }, [packFor, full, shown]);
+    if (widthFor === undefined || full || !shown) return;
+    updateChoices((c) => (c.mapWidth === widthFor ? c : { ...c, mapWidth: widthFor }));
+    if (grouped || rowsFor === undefined) return;
+    const columns = alikeColumns(widthFor);
+    if (columns === alikeColumns(rowsFor) || refreshedFor.current === columns) return;
+    refreshedFor.current = columns;
+    router.refresh();
+  }, [widthFor, full, shown, grouped, rowsFor, router]);
   const bounds = boundsOf(drawn);
   const matches = new Set(highlighted);
-  const nodes: (WorkloadFlowNode | NamespaceFlowNode | NamespaceTitleFlowNode)[] = drawn.nodes.map((n) => {
+  const faded = new Set(choice?.faded);
+  const clearChoice = useClearChoice();
+  const nodes: (WorkloadFlowNode | NamespaceFlowNode | NamespaceTitleFlowNode | RowsFlowNode)[] = drawn.nodes.map((n) => {
     // The size is known, so React Flow counts each node measured from the start: a fit asked for after
     // the page renders again then runs at once, rather than waiting for a measurement that never comes.
     const size = { width: n.width, height: n.height };
@@ -357,15 +400,41 @@ function DrawnMap({ name, flow, grouped, packedFor, fit, hrefs, selected, highli
       zIndex: LAYER.box,
       // React Flow lets pointer events through only to nodes it can select or drag; these hold a link.
       style: { pointerEvents: 'all' },
-      // The same handles WorkloadNode draws, so the server can draw the edges before the browser measures them:
-      // calls arrive at the top edge and leave from the bottom edge.
-      handles: EDGE_KINDS.flatMap((k) => [
-        { id: `target-${k}`, type: 'target' as const, position: Position.Top, x: n.width / 2 + HANDLE_OFFSET[k], y: 0 },
-        { id: `source-${k}`, type: 'source' as const, position: Position.Bottom, x: n.width / 2 + HANDLE_OFFSET[k], y: n.height },
-      ]),
-      data: { label: n.label, sub: n.sub, tone: n.tone, marks: n.marks ?? [], ...(href ? { href } : {}), selected: n.id === selected, highlighted: matches.has(n.id) },
+      handles: boxHandles(n.width, n.height),
+      data: {
+        label: n.label,
+        sub: n.sub,
+        tone: n.tone,
+        marks: n.marks ?? [],
+        ...(href ? { href } : {}),
+        // The chosen workload is marked as the Policy map's chosen box is, and named the current one.
+        selected: n.id === (selected ?? choice?.chosen),
+        highlighted: matches.has(n.id),
+        opensDrawer,
+        faded: faded.has(n.id),
+        ...(alike?.[n.id] ? { alike: alike[n.id] } : {}),
+        ...(choice?.ties[n.id] ? { tie: choice.ties[n.id] } : {}),
+      },
     };
   });
+  // Each block of alike workloads after every box, inside its members' namespace box, as its place is relative to it.
+  const parentOf = new Map(drawn.nodes.map((n) => [n.id, n.parent]));
+  for (const b of drawn.blocks ?? []) {
+    const parent = parentOf.get(b.members[0] ?? '');
+    const size = { width: b.width, height: b.height };
+    nodes.push({
+      id: b.id,
+      type: 'rows',
+      position: { x: b.x, y: b.y },
+      ...size,
+      measured: size,
+      ...(parent ? { parentId: parent } : {}),
+      handles: boxHandles(b.width, b.height),
+      domAttributes: { 'aria-hidden': true },
+      data: {},
+      zIndex: LAYER.rows,
+    });
+  }
   // Each title after every box, since React Flow needs a parent before its children. Its place and size in the
   // box are the ones the label spots keep the labels off.
   for (const n of drawn.nodes) {
@@ -388,7 +457,7 @@ function DrawnMap({ name, flow, grouped, packedFor, fit, hrefs, selected, highli
     ariaLabel: e.ariaLabel,
     ...edgeLook(e),
     type: 'map',
-    data: { ...labelAt(labels.get(e.id)), ...(e.route ? { route: e.route } : {}) },
+    data: { ...labelAt(labels.get(e.id)), ...(e.route ? { route: e.route } : {}), ...(e.title ? { title: e.title } : {}) },
     zIndex: LAYER.edge,
   }));
   const onMoved = useCallback(() => {
@@ -415,6 +484,18 @@ function DrawnMap({ name, flow, grouped, packedFor, fit, hrefs, selected, highli
   }, [shown, selected, drawerOpen, onPlaced]);
   return (
     <div className="map-box" ref={box}>
+      {/* Every box is a link, so the map can hold hundreds of Tab stops; this one passes them all, to the bar under the
+          map. It moves the focus itself, since a fragment moves only the point the next Tab starts from. */}
+      <a
+        className="map-skip"
+        href={`#${zoomInId}`}
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById(zoomInId)?.focus();
+        }}
+      >
+        Skip the map
+      </a>
       {/* The bar under the canvas reaches the map through this provider. It starts with the nodes, as React Flow's own
           does, so the server draws them too. */}
       <ReactFlowProvider initialNodes={nodes} initialEdges={edges} initialMinZoom={MIN_ZOOM} initialMaxZoom={MAX_ZOOM} zIndexMode="manual">
@@ -449,6 +530,8 @@ function DrawnMap({ name, flow, grouped, packedFor, fit, hrefs, selected, highli
             onMove={(event) => {
               if (event) moved.current = true;
             }}
+            // A press on the ground shows every call again; a drag there moves the map and is no press.
+            {...(choice ? { onPaneClick: () => clearChoice(choice.chosen) } : {})}
           >
             {/* No width while hidden: for a map nobody moved, the start placement on the show is the only thing that
                 moves a box chosen in the Grid out from under the drawer. */}
@@ -457,7 +540,7 @@ function DrawnMap({ name, flow, grouped, packedFor, fit, hrefs, selected, highli
             <MinimapPart id={minimapId} open={minimap} onMoved={onMoved} />
           </ReactFlow>
         </div>
-        <MapBar minimap={minimap} minimapId={minimapId} onMinimap={() => setMinimap((open) => !open)} onMoved={onMoved} />
+        <MapBar zoomInId={zoomInId} minimap={minimap} minimapId={minimapId} onMinimap={() => setMinimap((open) => !open)} onMoved={onMoved} />
       </ReactFlowProvider>
     </div>
   );

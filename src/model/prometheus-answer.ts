@@ -7,7 +7,13 @@ export interface PromSample {
   readonly value: number;
 }
 
-export type Answer = { readonly ok: true; readonly samples: readonly PromSample[] } | { readonly ok: false; readonly reason: string };
+/**
+ * Prometheus's answer to one query: its samples, or the reason it could not be read. A successful answer can carry
+ * `warnings` beside its data (docs/querying/api.md, "Format overview"); they are kept, as written, only when there is
+ * one, so a reader can tell the figures came with a warning. Their text can name hosts of the Prometheus setup, so no
+ * reader shows or logs it.
+ */
+export type Answer = { readonly ok: true; readonly samples: readonly PromSample[]; readonly warnings?: readonly string[] } | { readonly ok: false; readonly reason: string };
 
 const failed = (reason: string): Answer => ({ ok: false, reason });
 
@@ -67,5 +73,6 @@ export function readAnswer(status: number, body: string): Answer {
   if (status < 200 || status > 299 || json.status !== 'success' || !isRecord(data)) return NOT_UNDERSTOOD;
   if (typeof data.resultType === 'string' && OTHER_RESULTS.has(data.resultType)) return failed(`Prometheus answered with a ${data.resultType}, not a vector`);
   if (data.resultType !== 'vector' || !Array.isArray(data.result)) return NOT_UNDERSTOOD;
-  return { ok: true, samples: data.result.flatMap(sampleOf) };
+  const warnings = Array.isArray(json.warnings) ? json.warnings.filter((w): w is string => typeof w === 'string') : [];
+  return { ok: true, samples: data.result.flatMap(sampleOf), ...(warnings.length > 0 && { warnings }) };
 }

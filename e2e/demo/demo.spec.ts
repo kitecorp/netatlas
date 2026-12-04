@@ -178,7 +178,7 @@ async function waitForData(page: Page): Promise<void> {
   await expect(page.getByRole('link', { name: /^recommender\b/ })).toContainText('open and vulnerable', { timeout: KUBESCAPE_WAIT });
   await page.goto('/traffic/atlas-b');
   await expect(page.getByLabel(IDLE_EDGE, { exact: true })).toBeVisible({ timeout: FIGURES_WAIT });
-  await page.goto('/traffic/atlas-b#outbound');
+  await page.goto('/outbound/atlas-b');
   await expect(await doCallCell(page, /^outside-http\.example/)).toHaveText(/traffic \/ client\s*\d/, { timeout: FIGURES_WAIT });
   await page.goto('/findings/atlas-b');
   await expect(page.getByText('Kubescape · newest scan 14:53')).toBeVisible({ timeout: KUBESCAPE_WAIT });
@@ -263,8 +263,8 @@ test('the demo: Overview, Policy map and editor, Traffic, Outbound and Findings'
   await page.getByRole('button', { name: 'What stands out', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Traffic no policy covers' })).toBeVisible();
   await recording.step("atlas-b's Traffic map, with what stands out opened", 2200);
-  // The drawer lies over the right of the page and stays open until it is closed, so a person closes it before they
-  // go on: the jump list's Outbound link sits under it, and the walk would wait for a click that can never reach it.
+  // The drawer lies over the right of the page and stays open until it is closed, so a person closes it to see the
+  // whole map before they go on.
   const standsOut = page.locator('[data-drawer]');
   await standsOut.getByRole('button', { name: 'Close panel', exact: true }).click();
   await expect(standsOut).not.toHaveAttribute('data-drawer', 'open');
@@ -272,10 +272,10 @@ test('the demo: Overview, Policy map and editor, Traffic, Outbound and Findings'
   await bringIntoView(page, page.getByRole('application', { name: 'Traffic map of atlas-b', exact: true }).getByText('recommender', { exact: true }));
   await recording.step("the shop and payments: recommender's mark, and the allowed calls nobody made", 2500);
 
-  // Outbound, the part under the Traffic map: what leaves atlas-b, the workloads that may call each destination and the
-  // ones that do. The views column has no Outbound link, so the page's jump list reaches it.
-  await page.getByRole('navigation', { name: 'On this page', exact: true }).getByRole('link', { name: 'Outbound: what leaves atlas-b', exact: true }).click();
-  await expect(page).toHaveURL(/\/traffic\/atlas-b#outbound$/);
+  // Outbound, a page of its own after Traffic in the views column: what leaves atlas-b, the workloads that may call each
+  // destination and the ones that do.
+  await nav(page, 'Outbound').click();
+  await expect(page).toHaveURL(/\/outbound\/atlas-b$/);
   await expect(await doCallCell(page, /^outside-http\.example/)).toHaveText(/traffic \/ client\s*\d/, { timeout: FIGURES_WAIT });
   await recording.view(view('outbound'));
   await recording.step('what leaves atlas-b', 1000);

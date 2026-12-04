@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { clusterPicker, clusterSummary } from './frame';
 import { applyObject, kubectl } from './kube';
 import { doCallCell, FIGURES_WAIT } from './traffic';
+import { viewsColumn } from './views-menu';
 
 // atlas-b's client calls outside-http.example, the host of the ServiceEntry traffic/outside-http (HTTP
 // 8080), and the outside TCP echo by its address, which Istio cannot name. No NetworkPolicy restricts
@@ -60,7 +62,7 @@ test.describe('an address block an egress rule names', () => {
   // any row's does: `none` would say that nobody called it. The cell is read once the figures are on the page,
   // since before them every Do call cell is empty.
   test("Outbound leaves an address block's Do call cell empty", async ({ page }) => {
-    await page.goto('/traffic/atlas-b');
+    await page.goto('/outbound/atlas-b');
 
     await expect(await doCallCell(page, /^outside-http\.example/)).toHaveText(/^\s*traffic \/ client\s*\d+(\.\d)? req\/s\s*$/, { timeout: FIGURES_WAIT });
     await expect(await doCallCell(page, /^192\.0\.2\.0\/24/)).toHaveText('');
@@ -78,11 +80,11 @@ test.describe('an address block an egress rule names', () => {
       await released;
       await route.continue();
     });
-    await page.goto('/traffic/atlas-b');
+    await page.goto('/outbound/atlas-b');
 
     applyObject(ATLAS_B, LATE_BLOCK_EGRESS);
     // The server has the policy once a page it renders now names the block; this request is not the page's.
-    await expect.poll(async () => (await page.request.get('/traffic/atlas-b')).text()).toContain('198.51.100.0/24');
+    await expect.poll(async () => (await page.request.get('/outbound/atlas-b')).text()).toContain('198.51.100.0/24');
     const row = page.getByRole('row', { name: /^198\.51\.100\.0\/24/ });
     await expect(row).toHaveCount(0);
 
@@ -91,8 +93,19 @@ test.describe('an address block an egress rule names', () => {
   });
 });
 
+// Outbound is a page of its own: its title names it, it keeps its table and its search, and the views menu marks it as
+// the page shown.
+test("atlas-b's Outbound page has its title, its destinations, its search and its place in the views menu", async ({ page }) => {
+  await page.goto('/outbound/atlas-b');
+
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Outbound');
+  await expect(page.getByRole('region', { name: 'Destinations of atlas-b', exact: true })).toBeVisible();
+  await expect(page.getByRole('searchbox', { name: 'Search', exact: true })).toHaveAttribute('placeholder', 'workload or destination');
+  await expect(page.getByRole('navigation', { name: 'Views', exact: true }).getByRole('link', { name: 'Outbound', exact: true })).toHaveAttribute('aria-current', 'page');
+});
+
 test("Outbound lists the ServiceEntry host with its caller and the caller's verdicts", async ({ page }) => {
-  await page.goto('/traffic/atlas-b');
+  await page.goto('/outbound/atlas-b');
 
   const cells = page.getByRole('row', { name: /^outside-http\.example/ }).getByRole('cell');
   await expect(cells.nth(0)).toHaveText('HTTP 8080');
@@ -106,7 +119,7 @@ test("Outbound lists the ServiceEntry host with its caller and the caller's verd
 });
 
 test('Outbound lists the TCP calls as unregistered TLS or TCP traffic', async ({ page }) => {
-  await page.goto('/traffic/atlas-b');
+  await page.goto('/outbound/atlas-b');
 
   // A TCP call carries no requests, so its figure is its bytes.
   await expect(await doCallCell(page, /^Unregistered TLS or TCP traffic/)).toHaveText(/^\s*traffic \/ client\s*(\d+(\.\d)? (B|kB)\/s|< 1 B\/s)\s*$/, { timeout: FIGURES_WAIT });
@@ -115,7 +128,7 @@ test('Outbound lists the TCP calls as unregistered TLS or TCP traffic', async ({
 // The policies alone decide who may call any address, so this check needs no figures. No NetworkPolicy
 // restricts server's egress and the mesh config sets no outbound mode, so server is on that one row.
 test('Outbound lists every workload that may call any address in one row', async ({ page }) => {
-  await page.goto('/traffic/atlas-b');
+  await page.goto('/outbound/atlas-b');
 
   // A row's name starts with its destination.
   const anyOther = page.getByRole('row', { name: /^Any other address or domain/ });
@@ -125,14 +138,14 @@ test('Outbound lists every workload that may call any address in one row', async
 
 // A screen reader names each cell's row by its destination as it moves across the row.
 test('the Outbound table names each row by its destination', async ({ page }) => {
-  await page.goto('/traffic/atlas-b');
+  await page.goto('/outbound/atlas-b');
 
   await expect(page.getByRole('row', { name: /^outside-http\.example/ }).getByRole('rowheader')).toHaveText(/^\s*outside-http\.example\s*172\.18\.0\.3\s*$/);
 });
 
 // The table is wider than a phone, so its box scrolls sideways; a box that takes the focus lets the keyboard scroll it.
 test("the Outbound table's scroll box takes the focus and has a name", async ({ page }) => {
-  await page.goto('/traffic/atlas-b');
+  await page.goto('/outbound/atlas-b');
   const box = page.getByRole('region', { name: 'Destinations of atlas-b', exact: true });
   await expect(box).toBeVisible();
 
@@ -140,20 +153,35 @@ test("the Outbound table's scroll box takes the focus and has a name", async ({ 
   await expect(box).toBeFocused();
 });
 
-// The search keeps the fragment, so the address a person copies after a search still opens at Outbound.
+// The search is kept in the address, so the address a person copies after a search, or a reload, opens the same rows.
 test('the Outbound search keeps the destinations it matches, and says when none does', async ({ page }) => {
-  await page.goto('/traffic/atlas-b#outbound');
+  await page.goto('/outbound/atlas-b');
   const search = page.getByRole('searchbox', { name: 'Search' });
   const table = page.getByRole('table', { name: 'Destinations of atlas-b' });
 
   await search.fill('outside-http');
-  await expect(page).toHaveURL(/\/traffic\/atlas-b\?q=outside-http#outbound$/);
+  await expect(page).toHaveURL(/\/outbound\/atlas-b\?q=outside-http$/);
   // The header row and the one destination whose name holds the search: no workload's name holds it.
+  await expect(table.getByRole('row')).toHaveCount(2);
+  await expect(table.getByRole('row', { name: /^outside-http\.example/ })).toBeVisible();
+
+  await page.reload();
   await expect(table.getByRole('row')).toHaveCount(2);
   await expect(table.getByRole('row', { name: /^outside-http\.example/ })).toBeVisible();
 
   await search.fill('no-such-destination');
   await expect(page.getByText('No destination matches the search.', { exact: true })).toBeVisible();
+});
+
+// A search for a destination still makes sense on another cluster, or on all of them, so the cluster dropdown keeps it.
+test("with a search on Outbound, the cluster dropdown's links keep the search, All clusters too", async ({ page }) => {
+  await page.goto('/outbound/atlas-b?q=outside-http');
+  await clusterSummary(page, 'atlas-b').click();
+  await expect(clusterPicker(page, 'atlas-b')).toHaveAttribute('open', '');
+
+  const clusters = viewsColumn(page).getByRole('list', { name: 'Clusters' });
+  await expect(clusters.getByRole('link', { name: 'All clusters', exact: true })).toHaveAttribute('href', '/outbound?q=outside-http');
+  await expect(clusters.getByRole('link', { name: 'atlas-a', exact: true })).toHaveAttribute('href', '/outbound/atlas-a?q=outside-http');
 });
 
 test("the map's Internet node opens the short list", async ({ page }) => {
@@ -167,5 +195,5 @@ test("the map's Internet node opens the short list", async ({ page }) => {
   const mostCalled = panel.getByRole('region', { name: 'Most called, last 5 minutes', exact: true }).getByRole('listitem');
   await expect(mostCalled.filter({ hasText: /^\s*outside-http\.example/ })).toHaveText(/^\s*outside-http\.example\s*\d+(\.\d)? req\/s\s*$/, { timeout: FIGURES_WAIT });
   await expect(panel).toContainText('1 destination named by the policies');
-  await expect(panel.getByRole('link', { name: 'Open Outbound on the Traffic page', exact: true })).toHaveAttribute('href', '/traffic/atlas-b#outbound');
+  await expect(panel.getByRole('link', { name: 'Open Outbound', exact: true })).toHaveAttribute('href', '/outbound/atlas-b');
 });

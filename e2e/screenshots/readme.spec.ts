@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { expect, test, type Locator, type Page, type PageScreenshotOptions } from '@playwright/test';
 import { expectMapFits, WIDE } from '../kind/map';
 import { doCallCell, FIGURES_WAIT, IDLE_EDGE } from '../kind/traffic';
-import { expectLogo, expectViewIcons } from '../kind/views-menu';
+import { dataSourcesList, dataSourcesPicker, expectLogo, expectViewIcons, openDataSources } from '../kind/views-menu';
 import { windowAsTallAsThePage } from './whole-page';
 
 // The pictures the README shows, written to docs/screenshots/ and committed. Each waits until its page shows what
@@ -21,7 +21,7 @@ const picture = (name: string) => join(__dirname, '../../docs/screenshots', name
 
 /**
  * A picture of the first screen, of the whole page for a map, which is taller than a screen, or of the part a clip names,
- * taken once the views column shows its five views with their icons and netatlas's logo (journey 22's checks), so no
+ * taken once the views column shows its six views with their icons and netatlas's logo (journey 22's checks), so no
  * picture keeps a column of an older app. A picture of the whole page is taken in a window as tall as the page when the
  * column would end before the page does (windowAsTallAsThePage), so no picture shows the page's left side empty.
  */
@@ -50,7 +50,11 @@ test('overview.png: the overview of both clusters', async ({ page }) => {
   ] as const) {
     await expect(page.getByRole('row', { name: cluster }).getByRole('cell').nth(updated)).toHaveText(/^\d+ s ago$/, { timeout: 30_000 });
   }
-  await expect(page.getByRole('navigation', { name: 'Views' })).toContainText('Kubernetes API, 2 of 2');
+  await openDataSources(page);
+  await expect(dataSourcesList(page).getByRole('listitem').first()).toHaveText('Kubernetes API, 2 of 2');
+  // Closed again with a press on the title, as a person does, so the picture shows the page without the list.
+  await page.getByRole('banner').getByRole('heading', { level: 1 }).click();
+  await expect(dataSourcesPicker(page)).not.toHaveAttribute('open');
   await take(page, 'overview.png');
 });
 
@@ -95,21 +99,21 @@ test("traffic.png: atlas-b's traffic with figures on its edges", async ({ page }
   await expectMapFits(page, '/traffic/atlas-b');
   await expect(page.getByLabel(/^From client to server, \d+(\.\d)? requests? a second, allowed by a policy$/)).toBeVisible({ timeout: FIGURES_WAIT });
   await expect(page.getByLabel(IDLE_EDGE, { exact: true })).toBeVisible({ timeout: FIGURES_WAIT });
-  // The Traffic map's boxes are not links, so the mark is found by its text: recommender is the one it is on.
+  // The mark is found by its drawn words: recommender is the one it is on.
   const map = page.getByRole('application', { name: 'Traffic map of atlas-b', exact: true });
   await expect(map.getByText('open and vulnerable', { exact: true })).toHaveCount(1, { timeout: KUBESCAPE_WAIT });
-  // Outbound follows the map on the same page, and has a picture of its own: this one ends with the Traffic map part.
+  // The picture ends with the Traffic map part; Outbound, a page of its own, has its own picture.
   await take(page, 'traffic.png', { fullPage: true, clip: await toBottomOf(page.getByRole('region', { name: 'Traffic map', exact: true })) });
 });
 
 test("outbound.png: atlas-b's destinations outside the cluster with their callers", async ({ page }) => {
-  await page.goto('/traffic/atlas-b#outbound');
+  await page.goto('/outbound/atlas-b');
 
   // Do call lists the workloads that call each destination, each with its figure: requests, or bytes for TCP.
   for (const row of [/^outside-http\.example/, /^Unregistered TLS or TCP traffic/]) {
     await expect(await doCallCell(page, row)).toHaveText(/traffic \/ client\s*(\d+(\.\d)? (req|B|kB)\/s|< 1 B\/s)/, { timeout: FIGURES_WAIT });
   }
-  // The first screen of the page opened at Outbound.
+  // The first screen of the Outbound page.
   await take(page, 'outbound.png');
 });
 

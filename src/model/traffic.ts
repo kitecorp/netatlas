@@ -24,14 +24,15 @@ import { hasProtocol, isEmpty } from './ports';
 import type { PromSample } from './prometheus-answer';
 import { readableNames } from './readable-names';
 import { countOnce, labelOf, reporterOf } from './samples';
+import type { Span, SpanKey } from './span';
 import type { TrafficFigures, TrafficSnapshot } from './traffic-status';
 import type { ClusterResources, PolicyRef } from './types';
-import { takesNoWaypoint, waypointDepends } from './waypoints';
+import { behindWaypoint, runsWaypoint, takesNoWaypoint, waypointDepends } from './waypoints';
 
 /** How an edge compares with the policies while Compare with policies is on: the marks of docs/traffic.md, "The marks". */
 export type TrafficMark = 'allowed' | 'uncovered' | 'quiet' | 'unused' | 'not-measured' | 'refused-istio' | 'refused-network' | 'answered-denied' | 'outbound' | 'not-evaluated';
 
-/** An edge's figures, each per second over the last 5 minutes; `errors` counts the 5xx answers. */
+/** An edge's figures, each the average per second over the time the page shows; `errors` counts the 5xx answers. */
 export interface EdgeFigures {
   readonly requests: number;
   readonly errors: number;
@@ -52,6 +53,11 @@ export interface TrafficEdge {
   readonly via: readonly PolicyRef[];
   /** Set where Istio lets the call in because no ALLOW policy selects the callee. */
   readonly noAllowPolicy?: NoAllowPolicy;
+  /**
+   * Set on a quiet edge the 24-hour pairs name, on a time that holds the last 24 hours. There the time's figures cannot
+   * lack a call the pairs saw unless they were read before it, so the edge must not say no call was made.
+   */
+  readonly seenInLastDay?: true;
 }
 
 /** Why Istio lets in a call no ALLOW policy decides: the CUSTOM and DENY policies named as not refusing it, and whether a NetworkPolicy lets it in too. */
@@ -140,8 +146,8 @@ const DENIED: ReadonlySet<string> = new Set(['DENY']);
 /** Envoy joins several flags with `,`; none is `-`. */
 const hasFlag = (s: PromSample, flags: ReadonlySet<string>) => labelOf(s, 'response_flags').split(',').some((f) => flags.has(f));
 
-/** The share of requests that fail from which an edge is listed under Errors. */
-const ERROR_SHARE = 0.01;
+/** The share of requests that fail from which an edge is listed under Errors; a bundled line on the map parts its calls at it too. */
+export const ERROR_SHARE = 0.01;
 
 const pairKey = (from: string, to: string) => JSON.stringify([from, to]);
 
@@ -249,9 +255,11 @@ function tallies(f: TrafficFigures, w: WorkloadIndex, clusterDomain: string): Ta
 
 const figuresOf = ({ requests, errors, requestBytes, responseBytes, connections }: Sums): EdgeFigures => ({ requests, errors, requestBytes, responseBytes, connections });
 
-const ZERO: EdgeFigures = { requests: 0, errors: 0, requestBytes: 0, responseBytes: 0, connections: 0 };
+/** Figures that add nothing to a sum (`plusFigures`). */
+export const NO_FIGURES: EdgeFigures = { requests: 0, errors: 0, requestBytes: 0, responseBytes: 0, connections: 0 };
 
-const plus = (a: EdgeFigures, b: EdgeFigures): EdgeFigures => ({
+/** Two sets of figures added field by field: each is a rate a second, so the sum is the rate of both together. */
+export const plusFigures = (a: EdgeFigures, b: EdgeFigures): EdgeFigures => ({
   requests: a.requests + b.requests,
   errors: a.errors + b.errors,
   requestBytes: a.requestBytes + b.requestBytes,
@@ -435,7 +443,7 @@ function ingressEdges(traffic: readonly TrafficEdge[], c: Context): Drafted[] {
   return [...c.nodes.keys()]
     .filter((id) => c.w.mesh(id) !== 'none' && c.w.pods(id).some(isIngressGateway))
     .flatMap((id): Drafted[] => {
-      const figures = traffic.flatMap((e) => (e.from === id && e.figures ? [e.figures] : [])).reduce(plus, ZERO);
+      const figures = traffic.flatMap((e) => (e.from === id && e.figures ? [e.figures] : [])).reduce(plusFigures, NO_FIGURES);
       return isZero(figures) ? [] : [{ edge: { from: OUTSIDE, to: id, figures, mark: 'not-evaluated', notes: [NOTES.ingress], label: '', via: [] } }];
     });
 }
@@ -447,10 +455,11 @@ function ingressEdges(traffic: readonly TrafficEdge[], c: Context): Drafted[] {
  * caller may pass a waypoint is refused by Istio as a whole only where every way in refuses it, while a call seen on it
  * named the callee, so it went straight to the pods and is judged that way.
  */
-function idleEdges(graphEdges: readonly GraphEdge[], busy: ReadonlySet<string>, recent: ReadonlySet<string> | undefined, waypoints: boolean, c: Context): Drafted[] {
+function idleEdges(r: ClusterResources, graphEdges: readonly GraphEdge[], busy: ReadonlySet<string>, recent: ReadonlySet<string> | undefined, span: Span, c: Context): Drafted[] {
   // Each idle edge says what the policies allow, and a policy of a kind netatlas may not read could refuse any pair.
   if (c.unread) return [];
   const { w, e } = c;
+  const waypoints = runsWaypoint(r);
   const byPair = new Map<string, GraphEdge[]>();
   for (const x of graphEdges) {
     // A line netatlas cannot tell lets nothing through for certain, so it claims no call that could have been made.
@@ -465,8 +474,8 @@ function idleEdges(graphEdges: readonly GraphEdge[], busy: ReadonlySet<string>, 
     if (!first || busy.has(key) || w.mesh(first.from) === 'none' || w.pods(first.to).some((p) => isKubeDns(p.labels))) return [];
     if (verdict(first.from, first.to, c).netpolDenies || c.istioDenied.has(key)) return [];
     const netpol = list.find((x) => isNetworkLine(x.kind));
-    // A call through a waypoint names the waypoint as its destination, so an ambient callee's pairs say nothing.
-    const behindWaypoint = waypoints && w.mesh(first.to) === 'ambient';
+    // A call through a waypoint names the waypoint as its destination, so such a callee's pairs say nothing.
+    const throughWaypoint = behindWaypoint(waypoints, w.mesh(first.to));
     // Istio's proxies carry no UDP (pkg/config/protocol/instance.go:48-50), so a pair the NetworkPolicies allow
     // on UDP alone has calls no figure counts, whatever Istio edge it has: the network lets nothing else through.
     // A side no NetworkPolicy restricts is open on every port, so a pair only Istio covers stays measured.
@@ -477,9 +486,12 @@ function idleEdges(graphEdges: readonly GraphEdge[], busy: ReadonlySet<string>, 
         const ports = e.between(ca, cb);
         return !hasProtocol(ports, 'TCP') && !hasProtocol(ports, 'SCTP');
       });
-    const unmeasured = behindWaypoint ? NOTES.behindWaypoint : udpOnly ? NOTES.udpOnly : undefined;
+    const unmeasured = throughWaypoint ? NOTES.behindWaypoint : udpOnly ? NOTES.udpOnly : undefined;
     // Where nothing was measured the edge claims neither calls nor their absence.
     const mark = unmeasured ? 'not-measured' : !recent || recent.has(key) ? 'quiet' : 'unused';
+    // A time that holds the last 24 hours holds every call the pairs saw, so a quiet pair they name there was called
+    // after the time's answer was read (it is kept longer than the pairs). On a shorter time both can be true.
+    const seen = mark === 'quiet' && recent !== undefined && HOLD_THE_LAST_DAY.has(span.key);
     const n = noAllowPolicy(first.from, first.to, !!netpol, c, c.istioEdges);
     const edge: TrafficEdge = {
       from: first.from,
@@ -490,6 +502,7 @@ function idleEdges(graphEdges: readonly GraphEdge[], busy: ReadonlySet<string>, 
       label: (netpol ?? first).label,
       via: uniqueRefs(list.flatMap((x) => x.via)),
       ...(n ? { noAllowPolicy: n } : {}),
+      ...(seen ? { seenInLastDay: true as const } : {}),
     };
     return [{ edge, istioLabel: !netpol }];
   });
@@ -501,6 +514,9 @@ function idleEdges(graphEdges: readonly GraphEdge[], busy: ReadonlySet<string>, 
  * rounds mean the query keeps failing while the figures go on.
  */
 const RECENT_PAIRS_LAST_MS = 30 * 60_000;
+
+/** The times that hold all of the last 24 hours, the window of the 24-hour pairs. */
+const HOLD_THE_LAST_DAY: ReadonlySet<SpanKey> = new Set(['24h', '7d']);
 
 /**
  * Whether the 24-hour answer can say what was called and what was not: it has arrived, and it is no more than
@@ -563,7 +579,7 @@ export const figureLabel = (f: EdgeFigures): string =>
 interface Group {
   readonly title: string;
   readonly tone: StandsOutTone;
-  readonly item: (d: Drafted, name: (id: string) => string) => Omit<StandsOutItem, 'id'> | undefined;
+  readonly item: (d: Drafted, name: (id: string) => string, span: Span) => Omit<StandsOutItem, 'id'> | undefined;
 }
 
 /** What stands out, one rule per group, in the order the groups are listed. */
@@ -590,12 +606,13 @@ const GROUPS: readonly Group[] = [
   {
     title: 'Errors',
     tone: 'normal',
-    // The failures are measured, so a pair an unread policy kind left not compared is listed too.
-    item: ({ edge: e, unread }, name) =>
+    // The failures are measured, so a pair an unread policy kind left not compared is listed too. A share is measured
+    // over the time the page shows, so the reason names it.
+    item: ({ edge: e, unread }, name, span) =>
       (e.mark === 'allowed' || e.mark === 'uncovered' || e.mark === 'answered-denied' || unread) && e.figures && e.figures.requests > 0 && e.figures.errors / e.figures.requests >= ERROR_SHARE
         ? {
             text: `${name(e.from)} calls ${name(e.to)}: ${formatShare(e.figures.errors / e.figures.requests)} of requests fail.`,
-            reason: `${capitalised(requestWords(e.figures.requests))} over the last 5 minutes.`,
+            reason: `${capitalised(requestWords(e.figures.requests))} over ${span.phrase}.`,
           }
         : undefined,
   },
@@ -631,10 +648,10 @@ const GROUPS: readonly Group[] = [
 ];
 
 /** Each group with the edges it lists, keyed by their pair; a group that lists none is left out. */
-function standsOut(drafts: readonly Drafted[], name: (id: string) => string): StandsOutGroup[] {
+function standsOut(drafts: readonly Drafted[], name: (id: string) => string, span: Span): StandsOutGroup[] {
   return GROUPS.flatMap(({ title, tone, item }) => {
     const items = drafts.flatMap((d) => {
-      const listed = item(d, name);
+      const listed = item(d, name, span);
       return listed ? [{ id: pairKey(d.edge.from, d.edge.to), ...listed }] : [];
     });
     return items.length ? [{ title, tone, items }] : [];
@@ -650,8 +667,11 @@ function modelNotes(edges: readonly TrafficEdge[], c: Context): string[] {
   ];
 }
 
-/** The cluster's traffic marked against its policies; undefined until the source gave its first figures. */
-export function trafficModel(r: ClusterResources, t: TrafficSnapshot): TrafficModel | undefined {
+/**
+ * The cluster's traffic over `span`, marked against its policies; undefined until there are figures for it. `t` carries
+ * the figures of that time (spanView), and `span` names it in the words that say how long the figures cover.
+ */
+export function trafficModel(r: ClusterResources, t: TrafficSnapshot, span: Span): TrafficModel | undefined {
   if (!t.figures) return undefined;
   const w = workloadIndex(r), g = clusterGraph(r), workloads = g.namespaces.flatMap((n) => n.workloads);
   const unread = [...unreadNetworkPolicyKinds(r), ...(forbidden(r, 'authorizationpolicies') ? (['authorizationpolicies'] as const) : [])];
@@ -672,11 +692,10 @@ export function trafficModel(r: ClusterResources, t: TrafficSnapshot): TrafficMo
   const counted = tallies(t.figures, w, t.clusterDomain);
   const measured = counted.map((x) => trafficDraft(x, c));
   const traffic = measured.map((d) => d.edge);
-  const waypoints = r.pods.some(isWaypoint);
   const drafts = [
     ...measured,
     ...ingressEdges(traffic, c),
-    ...idleEdges(g.edges, new Set(traffic.map((e) => pairKey(e.from, e.to))), recentPairs(t, w), waypoints, c),
+    ...idleEdges(r, g.edges, new Set(traffic.map((e) => pairKey(e.from, e.to))), recentPairs(t, w), span, c),
   ].sort(byOrder((d) => d.edge.from, (d) => d.edge.to));
   const edges = drafts.map((d) => d.edge);
   const extras = new Map(counted.flatMap((x) => [x.from.extra, x.to.extra]).flatMap((n) => (n ? [[n.id, n] as const] : [])));
@@ -684,7 +703,7 @@ export function trafficModel(r: ClusterResources, t: TrafficSnapshot): TrafficMo
     edges,
     extraNodes: [...extras.values()].sort(byOrder((n) => n.id)),
     recentCalls: recentCalls(t, w),
-    standsOut: standsOut(drafts, (id) => nameOf(c, id)),
+    standsOut: standsOut(drafts, (id) => nameOf(c, id), span),
     notes: modelNotes(edges, c),
   };
 }

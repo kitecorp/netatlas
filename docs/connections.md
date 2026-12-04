@@ -1,6 +1,6 @@
 # Connections: the calls Kubescape saw
 
-netatlas shows the calls Kubescape's node agent recorded for each workload while it learned each container, beside what the NetworkPolicies and Istio policies allow now. It compares the calls port by port with the NetworkPolicies only: a call that an Istio rule narrows by port, method, path or host shows as `not evaluated`, unless a policy refuses it. You see them as a third kind of line on the [Policy map](policy-map.md), in a section of the workload panel, and in a column of Outbound on the Traffic page ([In Outbound](#in-outbound)). They need Kubescape's node agent in the cluster: [Kubescape](kubescape.md) says how to turn it on with netatlas's chart and what the node agent needs from each node.
+netatlas shows the calls Kubescape's node agent recorded for each workload while it learned each container, beside what the NetworkPolicies, Cilium's policies and Istio policies allow now. It compares the calls port by port with the NetworkPolicies, and with Cilium's policies in a cluster that runs Cilium, not with Istio's rules: a call that an Istio rule narrows by port, method, path or host shows as `not evaluated`, unless a policy refuses it. You see them as a kind of line of their own on the [Policy map](policy-map.md), `Kubescape saw` in its `Lines` dropdown, in a section of the workload panel, and in a column of the Outbound page ([In Outbound](#in-outbound)). They need Kubescape's node agent in the cluster: [Kubescape](kubescape.md) says how to turn it on with netatlas's chart and what the node agent needs from each node.
 
 ## The line on the Policy map
 
@@ -115,7 +115,7 @@ The section ends with the learning period, in the line quoted in [Why a call may
 
 ## In Outbound
 
-[Outbound](outbound.md), the part of the Traffic page under the Traffic map, has a column `Kubescape saw` after Do call. Each line in it names a workload Kubescape saw call the destination, with the ports it called it on, and `still learning` beside a workload Kubescape is still learning. The column sets what Kubescape saw beside what the policies allow (May call) and what Istio measured (Do call).
+The [Outbound](outbound.md) page has a column `Kubescape saw` after Do call. Each line in it names a workload Kubescape saw call the destination, with the ports it called it on, and `still learning` beside a workload Kubescape is still learning. The column sets what Kubescape saw beside what the policies allow (May call) and what Istio measured (Do call).
 
 A destination Kubescape saw joins the row of a host the table already has, a ServiceEntry host or a host seen in calls, when one of the names Kubescape recorded for it is that host. The addresses Kubescape saw there, and its other names, are listed under the host. For example, in atlas-b the row `outside-http.example` lists `172.18.0.3` under it, and its Kubescape saw cell reads `traffic / client` with `TCP 8080`.
 

@@ -109,7 +109,7 @@ site is built. */ -}}
     <div class="wrap section__grid">
       <div>
         <h2 id="demo-title">The demo</h2>
-        <p class="lede" id="demo-steps">The demo, {{ $demo.seconds }} seconds with no sound, on the two example clusters, atlas-a and atlas-b. It shows the Overview, the Policy map, a NetworkPolicy drafted in the editor, the Traffic map with Outbound under it, and the Findings view.</p>
+        <p class="lede" id="demo-steps">The demo, {{ $demo.seconds }} seconds with no sound, on the two example clusters, atlas-a and atlas-b. It shows the Overview, the Policy map, a NetworkPolicy drafted in the editor, the Traffic map, the Outbound page opened from the menu after it, and the Findings view.</p>
       </div>
       <div class="video-frame">
         <video controls preload="none" playsinline width="1280" height="720" poster="docs/demo/netatlas-demo.webp" aria-label="The netatlas demo, {{ $demo.seconds }} seconds, no sound" aria-describedby="demo-steps">
@@ -157,7 +157,7 @@ site is built. */ -}}
       <div class="faq">
         <div class="faq__item">
           <h3>What does each cluster need?</h3>
-          <p>Read access to its Kubernetes API. netatlas reads the cluster it runs in from the start. Add another cluster on the page by pasting a kubeconfig for it once: netatlas makes its own account there and keeps only that account's token. Or install netatlas's chart in <a href="docs/access-mode.html">access mode</a> in that cluster and list it in netatlas's values. The Traffic page, and the calls its Outbound part measures, also need Istio and a Prometheus that scrapes its proxies; findings need Kubescape, and the connections Kubescape saw need its node agent; a cluster without them still shows its policies and workloads.</p>
+          <p>Read access to its Kubernetes API. netatlas reads the cluster it runs in from the start. Add another cluster on the page by pasting a kubeconfig for it once: netatlas makes its own account there and keeps only that account's token. Or install netatlas's chart in <a href="docs/access-mode.html">access mode</a> in that cluster and list it in netatlas's values. The Traffic page, and the calls the Outbound page measures, also need Istio and a Prometheus that scrapes its proxies; findings need Kubescape, and the connections Kubescape saw need its node agent; a cluster without them still shows its policies and workloads.</p>
         </div>
         <div class="faq__item">
           <h3>Does it work with EKS?</h3>

@@ -36,6 +36,18 @@ it.each<[number, string, Answer]>([
   [403, '{"status":"error","errorType":"forbidden","error":"denied"}', { ok: false, reason: "netatlas's credentials may not query Prometheus" }],
   [404, '404 page not found\n', { ok: false, reason: 'Prometheus answered HTTP 404 with a body that is not JSON' }],
   [200, '{"status":"success"}', { ok: false, reason: 'Prometheus answered with a body netatlas does not understand' }],
+  // A successful answer may carry `warnings` beside its data: "errors that do not inhibit the request execution"
+  // (Prometheus's HTTP API, Format overview, read). A querier over several stores sends one when a store is slow or
+  // down, though a warning does not always mean a part is missing (Thanos's querier docs, read). They are kept as written.
+  [
+    200,
+    '{"status":"success","data":{"resultType":"vector","result":[{"metric":{"reporter":"source"},"value":[1764324000,"3"]}]},"warnings":["store 10.0.0.7:10901 did not answer"]}',
+    { ok: true, samples: [{ labels: { reporter: 'source' }, value: 3 }], warnings: ['store 10.0.0.7:10901 did not answer'] },
+  ],
+  [200, '{"status":"success","data":{"resultType":"vector","result":[]},"warnings":[]}', { ok: true, samples: [] }],
+  // `infos` are info-level annotations about the query, such as a name that may not be a counter's (Format overview):
+  // no warning, so no field.
+  [200, '{"status":"success","data":{"resultType":"vector","result":[]},"infos":["PromQL info: metric might not be a counter"]}', { ok: true, samples: [] }],
 ])('readAnswer %#: HTTP %i', (status, body, expected) => {
   expect(readAnswer(status, body)).toStrictEqual(expected);
 });

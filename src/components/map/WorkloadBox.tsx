@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { boxText, RESTRICTED_MARK, RESTRICTED_VULNERABLE_MARK, spokenMark, VULNERABLE_MARK, VULNERABLE_TITLE, type FlowNode } from '@/model/flow';
 import { tileLinesName, tileLinesText, type TileLines } from '@/model/line-counts';
+import { tieWords, type Tie } from '@/model/traffic-focus';
 import { useDrawer } from './Drawer';
 
 /**
@@ -14,10 +15,21 @@ export type WorkloadBoxData = {
   readonly sub: string;
   readonly tone: FlowNode['tone'];
   readonly marks: readonly string[];
-  /** Where choosing it leads: the same map with the drawer open on it. Absent on the traffic view, whose nodes open nothing. */
+  /**
+   * Where choosing it leads: on the Policy map the same map with the drawer open on it, on the Traffic map the same map
+   * with only its calls drawn (or every call again, for the box already chosen).
+   */
   readonly href?: string;
   readonly selected: boolean;
   readonly highlighted: boolean;
+  /** Whether choosing it opens the drawer: on the Traffic map the drawer holds What stands out, which a box never opens. */
+  readonly opensDrawer?: boolean;
+  /** While a workload is chosen on the Traffic map: this box has no call to or from it, so it is drawn faint and hollow. */
+  readonly faded?: boolean;
+  /** On the Traffic map, for a member of a row of alike workloads: the words that say so, which its spoken name adds. */
+  readonly alike?: string;
+  /** While a workload is chosen on the Traffic map: how this box is tied to it, which its spoken name says. */
+  readonly tie?: Tie;
 };
 
 export interface WorkloadBoxProps {
@@ -48,7 +60,7 @@ function markLook(mark: string): { readonly className: string; readonly title?: 
  */
 export function WorkloadBox({ id, outside, data, lines }: WorkloadBoxProps) {
   const drawer = useDrawer();
-  const className = ['map-node', `map-node-${outside ? 'outside' : data.tone}`, data.selected ? 'map-node-selected' : '', data.highlighted ? 'map-node-match' : '']
+  const className = ['map-node', `map-node-${outside ? 'outside' : data.tone}`, data.selected ? 'map-node-selected' : '', data.highlighted ? 'map-node-match' : '', data.faded ? 'map-node-faded' : '']
     .filter(Boolean)
     .join(' ');
   // The server sized the box for these lines (boxLines), so the box draws them as given, none of them wrapping.
@@ -75,12 +87,17 @@ export function WorkloadBox({ id, outside, data, lines }: WorkloadBoxProps) {
           {linesText}
         </span>
       ) : null}
-      <span className="visually-hidden">{[data.label, data.sub, ...data.marks.map(spokenMark)].join(' ') + (linesText && lines ? tileLinesName(lines) : '')}</span>
+      <span className="visually-hidden">
+        {[data.label, data.sub, ...data.marks.map(spokenMark)].join(' ') + (linesText && lines ? tileLinesName(lines) : '') + (data.alike ?? '') + (data.tie ? tieWords(data.tie) : '')}
+      </span>
     </>
   );
   if (!data.href) return <div className={className}>{body}</div>;
   return (
-    // Choosing a box opens the drawer on it, the box already chosen too; a press that opens a new tab leaves it be.
+    // On the Policy map choosing a box opens the drawer on it, the box already chosen too; a press that opens a new tab
+    // leaves it be. On the Traffic map the link alone chooses the box, and a second press on the chosen box clears the
+    // choice; the second press of a double click would do that too, or choose again, as the server has answered or not,
+    // so it does nothing and a double click leaves the box chosen.
     <Link
       href={data.href}
       scroll={false}
@@ -88,6 +105,10 @@ export function WorkloadBox({ id, outside, data, lines }: WorkloadBoxProps) {
       data-workload={id}
       aria-current={data.selected ? 'true' : undefined}
       onClick={(event) => {
+        if (data.opensDrawer === false) {
+          if (event.detail > 1) event.preventDefault();
+          return;
+        }
         if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) drawer?.open(id);
       }}
     >

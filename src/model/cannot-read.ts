@@ -40,7 +40,7 @@ export function cannotReadLines(r: ClusterResources): string[] {
   return [...unreadViewKinds(r), ...(waypointsMatter(r) ? WAYPOINT_KINDS.filter((k) => forbidden(r, k)) : [])].map(cannotReadLine);
 }
 
-/** The lines the Outbound part shows: only for the kinds it rests on, which place no waypoint. */
+/** The lines the Outbound page shows: only for the kinds it rests on, which place no waypoint. */
 export function outboundCannotReadLines(r: ClusterResources): string[] {
   return unreadViewKinds(r).map(cannotReadLine);
 }

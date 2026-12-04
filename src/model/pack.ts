@@ -17,6 +17,21 @@ export interface PositionedFlow extends Omit<Flow, 'nodes'> {
    * join the same two boxes.
    */
   readonly routes: Readonly<Record<string, readonly Point[]>>;
+  /** The blocks of alike workloads, when the layout was given a row's width in boxes; their members' places are inside them. */
+  readonly blocks?: readonly RowsBlock[];
+}
+
+/**
+ * Alike workloads laid out as one box, their boxes in rows inside it. Its place is relative to its members' namespace
+ * frame, as theirs is; its edge is the outline the lines of its members leave from.
+ */
+export interface RowsBlock {
+  readonly id: string;
+  readonly members: readonly string[];
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
 }
 
 /** Roots that lines join, laid out together as the whole map was: their nodes in toFlow's order, children relative to their frames. */
@@ -124,21 +139,34 @@ export function skyline(blocks: readonly Block[], width: number): { readonly pla
 }
 
 /**
- * A namespace with no line as a block: its boxes in rows of up to `columns`, in the order given (by label), each row as
- * tall as its tallest box and each box centred down its row. The boxes' places are relative to the frame.
+ * Boxes of the given heights in rows of up to `columns`, in the order given, each row as tall as its tallest box and each
+ * box centred down its row: the rows' size, and each box's place from their corner.
+ */
+export function boxRows(heights: readonly number[], columns: number): Block & { readonly places: readonly (readonly [number, number])[] } {
+  const c = Math.max(1, Math.min(columns, heights.length));
+  const rows = Array.from({ length: Math.ceil(heights.length / c) }, (_, r) => heights.slice(r * c, (r + 1) * c));
+  const tallest = rows.map((row) => Math.max(...row));
+  const tops = tallest.map((_, r) => tallest.slice(0, r).reduce((sum, h) => sum + h + ROW_GAP, 0));
+  return {
+    width: c * STEP - GAP,
+    height: tallest.reduce((sum, h) => sum + h, 0) + ROW_GAP * Math.max(0, rows.length - 1),
+    places: heights.map((h, i): readonly [number, number] => {
+      const r = Math.floor(i / c);
+      return [(i % c) * STEP, (tops[r] ?? 0) + ((tallest[r] ?? h) - h) / 2];
+    }),
+  };
+}
+
+/**
+ * A namespace with no line as a block: its boxes in rows of up to `columns`, in the order given (by label). The boxes'
+ * places are relative to the frame.
  */
 export function gridBlock(ns: LooseNamespace, columns: number): Block & { readonly boxes: readonly (readonly [number, number])[] } {
-  const c = Math.max(1, Math.min(columns, ns.boxes.length));
-  const rows = Array.from({ length: Math.ceil(ns.boxes.length / c) }, (_, r) => ns.boxes.slice(r * c, (r + 1) * c));
-  const heights = rows.map((row) => Math.max(...row.map((b) => b.height)));
-  const tops = heights.map((_, r) => FRAME_TOP + heights.slice(0, r).reduce((sum, h) => sum + h + ROW_GAP, 0));
+  const rows = boxRows(ns.boxes.map((b) => b.height), columns);
   return {
-    width: Math.max(2 * FRAME_SIDE + c * STEP - GAP, titledWidth(ns.frame.label)),
-    height: FRAME_TOP + heights.reduce((sum, h) => sum + h, 0) + ROW_GAP * Math.max(0, rows.length - 1) + FRAME_SIDE,
-    boxes: ns.boxes.map((b, i): readonly [number, number] => {
-      const r = Math.floor(i / c);
-      return [FRAME_SIDE + (i % c) * STEP, (tops[r] ?? 0) + ((heights[r] ?? b.height) - b.height) / 2];
-    }),
+    width: Math.max(2 * FRAME_SIDE + rows.width, titledWidth(ns.frame.label)),
+    height: FRAME_TOP + rows.height + FRAME_SIDE,
+    boxes: rows.places.map(([x, y]): readonly [number, number] => [FRAME_SIDE + x, FRAME_TOP + y]),
   };
 }
 

@@ -5,6 +5,8 @@ import { MIN_ZOOM } from '@/model/map-height';
 import { MAP_PADDING } from '@/model/pack';
 
 export interface MapBarProps {
+  /** The id of Zoom In, the bar's first control, where Skip the map puts the focus. */
+  readonly zoomInId: string;
   /** Whether the minimap is shown, and the id of what shows it. */
   readonly minimap: boolean;
   readonly minimapId: string;
@@ -21,7 +23,7 @@ const FIT_ALL = { padding: { top: `${MAP_PADDING}px`, right: `${MAP_PADDING}px`,
  * credit only over the canvas's corners, where they covered boxes at the start; here they cover nothing. The zoom
  * buttons keep React Flow's names, which people and journeys already know them by.
  */
-export function MapBar({ minimap, minimapId, onMinimap, onMoved }: MapBarProps) {
+export function MapBar({ zoomInId, minimap, minimapId, onMinimap, onMoved }: MapBarProps) {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   const act = (move: () => Promise<boolean>) => () => {
     onMoved();
@@ -30,7 +32,7 @@ export function MapBar({ minimap, minimapId, onMinimap, onMoved }: MapBarProps) 
   return (
     <div className="map-bar">
       <div className="map-bar-zoom">
-        <button type="button" className="map-bar-icon" aria-label="Zoom In" title="Zoom In" onClick={act(() => zoomIn())}>
+        <button type="button" id={zoomInId} className="map-bar-icon" aria-label="Zoom In" title="Zoom In" onClick={act(() => zoomIn())}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
             <path d="M8 3v10M3 8h10" />
           </svg>

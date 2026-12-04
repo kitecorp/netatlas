@@ -2,8 +2,8 @@ import { FocusHeading } from '@/components/frame/FocusHeading';
 import { Destination } from '@/components/outbound/Destination';
 import { TrafficNote } from '@/components/traffic/TrafficNote';
 import { count } from '@/model/format';
+import { viewHref } from '@/model/menu';
 import { onlyKubescapeText, type ShortList } from '@/model/outbound';
-import { outboundHref } from '@/model/traffic-page';
 import type { TrafficNote as Note } from '@/model/traffic-status';
 
 export interface InternetPanelProps {
@@ -17,12 +17,12 @@ export interface InternetPanelProps {
 
 /**
  * The panel of the map's Internet node, in the drawer: the short form of Outbound, with the destinations called most,
- * how many destinations the policies name and how many only Kubescape saw, and the way to the whole list, Outbound on
- * the Traffic page, which lists those too. The drawer it sits in is named by its heading already, so it names no landmark
+ * how many destinations the policies name and how many only Kubescape saw, and the way to the whole list, the
+ * cluster's Outbound page, which lists those too. The drawer it sits in is named by its heading already, so it names no landmark
  * of its own: a screen reader would meet the same name twice.
  */
 export function InternetPanel({ cluster, list, note, measured, renderedAt }: InternetPanelProps) {
-  const outbound = outboundHref(cluster);
+  const outbound = viewHref('outbound', cluster);
   const onlyKubescape = onlyKubescapeText(list);
   return (
     <div className="drawer-fill">
@@ -61,7 +61,7 @@ export function InternetPanel({ cluster, list, note, measured, renderedAt }: Int
           ) : null}
         </div>
         <a className="button button-link internet-link" href={outbound}>
-          Open Outbound on the Traffic page
+          Open Outbound
         </a>
       </div>
     </div>

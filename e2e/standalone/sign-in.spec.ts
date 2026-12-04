@@ -87,8 +87,9 @@ test('the sign-in page opened with a session goes on to the overview', async ({ 
   await expect(page.getByRole('heading', OVERVIEW_HEADING)).toBeVisible();
 });
 
-// In reading order: after the views and the data sources, Sign out is the last thing the column says.
+// In reading order: after the views, Sign out is the last thing the column says. The data sources are in the header.
 test('Sign out is the last item of the views column', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('navigation', { name: 'Views' })).toHaveText(/Data sources[\s\S]*Sign out\s*$/);
+  await expect(page.getByRole('navigation', { name: 'Views' })).toHaveText(/Sign out\s*$/);
+  await expect(page.getByRole('navigation', { name: 'Views' })).not.toContainText('Data sources');
 });

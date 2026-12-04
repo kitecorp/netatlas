@@ -4,7 +4,7 @@
 // the address of a suggestion's page. observed.ts imports graph.ts, and flow.ts through traffic-flow.ts, so neither
 // can import it without a circle; this module imports none of them.
 
-/** What the Traffic view and a call Kubescape saw both say of a call no policy covers (MARK_WORDS, OBSERVED_WORDS). */
+/** What the Traffic view and a call Kubescape saw both say of a call no policy covers (markWords, OBSERVED_WORDS). */
 export const UNCOVERED_WORDS = 'covered by no policy';
 
 /** How a call Kubescape saw compares with the policies now: the Traffic view's four marks for a seen call. */

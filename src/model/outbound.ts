@@ -1,6 +1,6 @@
-// The rows of Outbound, the last part of the Traffic page: each destination outside the cluster, the workloads that may
-// call it by the network's policies (NetworkPolicies and Cilium's) and by Istio, the workloads that do call it by their
-// own proxies' reports, and the workloads Kubescape saw call it; and the short list the map's Internet node shows.
+// The rows of the Outbound page: each destination outside the cluster, the workloads that may call it by the network's
+// policies (NetworkPolicies and Cilium's) and by Istio, the workloads that do call it by their own proxies' reports, and
+// the workloads Kubescape saw call it; and the short list the map's Internet node shows.
 import { unreadViewKinds } from './cannot-read';
 import { compareText, workloadIdOf, type PodClass } from './classes';
 import { callerOf, destinationOf, workloadIndex, type Caller, type Destination, type WorkloadIndex } from './destinations';

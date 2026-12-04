@@ -39,8 +39,6 @@ const ROUTES: readonly (readonly [route: string, path: string])[] = [
   ['api/clusters/route.ts GET', '/api/clusters'],
   ['api/clusters/route.ts POST', '/api/clusters'],
   ['api/events/route.ts GET', '/api/events?cluster=no-such-cluster'],
-  ['outbound/[cluster]/route.ts GET', '/outbound/no-such-cluster'],
-  ['outbound/route.ts GET', '/outbound'],
 ];
 
 type Handler = (request: NextRequest, ctx: { params: Promise<Record<string, string>> }) => Response | Promise<Response>;

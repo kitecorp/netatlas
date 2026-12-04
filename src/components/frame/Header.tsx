@@ -1,22 +1,26 @@
 import type { ReactNode } from 'react';
+import type { SourceLine } from '@/model/data-sources';
+import { DataSources } from './DataSources';
 import { LiveStatus, type LiveProps } from './LiveStatus';
 import { SearchBox } from './SearchBox';
 
 export interface HeaderProps {
   readonly title: string;
-  /** Absent on the pages with no search, such as the editor and the Traffic page, whose search is in Outbound. */
+  /** Absent where the header has no search: the editor and Traffic have none, and Outbound's is in its page. */
   readonly search?: { readonly value: string; readonly placeholder: string };
   readonly live: LiveProps;
+  /** Where the data comes from, one line per source. */
+  readonly sources: readonly SourceLine[];
   /** Controls after the title, such as the editor's policy picker. */
   readonly children?: ReactNode;
 }
 
 /**
- * The page's title, the search and the live status. The title and the status are held together so that, in a header
- * too narrow for one row, the status stays on the title's row and the controls go under them, rather than the status
- * wrapping onto a row of its own; in a wide header the status still ends the row.
+ * The page's title, the live status, the controls, the search and the data sources. The stylesheet draws the status and
+ * the sources at the end of the title's row, in a narrow header too, with the controls and the search under them. The
+ * sources come last in the document, as they are drawn last, so the keyboard reaches the controls and the search first.
  */
-export function Header({ title, search, live, children }: HeaderProps) {
+export function Header({ title, search, live, sources, children }: HeaderProps) {
   return (
     <header className="header">
       <div className="header-lead">
@@ -25,6 +29,7 @@ export function Header({ title, search, live, children }: HeaderProps) {
       </div>
       {children}
       {search ? <SearchBox value={search.value} placeholder={search.placeholder} /> : <div className="header-gap" />}
+      <DataSources lines={sources} />
     </header>
   );
 }

@@ -2,16 +2,14 @@ import type { ReactNode } from 'react';
 
 /**
  * One cluster's part of a page that lists every cluster, named by its heading, so that each part is a region of the
- * page. Its heading is of level 2 on a page of its own, and of level 3 inside a part of the page, such as Outbound
- * under the Traffic map.
+ * page. The header's title is the page's only heading of level 1, so a cluster's heading is of level 2.
  */
-export function ClusterSection({ cluster, level = 2, children }: { cluster: string; level?: 2 | 3; children: ReactNode }) {
-  const Heading = `h${level}` as const;
+export function ClusterSection({ cluster, children }: { cluster: string; children: ReactNode }) {
   return (
     <section className="section" aria-labelledby={`cluster-${cluster}`}>
-      <Heading className="cluster-title" id={`cluster-${cluster}`}>
+      <h2 className="cluster-title" id={`cluster-${cluster}`}>
         {cluster}
-      </Heading>
+      </h2>
       {children}
     </section>
   );

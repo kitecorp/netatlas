@@ -2,7 +2,8 @@ import type { SignedIn } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { frameOf } from '@/server/views';
 import { Frame, type FrameProps } from './Frame';
-import type { View } from './Nav';
+import { viewHref, type View } from '@/model/menu';
+import type { SpanKey } from '@/model/span';
 
 export interface ChooseClusterProps {
   readonly signedIn: SignedIn;
@@ -14,13 +15,13 @@ export interface ChooseClusterProps {
   readonly renderedAt: string;
 }
 
-/** A link to the view of each cluster, in the registry's order, for a page that asks for one. */
-export function ClusterLinks({ view, names }: { view: View; names: readonly string[] }) {
+/** A link to the view of each cluster, in the registry's order, for a page that asks for one, keeping the time shown. */
+export function ClusterLinks({ view, names, time }: { view: View; names: readonly string[]; time?: SpanKey }) {
   return (
     <ul className="plain-list">
       {names.map((name) => (
         <li key={name}>
-          <a className="mono" href={`/${view}/${encodeURIComponent(name)}`}>
+          <a className="mono" href={viewHref(view, name, time)}>
             {name}
           </a>
         </li>
