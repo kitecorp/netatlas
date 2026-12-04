@@ -2,8 +2,8 @@ apiVersion: v2
 name: netatlas
 description: "Open-source security UI for all your Kubernetes clusters: NetworkPolicies, Istio AuthorizationPolicies, traffic and Kubescape findings."
 type: application
-version: 0.7.0
-appVersion: "0.7.0"
+version: 0.7.1
+appVersion: "0.7.1"
 # Off by default (values.yaml). Helm drops a dependency whose condition is false before it renders anything, with its
 # CRDs and its own subcharts, and passes the values section named after the chart to it, so Kubescape's value names
 # stay as its docs give them.
@@ -15,7 +15,7 @@ dependencies:
 home: https://github.com/kitecorp/netatlas
 # Artifact Hub downloads the icon when it indexes a version and never reads that version again, so the address names the
 # release's tag, as the screenshots do; scripts/release-versions.sh holds it there.
-icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.0/docs/logo/netatlas-icon.svg
+icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.1/docs/logo/netatlas-icon.svg
 sources:
   - https://github.com/kitecorp/netatlas
 keywords:
@@ -64,7 +64,7 @@ annotations:
   # login.type proxy.
   artifacthub.io/images: |
     - name: netatlas
-      image: ghcr.io/kitecorp/netatlas:0.7.0
+      image: ghcr.io/kitecorp/netatlas:0.7.1
       platforms:
         - linux/amd64
         - linux/arm64
@@ -91,28 +91,21 @@ annotations:
       whitelisted: true
   artifacthub.io/screenshots: |
     - title: "Traffic: the calls Istio measured in the last 5 minutes, each marked against the policies"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.0/docs/screenshots/traffic.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.1/docs/screenshots/traffic.png
     - title: "Overview: every cluster in one table, and what needs attention in each"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.0/docs/screenshots/overview.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.1/docs/screenshots/overview.png
     - title: "Policy map: which workload may call which, by NetworkPolicy and by Istio"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.0/docs/screenshots/map.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.1/docs/screenshots/map.png
     - title: "Connections: the calls Kubescape saw, beside what the policies allow"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.0/docs/screenshots/connections.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.1/docs/screenshots/connections.png
     - title: "Suggested NetworkPolicy: Kubescape's policy for one workload, what it would change, and creating it with netatlas's account or your own token"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.0/docs/screenshots/suggestion.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.1/docs/screenshots/suggestion.png
     - title: "Outbound, on the Traffic page: each destination outside the cluster, who may call it and who does"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.0/docs/screenshots/outbound.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.1/docs/screenshots/outbound.png
     - title: "Findings: each workload's vulnerabilities and failed controls from Kubescape, the most severe first in each namespace"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.0/docs/screenshots/findings.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.1/docs/screenshots/findings.png
   artifacthub.io/changes: |
-    - "The Policy map and Traffic have a Full screen button, and Escape leaves full screen"
-    - "The menu, the legend and the groups of a workload's panel fold away, and the browser remembers each choice in a cookie"
-    - "A workload's panel opens as a drawer over the map, so the map keeps its width and stays usable beside it"
-    - "The Policy map packs namespaces with no line between them in rows, and starts large enough to read every name"
-    - "A Grid view lists the workloads by namespace as tiles, and a cluster whose map has no line starts in it"
-    - "A workload that NetworkPolicies restrict both ways, with no rule that leaves it open and no critical or high vulnerability known, has a green box that says restricted both ways"
-    - "The policy editor fits a laptop or a phone window, and what a policy does not cover is a count that unfolds into a list with a filter"
-    - "The header shows a green dot while every cluster answers, and words only when one does not"
+    - "The Policy map keeps its zoom and place when the Grid is shown and the Map again"
   # Kubescape's chart alone: netatlas reads its findings. oauth2-proxy's own chart runs the proxy in a pod of its own,
   # and netatlas takes a person's name only from the oauth2-proxy this chart runs in netatlas's pod.
   artifacthub.io/recommendations: |
