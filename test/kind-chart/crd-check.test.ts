@@ -49,7 +49,7 @@ describe("the chart's check of Kubescape's CRDs, in atlas-b", () => {
     expect([first.status, second.status, messageOf(second.stderr)]).toStrictEqual([
       0,
       1,
-      "Kubescape's CRDs are missing (servicesscanresults.kubescape.io). Helm installs a chart's CRDs only on its first install: apply them first with kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.0/deploy/kubescape-crds.yaml",
+      "Kubescape's CRDs are missing (servicesscanresults.kubescape.io). Helm installs a chart's CRDs only on its first install: apply them first with kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.7.1/deploy/kubescape-crds.yaml",
     ]);
   });
 });

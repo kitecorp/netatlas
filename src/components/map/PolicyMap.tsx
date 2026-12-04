@@ -85,24 +85,46 @@ function boundsOf(flow: PositionedFlow): Rect {
   return { x: left, y: top, width: Math.max(...roots.map((n) => n.x + n.width)) - left, height: Math.max(...roots.map((n) => n.y + n.height)) - top };
 }
 
-/** The width of the element's content, kept current; undefined until the browser has measured it (on the server), and while it is not shown. */
-function useWidth(ref: RefObject<HTMLElement | null>): number | undefined {
-  const [width, setWidth] = useState<number | undefined>(undefined);
+interface Measured {
+  readonly width: number | undefined;
+  readonly shown: boolean;
+}
+
+/**
+ * The width of the element's content, kept current, and whether it is shown. The width is undefined until the browser
+ * has measured the element shown (on the server, and on a page opened in the Grid). A hidden element keeps the width it
+ * was last shown at: the Map hidden behind the Grid stays packed as it was, so the zoom and place the person gave it
+ * still fit it when it is shown again.
+ */
+function useShownWidth(ref: RefObject<HTMLElement | null>): Measured {
+  const [measured, setMeasured] = useState<Measured>({ width: undefined, shown: false });
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry && entry.contentRect.width > 0 ? entry.contentRect.width : undefined));
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? 0;
+      // The same state back when nothing changed, so a size the map already has draws nothing again.
+      setMeasured((m) => {
+        if (width > 0) return m.shown && m.width === width ? m : { width, shown: true };
+        return m.shown ? { width: m.width, shown: false } : m;
+      });
+    });
     observer.observe(el);
     return () => observer.disconnect();
   }, [ref]);
-  return width;
+  return measured;
 }
 
 interface StartViewProps {
   readonly moved: RefObject<boolean>;
   readonly fit: Fit;
   readonly full: boolean;
-  /** The canvas's width as the browser measures it, fractions included, as `100cqw` gives it to the canvas's height. */
+  /**
+   * The canvas's width as the browser measures it, fractions included, as `100cqw` gives it to the canvas's height;
+   * undefined while the map is hidden, so a map the person has not moved is placed at its start again once it is shown.
+   * That placement is what moves a box chosen in the Grid out from under the drawer for such a map: nothing else asks
+   * for that move on the show, so the width must not be passed while the map is hidden.
+   */
   readonly boxWidth: number | undefined;
   readonly bounds: Rect;
   /** Told after each placement, which takes the place of any move made before it. */
@@ -159,8 +181,9 @@ function MapMoves({ onMoved, full, selected, placed }: { readonly onMoved: () =>
     [onMoved, getViewport, setViewport],
   );
   // The drawer opens before the chosen workload comes with the page, so the box moves when either changes, and again
-  // after each placement of the start view (`placed` counts them), which puts the map back where the box may be under
-  // the drawer: a page opened with a workload chosen, or the Map shown again after the Grid.
+  // each time the map is put where the box may be under the drawer (`placed` counts them): after each placement of the
+  // start view, for a page opened with a workload chosen, and when the Map is shown again after the Grid, where a
+  // workload may have been chosen while the map was hidden.
   useEffect(() => {
     if (!domNode || !drawerOpen || selected === undefined) return;
     const frame = requestAnimationFrame(() => {
@@ -288,7 +311,10 @@ function DrawnMap({ name, flow, grouped, packedFor, fit, hrefs, selected, highli
   // In full screen the map fills the room: it is packed and fitted to the room, and the wheel moves it.
   const { full } = useRoom();
   const box = useRef<HTMLDivElement>(null);
-  const boxWidth = useWidth(box);
+  const { width: boxWidth, shown } = useShownWidth(box);
+  // Held in the page alone: the Grid only hides the map, so the zoom and place the person gave it outlast a look at the
+  // Grid, as long as the map's box keeps its width. A resized window, a folded menu or Full screen packs the map again
+  // and starts it at its start view, Map or Grid shown, and so does a reload, where every name is readable.
   const moved = useRef(false);
   const [minimap, setMinimap] = useState(false);
   const minimapId = useId();
@@ -301,11 +327,12 @@ function DrawnMap({ name, flow, grouped, packedFor, fit, hrefs, selected, highli
   useLayoutEffect(() => {
     moved.current = false;
   }, [packFor]);
-  // The next page's server packs for this width. Full screen's width is the room's, not the page's.
+  // The next page's server packs for this width. Full screen's width is the room's, not the page's. A hidden map's width
+  // is the one it was last shown at, which a full screen left while the Grid is shown no longer matches.
   useEffect(() => {
-    if (packFor === undefined || full) return;
+    if (packFor === undefined || full || !shown) return;
     updateChoices((c) => (c.mapWidth === packFor ? c : { ...c, mapWidth: packFor }));
-  }, [packFor, full]);
+  }, [packFor, full, shown]);
   const bounds = boundsOf(drawn);
   const matches = new Set(highlighted);
   const nodes: (WorkloadFlowNode | NamespaceFlowNode | NamespaceTitleFlowNode)[] = drawn.nodes.map((n) => {
@@ -360,6 +387,23 @@ function DrawnMap({ name, flow, grouped, packedFor, fit, hrefs, selected, highli
   }, []);
   const [placed, setPlaced] = useState(0);
   const onPlaced = useCallback(() => setPlaced((n) => n + 1), []);
+  // A map the person moved is shown again where they left it, with no placement of the start view after which the
+  // chosen box comes out from under the drawer, so that move is asked for here, but only when another workload was
+  // chosen or the drawer opened or closed while the map was hidden: a box the person moved under the drawer themselves
+  // stays where they left it. A map not moved is placed at its start when shown, and asking here too could move it
+  // before that placement, which would then never come.
+  const drawerOpen = useDrawer()?.isOpen ?? false;
+  const hiddenWith = useRef<{ readonly selected: string | undefined; readonly drawerOpen: boolean } | undefined>(undefined);
+  useEffect(() => {
+    if (!shown) {
+      // What the drawer showed as the map was hidden; later changes while it stays hidden keep this.
+      hiddenWith.current ??= { selected, drawerOpen };
+      return;
+    }
+    const before = hiddenWith.current;
+    hiddenWith.current = undefined;
+    if (before && moved.current && (before.selected !== selected || before.drawerOpen !== drawerOpen)) onPlaced();
+  }, [shown, selected, drawerOpen, onPlaced]);
   return (
     <div className="map-box" ref={box}>
       {/* The bar under the canvas reaches the map through this provider. It starts with the nodes, as React Flow's own
@@ -397,7 +441,9 @@ function DrawnMap({ name, flow, grouped, packedFor, fit, hrefs, selected, highli
               if (event) moved.current = true;
             }}
           >
-            <StartView moved={moved} fit={fit} full={full} boxWidth={boxWidth} bounds={bounds} onPlaced={onPlaced} />
+            {/* No width while hidden: for a map nobody moved, the start placement on the show is the only thing that
+                moves a box chosen in the Grid out from under the drawer. */}
+            <StartView moved={moved} fit={fit} full={full} boxWidth={shown ? boxWidth : undefined} bounds={bounds} onPlaced={onPlaced} />
             <MapMoves onMoved={onMoved} full={full} selected={selected} placed={placed} />
             <MinimapPart id={minimapId} open={minimap} onMoved={onMoved} />
           </ReactFlow>

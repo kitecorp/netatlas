@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ensureManyWorkloads, MANY_NAMESPACE, removeManyWorkloads } from './many-workloads';
-import { coveredAtStart, enterFullScreen, layoutCookie, openSettled, pageWidths, setLayoutCookie, settled, underDrawer, WIDE } from './map';
+import { coveredAtStart, enterFullScreen, layoutCookie, openSettled, pageWidths, placeOnCanvas, setLayoutCookie, settled, underDrawer, WIDE } from './map';
 
 // Two views of one cluster's map: the Map, its boxes and lines, and the Grid, its workloads as tiles by namespace. A
 // cluster whose map has a line starts in the Map and one with none in the Grid, until the person picks one for it.
@@ -32,6 +32,57 @@ async function expectView(page: Page, name: 'Map' | 'Grid'): Promise<void> {
 /** The visible workload links, the Internet's left out: what the toolbar's workloads count counts. */
 const drawnWorkloads = (page: Page) =>
   page.locator('a[data-workload]').evaluateAll((links) => links.filter((l) => l.getClientRects().length > 0 && l.getAttribute('data-workload') !== 'outside').length);
+
+type Place = Awaited<ReturnType<typeof placeOnCanvas>>;
+
+/** A whole number of pixels. A rounded small negative is -0, which a literal 0 does not equal, so 0 is added. */
+const whole = (n: number) => Math.round(n) + 0;
+
+/** How a box's width and place on the canvas changed from `before` to `after`, in whole CSS pixels. */
+const change = (before: Place, after: Place) => ({ width: whole(after.width - before.width), left: whole(after.x - before.x), top: whole(after.y - before.y) });
+
+/** How many times wider a box is drawn now than at `start`, to two decimals: the zoom the map gained. */
+const zoomSince = (start: Place, now: Place) => Math.round((now.width / start.width) * 100) / 100;
+
+/**
+ * Presses the bar's Zoom In once and waits until the box of `id` is drawn 1.2 times as wide as at `start`. React Flow's
+ * Zoom In scales by 1.2 at once, with no animation (zoomIn in @xyflow/react 12.12.1), and the map starts at 100% or less
+ * with 200% the most (PolicyMap.tsx), so one press is never cut short.
+ */
+async function zoomInOnce(page: Page, id: string, start: Place): Promise<void> {
+  await page.getByRole('button', { name: 'Zoom In', exact: true }).click();
+  await expect.poll(async () => zoomSince(start, await placeOnCanvas(page, id))).toBe(1.2);
+}
+
+/**
+ * Moves the map as a person at the keyboard does: ArrowLeft and ArrowUp on cart's focused box, each of which shows 80 px
+ * more of the map on its side (PolicyMap.tsx), so cart's box moves 80 px right and 80 px down. The focus alone may move
+ * the map to bring the box into sight, so the place is read after it settles.
+ */
+async function moveWithArrows(page: Page): Promise<void> {
+  await page.getByRole('link', { name: /^cart\b/ }).focus();
+  await settled(page);
+  const before = await placeOnCanvas(page, CART);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(async () => {
+    const now = await placeOnCanvas(page, CART);
+    return { x: whole(now.x - before.x), y: whole(now.y - before.y) };
+  }).toStrictEqual({ x: 80, y: 80 });
+  await settled(page);
+}
+
+/**
+ * Shows the Grid, then the Map again, and waits until the map holds still. A Map shown again is first drawn where it was
+ * left and then measured and placed, so nothing is measured on it until it has settled.
+ */
+async function toGridAndBack(page: Page): Promise<void> {
+  await viewButton(page, 'Grid').click();
+  await expectView(page, 'Grid');
+  await viewButton(page, 'Map').click();
+  await expectView(page, 'Map');
+  await settled(page);
+}
 
 /** The toolbar's count of workloads, `<n> workloads`, the first such count on the page. */
 async function countedWorkloads(page: Page): Promise<number> {
@@ -122,6 +173,109 @@ test.describe('the View switch and the Grid', () => {
       await expectView(page, 'Grid');
 
       await expect(page.getByText('No namespace is shown. Open Namespaces to show one.', { exact: true }).filter({ visible: true })).toHaveCount(1);
+    });
+  });
+
+  // The zoom and the place the person gave the map are kept while the page is open, so a look at the Grid does not
+  // undo them. They are kept in the page alone: a reload starts at the start view, which fits every name.
+  test.describe("the Map's zoom and place across the switch", () => {
+    test('after Zoom In and a move, Grid and then Map show the map at the same zoom and place', async ({ page }) => {
+      await openSettled(page, ATLAS_B, WIDE);
+      const start = await placeOnCanvas(page, CART);
+      await zoomInOnce(page, CART, start);
+      await moveWithArrows(page);
+      const before = await placeOnCanvas(page, CART);
+
+      await toGridAndBack(page);
+
+      expect(change(before, await placeOnCanvas(page, CART))).toStrictEqual({ width: 0, left: 0, top: 0 });
+    });
+
+    test('a map nobody zoomed or moved shows at its start view after Grid and then Map', async ({ page }) => {
+      await openSettled(page, ATLAS_B, WIDE);
+      const start = await placeOnCanvas(page, CART);
+
+      await toGridAndBack(page);
+
+      expect(change(start, await placeOnCanvas(page, CART))).toStrictEqual({ width: 0, left: 0, top: 0 });
+    });
+
+    // The drawer opens while the Map is hidden; shown again, the map keeps its zoom and moves server's box out from under it.
+    test("a zoomed map keeps its zoom after server's tile in the Grid and then Map, with server's box beside the drawer", async ({ page }) => {
+      await openSettled(page, ATLAS_B, WIDE);
+      const start = await placeOnCanvas(page, SERVER);
+      await zoomInOnce(page, SERVER, start);
+
+      await viewButton(page, 'Grid').click();
+      await expectView(page, 'Grid');
+      await shownLink(page, SERVER).click();
+      await expect(page.getByRole('complementary', { name: 'server', exact: true })).toBeVisible();
+      await viewButton(page, 'Map').click();
+      await expectView(page, 'Map');
+      await settled(page);
+      await expect.poll(() => underDrawer(page, SERVER)).toBe(0);
+
+      expect([zoomSince(start, await placeOnCanvas(page, SERVER)), await underDrawer(page, SERVER)]).toStrictEqual([1.2, 0]);
+    });
+
+    // Nothing chosen and nothing zoomed: the Map was shown before the tile was chosen, and is placed at its start again
+    // when shown, which is what brings server's box out from under the drawer.
+    test("a map nobody zoomed shows at its start zoom after server's tile in the Grid and then Map, with server's box beside the drawer", async ({ page }) => {
+      await openSettled(page, ATLAS_B, WIDE);
+      const start = await placeOnCanvas(page, SERVER);
+
+      await viewButton(page, 'Grid').click();
+      await expectView(page, 'Grid');
+      await shownLink(page, SERVER).click();
+      await expect(page.getByRole('complementary', { name: 'server', exact: true })).toBeVisible();
+      await viewButton(page, 'Map').click();
+      await expectView(page, 'Map');
+      await settled(page);
+      await expect.poll(() => underDrawer(page, SERVER)).toBe(0);
+
+      expect([zoomSince(start, await placeOnCanvas(page, SERVER)), await underDrawer(page, SERVER)]).toStrictEqual([1, 0]);
+    });
+
+    // The page opens with server chosen, so its box is moved to 24 px left of the drawer (the room keep-in-sight.ts
+    // leaves); ArrowLeft then moves the map 80 px right, and the box reaches 56 px under the drawer. Nothing changed
+    // while the Grid was shown, so the map comes back where the person left it, box under the drawer and all.
+    test('a map moved so that the chosen box reaches under the drawer comes back at the same place after Grid and then Map', async ({ page }) => {
+      await openSettled(page, `${ATLAS_B}?w=${SERVER}`, WIDE);
+      await expect.poll(() => underDrawer(page, SERVER)).toBe(0);
+      await shownLink(page, SERVER).focus();
+      await settled(page);
+      const focused = await placeOnCanvas(page, SERVER);
+      await page.keyboard.press('ArrowLeft');
+      await expect.poll(async () => {
+        const now = await placeOnCanvas(page, SERVER);
+        return [{ x: whole(now.x - focused.x), y: whole(now.y - focused.y) }, whole(await underDrawer(page, SERVER))];
+      }).toStrictEqual([{ x: 80, y: 0 }, 56]);
+      await settled(page);
+      const before = await placeOnCanvas(page, SERVER);
+
+      await toGridAndBack(page);
+
+      expect(change(before, await placeOnCanvas(page, SERVER))).toStrictEqual({ width: 0, left: 0, top: 0 });
+    });
+
+    test('a reload after the switch starts the map at its start view, and the layout cookie holds no zoom or place', async ({ page, context }) => {
+      await openSettled(page, ATLAS_B, WIDE);
+      const start = await placeOnCanvas(page, CART);
+      await zoomInOnce(page, CART, start);
+      await moveWithArrows(page);
+      await toGridAndBack(page);
+      // The press on Map writes the view to the cookie: what the visit wrote there is read after that write.
+      await expect.poll(async () => new URLSearchParams((await layoutCookie(context)) ?? '').get('view.atlas-b')).toBe('map');
+
+      const started = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/events');
+      await page.reload();
+      await started;
+      await settled(page);
+
+      // Every key the cookie holds, in the order netatlas writes them: the legend's folds, the width the map was packed
+      // for and atlas-b's view.
+      const keys = [...new URLSearchParams((await layoutCookie(context)) ?? '').keys()];
+      expect([change(start, await placeOnCanvas(page, CART)), keys]).toStrictEqual([{ width: 0, left: 0, top: 0 }, ['legend', 'legendFull', 'mapWidth', 'view.atlas-b']]);
     });
   });
 

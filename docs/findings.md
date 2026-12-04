@@ -8,7 +8,7 @@ The Findings view shows what Kubescape found in each workload of a cluster: the 
 
 Kubescape is a separate project, which netatlas's chart can install for you in each cluster you want findings for: turn it on there first ([Kubescape](kubescape.md)). This section installs it with Kubescape's own chart instead, for a cluster that keeps a Kubescape of its own. A cluster without Kubescape shows `Kubescape is not installed in this cluster` on its Findings page, with a link to this section.
 
-netatlas 0.7.0 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
+netatlas 0.7.1 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
 
 ### The values
 
@@ -192,7 +192,7 @@ Apply them the way you set the access up. Each way needs its own command, and ea
 - A cluster read with a token (`login.type: token`): if you installed netatlas's chart in access mode in that cluster, upgrade that release:
 
   ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.7.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.7.1 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
   ```
 
   The upgrade ends the token an earlier release made in the Secret `netatlas-token`. If netatlas reads the cluster with a copy of it, list the cluster with a token of your own making, or with `clusters[].login.type: added` and add it on the page ([A cluster read with a token](clusters.md#a-cluster-read-with-a-token)).
@@ -200,7 +200,7 @@ Apply them the way you set the access up. Each way needs its own command, and ea
 - A cluster read with an EKS access entry (`login.type: eks`): install or upgrade netatlas's chart in access mode in that cluster. It binds its ClusterRole to the group `netatlas.dev:netatlas`, which the access entry maps netatlas's IAM role to ([EKS](eks.md#access-in-each-cluster)). A cluster that the Terraform example of 0.3.1 or earlier set up follows [A cluster set up with an earlier example](eks.md#a-cluster-set-up-with-an-earlier-example) first.
 
   ```sh
-  helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.7.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true --reset-then-reuse-values
+  helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.7.1 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true --reset-then-reuse-values
   ```
 
   The page leaves out `--set access.writer=true` for a netatlas in mode viewer, which applies nothing there. It shows this command, which installs the chart where it is missing, only for a cluster read through an EKS access entry, whose access comes from that chart: a cluster of another login may never have had it.
@@ -210,7 +210,7 @@ Apply them the way you set the access up. Each way needs its own command, and ea
 - The cluster netatlas runs in (`login.type: inCluster`): upgrade its chart. Here `<cluster-to-read>` is that cluster.
 
   ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.7.0 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.7.1 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values
   ```
 
 The rules are the same for all of them. They are the last three rules of [reader-rules.yaml](../charts/netatlas/files/reader-rules.yaml), and [The role](traffic.md#the-role) lists everything the role grants.

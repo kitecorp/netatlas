@@ -1,6 +1,6 @@
 # What netatlas does not do yet
 
-netatlas 0.7.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It shows the network policies of your clusters, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
+netatlas 0.7.1 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It shows the network policies of your clusters, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
 
 ## Signing in and adding clusters
 
@@ -59,7 +59,6 @@ netatlas 0.7.0 signs people in with a password or through your identity provider
 - A cluster where no enforcer is found still shows green boxes, while its Overview warns that the policies may do nothing.
 - Pods on the host's network are not told apart, and most network plugins do not apply policies to them.
 - A link that opens a workload's panel cannot close it with scripts off.
-- Going from Map to Grid and back puts the map at its start.
 - A workload whose pods differ: netatlas reads each layer across all the workload's pods, so a workload can read as open when one pod is open on the network and another in Istio.
 - Istio's tunnel port 15008 in the NetworkPolicy check ([kitecorp/netatlas#79](https://github.com/kitecorp/netatlas/issues/79)). In ambient mode, Istio carries a call to a pod through port 15008, so a NetworkPolicy that restricts the pod's ingress must admit that port for a caller in ambient mode to get in, and so must one on a pod with a sidecar that such a caller calls ([Istio: Ambient and Kubernetes NetworkPolicy](https://istio.io/latest/docs/ambient/usage/networkpolicy/)). netatlas does not check that port, so a policy that admits a call's port and not 15008 reads as letting such a caller in, on the Policy map and on the Traffic page.
 
