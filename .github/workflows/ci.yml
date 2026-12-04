@@ -456,11 +456,15 @@ jobs:
           path: playwright-report/
           if-no-files-found: ignore
 
-  # Kubescape's real node agent, in a kind cluster of its own with the chart installed in access mode, and what netatlas
-  # relies on in what it records. Docker Desktop's kernel cannot run the agent, so this runs only here.
+  # Kubescape's real node agent and vulnerability scan, in a kind cluster of its own with the chart installed in access
+  # mode, and what netatlas relies on in what they record. Docker Desktop's kernel cannot run the agent, so this runs only
+  # here.
   node-agent:
     runs-on: netatlas-arm64
-    timeout-minutes: 30
+    # A green run took about 9 minutes before the scan; the scan adds the database's download and a wait of up to 15
+    # minutes for a summary with a loaded list. The limit sits well above both, so a run that reaches the script's own
+    # limit prints its reason before GitHub cancels the job.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -481,18 +485,19 @@ jobs:
           cache: npm
       - run: npm ci
       - run: bash scripts/e2e/node-agent.sh "$RUNNER_TEMP/node-agent-records"
-      # In the job's log, not the artifact, which holds only the profiles. It runs on every result, a timeout's too
-      # (which GitHub counts as cancelled), because a green run's lines are what show which pods the agent recorded. A step
-      # before the script, or the script before it made the cluster or installed the chart, can be what failed, so the
-      # script prints what exists, says what does not and exits 0: a red step here would sit beside the step that failed
-      # and read as a second failure. Its kubectl calls wait for an API server that may have stopped answering, the very
-      # case it runs for, so it has a time limit of its own, well above the second it took on the pool.
+      # In the job's log, not the artifact, which holds only what the tests saved. It runs on every result, a timeout's
+      # too (which GitHub counts as cancelled), because a green run's lines are what show which pods the agent recorded.
+      # A step before the script, or the script before it made the cluster or installed the chart, can be what failed, so
+      # the script prints what exists, says what does not and exits 0: a red step here would sit beside the step that
+      # failed and read as a second failure. Its kubectl calls wait for an API server that may have stopped answering,
+      # the very case it runs for, so it has a time limit of its own, well above the second it took on the pool.
       - name: What the node agent saw
         if: failure() || cancelled() || success()
         timeout-minutes: 5
         run: bash scripts/e2e/node-agent-report.sh
-      # The profiles of the meshed pod and of the init container that the tests saved, for a person to read. The
-      # repository is public, and so is the artifact.
+      # What the tests saved, for a person to read: the profiles of the meshed pod and of the init container, and the
+      # vulnerability summary of starter's fortio with the filtered manifest it names as its loaded list. The repository
+      # is public, and so is the artifact.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() || cancelled() || success()
         with:

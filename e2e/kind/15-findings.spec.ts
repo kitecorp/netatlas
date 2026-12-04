@@ -1,16 +1,19 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { rowCells } from './tables';
 import { deleteUnreadable, writeUnreadable } from './unreadable';
 
-// atlas-b's results are the fixtures scripts/e2e/kubescape.sh writes; atlas-a has no Kubescape. The first
-// Kubescape read runs when netatlas starts and the next 60 s later, so the first assertion on each page
-// waits up to 90 s. The scan times are read in UTC, as the fixtures write them.
+// atlas-b's results are the fixtures scripts/e2e/kubescape.sh writes; atlas-a has no Kubescape. recommender's summary
+// is the example the script writes after them, with loaded counts of 8 high and 2 medium; every other summary has no
+// loaded list, as a scan without relevancy writes it. The first Kubescape read runs when netatlas starts and the next
+// 60 s later, so the first assertion on each page waits up to 90 s. The scan times are read in UTC, as the fixtures
+// write them.
 test.use({ timezoneId: 'UTC' });
 
-/** The cells of the row whose text starts with `name`, the one that heads it among them, in order: a workload's or an Other resource's. */
-const row = (page: Page, name: string) => {
-  const r = page.getByRole('row', { name: new RegExp(`^${name}\\b`) });
-  return r.getByRole('rowheader').or(r.getByRole('cell'));
-};
+/** What Loaded means, under the Findings table. */
+const LOADED_LEGEND = 'Loaded: vulnerabilities in a package with a file at a path the container ran or opened while Kubescape learned it. A package not used then may still be used later.';
+
+/** The reason under the table for a workload whose loaded counts Kubescape did not give. */
+const NOT_KNOWN_NOTE = 'not known: Kubescape gave no loaded counts for a container of the workload.';
 
 test('Findings asks for a cluster', async ({ page }) => {
   await page.goto('/findings');
@@ -20,11 +23,18 @@ test('Findings asks for a cluster', async ({ page }) => {
 test("atlas-b's workloads with their findings", async ({ page }) => {
   await page.goto('/findings/atlas-b');
   await expect(page.getByText('Kubescape · newest scan 14:53')).toBeVisible({ timeout: 90_000 });
-  await expect(row(page, 'recommender')).toHaveText(['recommender', 'Deployment', 'open', '0', '9', '3', '0', '13:53', '0', '9', '10', '6', '13:57']);
-  await expect(row(page, 'postgres')).toHaveText(['postgres', 'Deployment', '', '0', '0', '0', '0', '13:53', '0', '8', '8', '6', '14:53']);
-  await expect(row(page, 'cart')).toHaveText(['cart', 'Deployment', '', 'not scanned', '0', '8', '8', '6', '14:52']);
+  // Loaded follows the vulnerabilities' scan time: recommender's critical and high in its loaded packages, and postgres's
+  // word alone, since its summary names no loaded list.
+  await expect(rowCells(page, 'recommender')).toHaveText(['recommender', 'Deployment', 'open', '0', '9', '3', '0', '13:53', '0 · 8', '0', '9', '10', '6', '13:57']);
+  await expect(rowCells(page, 'postgres')).toHaveText(['postgres', 'Deployment', '', '0', '0', '0', '0', '13:53', 'not known', '0', '8', '8', '6', '14:53']);
+  await expect(rowCells(page, 'cart')).toHaveText(['cart', 'Deployment', '', 'not scanned', 'not scanned', '0', '8', '8', '6', '14:52']);
   // kind's local-path-storage namespace has no NetworkPolicy, so its provisioner is open.
-  await expect(row(page, 'local-path-provisioner')).toHaveText(['local-path-provisioner', 'Deployment', 'open', 'not scanned', 'not scanned']);
+  await expect(rowCells(page, 'local-path-provisioner')).toHaveText(['local-path-provisioner', 'Deployment', 'open', 'not scanned', 'not scanned', 'not scanned']);
+  // Under the table, what Loaded means, then the reason for the one unknown state the rows show, said once. No profile
+  // of atlas-b still learns, so nothing reads not known yet.
+  await expect(page.getByText(LOADED_LEGEND, { exact: true })).toBeVisible();
+  await expect(page.getByText(NOT_KNOWN_NOTE, { exact: true })).toHaveCount(1);
+  await expect(page.getByText(/^not known yet: /)).toHaveCount(0);
   // The workload's name heads its row, so a screen reader names it with each count.
   await expect(page.getByRole('row', { name: /^recommender\b/ }).getByRole('rowheader')).toHaveText('recommender');
 });
@@ -73,7 +83,7 @@ test('the link from the Overview keeps the open and vulnerable only', async ({ p
 
 test('Other resources list the RBAC record by its binding', async ({ page }) => {
   await page.goto('/findings/atlas-b?tab=other');
-  await expect(row(page, 'ServiceAccount')).toHaveText(['ServiceAccount', 'istio-system', 'istiod', 'role istio-system/istiod, binding istio-system/istiod', '0', '1', '3', '0', '13:49'], {
+  await expect(rowCells(page, 'ServiceAccount')).toHaveText(['ServiceAccount', 'istio-system', 'istiod', 'role istio-system/istiod, binding istio-system/istiod', '0', '1', '3', '0', '13:49'], {
     timeout: 90_000,
   });
 });
@@ -90,8 +100,9 @@ test('a result netatlas cannot read is listed with its reason, and its row and i
     await page.getByText('Which results, and why').click();
     await expect(page.getByText('shop/deployment-recommender-app-unreadable (vulnerabilities): it has no kubescape.io/timestamp annotation in seconds')).toBeVisible();
     await expect(page.getByRole('link', { name: 'When Kubescape cannot be read' })).toHaveAttribute('href', 'https://netatlas.dev/docs/findings.html#when-kubescape-cannot-be-read');
-    await expect(row(page, 'recommender')).toHaveText(['recommender', 'Deployment', 'open', 'cannot read', '0', '9', '10', '6', '13:57']);
-    await page.goto('/findings/atlas-b/shop/Deployment/recommender');
+    // Loaded is read from the same result, so it cannot be read either.
+    await expect(rowCells(page, 'recommender')).toHaveText(['recommender', 'Deployment', 'open', 'cannot read', 'cannot read', '0', '9', '10', '6', '13:57']);
+    await page.goto('/workloads/atlas-b/shop/Deployment/recommender/findings');
     await expect(page.getByRole('region', { name: 'Containers', exact: true }).getByText('cannot read')).toBeVisible();
   } finally {
     deleteUnreadable();

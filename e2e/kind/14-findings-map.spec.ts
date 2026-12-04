@@ -18,7 +18,7 @@ test('the Policy map marks the open and vulnerable, and its panel shows the find
   const block = page.getByRole('region', { name: 'Findings' });
   await expect(block).toContainText('Vulnerabilities: 0 critical, 9 high');
   await expect(block).toContainText('Failed controls: 0 critical, 9 high');
-  await expect(block.getByRole('link', { name: 'All findings of recommender' })).toHaveAttribute('href', '/findings/atlas-b/shop/Deployment/recommender');
+  await expect(block.getByRole('link', { name: 'All findings of recommender' })).toHaveAttribute('href', '/workloads/atlas-b/shop/Deployment/recommender/findings');
 });
 
 // atlas-a has no Kubescape, so no workload can carry the mark, and both legends say why instead of explaining it.

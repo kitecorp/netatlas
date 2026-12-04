@@ -6,7 +6,7 @@ recorded = '2026-12-04'
 seconds = 11
 
 [netatlas-demo]
-seconds = 72
+seconds = 84
 
 [outbound]
 seconds = 9
@@ -19,3 +19,6 @@ seconds = 31
 
 [traffic]
 seconds = 11
+
+[workloads]
+seconds = 12

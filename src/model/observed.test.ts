@@ -49,6 +49,7 @@ import {
   emptyCallsText,
   initWithoutRecordSentence,
   judgeObserved,
+  learningContainers,
   NO_RECORD,
   NONE_SEEN,
   notRecordedSentence,
@@ -303,6 +304,41 @@ it.each<[string, Parameters<typeof emptyCallsText>[0], string]>([
   ['a record that started late', { kind: 'started-late' }, 'None seen while Kubescape learned.'],
   ['no record', { kind: 'no-record' }, "None in other workloads' records."],
 ])('what an empty list of calls says %#: %s', (_name, state, expected) => expect(emptyCallsText(state)).toBe(expected));
+
+// Kubescape gives loaded counts only for a container it learned from its start, so only such a container still learning
+// will get them: one it started watching late never does.
+describe('the containers still learning from their start', () => {
+  rows([
+    {
+      name: 'a container learning from its start, and one learning that started late',
+      actual: () => {
+        const records = replacing(
+          replacing(TRAFFIC_RECORDS, RECORDS.clientToServer, complete(withStatus(RECORDS.clientToServer, 'ready'))),
+          RECORDS.clientOutsideTcp,
+          withStatus(RECORDS.clientOutsideTcp, 'ready'),
+        );
+        const r = trafficResources();
+        return learningContainers(r, clusterGraph(r), dataOf(records));
+      },
+      expected: new Map([[client, new Set(['to-server'])]]),
+    },
+    {
+      // Kubescape writes initializing before its first save of the profile, and it is learning then as with ready.
+      name: 'a container Kubescape has just started to learn from its start',
+      actual: () => {
+        const records = replacing(TRAFFIC_RECORDS, RECORDS.server, complete(withStatus(RECORDS.server, 'initializing')));
+        const r = trafficResources();
+        return learningContainers(r, clusterGraph(r), dataOf(records));
+      },
+      expected: new Map([[server, new Set(['server'])]]),
+    },
+    {
+      name: 'no connections read',
+      actual: () => learningContainers(trafficResources(), clusterGraph(trafficResources()), undefined),
+      expected: new Map(),
+    },
+  ]);
+});
 
 describe('records netatlas could not read that name no workload it shows', () => {
   /** The model of run 3's records with late's that are given read in place of theirs, while late runs no pod. */

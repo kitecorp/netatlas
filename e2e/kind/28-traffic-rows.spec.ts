@@ -1,8 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { SHORT } from './frame';
 import { countRefreshes, layoutCookie, leastNameSize, openSettled, placeOnCanvas, placeOnMap, settled, THREE_REFRESHES, WIDE } from './map';
-import { FIGURES_WAIT } from './traffic';
-import { CALLERS, ensureTrafficRows, removeTrafficRows, ROWS_NAMESPACE } from './traffic-rows';
+import { CALLER_RATES_WAIT, CALLERS, ensureTrafficRows, removeTrafficRows, ROWS_NAMESPACE } from './traffic-rows';
 
 // Six alike callers of server in the namespace rows of atlas-b, more than the five boxes a row of the Traffic map holds
 // at 1440 px: the map stands them in two rows, five and one, and draws one line from their block to server in place of
@@ -45,18 +44,34 @@ async function laidOutPlaces(page: Page): Promise<Record<string, { readonly x: n
   return places;
 }
 
+/**
+ * How long, once Prometheus holds every caller's rate (ensureTrafficRows), the page may take to draw the line of all six:
+ * netatlas asks Prometheus 30 s after its last poll ended (TRAFFIC_INTERVAL_MS, src/server/sources/prometheus.ts),
+ * which may have taken up to its queries' 10 s limit (TIMEOUT_MS, src/server/sources/prometheus-client.ts), and the poll
+ * that reads the rates up to 10 s more, 50 s; the page then renders again at most 2 s after the change (REFRESH_MS,
+ * src/components/frame/LiveStatus.tsx) and fetches its render, bounded at 5 s: 57 s. The margin, 18 s, about a third,
+ * is for a battery that loads the cluster. A fresh netatlas adds nothing: it polls at once when it starts, long before
+ * this journey. FIGURES_WAIT's 60 s is for figures Prometheus already holds, and is too short for callers just made.
+ */
+const NEW_CALLERS_FIGURES_WAIT = 75_000;
+
+// The page's wait, with the time a test of this file takes besides it, as the default 90 s holds 60 s of such a wait.
+test.describe.configure({ timeout: NEW_CALLERS_FIGURES_WAIT + 30_000 });
+
 /** Opens atlas-b's Traffic map at 1440 by 900 once the callers' figures are drawn on their block's line. */
 async function openWithRows(page: Page): Promise<void> {
   await openSettled(page, PATH, WIDE);
-  await expect(bundled(page)).toHaveCount(1, { timeout: FIGURES_WAIT });
+  // Only the line for all six: a line for fewer callers is named by their count, so it does not match.
+  await expect(bundled(page)).toHaveCount(1, { timeout: NEW_CALLERS_FIGURES_WAIT });
   await settled(page);
 }
 
 test.describe('six alike callers on the Traffic map', () => {
-  test.beforeAll(() => {
-    // Making six pods with sidecars and waiting until each is available takes up to the fixture's 180 s wait.
-    test.setTimeout(240_000);
-    ensureTrafficRows();
+  test.beforeAll(async () => {
+    // Making six pods with sidecars and waiting until each is available takes up to the fixture's 180 s wait, and
+    // Prometheus then up to CALLER_RATES_WAIT to hold their rates.
+    test.setTimeout(240_000 + CALLER_RATES_WAIT);
+    await ensureTrafficRows();
   });
 
   test.afterAll(() => {
@@ -120,9 +135,10 @@ test.describe('six alike callers on the Traffic map', () => {
   // To tell the two apart the page's change stream (/api/events) is held, so no live refresh can come until it is let
   // go. What the map must reach is read from a second browser that sends the width from the start.
   test('in a browser seen for the first time, at 1008 by 457, the rows are laid out for the window at load, and a live refresh moves no box', async ({ page, context, browser, baseURL }) => {
-    test.setTimeout(FIGURES_WAIT + THREE_REFRESHES + 90_000);
-    // The callers are folded into rows only once their calls are measured: the server's own render says so first.
-    await expect.poll(async () => (await page.request.get(PATH)).text(), { timeout: FIGURES_WAIT }).toContain('From 6 workloads of rows to server, ');
+    test.setTimeout(NEW_CALLERS_FIGURES_WAIT + THREE_REFRESHES + 90_000);
+    // The callers are folded into rows only once their calls are measured: the server's own render says so first, by the
+    // same time the map's line needs.
+    await expect.poll(async () => (await page.request.get(PATH)).text(), { timeout: NEW_CALLERS_FIGURES_WAIT }).toContain('From 6 workloads of rows to server, ');
 
     let release = () => {};
     const released = new Promise<void>((resolve) => {

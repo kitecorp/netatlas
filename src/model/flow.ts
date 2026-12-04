@@ -10,6 +10,7 @@ import { readableNames } from './readable-names';
 import { restrictedState } from './restricted';
 import { addressWith, firstValue } from './span';
 import type { TrafficMark } from './traffic';
+import type { WatchedKind } from './types';
 
 // The address helpers live with the times, since every link they write applies the rule for a time; the pages read them
 // from here too.
@@ -183,12 +184,14 @@ export function meshSub(w: WorkloadNode): string {
 
 const KIND_TEXT = { networkpolicy: 'a NetworkPolicy', cilium: 'a Cilium policy', istio: 'an Istio AuthorizationPolicy' } as const;
 
-/** What a workload's box says under its name; a policy kind netatlas may not read is never "no policy". */
-function subOf(w: WorkloadNode): string {
-  const pods = count(w.pods, 'pod', 'pods');
-  if (w.policies.length) return `${pods} · ${count(w.policies.length, 'policy', 'policies')}`;
-  return `${pods} · ${w.noPolicy ? 'no policy' : 'cannot read its policies'}`;
+/** A workload's policies in a few words: `2 policies`, or none; a policy kind netatlas may not read is never "no policy". */
+export function policiesText(w: WorkloadNode): string {
+  if (w.policies.length) return count(w.policies.length, 'policy', 'policies');
+  return w.noPolicy ? 'no policy' : 'cannot read its policies';
 }
+
+/** What a workload's box says under its name. */
+const subOf = (w: WorkloadNode): string => `${count(w.pods, 'pod', 'pods')} · ${policiesText(w)}`;
 
 /**
  * A rule with no peers allows anything on its ports; the map marks it on the workload instead of
@@ -211,6 +214,18 @@ function marksOf(w: WorkloadNode): string[] {
   const joined = (m: string) => (refusers ? `${m}${w.exceptWaypoint ? ' that' : ''} ${refusers}` : m);
   const ingress = w.ingressOpen ? [joined(caller)] : peerless('ingress', caller).map((m) => (refusers ? `${m} that ${refusers}` : m));
   return [...ingress, ...(w.egressOpen ? ['may call anything'] : peerless('egress', 'may call anything'))];
+}
+
+/**
+ * A workload's marks, as its box on the map and its row on the Workloads page show them. A workload restricted both
+ * ways has nothing loose to mark, so its one mark says how it is restricted. The vulnerable mark is about the
+ * workload, not its policies, so it stays last.
+ */
+export function workloadMarks(w: WorkloadNode, vulnerable: boolean, unreadable: readonly WatchedKind[]): readonly string[] {
+  const state = restrictedState(w, vulnerable, unreadable);
+  if (state === 'restricted') return [RESTRICTED_MARK];
+  if (state === 'vulnerable') return [RESTRICTED_VULNERABLE_MARK];
+  return [...marksOf(w), ...(w.cannotTell.length ? [NOT_ALL_EVALUATED_MARK] : []), ...(w.open && vulnerable ? [VULNERABLE_MARK] : [])];
 }
 
 /** What the map draws of what Kubescape saw: observedModel's lines, and the addresses outside that a line to the Internet stands for. */
@@ -266,14 +281,7 @@ export function toFlow(g: ClusterGraph, o: FlowOptions, observed?: ObservedLines
     ...n.workloads.map((w): FlowNode => {
       const vulnerable = o.vulnerable?.has(w.id) ?? false;
       const state = restrictedState(w, vulnerable, g.unreadable);
-      // A workload restricted both ways has nothing loose to mark, so its one mark says how it is restricted.
-      // The vulnerable mark is about the workload, not its policies, so it stays last.
-      const marks =
-        state === 'restricted'
-          ? [RESTRICTED_MARK]
-          : state === 'vulnerable'
-            ? [RESTRICTED_VULNERABLE_MARK]
-            : [...marksOf(w), ...(w.cannotTell.length ? [NOT_ALL_EVALUATED_MARK] : []), ...(w.open && vulnerable ? [VULNERABLE_MARK] : [])];
+      const marks = workloadMarks(w, vulnerable, g.unreadable);
       const sub = subOf(w);
       // The Traffic page lays out these boxes too and writes its own lines in them, so a box holds the lines of whichever view shows more.
       const lines = Math.max(boxLines({ label: w.name, sub, marks }), boxLines({ label: w.name, sub: meshSub(w), marks: trafficMarks(marks) }));

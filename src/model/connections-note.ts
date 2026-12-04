@@ -45,7 +45,7 @@ function nodeAgentSays(c: ClusterSnapshot): { readonly above: string | null; rea
 }
 
 /** Whether a read holds anything to show: a profile, or one netatlas could not read, which the page names as such. */
-const holdsRecords = (data: ConnectionsData): boolean => data.profiles.length > 0 || data.unreadable.length > 0;
+export const holdsRecords = (data: ConnectionsData): boolean => data.profiles.length > 0 || data.unreadable.length > 0;
 
 /**
  * The note on the connections of `c`. `versions` are netatlas's own and the Kubescape chart this release was tested

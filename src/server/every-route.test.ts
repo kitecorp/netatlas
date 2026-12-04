@@ -39,6 +39,8 @@ const ROUTES: readonly (readonly [route: string, path: string])[] = [
   ['api/clusters/route.ts GET', '/api/clusters'],
   ['api/clusters/route.ts POST', '/api/clusters'],
   ['api/events/route.ts GET', '/api/events?cluster=no-such-cluster'],
+  // The old address of a workload's findings, which now sends a person to the workload's Findings tab.
+  ['findings/[cluster]/[namespace]/[kind]/[name]/route.ts GET', '/findings/no-such-cluster/default/Deployment/api'],
 ];
 
 type Handler = (request: NextRequest, ctx: { params: Promise<Record<string, string>> }) => Response | Promise<Response>;

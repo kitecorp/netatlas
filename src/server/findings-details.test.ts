@@ -4,11 +4,11 @@ import clientSuggested from '@/model/fixtures/kubescape/generatednetworkpolicies
 import fortio from '@/model/fixtures/kubescape/vulnerabilitymanifests.fortio-few-findings.get.json';
 import fortioListed from '@/model/fixtures/kubescape/vulnerabilitymanifests.fortio-few-findings.list-item.json';
 import wcsRec from '@/model/fixtures/kubescape/workloadconfigurationscans.shop-recommender.get.json';
-import { DATA } from '@/model/fixtures/findings';
+import { DATA, filtered } from '@/model/fixtures/findings';
 import { SHOP } from '@/model/fixtures/shop';
 import { clusterFindings } from '@/model/findings';
 import type { FindingsSnapshot } from '@/model/findings-status';
-import type { RecordRef } from '@/model/kubescape';
+import type { Loaded, RecordRef } from '@/model/kubescape';
 import { detailsReader, workloadDetails, type DetailsReader, type ManifestDetails, type ScanDetails } from './findings-details';
 import type { KubeAnswer, KubeGet } from './sources/kube-get';
 
@@ -223,7 +223,7 @@ async function recommenderDetails(findings: FindingsSnapshot): Promise<{ manifes
     return path === SCAN ? ok(wcsRec) : noAnswer(path);
   });
   const row = clusterFindings(SHOP, DATA).rows.find((r) => r.name === 'recommender') ?? null;
-  const d = await workloadDetails(detailsReader(fake.get), findings, row);
+  const d = await workloadDetails(detailsReader(fake.get), findings, row, false);
   return { manifests: [...d.manifests].map(([c, m]) => [c, shown(m)]), scan: d.scan && shown(d.scan), gets: fake.gets() };
 }
 
@@ -247,3 +247,36 @@ it.each<[string, FindingsSnapshot, Awaited<ReturnType<typeof recommenderDetails>
   // Each GET would wait up to its time limit on a Kubescape that is not answering.
   ['Kubescape not answering: no detail is asked for', { state: 'unavailable', since: AT, reason: "Kubescape's storage did not answer", last: { at: AT, data: DATA } }, { manifests: [], scan: null, gets: 0 }],
 ])('workload details %#: %s', async (_n, findings, expected) => expect(await recommenderDetails(findings)).toStrictEqual(expected));
+
+/** The list of the packages recommender's app loaded, kept in Kubescape's namespace under the container's own name. */
+const LOADED_NAME = 'replicaset-recommender-587c8cb65-app-c9f7-1aac';
+
+/**
+ * recommender's details with only its loaded packages shown, its app's loaded side as given and Istio's two as Kubescape's
+ * recorded summaries give theirs (not known): the vulnerability manifest paths asked for, in order, and each list by kind.
+ */
+async function loadedDetails(appLoaded: Loaded): Promise<{ asked: string[]; manifests: [string, ManifestDetails['kind']][] }> {
+  const asked: string[] = [];
+  const fake = fakeGet((path) => {
+    if (path.includes('/vulnerabilitymanifests')) asked.push(path);
+    const probed = /vulnerabilitymanifests\?fieldSelector=metadata\.name%3D(.+)$/.exec(path)?.[1];
+    if (probed) return listed(decodeURIComponent(probed), ['1']);
+    if (path === manifestOf(LOADED_NAME)) return ok(filtered(fortio, ['CVE-2026-97033', 'CVE-2026-111943']));
+    if (path.includes('/vulnerabilitymanifests/')) return ok(fortio);
+    return path === SCAN ? ok(wcsRec) : noAnswer(path);
+  });
+  const read = clusterFindings(SHOP, DATA).rows.find((r) => r.name === 'recommender');
+  const row = read && { ...read, containers: read.containers.map((c) => (c.container === 'app' ? { ...c, loaded: appLoaded } : c)) };
+  const d = await workloadDetails(detailsReader(fake.get), { state: 'read', at: AT, data: DATA }, row ?? null, true);
+  return { asked, manifests: [...d.manifests].map(([c, m]) => [c, m.kind]) };
+}
+
+// A container without loaded counts has no list of them to ask for: its page says why in place of the list.
+it.each<[string, Loaded, Awaited<ReturnType<typeof loadedDetails>>]>([
+  [
+    "only loaded asks for each container's loaded list",
+    { kind: 'counts', counts: { critical: 0, high: 8, medium: 2, low: 0, other: 0 }, manifest: { namespace: 'kubescape', name: LOADED_NAME } },
+    { asked: [probeOf(LOADED_NAME), manifestOf(LOADED_NAME)], manifests: [['app', 'read']] },
+  ],
+  ['a container without loaded counts asks for nothing', { kind: 'not-known' }, { asked: [], manifests: [] }],
+])('loaded details %#: %s', async (_n, appLoaded, expected) => expect(await loadedDetails(appLoaded)).toStrictEqual(expected));

@@ -14,7 +14,6 @@ const APP = join(__dirname, '../../src/app');
 /** Each page under src/app with the address this file asks for. A page added later fails the first test until it is listed. */
 const PAGES: readonly (readonly [file: string, path: string])[] = [
   ['clusters/add/page.tsx', '/clusters/add'],
-  ['findings/[cluster]/[namespace]/[kind]/[name]/page.tsx', '/findings/no-such-cluster/default/deployment/api'],
   ['findings/[cluster]/page.tsx', '/findings/no-such-cluster'],
   ['findings/page.tsx', '/findings'],
   ['map/[cluster]/page.tsx', '/map/no-such-cluster'],
@@ -31,6 +30,11 @@ const PAGES: readonly (readonly [file: string, path: string])[] = [
   ['policies/page.tsx', '/policies'],
   ['traffic/[cluster]/page.tsx', '/traffic/no-such-cluster'],
   ['traffic/page.tsx', '/traffic'],
+  ['workloads/[cluster]/[namespace]/[kind]/[name]/behaviour/page.tsx', '/workloads/no-such-cluster/default/Deployment/api/behaviour'],
+  ['workloads/[cluster]/[namespace]/[kind]/[name]/findings/page.tsx', '/workloads/no-such-cluster/default/Deployment/api/findings'],
+  ['workloads/[cluster]/[namespace]/[kind]/[name]/page.tsx', '/workloads/no-such-cluster/default/Deployment/api'],
+  ['workloads/[cluster]/page.tsx', '/workloads/no-such-cluster'],
+  ['workloads/page.tsx', '/workloads'],
 ];
 
 /**
@@ -44,6 +48,8 @@ const ROUTES: readonly (readonly [path: string, method: string])[] = [
   ['/api/clusters/no-such-cluster', 'DELETE'],
   ['/api/clusters', 'GET'],
   ['/api/events?cluster=no-such-cluster', 'GET'],
+  // A workload's old findings address, which leads to its Findings tab only for a person signed in.
+  ['/findings/no-such-cluster/default/Deployment/api', 'GET'],
   ['/api/session', 'POST'],
   ['/api/session', 'DELETE'],
 ];

@@ -9,10 +9,12 @@ import wcssNamespace from './fixtures/kubescape/workloadconfigurationscansummari
 import wcssRbac from './fixtures/kubescape/workloadconfigurationscansummaries.rbac-record.get.json';
 import wcssRec from './fixtures/kubescape/workloadconfigurationscansummaries.shop-recommender.get.json';
 import wcssRecListItem from './fixtures/kubescape/workloadconfigurationscansummaries.shop-recommender.list-item.json';
-import { renamed, withAnnotation, withoutAnnotation, withoutLabel } from './fixtures/findings';
+import { renamed, withAnnotation, withLoaded, withoutAnnotation, withoutLabel } from './fixtures/findings';
 import { findingsData, readConfigSummary, readVulnSummary, type ConfigSummary, type RecordRead, type VulnSummary } from './kubescape';
 
 const FORTIO = 'docker.io-fortio-fortio-1.76.0-sha256-3dd31ddeb4f962a1dae8cc2a0bce62c408ac830c8435bbea51b1e0fd4c8f7181-8f7181';
+/** The list of the packages recommender's app loaded, kept in Kubescape's namespace under the container's own name. */
+const LOADED_LIST = { namespace: 'kubescape', name: 'replicaset-recommender-587c8cb65-app-c9f7-1aac' };
 
 /** The listed fields of a read record, so a row pins only what it is about; any other result whole. */
 function pick<T extends object>(r: RecordRead<T>, keys: readonly string[]): unknown {
@@ -48,6 +50,7 @@ describe('readVulnSummary', () => {
           image: 'docker.io/fortio/fortio:1.76.0',
           counts: { critical: 0, high: 9, medium: 3, low: 0, other: 0 },
           manifest: { namespace: 'kubescape', name: FORTIO },
+          loaded: { kind: 'not-known' },
         },
       },
     ],
@@ -98,6 +101,38 @@ describe('readVulnSummary', () => {
     // Its reference is empty too, but its status is not ready, so it is a result, not an emptied body.
     ['an unsupported-schema result keeps its status and has no manifest', noRef, { status: 'unsupported-schema', image: null, manifest: null, container: 'local-path-provisioner' }],
   ])('vulnerability summary fields %#: %s', (_n, item, expected) => expect(pick(readVulnSummary(item), Object.keys(expected))).toStrictEqual(expected));
+
+  // Kubescape counts the loaded vulnerabilities only when it learned the container and named their list, and it
+  // leaves a count of 0 out of the record: a list named means an absent count is 0, no list named means not known.
+  it.each<[string, unknown, readonly string[], unknown]>([
+    [
+      'a summary that names its loaded list and gives no loaded count has 0 loaded',
+      withLoaded(recApp, {}, LOADED_LIST),
+      ['loaded'],
+      { loaded: { kind: 'counts', counts: { critical: 0, high: 0, medium: 0, low: 0, other: 0 }, manifest: LOADED_LIST } },
+    ],
+    ['the recorded summary, whose loaded reference is empty, has no loaded counts', recApp, ['loaded'], { loaded: { kind: 'not-known' } }],
+    [
+      'loaded counts by grade, negligible and unknown as other',
+      withLoaded(recApp, { high: 8, medium: 2, negligible: 1 }, LOADED_LIST),
+      ['loaded'],
+      { loaded: { kind: 'counts', counts: { critical: 0, high: 8, medium: 2, low: 0, other: 1 }, manifest: LOADED_LIST } },
+    ],
+    ['a loaded count without a loaded reference is not used', withLoaded(recApp, { high: 8 }, { namespace: '', name: '' }), ['loaded'], { loaded: { kind: 'not-known' } }],
+    [
+      'a loaded reference with no namespace has counts and no list to ask for',
+      withLoaded(recApp, { high: 1 }, { namespace: '', name: 'x' }),
+      ['loaded'],
+      { loaded: { kind: 'counts', counts: { critical: 0, high: 1, medium: 0, low: 0, other: 0 }, manifest: null } },
+    ],
+    // Only the loaded side is lost: the counts of every package still read.
+    [
+      'a loaded count that is not a number cannot be read, and the other counts stay',
+      withLoaded(recApp, { high: 'eight' }, LOADED_LIST),
+      ['counts', 'loaded'],
+      { counts: { critical: 0, high: 9, medium: 3, low: 0, other: 0 }, loaded: { kind: 'cannot-read', reason: 'its count of loaded high vulnerabilities is not a number' } },
+    ],
+  ])('loaded counts %#: %s', (_n, item, keys, expected) => expect(pick(readVulnSummary(item), keys)).toStrictEqual(expected));
 });
 
 describe('readConfigSummary', () => {

@@ -7,7 +7,8 @@
 #   the outside server by its name and the outside TCP echo by its address; traffic/late calls server only after its
 #   profile has ended, so it records no call.
 # - mesh, with Istio's sidecar: the same client and server, client calling the server of its own namespace.
-# - init: starter, whose init container calls traffic's server before its app container starts.
+# - init: starter, whose init container calls traffic's server before its app container starts, and whose container
+#   fortio runs fortio's server, the program Kubescape's scan gives packages to (see the container's comment).
 #
 # Every caller opens a new connection for each call (fortio's -keepalive=false, one nc or wget per call): the node agent
 # records a connection when it opens, and these workloads start before it, so a connection kept open from before would
@@ -247,3 +248,14 @@ spec:
         - name: app
           image: BUSYBOX_IMAGE
           command: [sh, -c, "trap 'exit 0' TERM; sleep 2147483647 & wait"]
+        # Kubescape counts a package as loaded when a path the container ran or opened is a path Syft gives the
+        # package's files (filterSBOM, core/services/scan.go in kubevuln v0.3.578). app runs busybox as /bin/sh and
+        # /bin/sleep, while Syft gives the busybox package the path of the file named busybox, so app has no loaded
+        # package. This container runs /usr/bin/fortio, the file that holds every package of fortio's image, so its
+        # summary has loaded counts. Its image is the one the other workloads run, so nothing more is pulled; it serves
+        # and calls nobody. Its server waits forever without a handler for TERM, so when a restart stops the pod it can
+        # end with a code other than 0, and the agent then ends that pod's record of it as failed; the tests read the
+        # running pod's.
+        - name: fortio
+          image: FORTIO_IMAGE
+          args: [server]

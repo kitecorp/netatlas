@@ -2,13 +2,13 @@
 
 The Findings view shows what Kubescape found in each workload of a cluster: the vulnerabilities in its images and the controls its configuration fails. netatlas starts no scan. It reads the results Kubescape stores in the cluster, with the login it reads that cluster with.
 
-![The Findings view of atlas-b: a row per workload, grouped by namespace with each namespace's totals, with its critical, high, medium and low vulnerabilities and failed controls and the time of each scan, the open workloads marked, not scanned where Kubescape has no result, and the filters above the table](screenshots/findings.png)
+![The Findings view of atlas-b: a row per workload, grouped by namespace with each namespace's totals, with its critical, high, medium and low vulnerabilities, a Loaded column with the critical and high ones in packages the containers loaded, its failed controls and the time of each scan, the open workloads marked, not scanned where Kubescape has no result, and the filters above the table](screenshots/findings.png)
 
 ## Install Kubescape
 
 Kubescape is a separate project, which netatlas's chart can install for you in each cluster you want findings for: turn it on there first ([Kubescape](kubescape.md)). This section installs it with Kubescape's own chart instead, for a cluster that keeps a Kubescape of its own. A cluster without Kubescape shows `Kubescape is not installed in this cluster` on its Findings page, with a link to this section.
 
-netatlas 0.9.0 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
+netatlas 0.10.0 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
 
 ### The values
 
@@ -97,7 +97,7 @@ The list of what needs attention starts with `Open and vulnerable`: `<cluster>: 
 
 The tab lists the cluster's workloads in groups by namespace, the most severe first: by critical, then high, medium and low, and never by their sum. A workload with no counts on either side comes last. Each group starts with its total, `N workloads, total`, and how many of them are open.
 
-Each row has the workload's name, which opens its page, its kind, an `open` mark and two sides, `Vulnerabilities` and `Failed controls`. Each side has the counts of critical, high, medium and low, and the time of its scan. A critical or high count above 0 stands out.
+Each row has the workload's name, which opens its Findings tab (at `loaded=1` when `Only in loaded packages` is on, so the choice stays), its kind, an `open` mark and two sides, `Vulnerabilities` and `Failed controls`. Each side has the counts of critical, high, medium and low, and the time of its scan. A critical or high count above 0 stands out. A column `Loaded` follows the vulnerabilities, with the critical and high vulnerabilities in packages the containers loaded, or the reason Kubescape gave none ([Loaded packages](#loaded-packages)).
 
 - Vulnerabilities are those in the images of the workload's own containers.
 - Failed controls are the controls Kubescape checked on the workload's configuration and that failed.
@@ -115,15 +115,16 @@ The filters are in the URL, so a link keeps them, and they work without scripts.
 - In: both sides, vulnerabilities only, or failed controls only.
 - Open only: keeps the open workloads.
 - Scanned only: keeps the workloads with counts on the sides chosen.
+- Only in loaded packages: counts only the vulnerabilities in packages the containers loaded ([Loaded packages](#loaded-packages)). It is off at the start.
 - Search: a part of a workload's name, sent with Enter.
 
 When the table has no row, it says why. `No workload matches these filters.` means the filters leave out every workload of the cluster. `No pod runs in this cluster, so it has no workload to list.` means the cluster has none. `Cannot read Pods: netatlas's role does not allow it. Without them, no workload can be listed.` means netatlas may not read the cluster's Pods ([A kind netatlas may not read](clusters.md#a-kind-netatlas-may-not-read)).
 
-### A workload's page
+### A workload's Findings tab
 
-The name of a workload opens its page, with the namespace, the kind and the `open` mark, and for an open workload the reason it is open. It starts with three figures: its vulnerabilities, its failed controls, and the number of Istio's containers it has, which appears only for a workload that has some. Where only some of its own containers have a result, the vulnerabilities figure names the others: `1 of 2 containers scanned, not worker`. A figure with no counts says `not scanned` or `cannot read`.
+The name of a workload opens its page at the tab Findings. [Workloads](workloads.md#a-workloads-page) describes the head of the page, with the namespace, the kind and the `open` mark, and its three tabs. The tab's address is the workload's address followed by `/findings`. The old address, `/findings/<cluster>/<namespace>/<kind>/<name>`, answers 308 and leads there. The tab starts with figures: its vulnerabilities, its loaded vulnerabilities ([Loaded packages](#loaded-packages)), its failed controls, and the number of Istio's containers it has, which appears only for a workload that has some. Where only some of its own containers have a result, the vulnerabilities figure names the others: `1 of 2 containers scanned, not worker`. A figure with no counts says `not scanned` or `cannot read`.
 
-Under Containers, each of the workload's own containers shows its image, its counts of every grade, including a grade with 0, and the time of its scan. A container with no counts says `not scanned`, or `cannot read` when Kubescape holds a result about it that netatlas could not read. Below it is the image's list of vulnerabilities: the CVE, its severity, the package and its version, and the version that fixes it. The list has the most severe first. Has a fix shows only those with a fix, and Show all brings the rest back. A fix that names no version reads `fixed, version not given`, and a vulnerability that Kubescape does not call fixed reads `not fixed`.
+Under Containers, each of the workload's own containers shows its image, its counts of every grade, including a grade with 0, and the time of its scan, and under them its `Loaded` line ([Loaded packages](#loaded-packages)). A container with no counts says `not scanned`, or `cannot read` when Kubescape holds a result about it that netatlas could not read. Below it is the image's list of vulnerabilities: the CVE, its severity, the package and its version, and the version that fixes it. The list has the most severe first. Has a fix shows only those with a fix, and Show all brings the rest back. A fix that names no version reads `fixed, version not given`, and a vulnerability that Kubescape does not call fixed reads `not fixed`.
 
 Under Failed controls, each control has its ID, which links to Kubescape's documentation page for that control, its name, its severity and its paths to fix: the path Kubescape gives to change, or else the path that failed. The critical and high controls show at once, and the rest are behind `Show the other N` with their severities. A control shows two paths, then `N more paths`, which opens the rest in place. A control with no stored path reads `no path to fix given`. Without a full scan, the table has only the ID and the severity, and the page says to turn continuous scanning on. A scan that failed no control says `No failed controls.` When the workload has no counts for its controls, the section says `not scanned` or `cannot read`.
 
@@ -131,7 +132,7 @@ When an image's list or a workload's full scan is larger than 8 MiB, a note says
 
 ### Istio's containers
 
-The containers Istio adds to a pod (`istio-proxy`, `istio-init` and `istio-validation`) are listed apart on a workload's page. They are not in the workload's totals, in the cluster's totals or in any mark. Kubescape's cleanup deletes their results when its storage restarts and every 6 hours, until its next scan, so totals with them would fall and rise during the day. The sidecar image is also the mesh's to upgrade, and is the same in every workload.
+The containers Istio adds to a pod (`istio-proxy`, `istio-init` and `istio-validation`) are listed apart on a workload's Findings tab. They are not in the workload's totals, in the cluster's totals or in any mark. Kubescape's cleanup deletes their results when its storage restarts and every 6 hours, until its next scan, so totals with them would fall and rise during the day. The sidecar image is also the mesh's to upgrade, and is the same in every workload.
 
 ### Other resources
 
@@ -141,11 +142,63 @@ A result is listed under the namespace of the thing it is about. A result about 
 
 When the table has no row, it says why. `No resource matches these filters.` means the filters leave out every resource there is. `Kubescape has no configuration results about other resources yet.` means there is none to show. `Kubescape has no configuration results about other resources that netatlas can read.` means the same where Kubescape also holds a configuration result netatlas could not read, which may be about another resource.
 
+### Loaded packages
+
+Kubescape can tell which of a container's vulnerabilities are in packages the container loaded. It counts a package as loaded when the container ran or opened one of its files while Kubescape learned it. Kubescape compares the paths it recorded with the paths of each package's files, so a program run under another name of the same file is not counted. A package not used then may still be used later, so a vulnerability outside the loaded counts may still matter. Kubescape calls this relevancy, and its chart turns it on by default, which netatlas's chart does not change ([The values netatlas's chart sets](kubescape.md#the-values-netatlass-chart-sets)).
+
+Under the Findings table, and under the figures of a workload's Findings tab, one sentence says what Loaded means: `Loaded: vulnerabilities in a package with a file at a path the container ran or opened while Kubescape learned it. A package not used then may still be used later.`
+
+#### When Kubescape gives loaded counts
+
+With Kubescape's default settings, it gives loaded counts only for a container it watched from its start, and not for a container it started watching after the container was already running. netatlas does not start the scan that makes them and does not count them itself: it reads the counts from Kubescape's summary of the container. A summary that names no loaded list has no loaded counts, whatever else it holds, and netatlas never reads that as 0. A summary that names a loaded list and gives no loaded count for a grade has 0 loaded for that grade.
+
+#### Counts so far
+
+Kubescape asks for a scan while it still learns a container: its operator asks for one each time a record that still learns is added or changed, and its image scanner accepts such a record. The loaded counts of a container Kubescape still learns are therefore the counts of the packages loaded so far, and they can grow until it stops. netatlas marks them `so far` wherever it shows them, and only for a container Kubescape still learns. A workload's counts are `so far` when any container it adds up is.
+
+That is what Kubescape's source says it does, and netatlas has not seen it on a running cluster. The mark appears only for a container netatlas knows Kubescape still learns, so it is right either way.
+
+#### The Loaded column
+
+The Findings table has a column `Loaded` after the vulnerabilities, headed `critical · high`. Its cells read:
+
+| The cell says | What it means |
+|---|---|
+| `0 · 8` | The critical and high vulnerabilities in the loaded packages of the workload's containers. |
+| `0 · 8 so far` | The same, and Kubescape still learns a container of the workload, so the counts can still grow ([Counts so far](#counts-so-far)). |
+| `not known yet` | Kubescape still learns a container of the workload, so loaded counts may follow. |
+| `not known` | Kubescape gave no loaded counts for a container of the workload. |
+| `not scanned`, `cannot read` | As in the vulnerabilities column ([The Workloads tab](#the-workloads-tab)). |
+
+A workload's loaded counts add up its own containers' only when Kubescape gave loaded counts for every container it scanned. If it gave none for one of them, the workload reads `not known`, because a sum of the others would read as the whole. A workload reads `not known yet` only when each container without counts is one Kubescape still learns. Istio's containers change none of this.
+
+The reason for a state is said once, under the table, and only for a state a listed workload has:
+
+- `not known yet: Kubescape is still learning a container of the workload.`
+- `so far: Kubescape is still learning a container of the workload, so its loaded counts can still grow.`
+- `not known: Kubescape gave no loaded counts for a container of the workload.`
+
+`not known` does not say why Kubescape gave none. One cause is a container Kubescape started watching after it was already running. Others may apply, and netatlas cannot tell which.
+
+A namespace's row holds a sum of loaded counts only when every workload its Vulnerabilities sum counts has loaded counts. Otherwise its cell is empty, because a sum of some of the workloads would read as the whole. A workload that is not scanned is in neither sum. The sum ends with `so far` when a workload it adds up is so far.
+
+#### Only in loaded packages
+
+The checkbox `Only in loaded packages` is off at the start, and is in the address as `loaded=1`. With it on, the Vulnerabilities cells and the group rows count the loaded vulnerabilities, and the header of the group gains the line `only in loaded packages`. The filters Scanned only and Lowest severity read them too, and so does the order: the namespaces and the workloads in each are ordered by the loaded counts their rows have, including a namespace whose own Loaded cell is empty. A workload whose loaded counts are not known counts as a workload with no counts on that side, as a workload not scanned does, so Scanned only leaves it out. The Other resources tab has no such checkbox.
+
+#### On a workload's Findings tab
+
+The tab has a `Loaded` figure after Vulnerabilities, with the total of the loaded vulnerabilities and the grades above 0 under it, for example `10` and `8 high, 2 medium`. When Kubescape gave none, the figure says `not known yet` or `not known`, with the reason of the workload under it: `Kubescape is still learning a container of this workload` or `Kubescape gave no loaded counts for a container of this workload`. With counts that are so far, the note ends `so far: Kubescape is still learning a container of this workload`, after the grades.
+
+Each container has a line `Loaded` with its counts of every grade, for example `0 critical 8 high 2 medium 0 low 0 other`. A container without counts has `<word>: <reason>` there, said of this container: `not known yet: Kubescape is still learning this container` or `not known: Kubescape gave no loaded counts for this container`. A container whose counts are so far has the words in place of the grades: `0 · 8 so far: Kubescape is still learning this container`. Its grades are in the Loaded figure above.
+
+Beside `Has a fix` and `Show all`, each image's list has a switch: `Only loaded` lists the vulnerabilities of the packages the container loaded, and `All packages` brings the rest back. The switch is for the whole page and is in the address as `loaded=1`, and each switch keeps the other. The line over the list then says `<n> of <m> in loaded packages, most severe first`. For a container without loaded counts, the page shows `netatlas has no list of loaded packages for this container.` in place of the list, after its `Loaded` line. A loaded list that Kubescape no longer holds says `Details not available. Kubescape's list of the packages this container loaded is no longer in the cluster. The counts above come from its summary.` When the full list is the one that is gone, the same title is followed by `Kubescape's full list for this image is no longer in the cluster. The counts above come from its summary.` The note names the list you asked for. Every note shown in place of a loaded list has the `All packages` switch beside it, so the way back to the full list is always on the page.
+
 ### How netatlas counts
 
 - netatlas counts per workload. A result joins a workload by its namespace, kind and name. A vulnerability result also names a container, which must be one of the workload's containers now, so the old result of a renamed container is not counted. Where a container has two results, netatlas uses the newer.
 - A workload's counts add up its own containers. One vulnerability in an image that three workloads run counts three times, once in each workload, and the cluster's total adds the three. Kubescape's own sums can differ, for example because they also count Istio's containers, and the results of workloads that are gone until its cleanup removes them.
-- The columns are critical, high, medium and low. Kubescape's grades below low, negligible and unknown, are counted together as `other`, which a workload's page shows and the table does not.
+- The columns are critical, high, medium and low. Kubescape's grades below low, negligible and unknown, are counted together as `other`, which a workload's Findings tab shows and the table does not.
 - A workload with no pod is not a workload for netatlas, for example a Deployment scaled to zero. Kubescape's results about it are neither listed nor counted.
 
 ### When Kubescape cannot be read
@@ -181,7 +234,7 @@ No configuration results:
 
 A side Kubescape holds a result for that netatlas could not read is a different case, because waiting for a scan would not change it. The page then says `Kubescape has vulnerability results that netatlas cannot read.` or `Kubescape has configuration results that netatlas cannot read.` instead, with a link to [When Kubescape cannot be read](#when-kubescape-cannot-be-read), and the Overview says `cannot read`. The Overview says `cannot read` too when netatlas cannot read the cluster's Pods, which it needs to join a result to a workload. The page then has no note for either side, and its table says `Cannot read Pods: netatlas's role does not allow it. Without them, no workload can be listed.`
 
-Full scans, which give the names of the failed controls and the paths to fix, exist only with continuous scanning on. Without them, a workload's page lists each failed control by its ID and severity, and says `Kubescape stores control names and paths to fix only with continuous scanning on: set capabilities.continuousScan: enable in its chart values.`
+Full scans, which give the names of the failed controls and the paths to fix, exist only with continuous scanning on. Without them, a workload's Findings tab lists each failed control by its ID and severity, and says `Kubescape stores control names and paths to fix only with continuous scanning on: set capabilities.continuousScan: enable in its chart values.`
 
 ## Grant the access again
 
@@ -192,7 +245,7 @@ Apply them the way you set the access up. Each way needs its own command, and ea
 - A cluster read with a token (`login.type: token`): if you installed netatlas's chart in access mode in that cluster, upgrade that release:
 
   ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.10.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
   ```
 
   The upgrade ends the token an earlier release made in the Secret `netatlas-token`. If netatlas reads the cluster with a copy of it, list the cluster with a token of your own making, or with `clusters[].login.type: added` and add it on the page ([A cluster read with a token](clusters.md#a-cluster-read-with-a-token)).
@@ -200,7 +253,7 @@ Apply them the way you set the access up. Each way needs its own command, and ea
 - A cluster read with an EKS access entry (`login.type: eks`): install or upgrade netatlas's chart in access mode in that cluster. It binds its ClusterRole to the group `netatlas.dev:netatlas`, which the access entry maps netatlas's IAM role to ([EKS](eks.md#access-in-each-cluster)). A cluster that the Terraform example of 0.3.1 or earlier set up follows [A cluster set up with an earlier example](eks.md#a-cluster-set-up-with-an-earlier-example) first.
 
   ```sh
-  helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true --reset-then-reuse-values
+  helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.10.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true --reset-then-reuse-values
   ```
 
   The page leaves out `--set access.writer=true` for a netatlas in mode viewer, which applies nothing there. It shows this command, which installs the chart where it is missing, only for a cluster read through an EKS access entry, whose access comes from that chart: a cluster of another login may never have had it.
@@ -210,7 +263,7 @@ Apply them the way you set the access up. Each way needs its own command, and ea
 - The cluster netatlas runs in (`login.type: inCluster`): upgrade its chart. Here `<cluster-to-read>` is that cluster.
 
   ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.9.0 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.10.0 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values
   ```
 
 The rules are the same for all of them. They are the last three rules of [reader-rules.yaml](../charts/netatlas/files/reader-rules.yaml), and [The role](traffic.md#the-role) lists everything the role grants.
@@ -224,11 +277,12 @@ netatlas reads six kinds of the API group `spdx.softwarecomposition.kubescape.io
 | The API's own description, `/apis/spdx.softwarecomposition.kubescape.io/v1beta1` | Every 60 seconds | To tell whether Kubescape is installed. Any signed-in login may read it. |
 | `vulnerabilitymanifestsummaries` | Every 60 seconds | One small result per container: its image and its counts by severity. |
 | `workloadconfigurationscansummaries` | Every 60 seconds | One small result per scanned resource: its failed controls. |
-| `vulnerabilitymanifests`, one image's list | Only when a workload's page is opened | The image's list of vulnerabilities. |
-| `workloadconfigurationscans`, one workload's scan | Only when a workload's page is opened | The names of the failed controls and their paths to fix. |
+| `vulnerabilitymanifests`, one image's list | Only when a workload's Findings tab is opened | The image's list of vulnerabilities. With `Only loaded`, the list of the packages the container loaded, which Kubescape keeps as a second list of the image and names in its summary ([Loaded packages](#loaded-packages)). |
+| `workloadconfigurationscans`, one workload's scan | Only when a workload's Findings tab is opened | The names of the failed controls and their paths to fix. |
 | `containerprofiles` | Every 5 minutes | The connections Kubescape's node agent saw, per container. A plain list with `limit=500`, and `continue` for each next page, names them, and only a profile whose `uid` or `resourceVersion` is new is read whole with `get` ([Connections](connections.md)). |
+| `containerprofiles`, one record whole | Only when a workload's Behaviour tab is opened | The programs, files, system calls, Linux capabilities and HTTP endpoints of one container ([Behaviour](behaviour.md)). |
 | `generatednetworkpolicies`, one workload's suggestion | Only when its suggestion's page is opened | The NetworkPolicy Kubescape suggests for the workload ([Suggested policies](suggested-policies.md)). |
 
-The two lists of summaries are read with `resourceVersion=fullSpec` and `limit=500`, and with `continue` for each next page, because only that request gives the counts. The profiles are listed without `resourceVersion=fullSpec`, so the list carries each profile's metadata alone. Each of the other three kinds is read when a page asks for it, and not otherwise.
+The two lists of summaries are read with `resourceVersion=fullSpec` and `limit=500`, and with `continue` for each next page, because only that request gives the counts. The profiles are listed without `resourceVersion=fullSpec`, so the list carries each profile's metadata alone. Each of the other three kinds is read when a page asks for it, and not otherwise. A workload's Behaviour tab also reads one container's record whole when it opens, and keeps the 16 it read last, each by the version the last list gave.
 
 Every read has a limit of 8 MiB and 10 seconds. An image's list can be large: when it is larger than the limit, netatlas shows the counts alone. It keeps the 16 lists read last, cut down to what the page shows. Before it uses a kept list, it asks Kubescape for the image's version, which is small, so a list that Kubescape has rewritten is read again. Each image's list is read once at a time, however many pages ask for it.

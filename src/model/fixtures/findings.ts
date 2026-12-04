@@ -52,6 +52,43 @@ export const withCounts = <T extends { readonly spec: { readonly severities: Rea
   spec: { ...item.spec, severities: { ...item.spec.severities, ...Object.fromEntries(Object.entries(counts).map(([severity, all]) => [severity, { all }])) } },
 });
 
+type Summarised = { readonly spec: { readonly severities: Readonly<Record<string, object>>; readonly vulnerabilitiesRef: object } };
+
+/**
+ * The parsed vulnerability summary as Kubescape writes one with relevancy: each grade given counted under `relevant`
+ * as `relevant` says (any value, so a row can give one that is not a number), and the loaded list named `ref`.
+ */
+export const withLoaded = <T extends Summarised>(item: T, relevant: Readonly<Record<string, unknown>>, ref: { readonly namespace: string; readonly name: string }): T => ({
+  ...item,
+  spec: {
+    ...item.spec,
+    severities: { ...item.spec.severities, ...Object.fromEntries(Object.entries(relevant).map(([grade, n]) => [grade, { ...item.spec.severities[grade], relevant: n }])) },
+    vulnerabilitiesRef: { ...item.spec.vulnerabilitiesRef, relevant: { ...ref, kind: 'vulnerabilitymanifests' } },
+  },
+});
+
+type Manifest = Labelled & {
+  readonly spec: { readonly metadata: object; readonly payload: { readonly matches: readonly { readonly vulnerability: { readonly id: string } }[] } };
+};
+
+/**
+ * The parsed vulnerability manifest as Kubescape writes an image's list of loaded packages: the matches whose id is
+ * listed, with relevancy, under the filtered context.
+ */
+export const filtered = <T extends Manifest>(manifest: T, ids: readonly string[]): T =>
+  withLabel(
+    {
+      ...manifest,
+      spec: {
+        ...manifest.spec,
+        metadata: { ...manifest.spec.metadata, withRelevancy: true },
+        payload: { ...manifest.spec.payload, matches: manifest.spec.payload.matches.filter((m) => ids.includes(m.vulnerability.id)) },
+      },
+    },
+    'kubescape.io/context',
+    'filtered',
+  );
+
 type Annotated = { readonly metadata: { readonly annotations: Readonly<Record<string, string>> } };
 
 /** The parsed fixture with one annotation set to `value`. */

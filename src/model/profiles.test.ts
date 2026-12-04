@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { withAnnotation } from './fixtures/findings';
 import clientOutsideHttp from './fixtures/kubescape/containerprofiles.traffic.replicaset-client-7bd77d9764-outside-http-52f3-d429.json';
 import clientOutsideHttpListed from './fixtures/kubescape/containerprofiles.traffic.replicaset-client-7bd77d9764-outside-http-52f3-d429.list-item.json';
+import clientOutsideTcp from './fixtures/kubescape/containerprofiles.traffic.replicaset-client-7bd77d9764-outside-tcp-5b4e-9282.json';
 import clientToServer from './fixtures/kubescape/containerprofiles.traffic.replicaset-client-7bd77d9764-to-server-9ac2-7728.json';
 import late from './fixtures/kubescape/containerprofiles.traffic.replicaset-late-66dbd65747-app-2a31-0f7a.json';
 import server from './fixtures/kubescape/containerprofiles.traffic.replicaset-server-bd67554f-server-47ee-0c74.json';
@@ -73,6 +74,27 @@ it.each<[string, unknown, unknown]>([
   // as a list item's are, but the profile is read, with no connection.
   ['a profile that saw no connection', late, { kind: 'read', learningPeriod: '5m', egress: 0, ingress: 0 }],
 ])('reads %s', (_name, item, expected) => expect(counts(readProfile(item))).toStrictEqual(expected));
+
+// The poll keeps every profile of the cluster in memory between its reads, so it keeps only the fields the connections
+// read; what a container ran and opened is read when a workload's Behaviour tab asks for it, never kept here.
+it("the poll's record keeps only what the connections need", () => {
+  const r = readProfile(clientOutsideTcp);
+
+  expect(r.kind === 'read' ? Object.keys(r.value) : r).toStrictEqual([
+    'uid',
+    'resourceVersion',
+    'record',
+    'subject',
+    'container',
+    'templateHash',
+    'learningPeriod',
+    'status',
+    'completion',
+    'created',
+    'ingress',
+    'egress',
+  ]);
+});
 
 // While a profile learns, the list also holds short-lived copies of it, which carry this annotation; netatlas skips them.
 it.each<[string, unknown, boolean]>([

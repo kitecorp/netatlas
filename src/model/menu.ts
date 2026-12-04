@@ -15,17 +15,22 @@ export function menuShown(choice: Fold | 'auto', wide: boolean): boolean {
   return choice === 'auto' ? wide : choice === 'expanded';
 }
 
-export type View = 'overview' | 'map' | 'policies' | 'traffic' | 'outbound' | 'findings';
+export type View = 'overview' | 'workloads' | 'map' | 'policies' | 'traffic' | 'outbound' | 'findings';
 
 export interface MenuGroup {
-  /** The label above the group's views; the first group, Overview alone, has none. */
+  /** The label above the group's views; the first group, Overview and Workloads, has none. */
   readonly group?: 'Network' | 'Security';
   readonly items: readonly { readonly view: View; readonly label: string }[];
 }
 
 /** The views column, in its order. A page that does not exist has no item, so every item opens a page. */
 export const MENU: readonly MenuGroup[] = [
-  { items: [{ view: 'overview', label: 'Overview' }] },
+  {
+    items: [
+      { view: 'overview', label: 'Overview' },
+      { view: 'workloads', label: 'Workloads' },
+    ],
+  },
   {
     group: 'Network',
     items: [

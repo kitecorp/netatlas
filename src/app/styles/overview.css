@@ -2,7 +2,8 @@
 .cards { display: flex; flex-wrap: wrap; gap: 12px; }
 .card { flex: 1 1 150px; display: flex; flex-direction: column; gap: 2px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 .card-label, .card-note { font-size: 12px; color: var(--muted); }
-.card-value { font-family: var(--display); font-size: 24px; line-height: 32px; font-weight: 600; }
+/* A value may be a name, such as a policy's with dots and no space, which breaks anywhere rather than widen the card. */
+.card-value { font-family: var(--display); font-size: 24px; line-height: 32px; font-weight: 600; overflow-wrap: anywhere; }
 .card-open { border: 1px dashed var(--open); background: var(--open-bg); }
 .card-open .card-label, .card-open .card-note, .card-note.open-text { color: var(--open); }
 .section { display: flex; flex-direction: column; gap: 8px; }
@@ -49,3 +50,27 @@
 .notice-open h3, .notice-open h4 { color: var(--open); }
 .empty { color: var(--muted); }
 
+
+/* A cell of several lines, such as the Policies cell, starts at the top of its row, level with the name. */
+.workloads-table td { vertical-align: top; }
+/* A row of figures is a description list (Figures.tsx): the list's own margins would move the cards off the page's gap
+   and set each value and note in from its label. */
+dl.cards, .cards dd { margin: 0; }
+/* A workload's Findings tab: a container's Loaded line, its label before every grade, and the two switches of an
+   image's list side by side, wrapping under each other on a phone. */
+.loaded-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.detail-switches { display: flex; flex-wrap: wrap; gap: 8px; }
+/* A note in place of a list of loaded packages sits under the switch back to all of them, apart from its bar. */
+.detail-bar + .detail-note { margin-top: 16px; }
+/* The Behaviour tab: each container's card, its search above its lists, and each list of what the container did. A
+   path or an argument may be long with no space, so it breaks anywhere rather than widen the card past a phone. */
+.container-body { display: flex; flex-direction: column; gap: 16px; padding: 0 16px 16px; }
+.behaviour-sentence { margin: 0; }
+.behaviour-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.behaviour-part { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.behaviour-count { font-weight: 400; color: var(--muted); }
+.behaviour-empty { margin: 0; }
+.behaviour-joined { margin: 0; font-family: var(--mono); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.behaviour-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; font-family: var(--mono); font-size: 12px; line-height: 18px; }
+.behaviour-list li { padding: 3px 0; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.behaviour-list .args { color: var(--muted); }
