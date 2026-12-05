@@ -59,11 +59,16 @@ mkdir -p "$GENERATED"
 sed "s|FORTIO_IMAGE|$FORTIO_IMAGE|g" "$MANIFESTS/workloads.template.yaml" > "$GENERATED/workloads.yaml"
 sed -e "s|FORTIO_IMAGE|$FORTIO_IMAGE|g" -e "s/OUTSIDE_IP/$OUTSIDE_IP/g" "$MANIFESTS/traffic.template.yaml" > "$GENERATED/traffic.yaml"
 
-# The shop's NetworkPolicies let each workload call only the next one and kube-dns, as the example
-# defines them, so they leave out istiod: a sidecar that starts under them never gets its first
-# configuration, and its pod stays in Init (measured). So they are applied only once every pod is
-# ready, and a rerun removes them first, because a restarted node restarts its pods too. Applying
-# them again also restores a policy an Apply journey changed.
+# Each pod of a namespace that is not ready, under a header: its name, its Ready condition, then the readiness and
+# restarts of its containers and of its init containers, where a sidecar that never got its configuration restarts.
+unready_pods() {
+  kubectl --context "$1" get pods --namespace "$2" --field-selector=status.phase!=Succeeded \
+    -o custom-columns='NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,CONTAINERS READY:.status.containerStatuses[*].ready,RESTARTS:.status.containerStatuses[*].restartCount,INIT READY:.status.initContainerStatuses[*].ready,INIT RESTARTS:.status.initContainerStatuses[*].restartCount' |
+    awk 'NR == 1 || $2 != "True"'
+}
+
+# The shop's NetworkPolicies are applied with its workloads, so every run starts the shop's pods under them, as a node
+# that restarts does. Applying them again also restores a policy an Apply journey changed.
 for cluster in atlas-a atlas-b; do
   context="kind-$cluster"
   apply=(kubectl --context "$context" "${APPLY[@]}")
@@ -71,8 +76,7 @@ for cluster in atlas-a atlas-b; do
   if [ "$cluster" = atlas-b ]; then
     kubectl --context "$context" label namespace shop payments istio-injection=enabled --overwrite
   fi
-  kubectl --context "$context" delete -f "$MANIFESTS/network-policies.yaml" --ignore-not-found
-  "${apply[@]}" -f "$GENERATED/workloads.yaml"
+  "${apply[@]}" -f "$GENERATED/workloads.yaml" -f "$MANIFESTS/network-policies.yaml"
   if [ "$cluster" = atlas-b ]; then
     # istiod validates AuthorizationPolicies. On a node that was just started again, the Deployment can
     # still say it is available before istiod answers, so the apply is tried until istiod takes it.
@@ -86,17 +90,26 @@ for cluster in atlas-a atlas-b; do
     # After traffic.yaml, which makes the namespace these accounts live in.
     "${apply[@]}" -f "$MANIFESTS/create-access.yaml"
     namespaces=(ingress shop payments traffic)
-    policies=(-f "$MANIFESTS/network-policies.yaml" -f "$MANIFESTS/traffic-policies.yaml")
   else
     "${apply[@]}" -f "$MANIFESTS/apply-access.yaml"
     namespaces=(ingress shop payments)
-    policies=(-f "$MANIFESTS/network-policies.yaml")
   fi
   # Only the shop's namespaces, and atlas-b's traffic: netatlas's own Deployment in atlas-a may be the
-  # one that is broken, and waiting for it here would stop the script with the shop's policies deleted.
-  # Istio's helm --wait already waited for istiod, and the rollout above for Prometheus.
+  # one that is broken. Istio's helm --wait already waited for istiod, and the rollout above for Prometheus.
   for ns in "${namespaces[@]}"; do
     kubectl --context "$context" wait deployment --all --namespace "$ns" --for=condition=Available --timeout=300s
+    # A Deployment is available while one of its pods is stuck, so every pod is waited for.
+    if ! kubectl --context "$context" wait pod --all --namespace "$ns" --field-selector=status.phase!=Succeeded --for=condition=Ready --timeout=300s; then
+      rows=$(unready_pods "$context" "$ns")
+      echo "$rows" >&2
+      tail -n +2 <<<"$rows" | while read -r name _; do
+        echo "up.sh: pod $name in $ns of $cluster is not ready" >&2
+      done
+      exit 1
+    fi
   done
-  "${apply[@]}" "${policies[@]}"
+  # The traffic namespace's own policy goes on once its pods are ready, as its manifest says.
+  if [ "$cluster" = atlas-b ]; then
+    "${apply[@]}" -f "$MANIFESTS/traffic-policies.yaml"
+  fi
 done

@@ -19,7 +19,7 @@ export const dynamic = 'force-dynamic';
 /**
  * Every workload of one cluster, with what restricts it, its ways in from outside, what Kubescape found and the calls it
  * saw, filtered by the URL.
- * The page reads the store only; each change of the findings or of the connections renders it again.
+ * The page reads the store only; each change of the findings, of the connections or of the alerts kept renders it again.
  */
 export default async function ClusterWorkloadsPage({ params, searchParams }: { params: Promise<{ cluster: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const signedIn = await requireSession();
@@ -35,7 +35,7 @@ export default async function ClusterWorkloadsPage({ params, searchParams }: { p
   const view = ways ? workloadsView(c, filter, ways) : null;
   const hints = grantHintsOnce(ways?.grant ?? false, grantHint(entry.config, serverSettings().mode));
   return (
-    <Frame signedIn={signedIn} view="workloads" title="Workloads" cluster={cluster} findings connections renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="workloads" title="Workloads" cluster={cluster} findings connections alerts renderedAt={renderedAt}>
       <main className="page">
         {view ? (
           <>

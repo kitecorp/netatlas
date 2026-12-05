@@ -1,3 +1,4 @@
+import type { AlertsPoll } from '@/model/alerts-status';
 import type { ConnectionsPoll } from '@/model/connections-status';
 import type { FindingsPoll } from '@/model/findings-status';
 import type { TrafficPoll } from '@/model/traffic-status';
@@ -8,7 +9,8 @@ export type SourceUpdate =
   | { kind: 'resources'; resources: ClusterResources; at: Date }
   | { kind: 'traffic'; poll: TrafficPoll }
   | { kind: 'findings'; poll: FindingsPoll }
-  | { readonly kind: 'connections'; readonly poll: ConnectionsPoll };
+  | { readonly kind: 'connections'; readonly poll: ConnectionsPoll }
+  | { readonly kind: 'alerts'; readonly poll: AlertsPoll };
 
 export interface SourceSink {
   update(u: SourceUpdate): void;

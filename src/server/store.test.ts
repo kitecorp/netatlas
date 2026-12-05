@@ -1,8 +1,10 @@
 import { expect, it } from 'vitest';
+import type { ClusterAlerts } from '@/model/alerts-status';
 import type { ConnectionsPoll } from '@/model/connections-status';
 import type { FindingsPoll } from '@/model/findings-status';
 import type { TrafficSnapshot } from '@/model/traffic-status';
 import page1 from '@/model/fixtures/kubescape/vulnerabilitymanifestsummaries.fullspec-list-page1.raw.json';
+import { alertAt, ATLAS_B_READ } from '@/model/fixtures/alerts';
 import wcssRec from '@/model/fixtures/kubescape/workloadconfigurationscansummaries.shop-recommender.get.json';
 import { addedConfig } from './added';
 import { findingsSink } from './findings';
@@ -132,7 +134,7 @@ it('two stores made one after the other never share a version', () => {
 
 const B: ClusterConfig = { name: 'b', login: { type: 'inCluster' }, istio: ISTIO };
 /** A stream that follows no kind beside a cluster's own changes. */
-const CLUSTER_ONLY: FollowedKinds = { traffic: false, findings: false, connections: false };
+const CLUSTER_ONLY: FollowedKinds = { traffic: false, findings: false, connections: false, alerts: false };
 
 /**
  * What a store of `clusters` holds of atlas-b-added once `change` ran, what its listeners heard, and whether a stream of
@@ -171,3 +173,34 @@ it.each<[string, () => ClusterConfig[], (store: Store) => void, ReturnType<typeo
     { names: ['b'], state: undefined, setupNote: undefined, heard: [['atlas-b-added', 'cluster']], told: true },
   ],
 ])('the clusters %#: %s', (_n, clusters, change, expected) => expect(afterChange(clusters(), change)).toStrictEqual(expected));
+
+/** What the store keeps of atlas-b's alerts after a poll at 10:00: its one node agent read, and one alert. */
+const ALERTS: ClusterAlerts = { read: ATLAS_B_READ, failed: null, since: '2026-12-05T10:00:00.000Z', alerts: [alertAt('2026-12-05T09:59:00.000Z', 1)], cut: false };
+
+// The alerts are polled every minute, and most polls read nothing new: only a poll that changed what a page shows tells
+// the pages that show alerts, and no other page.
+it("updateAlerts tells each listener 'alerts' when the alerts changed, and no listener when only the poll's time moved", () => {
+  const store = createStore({ clusters: [B] });
+  const heard: [string, string, ChangeKind][] = [];
+  store.on((cluster, kind) => heard.push(['first listener', cluster, kind]));
+  store.on((cluster, kind) => heard.push(['second listener', cluster, kind]));
+
+  store.updateAlerts('b', ALERTS);
+  const first = heard.splice(0);
+  store.updateAlerts('b', { ...ALERTS, read: { ...ATLAS_B_READ, at: '2026-12-05T10:01:00.000Z' } });
+  const later = heard.splice(0);
+  store.updateAlerts('b', { ...ALERTS, alerts: [alertAt('2026-12-05T10:00:30.000Z', 2), ...ALERTS.alerts] });
+
+  expect({ first, later, oneMore: heard, kept: store.clusters.get('b')?.alerts?.alerts.map((a) => a.pod) }).toStrictEqual({
+    first: [
+      ['first listener', 'b', 'alerts'],
+      ['second listener', 'b', 'alerts'],
+    ],
+    later: [],
+    oneMore: [
+      ['first listener', 'b', 'alerts'],
+      ['second listener', 'b', 'alerts'],
+    ],
+    kept: ['p2', 'p1'],
+  });
+});

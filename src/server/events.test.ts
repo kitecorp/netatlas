@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import type { ClusterAlerts } from '@/model/alerts-status';
 import type { ConnectionsPoll } from '@/model/connections-status';
 import type { FindingsSnapshot } from '@/model/findings-status';
+import { alertAt, ATLAS_B_READ } from '@/model/fixtures/alerts';
 import type { TrafficSnapshot } from '@/model/traffic-status';
 import { eventsResponse, eventStream } from './events';
 import { findingsSink } from './findings';
@@ -60,32 +62,38 @@ const CONNECTIONS: Extract<ConnectionsPoll, { kind: 'read' }> = {
 };
 /** CONNECTIONS 5 minutes later: Kubescape still read, the profile it could not read gone. */
 const CONNECTIONS_LATER: ConnectionsPoll = { ...CONNECTIONS, at: new Date('2026-11-28T10:05:00Z'), data: { ...CONNECTIONS.data, unreadable: [] } };
+/** What the store keeps of atlas-b's alerts after a poll at 10:00: one alert. */
+const ALERTS: ClusterAlerts = { read: ATLAS_B_READ, failed: null, since: '2026-12-05T10:00:00.000Z', alerts: [alertAt('2026-12-05T09:59:00.000Z', 1)], cut: false };
+/** ALERTS a minute later: one more alert read. */
+const ALERTS_LATER: ClusterAlerts = { ...ALERTS, read: { ...ATLAS_B_READ, at: '2026-12-05T10:01:00.000Z' }, alerts: [alertAt('2026-12-05T10:00:30.000Z', 2), ...ALERTS.alerts] };
 /** Hands atlas-b's Kubescape sink a connections poll, as the source does. */
 const connectionsPoll = (store: Store, poll: ConnectionsPoll) => findingsSink(store, 'atlas-b').update({ kind: 'connections', poll });
 const RETRY = 'retry: 3000\n\n';
 const CHANGE_A = 'event: change\ndata: {"cluster":"atlas-a"}\n\n';
 const CHANGE_B = 'event: change\ndata: {"cluster":"atlas-b"}\n\n';
 
-// The traffic changes come from atlas-a and the findings and connections changes from atlas-b, so each event names
-// which it is, and a stream that asks for findings or connections and is sent both names atlas-b twice. Each stream is
-// opened as a page opens it, with the query the page sends to GET /api/events.
+// The traffic changes come from atlas-a and the findings, connections and alerts changes from atlas-b, so each event
+// names which it is. Each stream is opened as a page opens it, with the query the page sends to GET /api/events.
 it.each<[string, string, string]>([
   ["the editor's and the policy list's stream leaves traffic, findings and connections out", '', `${RETRY}${CHANGE_A}`],
   ['a stream that shows traffic carries its changes', '?traffic=1', `${RETRY}${CHANGE_A}${CHANGE_A}`],
   ['a stream that shows findings carries their changes', '?findings=1', `${RETRY}${CHANGE_B}${CHANGE_A}`],
   ['a stream that shows connections carries their changes', '?connections=1', `${RETRY}${CHANGE_B}${CHANGE_A}`],
-])('a stream carries traffic, findings and connections changes only when it asks for them %#: %s', async (_name, query, expected) => {
+  ['a stream that shows alerts carries their changes', '?alerts=1', `${RETRY}${CHANGE_B}${CHANGE_A}`],
+])('a stream carries traffic, findings, connections and alerts changes only when it asks for them %#: %s', async (_name, query, expected) => {
   const store = createStore({ clusters: [{ ...config('atlas-a'), prometheus: { url: 'http://127.0.0.1:9090', auth: { type: 'none' } } }, config('atlas-b')] });
   // Every source answers before the stream opens, so the updates the stream hears change figures, a reason
   // or the profiles only, each source still in the same state.
   store.updateTraffic('atlas-a', TRAFFIC);
   store.updateFindings('atlas-b', FINDINGS);
   connectionsPoll(store, CONNECTIONS);
+  store.updateAlerts('atlas-b', ALERTS);
   const abort = new AbortController();
   const res = eventsResponse(store, `http://netatlas.test/api/events${query}`, abort.signal, SIGNED_IN);
   store.updateTraffic('atlas-a', TRAFFIC_LATER);
   store.updateFindings('atlas-b', FINDINGS_LATER);
   connectionsPoll(store, CONNECTIONS_LATER);
+  store.updateAlerts('atlas-b', ALERTS_LATER);
   store.update('atlas-a', { synced: true });
   abort.abort();
   expect(await res.text()).toBe(expected);
@@ -133,6 +141,8 @@ it.each<[string, string, (store: Store) => void, string]>([
   ['a findings change, to a stream that shows findings', '?cluster=atlas-b&findings=1', (store) => store.updateFindings('atlas-b', FINDINGS_LATER), `${RETRY}${CHANGE_B}`],
   ['a connections change, to a stream that does not show connections', '?cluster=atlas-b', (store) => connectionsPoll(store, CONNECTIONS_LATER), RETRY],
   ['a connections change, to a stream that shows connections', '?cluster=atlas-b&connections=1', (store) => connectionsPoll(store, CONNECTIONS_LATER), `${RETRY}${CHANGE_B}`],
+  ['an alerts change, to a stream that does not show alerts', '?cluster=atlas-b', (store) => store.updateAlerts('atlas-b', ALERTS_LATER), RETRY],
+  ['an alerts change, to a stream that shows alerts', '?cluster=atlas-b&alerts=1', (store) => store.updateAlerts('atlas-b', ALERTS_LATER), `${RETRY}${CHANGE_B}`],
   ["any cluster's change, to the stream of every cluster", '', (store) => store.update('atlas-b', { synced: true }), `${RETRY}${CHANGE_ANY}`],
   ["a traffic change, to the stream of every cluster that does not show traffic", '', (store) => store.updateTraffic('atlas-a', TRAFFIC_LATER), RETRY],
 ])('a change between the render and the subscribing %#: %s', async (_name, query, change, expected) => {
@@ -141,6 +151,7 @@ it.each<[string, string, (store: Store) => void, string]>([
   store.updateTraffic('atlas-a', TRAFFIC);
   store.updateFindings('atlas-b', FINDINGS);
   connectionsPoll(store, CONNECTIONS);
+  store.updateAlerts('atlas-b', ALERTS);
   const since = store.version();
   change(store);
   const abort = new AbortController();

@@ -65,6 +65,11 @@ vi.mock('./sources/kubescape', async (importOriginal) => {
   const kubescapeSource: typeof real.kubescapeSource = (...args) => (wire.on ? idle('Kubescape') : real.kubescapeSource(...args));
   return { ...real, kubescapeSource };
 });
+vi.mock('./sources/alerts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./sources/alerts')>();
+  const alertsSource: typeof real.alertsSource = (...args) => (wire.on ? idle('Alerts') : real.alertsSource(...args));
+  return { ...real, alertsSource };
+});
 vi.mock('./sources/prometheus', async (importOriginal) => {
   const real = await importOriginal<typeof import('./sources/prometheus')>();
   const prometheusSource: typeof real.prometheusSource = (...args) => (wire.on ? idle('Prometheus') : real.prometheusSource(...args));
@@ -108,6 +113,8 @@ it('the traffic source keeps running when the cluster reader fails', async () =>
     prometheus: { url: fake.url, auth: { type: 'none' } },
   };
   const store = createStore({ clusters: [c] });
+  // startCluster reads the settings (the namespace of Kubescape) before it starts any source.
+  serverSettingsFile();
 
   const cluster = startCluster(c, store, { traffic: 50, recent: 10_000, recentRetry: 10_000 });
   cleanups.push(() => cluster.stop());
@@ -165,6 +172,8 @@ it('a cluster whose Kubescape storage does not answer stays reachable, its findi
     istio: ISTIO,
   };
   const store = createStore({ clusters: [c] });
+  // startCluster reads the settings (the namespace of Kubescape) before it starts any source.
+  serverSettingsFile();
 
   const cluster = startCluster(c, store);
   cleanups.push(() => cluster.stop());

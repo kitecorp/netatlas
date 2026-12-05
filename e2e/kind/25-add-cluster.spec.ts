@@ -46,8 +46,10 @@ const UPGRADE_MS = UPGRADE_MINUTES * 60_000;
 
 // Global setup adds atlas-b from kind's admin kubeconfig. atlas-b holds the access release scripts/e2e/kubescape.sh
 // installs with access.writer=true, so that setup uses its Namespace, ServiceAccount, renew Role and binding, reader role
-// and binding, and writer role and binding as they are (they carry the chart's label, and its rules are this release's:
-// no note), finds no token Secret, and makes nothing. Measured on atlas-b with kubectl -v=6: a SelfSubjectReview and a
+// and binding, the Role and binding in Kubescape's namespace that let netatlas read the node agent's log, and writer role
+// and binding as they are (they carry the chart's label, and its rules are this release's: no note), finds no token
+// Secret, and makes nothing. Beside a release the setup makes nothing, so it does not ask whether Kubescape's namespace is
+// there. Measured on atlas-b with kubectl -v=6: a SelfSubjectReview and a
 // SelfSubjectAccessReview answer 201, and a create of the Namespace that exists 409. Not measured: the reads 200 and
 // 404, the TokenRequest 201 and the patch 200, Kubernetes's answers to those verbs.
 const GLOBAL_SETUP_STEPS = [
@@ -59,6 +61,8 @@ const GLOBAL_SETUP_STEPS = [
   'use RoleBinding netatlas-renew in netatlas-access: 200',
   'use ClusterRole netatlas-reader: 200',
   'use ClusterRoleBinding netatlas-reader: 200',
+  'use Role netatlas-logs in kubescape: 200',
+  'use RoleBinding netatlas-logs in kubescape: 200',
   'use ClusterRole netatlas-writer: 200',
   'use ClusterRoleBinding netatlas-writer: 200',
   'get Secret netatlas-token in netatlas-access: 404',
@@ -79,7 +83,7 @@ const GLOBAL_SETUP_STEPS = [
 const ADDED_STEPS = GLOBAL_SETUP_STEPS;
 
 // A paste of kind's admin kubeconfig for atlas-b-added in writer, while atlas-b's access release has no writer role: the
-// setup uses the five objects the release made, makes no writer role beside them, and goes on past the update check,
+// setup uses the seven objects the release made, makes no writer role beside them, and goes on past the update check,
 // which the account fails, with the note the page lists in its place.
 const WITHOUT_WRITER_LINES = [
   'get Namespace kube-system: 200',
@@ -90,6 +94,8 @@ const WITHOUT_WRITER_LINES = [
   'use RoleBinding netatlas-renew in netatlas-access: 200',
   'use ClusterRole netatlas-reader: 200',
   'use ClusterRoleBinding netatlas-reader: 200',
+  'use Role netatlas-logs in kubescape: 200',
+  'use RoleBinding netatlas-logs in kubescape: 200',
   'get Secret netatlas-token in netatlas-access: 404',
   'create token of ServiceAccount netatlas in netatlas-access: 201',
   'create SelfSubjectReview: 201',
@@ -115,6 +121,7 @@ const FORGOT = `netatlas forgot ${ADDED}. What it made there stays until someone
 const OWN_CONTEXT = `Use your own kubectl context for ${ADDED} in place of <cluster>.`;
 const REMOVAL_COMMANDS = [
   'kubectl --context <cluster> -n netatlas-access delete serviceaccount,role,rolebinding,secret -l app.kubernetes.io/managed-by=netatlas-setup',
+  'kubectl --context <cluster> -n kubescape delete role,rolebinding -l app.kubernetes.io/managed-by=netatlas-setup',
   'kubectl --context <cluster> delete clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup',
   '# Last, and only when no Helm release is left there (helm --kube-context <cluster> -n netatlas-access list prints none):',
   'kubectl --context <cluster> delete namespace -l app.kubernetes.io/managed-by=netatlas-setup',
@@ -329,9 +336,9 @@ test('a cluster added by pasting its kubeconfig is set up, read again after a re
   // atlas-b, no object carries the setup's label, so they delete nothing there.
   await test.step('the commands delete nothing in atlas-b, and its access release stays whole and holds no token Secret', async () => {
     // The last command is for a cluster where no Helm release is left, as the line before it says; atlas-b keeps the
-    // access release that netatlas reads it with, so a person stops after the first two, as this journey does.
+    // access release that netatlas reads it with, so a person stops after the first three, as this journey does.
     const before = madeBySetup();
-    for (const command of REMOVAL_COMMANDS.slice(0, 2)) runAsAdmin(command);
+    for (const command of REMOVAL_COMMANDS.slice(0, 3)) runAsAdmin(command);
     const release = kubectl(
       ATLAS_B,
       '--namespace',
@@ -347,8 +354,11 @@ test('a cluster added by pasting its kubeconfig is set up, read again after a re
       '--output',
       'name',
     );
+    // The release's Role and binding in Kubescape's namespace carry the chart's label, so the command for that namespace
+    // leaves them.
+    const logs = kubectl(ATLAS_B, '--namespace', 'kubescape', 'get', 'role/netatlas-logs', 'rolebinding/netatlas-logs', '--output', 'name');
     const tokenSecret = kubectl(ATLAS_B, '--namespace', 'netatlas-access', 'get', 'secret', 'netatlas-token', '--ignore-not-found', '--output', 'name');
-    expect({ before, after: madeBySetup(), release: release.split('\n').filter(Boolean), tokenSecret }).toStrictEqual({
+    expect({ before, after: madeBySetup(), release: release.split('\n').filter(Boolean), logs: logs.split('\n').filter(Boolean), tokenSecret }).toStrictEqual({
       before: [],
       after: [],
       release: [
@@ -360,6 +370,7 @@ test('a cluster added by pasting its kubeconfig is set up, read again after a re
         'clusterrole.rbac.authorization.k8s.io/netatlas-writer',
         'clusterrolebinding.rbac.authorization.k8s.io/netatlas-writer',
       ],
+      logs: ['role.rbac.authorization.k8s.io/netatlas-logs', 'rolebinding.rbac.authorization.k8s.io/netatlas-logs'],
       tokenSecret: '',
     });
   });

@@ -60,6 +60,16 @@ mode: writer
 access:
   writer: false
 
+# Alerts are read from the log of Kubescape's node agent, which needs a Role in Kubescape's namespace
+# (kubescape-operator.ksNamespace) that allows get on pods/log there and nowhere else. The chart binds it to the same
+# subjects as the reader role.
+#   auto (the default): the chart makes the Role when it installs Kubescape, or when that namespace exists at install
+#     or upgrade time (Helm asks the cluster).
+#   always: the chart makes the Role without asking, for a render without a cluster (helm template, a GitOps tool that
+#     renders on its own), where auto finds no namespace. The namespace must exist when the Role is applied.
+alerts:
+  logRole: auto
+
 # login: how people sign in to this install. With type password, the one username and password
 # of this install's sign-in page: everyone who signs in may do all that the mode allows, and
 # netatlas's log cannot tell them apart.
@@ -205,6 +215,8 @@ kubescape-operator:
     # agent still reaches every container on its node. docs/kubescape.md, "Kubescape and Secrets", says more.
     enableClusterWideSecretAccess: true
   enabled: false
+  # Where Kubescape runs. netatlas reads the node agent's log there, in every cluster it reads, and the setup of a cluster
+  # added on the page makes the log Role there (see alerts.logRole).
   ksNamespace: kubescape
   capabilities:
     runtimeObservability: enable

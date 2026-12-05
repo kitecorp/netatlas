@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { clusterPickerSummary } from './frame';
 import { expectBoxKeepsItsHeight, namespaceTitles, WIDE } from './map';
 
 // The Traffic page reads top to bottom: a jump list, the page's notes once, then the Traffic map with What stands out in
@@ -89,7 +90,7 @@ test("from the keyboard, the jump list's Outbound link opens atlas-b's Outbound 
 // the other cluster's page opens at its top, not at the part the first page showed.
 test('choosing another cluster opens its page at the top', async ({ page }) => {
   await page.goto('/traffic/atlas-b#outbound');
-  await views(page).locator('summary').click();
+  await clusterPickerSummary(page).click();
   await views(page).getByRole('list', { name: 'Clusters' }).getByRole('link', { name: 'atlas-a', exact: true }).click();
 
   await expect(page).toHaveURL(/\/traffic\/atlas-a$/);

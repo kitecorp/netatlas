@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest';
+import { linesTo } from './exposure';
 import { ingressWaysIn } from './exposure-ingress';
-import { behindOf, exposureResources, hostBehindOf, ingressClassOf, ingressOf, ingressPath, ingressRule, ingressService, refused, wayIn, waysWhoseHostsDiffer, workloadPod } from './fixtures/exposure';
+import {
+  behindOf,
+  exposureResources,
+  hostBehindOf,
+  hostLinesOf,
+  ingressClassOf,
+  ingressOf,
+  ingressPath,
+  ingressRule,
+  ingressService,
+  refused,
+  wayIn,
+  waysIn,
+  waysWhoseHostsDiffer,
+  workloadPod,
+} from './fixtures/exposure';
 import { CLUSTER_DOMAIN } from './fixtures/exposure-gateway-cases';
 import { pickWay, running, wayById } from './fixtures/exposure-routes';
 import type { ClusterResources, IngressInfo, IngressRuleInfo } from './types';
@@ -51,7 +67,7 @@ describe('ingressWaysIn', () => {
   });
 
   it('adds HTTPS 443 for an Ingress with TLS', () => {
-    expect(storefrontWay(cluster(storefront({ tls: true }))).ports).toStrictEqual(['HTTP 80', 'HTTPS 443']);
+    expect(storefrontWay(cluster(storefront({ tlsHosts: ['shop.example.com'] }))).ports).toStrictEqual(['HTTP 80', 'HTTPS 443']);
   });
 
   it('says an Ingress with no address in its status has no address yet', () => {
@@ -147,19 +163,17 @@ describe('ingressWaysIn', () => {
   // and path, not one per Ingress.
   describe('which workloads each host and path leads to', () => {
     it('names for each path the workload behind its own Service', () => {
-      expect(pickWay(storefrontWay(cluster(storefront())), 'hostsBehind')).toStrictEqual({
-        hostsBehind: [
-          { host: 'shop.example.com/', behind: [{ id: 'shop/Deployment/frontend', sure: true }] },
-          { host: 'shop.example.com/cart', behind: [{ id: 'shop/Deployment/cart', sure: true }] },
-        ],
-      });
+      expect(hostLinesOf(storefrontWay(cluster(storefront())))).toStrictEqual([
+        { host: 'shop.example.com/', behind: [{ id: 'shop/Deployment/frontend', sure: true }] },
+        { host: 'shop.example.com/cart', behind: [{ id: 'shop/Deployment/cart', sure: true }] },
+      ]);
     });
 
     // Where a rule names no path its controller decides where the requests go, so that line names no workload, while
     // the default backend takes every other request.
     it('names no workload for a rule with no path, and the workload of the default backend for any other host or path', () => {
       const ingress = storefrontWith([ingressRule('shop.example.com', null)], { defaultBackend: ingressService('web', 80) });
-      expect(storefrontWay(cluster(ingress, running('shop', 'web'))).hostsBehind).toStrictEqual([
+      expect(hostLinesOf(storefrontWay(cluster(ingress, running('shop', 'web'))))).toStrictEqual([
         hostBehindOf('shop.example.com, any path'),
         hostBehindOf('any other host or path', behindOf('shop/Deployment/web')),
       ]);
@@ -167,7 +181,7 @@ describe('ingressWaysIn', () => {
 
     it('names the workload of one Service on each of two paths to it', () => {
       const ingress = storefrontWith([ingressRule('shop.example.com', [ingressPath('/', CART), ingressPath('/cart', CART)])]);
-      expect(storefrontWay(cluster(ingress)).hostsBehind).toStrictEqual([
+      expect(hostLinesOf(storefrontWay(cluster(ingress)))).toStrictEqual([
         hostBehindOf('shop.example.com/', behindOf('shop/Deployment/cart')),
         hostBehindOf('shop.example.com/cart', behindOf('shop/Deployment/cart')),
       ]);
@@ -175,7 +189,7 @@ describe('ingressWaysIn', () => {
 
     it('names no workload for a path whose backend is no Service', () => {
       const ingress = storefrontWith([ingressRule('shop.example.com', [ingressPath('/', FRONTEND), ingressPath('/static', { resource: 'StorageBucket static-assets' })])]);
-      expect(storefrontWay(cluster(ingress)).hostsBehind).toStrictEqual([
+      expect(hostLinesOf(storefrontWay(cluster(ingress)))).toStrictEqual([
         hostBehindOf('shop.example.com/', behindOf('shop/Deployment/frontend')),
         hostBehindOf('shop.example.com/static'),
       ]);
@@ -194,6 +208,109 @@ describe('ingressWaysIn', () => {
       ];
       const ways = ingressWaysIn(exposureResources({ ...running('shop', 'frontend', 'cart'), ingressClasses: [NGINX], ingresses }), CLUSTER_DOMAIN);
       expect([ways.length, waysWhoseHostsDiffer(ways)]).toStrictEqual([7, []]);
+    });
+  });
+
+  // An Ingress takes HTTP on port 80 for every host, and HTTPS on port 443 only for the hosts its TLS entries name, so
+  // each host and path is reached on the ports of its own host. Its addresses carry both ports, so every line is at all
+  // of them. The way itself keeps every port any of its lines is reached on.
+  describe('the address and ports of each host and path', () => {
+    const WEB = 'shop/Deployment/web';
+    const TO_WEB = ingressService('web', 80);
+
+    /** The Ingress shop/web at lb-7f3a.example.net, sending `/` of a.example.com and of b.example.com to web, with these TLS hosts. */
+    const twoHosts = (tlsHosts: IngressInfo['tlsHosts']): IngressInfo =>
+      ingressOf('shop', 'web', [ingressRule('a.example.com', [ingressPath('/', TO_WEB)]), ingressRule('b.example.com', [ingressPath('/', TO_WEB)])], {
+        className: 'nginx',
+        addresses: ['lb-7f3a.example.net'],
+        tlsHosts,
+      });
+
+    /** web's lines through that Ingress as its host, address and ports, and the Ingress's own ports. */
+    const webLines = (ingress: IngressInfo) => {
+      const ways = ingressWaysIn(cluster(ingress, running('shop', 'web')), CLUSTER_DOMAIN);
+      return { lines: linesTo(waysIn(ways), WEB).map((l) => [l.host, l.address, l.ports]), ports: wayById(ways, 'ingress/shop/web').ports };
+    };
+
+    const AT_LB = ['lb-7f3a.example.net, a name netatlas does not resolve'];
+
+    it('gives HTTPS 443 only to the host its TLS entry names', () => {
+      expect(webLines(twoHosts(['a.example.com']))).toStrictEqual({
+        lines: [
+          ['a.example.com/', AT_LB, ['HTTP 80', 'HTTPS 443']],
+          ['b.example.com/', AT_LB, ['HTTP 80']],
+        ],
+        ports: ['HTTP 80', 'HTTPS 443'],
+      });
+    });
+
+    // A TLS entry that names no host covers every host of the Ingress, which the reader keeps as `*`.
+    it('gives HTTPS 443 to every host where a TLS entry covers every host', () => {
+      expect(webLines(twoHosts(['*']))).toStrictEqual({
+        lines: [
+          ['a.example.com/', AT_LB, ['HTTP 80', 'HTTPS 443']],
+          ['b.example.com/', AT_LB, ['HTTP 80', 'HTTPS 443']],
+        ],
+        ports: ['HTTP 80', 'HTTPS 443'],
+      });
+    });
+
+    // A certificate for `*.example.com` serves a host exactly one label below it: a.example.com, not a.b.example.com and
+    // not example.com itself.
+    it('gives HTTPS 443 to a host one label below a wildcard TLS host, and not to a host deeper or the bare domain', () => {
+      const underWildcard = ingressOf(
+        'shop',
+        'web',
+        ['a.example.com', 'a.b.example.com', 'example.com'].map((host) => ingressRule(host, [ingressPath('/', TO_WEB)])),
+        { className: 'nginx', addresses: ['lb-7f3a.example.net'], tlsHosts: ['*.example.com'] },
+      );
+      expect(webLines(underWildcard)).toStrictEqual({
+        lines: [
+          ['a.b.example.com/', AT_LB, ['HTTP 80']],
+          ['a.example.com/', AT_LB, ['HTTP 80', 'HTTPS 443']],
+          ['example.com/', AT_LB, ['HTTP 80']],
+        ],
+        ports: ['HTTP 80', 'HTTPS 443'],
+      });
+    });
+
+    it('gives every host HTTP 80 alone where the Ingress has no TLS entry', () => {
+      expect(webLines(twoHosts(null))).toStrictEqual({
+        lines: [
+          ['a.example.com/', AT_LB, ['HTTP 80']],
+          ['b.example.com/', AT_LB, ['HTTP 80']],
+        ],
+        ports: ['HTTP 80'],
+      });
+    });
+
+    /**
+     * The storefront with a rule for shop.example.com to frontend, a rule with no host to cart, and its default backend
+     * to web, with these TLS hosts.
+     */
+    const withNoHostLines = (tlsHosts: IngressInfo['tlsHosts']): IngressInfo =>
+      storefrontWith([STOREFRONT_RULE, ingressRule(undefined, [ingressPath('/basket', CART)])], { defaultBackend: TO_WEB, tlsHosts });
+
+    const hostsAndPorts = (ingress: IngressInfo) => storefrontWay(cluster(ingress, running('shop', 'web'))).hostsBehind.map((h) => [h.host, h.ports]);
+
+    // TLS does not work on the default rule, so a line for any host, and the default backend's, takes HTTPS only where a
+    // TLS entry covers every host.
+    it('gives a rule with no host and the default backend HTTP 80 alone where TLS names some hosts', () => {
+      expect(hostsAndPorts(withNoHostLines(['shop.example.com']))).toStrictEqual([
+        ['shop.example.com/', ['HTTP 80', 'HTTPS 443']],
+        ['shop.example.com/cart', ['HTTP 80', 'HTTPS 443']],
+        ['any host, /basket', ['HTTP 80']],
+        ['any other host or path', ['HTTP 80']],
+      ]);
+    });
+
+    it('gives a rule with no host and the default backend HTTPS 443 too where a TLS entry covers every host', () => {
+      expect(hostsAndPorts(withNoHostLines(['*']))).toStrictEqual([
+        ['shop.example.com/', ['HTTP 80', 'HTTPS 443']],
+        ['shop.example.com/cart', ['HTTP 80', 'HTTPS 443']],
+        ['any host, /basket', ['HTTP 80', 'HTTPS 443']],
+        ['any other host or path', ['HTTP 80', 'HTTPS 443']],
+      ]);
     });
   });
 });

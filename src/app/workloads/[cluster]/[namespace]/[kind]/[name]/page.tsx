@@ -13,14 +13,14 @@ export const dynamic = 'force-dynamic';
 /**
  * A workload's Summary tab: its row of the Workloads list as cards, with the loaded vulnerabilities beside the others,
  * under when they were read while Kubescape is not answering.
- * The page reads the store only; each change of the findings or of the connections renders it again.
+ * The page reads the store only; each change of the findings, of the connections or of the alerts kept renders it again.
  */
 export default async function WorkloadSummaryPage({ params }: { params: Promise<WorkloadRoute> }) {
   const signedIn = await requireSession();
   const route = await params;
   const at = workloadAt(signedIn, route);
   return (
-    <WorkloadPage signedIn={signedIn} cluster={route.cluster} at={at} tab="summary" renderedAt={new Date().toISOString()}>
+    <WorkloadPage signedIn={signedIn} cluster={route.cluster} at={at} tab="summary" alerts renderedAt={new Date().toISOString()}>
       {at.kind === 'read' ? (
         <>
           <KubescapeLines c={at.c} hints={grantHint(at.entry.config, serverSettings().mode)} />

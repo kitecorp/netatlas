@@ -1,8 +1,9 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { expect, test, type APIResponse, type Frame, type Page, type Response } from '@playwright/test';
 import { allowPodsIn } from '../kind/editor';
 import { ATLAS_A } from '../kind/global-setup';
+import { busyboxImage } from '../kind/images';
 import { kubectl } from '../kind/kube';
 import { fillSecret } from '../kind/secret';
 import { readTestPassword } from '../sign-in';
@@ -239,9 +240,6 @@ test("e2e-reader, not in login.proxy.writers, is offered no change with netatlas
     await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
   });
 });
-
-/** BUSYBOX_IMAGE, read from scripts/e2e/images.sh, the one place it is written. */
-const busyboxImage = () => execFileSync('bash', ['-c', 'source scripts/e2e/images.sh && printf %s "$BUSYBOX_IMAGE"'], { cwd: ROOT, encoding: 'utf8' });
 
 /** `command` run in the caller pod with kubectl exec, which exits with the command's own status. */
 const fromCaller = (...command: string[]) => spawnSync('kubectl', ['--context', ATLAS_A, '--namespace', 'default', 'exec', CALLER, '--', ...command], { encoding: 'utf8' });

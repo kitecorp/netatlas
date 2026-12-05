@@ -532,6 +532,16 @@ function ingressBackendOf(b: V1IngressBackend): IngressBackendInfo {
 
 const PATH_TYPES: ReadonlySet<string> = new Set(['Exact', 'Prefix', 'ImplementationSpecific']);
 
+/**
+ * The hosts an Ingress serves HTTPS for. Kubernetes reads an entry with no hosts as the wildcard host of the controller's
+ * load balancer, so it covers every host of the Ingress and is kept as `*`. No entry at all is `null`: no HTTPS, which an
+ * empty list would not tell apart from an entry with no hosts.
+ */
+function tlsHostsOf(tls: NonNullable<V1Ingress['spec']>['tls']): readonly string[] | null {
+  if (!tls?.length) return null;
+  return [...new Set(tls.flatMap((entry) => (entry.hosts?.length ? entry.hosts : ['*'])))];
+}
+
 export function trimIngress(o: V1Ingress): IngressInfo {
   const className = o.spec?.ingressClassName || o.metadata?.annotations?.[INGRESS_CLASS];
   const defaultBackend = o.spec?.defaultBackend;
@@ -552,7 +562,7 @@ export function trimIngress(o: V1Ingress): IngressInfo {
         : null,
     })),
     ...(defaultBackend && { defaultBackend: ingressBackendOf(defaultBackend) }),
-    tls: (o.spec?.tls ?? []).length > 0,
+    tlsHosts: tlsHostsOf(o.spec?.tls),
     addresses: loadBalancerAddresses(o.status?.loadBalancer?.ingress),
   };
 }

@@ -7,6 +7,7 @@ import {
   exposureResources,
   gatewayOf,
   hostBehindOf,
+  hostLinesOf,
   ingressClassOf,
   ingressOf,
   ingressPath,
@@ -32,6 +33,8 @@ import {
   INGRESS_LB_LINE,
   SHOP_WORKLOADS,
   STOREFRONT_WAY,
+  TCP_TO_CART,
+  WAITING_BALANCER_PORTS,
   httpServer,
   ingressGatewayLb,
   ingressGatewayPod,
@@ -44,6 +47,10 @@ import {
   rulesVs,
   shopPodsWith,
   shopServicesWith,
+  storefrontAtNodePorts,
+  storefrontBesideUncarriedTcp,
+  storefrontOnTwoCarriedTcpServers,
+  storefrontOnTwoTcpServers,
   storefrontVs,
   storefrontWith,
 } from './fixtures/exposure-istio-cases';
@@ -98,7 +105,10 @@ describe('istioRouteWaysIn: the examples of Istio\'s Gateway reference', () => {
     return exposureResources({ ...apps, istioGateways: [myGateway(servers)], virtualServices, ...over });
   };
 
+  // The hosts uk.bookinfo.com and eu.bookinfo.com are served on 443, 9443 and 9080, and reached on each; the Service's
+  // own host only on 9080, whose server takes every host, so its lines name that port alone.
   it('follows bookinfo-rule through the Gateway my-gateway to both reviews workloads', () => {
+    const ON_9080 = { address: ['203.0.113.15, public address, through Service some-config-namespace / my-gateway'], ports: ['HTTP 9080'] };
     const bookinfoRule = virtualServiceOf(
       'bookinfo-namespace',
       'bookinfo-rule',
@@ -135,8 +145,8 @@ describe('istioRouteWaysIn: the examples of Istio\'s Gateway reference', () => {
             hostBehindOf('eu.bookinfo.com/, only some requests (headers)', behindOf('qa/Deployment/reviews-v2')),
             hostBehindOf('uk.bookinfo.com/reviews/', behindOf('prod/Deployment/reviews-v1'), behindOf('qa/Deployment/reviews-v2')),
             hostBehindOf('eu.bookinfo.com/reviews/', behindOf('prod/Deployment/reviews-v1'), behindOf('qa/Deployment/reviews-v2')),
-            hostBehindOf('reviews.prod.svc.cluster.local/, only some requests (headers)', behindOf('qa/Deployment/reviews-v2')),
-            hostBehindOf('reviews.prod.svc.cluster.local/reviews/', behindOf('prod/Deployment/reviews-v1'), behindOf('qa/Deployment/reviews-v2')),
+            { ...hostBehindOf('reviews.prod.svc.cluster.local/, only some requests (headers)', behindOf('qa/Deployment/reviews-v2')), ...ON_9080 },
+            { ...hostBehindOf('reviews.prod.svc.cluster.local/reviews/', behindOf('prod/Deployment/reviews-v1'), behindOf('qa/Deployment/reviews-v2')), ...ON_9080 },
           ],
           from: ['any address'],
           behind: [behindOf('prod/Deployment/reviews-v1'), behindOf('qa/Deployment/reviews-v2')],
@@ -1259,7 +1269,7 @@ describe('istioRouteWaysIn: one row for each rule no other row reaches', () => {
 describe('istioRouteWaysIn: which workloads each host and path leads to', () => {
   /** The gateway's pod and load balancer, the workloads of shop, and recommender and web of shop. */
   const WORKLOADS = together(SHOP_WORKLOADS, running('shop', 'recommender', 'web'), { services: [ingressGatewayLb([portTo(80, 80)])], pods: [ingressGatewayPod()] });
-  const linesOf = (r: ClusterResources, id = STOREFRONT_WAY) => wayById(ways(r), id).hostsBehind;
+  const linesOf = (r: ClusterResources, id = STOREFRONT_WAY) => hostLinesOf(wayById(ways(r), id));
   const REGEX = vsMatch({ uri: { kind: 'regex', value: '^/v[0-9]+/' } });
 
   it('names the workload of each rule on its own host and path, not sure of the one a regular expression takes', () => {
@@ -1349,18 +1359,8 @@ describe('istioRouteWaysIn: which workloads each host and path leads to', () => 
 // A route whose gateway's load balancer has no address yet is still reached at the node ports Kubernetes opens for every
 // LoadBalancer Service, and a tcp route writes no host line. These rows read a workload's lines as every page lists them.
 describe('istioRouteWaysIn: the lines of a workload a tcp route leads to', () => {
-  /** The ingress gateway's load balancer with no address yet, its ports 80 and 5432 given the node ports 30080 and 30432. */
-  const WAITING_BALANCER = ingressGatewayLb([portTo(80, 80, { nodePort: 30080 }), portTo(5432, 5432, { nodePort: 30432 })], { loadBalancerIngress: [] });
-
-  /** The workloads of shop behind that load balancer, the Gateway public serving HTTP on 80 and TCP on 5432, and these routes of the storefront. */
-  const atNodePorts = (over: Partial<VirtualServiceInfo>) =>
-    istioShop({
-      ...together(SHOP_WORKLOADS, { services: [WAITING_BALANCER], pods: [ingressGatewayPod()] }),
-      istioGateways: [publicIstioGateway([httpServer(80), istioServer(5432, 'TCP', ['*'])])],
-      virtualServices: [storefrontVs({ http: [], ...over })],
-    });
-
-  const TCP_TO_CART = vsRoute([vsDestination('cart')], [vsMatch({ port: 5432 })]);
+  /** The storefront behind the load balancer with no address yet, on the Gateway public serving HTTP on 80 and TCP on 5432. */
+  const atNodePorts = (over: Partial<VirtualServiceInfo>) => storefrontAtNodePorts(over);
 
   /** A workload's lines as its way's id, its host and path, and whether netatlas is sure of it; and its count in words. */
   const linesAndCount = (r: ClusterResources, name: string) => {
@@ -1411,5 +1411,142 @@ describe('istioRouteWaysIn: the lines of a workload a tcp route leads to', () =>
       [[[STOREFRONT_WAY, 'shop.example.com/', true]], '1'],
       [[[STOREFRONT_WAY, null, true]], '1'],
     ]);
+  });
+
+  /** A workload's lines as its host and path, its address lines and its ports. */
+  const linesAt = (r: ClusterResources, name: string) => linesTo(waysOf(ways(r)), `shop/Deployment/${name}`).map((l) => [l.host, l.address, l.ports]);
+
+  const WAITING = 'no address yet, through Service istio-ingress / istio-ingressgateway';
+  const nodePortLine = (port: number) => `every node's address, port ${port}, through Service istio-ingress / istio-ingressgateway`;
+
+  // The host line is on the HTTP server alone, so the node port 30432, which carries the TCP server's port, is no
+  // address of it; the tcp route's line with no host is on the TCP server alone. The way keeps the ports of both.
+  it("gives each line the ports and node port lines of its own server, and the way every one of them", () => {
+    const r = atNodePorts({ http: [vsRoute([vsDestination('frontend')])], tcp: [TCP_TO_CART] });
+    expect({ frontend: linesAt(r, 'frontend'), cart: linesAt(r, 'cart'), way: storefrontOf(r).ports }).toStrictEqual({
+      frontend: [['shop.example.com/', [WAITING, nodePortLine(30080)], ['HTTP 80', 'HTTP 30080']]],
+      cart: [[null, [WAITING, nodePortLine(30432)], ['TCP 5432', 'TCP 30432']]],
+      way: ['HTTP 80', 'TCP 5432', 'HTTP 30080', 'TCP 30432'],
+    });
+  });
+
+  // One host and path served on the HTTP and the HTTPS server is one line, reached on the ports of both.
+  it('gives a line served on two servers the ports and node port lines of both', () => {
+    const https = istioServer(443, 'HTTPS', ['shop.example.com'], { tlsMode: 'SIMPLE' });
+    const ports = [portTo(80, 80, { nodePort: 30080 }), portTo(443, 443, { nodePort: 30443 }), ...WAITING_BALANCER_PORTS.slice(1)];
+    const r = storefrontAtNodePorts({ http: [vsRoute([vsDestination('frontend')])], tcp: [TCP_TO_CART] }, [httpServer(80), https, istioServer(5432, 'TCP', ['*'])], ports);
+    expect(linesAt(r, 'frontend')).toStrictEqual([
+      ['shop.example.com/', [WAITING, nodePortLine(30080), nodePortLine(30443)], ['HTTP 80', 'HTTPS 443', 'HTTP 30080', 'HTTPS 30443']],
+    ]);
+  });
+
+  /** A workload's lines and the way's address lines and ports, in a cluster whose two TCP servers are both carried. */
+  const onTwoCarriedTcpServers = (r: ClusterResources) => ({
+    cart: linesAt(r, 'cart'),
+    checkout: linesAt(r, 'checkout'),
+    way: pickWay(storefrontOf(r), 'address', 'ports'),
+  });
+
+  // The two tcp routes write no host line, and each is on a server of its own: cart is reached on 5432 and its node
+  // port alone, checkout on 6379 and its node port alone. The way's row keeps the ports of both.
+  it('gives the workload of each of two carried tcp servers the ports and node port line of its own server alone', () => {
+    expect(onTwoCarriedTcpServers(storefrontOnTwoCarriedTcpServers())).toStrictEqual({
+      cart: [[null, [WAITING, nodePortLine(30432)], ['TCP 5432', 'TCP 30432']]],
+      checkout: [[null, [WAITING, nodePortLine(30379)], ['TCP 6379', 'TCP 30379']]],
+      way: { address: [WAITING, nodePortLine(30432), nodePortLine(30379)], ports: ['TCP 5432', 'TCP 6379', 'TCP 30432', 'TCP 30379'] },
+    });
+  });
+
+  // Beside a host line the line with no host of each tcp route is still on its own server alone.
+  it('gives the workload of each of two carried tcp servers its own server alone beside an http route', () => {
+    expect(onTwoCarriedTcpServers(storefrontOnTwoCarriedTcpServers([vsRoute([vsDestination('frontend')])]))).toStrictEqual({
+      cart: [[null, [WAITING, nodePortLine(30432)], ['TCP 5432', 'TCP 30432']]],
+      checkout: [[null, [WAITING, nodePortLine(30379)], ['TCP 6379', 'TCP 30379']]],
+      way: {
+        address: [WAITING, nodePortLine(30080), nodePortLine(30432), nodePortLine(30379)],
+        ports: ['HTTP 80', 'TCP 5432', 'TCP 6379', 'HTTP 30080', 'TCP 30432', 'TCP 30379'],
+      },
+    });
+  });
+});
+
+/** A workload's lines as its way's id, its host and path, whether netatlas is sure of it, its address lines and ports; and its count in words. */
+const linesAtAndCount = (r: ClusterResources, name: string) => {
+  const w = waysOf(ways(r));
+  const id = `shop/Deployment/${name}`;
+  return [linesTo(w, id).map((l) => [l.way.id, l.host, l.sure, l.address, l.ports]), waysInText(waysInCount(w, id))];
+};
+
+// A load balancer that carries port 80 alone reaches the HTTP server of the Gateway public and not its TCP server on
+// 5432. The tcp route on 5432 is then no way in, as the routes of a Gateway nothing leads to are: its workload gets no
+// line from this way, the hosts and paths the way serves stay on its row, and its row says which port nothing leads to.
+describe('istioRouteWaysIn: a server that nothing outside the cluster carries', () => {
+  const CARRIED_80 = { address: [INGRESS_LB_LINE], ports: ['HTTP 80'] };
+
+  /** The lines of the storefront's way to each workload of shop, as the workload's name, the line's host and path, its address lines and ports. */
+  const storefrontLines = (r: ClusterResources) => {
+    const w = waysOf(ways(r));
+    return ['frontend', 'cart', 'checkout', 'shadow'].flatMap((name) =>
+      linesTo(w, `shop/Deployment/${name}`)
+        .filter((l) => l.way.id === STOREFRONT_WAY)
+        .map((l) => [name, l.host, l.address, l.ports]),
+    );
+  };
+
+  it("leads only to the http route's workload, on the port the load balancer carries", () => {
+    expect(storefrontLines(storefrontBesideUncarriedTcp())).toStrictEqual([['frontend', 'shop.example.com/', CARRIED_80.address, CARRIED_80.ports]]);
+  });
+
+  it("gives the tcp route's workload no line and counts it 0", () => {
+    expect(linesAtAndCount(storefrontBesideUncarriedTcp(), 'cart')).toStrictEqual([[], '0']);
+  });
+
+  it('says on its row that nothing outside leads to port 5432 of the Gateway, so its routes there are no way in', () => {
+    expect(storefrontOf(storefrontBesideUncarriedTcp()).notes).toStrictEqual([
+      'No load balancer, node port, external IP, host port or host network leads to port 5432 of Gateway istio-ingress / public, so its routes on that port are no way in.',
+    ]);
+  });
+
+  it('keeps on its row the hosts and paths it serves, each leading where it did', () => {
+    expect(pickWay(storefrontOf(storefrontBesideUncarriedTcp()), 'hosts', 'hostsBehind')).toStrictEqual({
+      hosts: ['shop.example.com/'],
+      hostsBehind: [{ host: 'shop.example.com/', behind: [shopWorkload('frontend')], ...CARRIED_80 }],
+    });
+  });
+
+  // A workload reached only on a port nothing outside carries is not behind the way, as a closed way leads to none.
+  it("puts the http route's workload alone behind the way", () => {
+    expect(pickWay(storefrontOf(storefrontBesideUncarriedTcp()), 'behind')).toStrictEqual({ behind: [shopWorkload('frontend')] });
+  });
+
+  // cart is reached by the http route on port 80, which the load balancer carries, and would be by the tcp route on
+  // 5432, which nothing carries: it keeps the host line, and the tcp route adds no line beside it.
+  it('keeps exactly the host line of a workload that the tcp route on the port nothing carries would also reach', () => {
+    expect(linesAtAndCount(storefrontBesideUncarriedTcp([vsRoute([vsDestination('cart')])]), 'cart')).toStrictEqual([
+      [[STOREFRONT_WAY, 'shop.example.com/', true, CARRIED_80.address, CARRIED_80.ports]],
+      '1',
+    ]);
+  });
+});
+
+// A way of tcp routes alone writes no host line. The load balancer carries port 5432 and not 6379, so the tcp route on
+// 6379 is no way in: checkout gets no line from the way, and the line with no host is at the server on 5432 alone.
+describe('istioRouteWaysIn: tcp routes alone, on a server that nothing outside the cluster carries', () => {
+  it('gives the workload of the carried port one line with no host, at the load balancer on that port', () => {
+    expect(linesAtAndCount(storefrontOnTwoTcpServers(), 'cart')).toStrictEqual([[[STOREFRONT_WAY, null, true, [INGRESS_LB_LINE], ['TCP 5432']]], '1']);
+  });
+
+  it('gives the workload of the port nothing carries no line and counts it 0', () => {
+    expect(linesAtAndCount(storefrontOnTwoTcpServers(), 'checkout')).toStrictEqual([[], '0']);
+  });
+
+  it('says on its row that nothing outside leads to port 6379 of the Gateway, so its routes there are no way in', () => {
+    expect(storefrontOf(storefrontOnTwoTcpServers()).notes).toStrictEqual([
+      'No load balancer, node port, external IP, host port or host network leads to port 6379 of Gateway istio-ingress / public, so its routes on that port are no way in.',
+    ]);
+  });
+
+  it('puts the workload of the carried port alone behind the way', () => {
+    expect(pickWay(storefrontOf(storefrontOnTwoTcpServers()), 'behind')).toStrictEqual({ behind: [shopWorkload('cart')] });
   });
 });

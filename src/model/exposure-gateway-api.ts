@@ -5,7 +5,7 @@
 // workload as certain.
 import { addressWords, NO_ADDRESS_YET } from './address-words';
 import { compareText } from './classes';
-import { hostsBehindOf, hostsLeadingTo, matchDoubtNote, mergeBehind, type Reached, serviceBehind } from './exposure-behind';
+import { hostsBehindOf, hostsLeadingTo, matchDoubtNote, mergeBehind, type Reached, type ReachedAtOf, serviceBehind } from './exposure-behind';
 import { hostPath } from './exposure-ingress';
 import { MAX_ROUTE_USES, type BehindWorkload, type HostBehind, type WayIn } from './exposure-types';
 import { workloadText } from './format';
@@ -41,6 +41,10 @@ const ANY_ADDRESS = ['any address'];
 const CANNOT_TELL = ['cannot tell'];
 
 const routeText = (route: RouteInfo): string => `${route.kind} ${workloadText(route.namespace, route.name)}`;
+
+/** The ports of these listeners, each once in their order; not known where a listener is not known, or none is. */
+const portsOn = (listeners: readonly (GatewayListener | undefined)[]): readonly string[] =>
+  listeners.length && listeners.every((l) => l !== undefined) ? [...new Set(listeners.map((l) => `${l.protocol} ${l.port}`))] : CANNOT_TELL;
 
 /** Whether one hostname covers another: equal, or a `*.` wildcard with one label or more before its suffix. */
 const covers = (wide: string, host: string): boolean => wide === host || (wide.startsWith('*.') && host.endsWith(wide.slice(1)) && host.length > wide.length - 1);
@@ -234,7 +238,25 @@ interface FollowOptions {
   readonly sure: boolean;
   /** The parent Gateway, what it reports on the route's references, and its key for the older routes on it. */
   readonly gateway?: { readonly text: string; readonly key: string; readonly resolved?: RouteCondition; readonly ordered: boolean };
+  /** The way's address, which every listener of a Gateway shares, so every line is at it. */
+  readonly address: readonly string[];
 }
+
+/**
+ * Where each line is reached: the way's address, on the ports of the listeners the line is written on. `on` gives each
+ * line with the listener of one use of it; a line is on its listeners in the order the way lists them.
+ */
+function reachedOn(listeners: readonly (GatewayListener | undefined)[], address: readonly string[], on: readonly (readonly [line: string, listener: string])[]): ReachedAtOf {
+  const names = Map.groupBy(on, ([line]) => line);
+  return (line) => {
+    const used = new Set((names.get(line) ?? []).map(([, listener]) => listener));
+    return { address, ports: portsOn(listeners.filter((l) => used.has(l?.name ?? ''))) };
+  };
+}
+
+/** Each line a listener writes from its hosts, with the listener, for a route whose lines are its hosts alone. */
+const hostsOnListeners = (listeners: readonly (GatewayListener | undefined)[], route: RouteInfo, text: (host: string | undefined) => string): (readonly [string, string])[] =>
+  listeners.flatMap((l) => hostsOn(l, route).map((host) => [text(host), l?.name ?? ''] as const));
 
 const refText = (b: RouteBackendRef) => `${b.kind} ${workloadText(b.namespace, b.name)}`;
 
@@ -264,7 +286,7 @@ const targetsOf = (rule: RouteRule): readonly Target[] => [
  * mirrors, none sure, since netatlas did not work out which of its rules are used. The one note says why, in place of a
  * note per backend.
  */
-function followWhole(ctx: Context, route: RouteInfo, listeners: readonly (GatewayListener | undefined)[]): Followed {
+function followWhole(ctx: Context, route: RouteInfo, listeners: readonly (GatewayListener | undefined)[], address: readonly string[]): Followed {
   const lists: (readonly BehindWorkload[])[] = [];
   let anyWorkload = false;
   // A backend of weight 0 gets nothing, whichever rule is used.
@@ -282,7 +304,7 @@ function followWhole(ctx: Context, route: RouteInfo, listeners: readonly (Gatewa
   const behind = mergeBehind(lists);
   return {
     hosts,
-    hostsBehind: hostsLeadingTo(hosts, behind),
+    hostsBehind: hostsLeadingTo(hosts, behind, reachedOn(listeners, address, hostsOnListeners(listeners, route, hostText))),
     behind,
     notes: [`cannot tell which of its rules are used: it combines ${pairCount(route, listeners)} hosts and matches, more than netatlas follows one by one (${MAX_ROUTE_USES}).`],
     anyWorkload,
@@ -291,12 +313,14 @@ function followWhole(ctx: Context, route: RouteInfo, listeners: readonly (Gatewa
 
 /** Where the route's rules lead through these listeners, `undefined` for one netatlas cannot name. */
 function follow(ctx: Context, route: RouteInfo, listeners: readonly (GatewayListener | undefined)[], opts: FollowOptions): Followed {
-  if (tooLarge(route, listeners)) return followWhole(ctx, route, listeners);
+  if (tooLarge(route, listeners)) return followWhole(ctx, route, listeners, opts.address);
   const uses = usesOf(route, listeners);
   const usesByRule = Map.groupBy(uses, (u) => u.rule);
   const notes: string[] = [];
   const lists: (readonly BehindWorkload[])[] = [];
   const reached: Reached[] = [];
+  // The listener of each use that is used, so a line is reached on the listeners that take it for this route.
+  const liveOn: (readonly [string, string])[] = [];
   let anyWorkload = false;
   const gateway = opts.gateway;
   const ordered = gateway?.ordered ? gateway : undefined;
@@ -331,8 +355,10 @@ function follow(ctx: Context, route: RouteInfo, listeners: readonly (GatewayList
     if (MATCHING_KINDS.has(route.kind)) {
       for (const u of usesByRule.get(index) ?? []) {
         const note = neverUsed(u);
-        if (note === null) live.push(u);
-        else notes.push(note);
+        if (note === null) {
+          live.push(u);
+          liveOn.push([u.line, u.listener]);
+        } else notes.push(note);
       }
       if (!live.length) return;
       if (rule.redirect) notes.push(...live.map((u) => `no workload for ${u.line}: it answers with a redirect.`));
@@ -389,8 +415,14 @@ function follow(ctx: Context, route: RouteInfo, listeners: readonly (GatewayList
 
   const hosts = hostLines(route, listeners, uses);
   const behind = mergeBehind(lists);
+  // A line every use of which another route or an earlier rule takes is still written, on the listeners it is on.
+  const written = new Set(liveOn.map(([line]) => line));
+  const on = [...liveOn, ...uses.filter((u) => !written.has(u.line)).map((u) => [u.line, u.listener] as const)];
   // A TLSRoute has no matches: every connection a listener takes on any of its hostnames goes to every backend.
-  const hostsBehind = route.kind === 'TLSRoute' ? hostsLeadingTo(hosts, behind) : hostsBehindOf(hosts, reached);
+  const hostsBehind =
+    route.kind === 'TLSRoute'
+      ? hostsLeadingTo(hosts, behind, reachedOn(listeners, opts.address, hostsOnListeners(listeners, route, (host) => `${hostText(host)} (TLS)`)))
+      : hostsBehindOf(hosts, reached, reachedOn(listeners, opts.address, on));
   return { hosts, hostsBehind, behind, notes: [...new Set(notes)], anyWorkload };
 }
 
@@ -417,7 +449,7 @@ const closed = (name: Named, note: string): WayIn => ({
 
 /** A way through a parent netatlas cannot name or read: its address and ports unknown, its workloads not sure. */
 function unsureWay(ctx: Context, route: RouteInfo, name: Named, note: string): WayIn {
-  const followed = follow(ctx, route, [undefined], { sure: false });
+  const followed = follow(ctx, route, [undefined], { sure: false, address: CANNOT_TELL });
   return { ...name, address: CANNOT_TELL, ports: CANNOT_TELL, hosts: followed.hosts, hostsBehind: followed.hostsBehind, from: ANY_ADDRESS, behind: followed.behind, notes: [note, ...followed.notes], anyWorkload: followed.anyWorkload, opens: true };
 }
 
@@ -447,16 +479,17 @@ function gatewayWay(ctx: Context, route: RouteInfo, refs: readonly RouteParentRe
   const gateway = { text: gwText, key: `${namespace}/${gwName}`, resolved, ordered: !unsure && gw !== undefined };
 
   if (gw === undefined) {
-    const followed = follow(ctx, route, [undefined], { sure: false, gateway });
+    const followed = follow(ctx, route, [undefined], { sure: false, gateway, address: CANNOT_TELL });
     return { ...name, address: CANNOT_TELL, ports: CANNOT_TELL, hosts: followed.hosts, hostsBehind: followed.hostsBehind, from: ANY_ADDRESS, behind: followed.behind, notes: [...notes, ...followed.notes], anyWorkload: followed.anyWorkload, opens: true };
   }
   const listeners = listenersOf(ctx.r, gw, route, live);
   if (!listeners.length) notes.push(`cannot tell which listener of ${gwText} takes it.`);
-  const followed = follow(ctx, route, listeners.length ? listeners : [undefined], { sure: !unsure, gateway });
+  const address = gw.addresses.length ? gw.addresses.map(addressWords) : [NO_ADDRESS_YET];
+  const followed = follow(ctx, route, listeners.length ? listeners : [undefined], { sure: !unsure, gateway, address });
   return {
     ...name,
-    address: gw.addresses.length ? gw.addresses.map(addressWords) : [NO_ADDRESS_YET],
-    ports: listeners.length ? [...new Set(listeners.map((l) => `${l.protocol} ${l.port}`))] : CANNOT_TELL,
+    address,
+    ports: portsOn(listeners),
     hosts: followed.hosts,
     hostsBehind: followed.hostsBehind,
     from: ANY_ADDRESS,

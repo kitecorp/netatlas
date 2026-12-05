@@ -27,6 +27,8 @@ export interface FrameProps {
   readonly findings?: boolean;
   /** Whether the page shows the connections Kubescape saw: only then does a change of them render it again. */
   readonly connections?: boolean;
+  /** Whether the page shows what the node agents detected: only then does a change of the alerts kept render it again. */
+  readonly alerts?: boolean;
   readonly search?: { readonly value: string; readonly placeholder: string };
   /** The search of a page that has one in its body (Outbound's `q`), which the cluster dropdown keeps. */
   readonly query?: string;
@@ -41,7 +43,7 @@ export interface FrameProps {
  * Every page's frame: the views column with the cluster dropdown under the name, and the header with the search, the
  * live status and where the data comes from.
  */
-export async function Frame({ signedIn, view, title, cluster, time, traffic, findings, connections, search, query, picker, renderedAt, children }: FrameProps) {
+export async function Frame({ signedIn, view, title, cluster, time, traffic, findings, connections, alerts, search, query, picker, renderedAt, children }: FrameProps) {
   const store = getStore(signedIn);
   // The version taken at the request's first read of the store, before the page read any of what it shows.
   const since = renderedVersion();
@@ -54,6 +56,7 @@ export async function Frame({ signedIn, view, title, cluster, time, traffic, fin
     ...(traffic ? { traffic } : {}),
     ...(findings ? { findings } : {}),
     ...(connections ? { connections } : {}),
+    ...(alerts ? { alerts } : {}),
     ...(since === undefined ? {} : { since }),
     state: label.state,
     ...(label.age ? { age: { lead: label.age.lead, at: label.age.at.toISOString() } } : {}),

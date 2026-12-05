@@ -38,7 +38,7 @@ export function menuPress(choice: Fold | 'auto', wide: boolean, listOpen: boolea
 }
 
 /** Every view with a page. A view may have a page before it has a menu item: MENU alone decides the items. */
-export type View = 'overview' | 'workloads' | 'map' | 'policies' | 'traffic' | 'outbound' | 'exposure' | 'findings';
+export type View = 'overview' | 'workloads' | 'map' | 'policies' | 'traffic' | 'outbound' | 'exposure' | 'findings' | 'alerts';
 
 export interface MenuGroup {
   /** The label above the group's views; the first group, Overview and Workloads, has none. */
@@ -64,7 +64,13 @@ export const MENU: readonly MenuGroup[] = [
       { view: 'exposure', label: 'Exposure' },
     ],
   },
-  { group: 'Security', items: [{ view: 'findings', label: 'Findings' }] },
+  {
+    group: 'Security',
+    items: [
+      { view: 'findings', label: 'Findings' },
+      { view: 'alerts', label: 'Alerts' },
+    ],
+  },
 ];
 
 /** Only these views show a span of time, so a time chosen on one of them is carried to the other and nowhere else. */

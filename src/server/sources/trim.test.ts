@@ -1283,9 +1283,21 @@ it('keeps what a way in reads of an Ingress, its class from the older annotation
       { host: 'static.example.com', paths: null },
     ],
     defaultBackend: { service: 'fallback', port: 8080 },
-    tls: true,
+    tlsHosts: ['shop.example.com', 'static.example.com'],
     addresses: ['198.51.100.7', 'ingress.example.net'],
   }));
+
+// A TLS entry that names no host covers every host of the Ingress, the wildcard of its controller's load balancer, so
+// it is kept as `*`. An Ingress with no TLS entry serves no HTTPS, which an empty list would not say apart from an
+// entry with no host.
+it.each<[string, V1Ingress['spec'], readonly string[] | null]>([
+  ['an entry with hosts and one with none', { tls: [{ hosts: ['a.example.com'], secretName: 'a' }, { secretName: 'all' }] }, ['a.example.com', '*']],
+  ['no TLS entry', {}, null],
+  ['an empty list of TLS entries', { tls: [] }, null],
+])("keeps the hosts of an Ingress's TLS entries: %s", (_case, spec, expected) => {
+  const ingress = storefrontIngress();
+  expect(trimIngress({ ...ingress, spec: { rules: ingress.spec?.rules, ...spec } }).tlsHosts).toStrictEqual(expected);
+});
 
 it("takes an Ingress's class from its ingressClassName over the older annotation", () => {
   const ingress = storefrontIngress();

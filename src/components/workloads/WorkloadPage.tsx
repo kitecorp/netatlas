@@ -82,6 +82,8 @@ export interface WorkloadPageProps {
   readonly tab: WorkloadTab;
   /** Controls after the page's title, such as the Findings tab's newest scan. */
   readonly picker?: ReactNode;
+  /** Whether the tab shows the workload's alerts, as its Summary and Alerts tabs do: only then does a change of them render it again. */
+  readonly alerts?: boolean;
   readonly renderedAt: string;
   /** The tab's own part, under the tab bar; none while the cluster is not read. */
   readonly children?: ReactNode;
@@ -91,9 +93,9 @@ export interface WorkloadPageProps {
  * What every tab of a workload shares: the frame under Workloads, the workload's head and the tab bar. Each findings
  * change and each change of the connections renders it again, since the tabs show both.
  */
-export function WorkloadPage({ signedIn, cluster, at, tab, picker, renderedAt, children }: WorkloadPageProps) {
+export function WorkloadPage({ signedIn, cluster, at, tab, picker, alerts = false, renderedAt, children }: WorkloadPageProps) {
   return (
-    <Frame signedIn={signedIn} view="workloads" title="Workloads" cluster={cluster} findings connections picker={picker} renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="workloads" title="Workloads" cluster={cluster} findings connections alerts={alerts} picker={picker} renderedAt={renderedAt}>
       <main className="page">
         {at.kind === 'read' ? (
           <>

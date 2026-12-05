@@ -5,10 +5,10 @@
  * script on the repository's Chart.yaml. Written once here, so the next release changes one list.
  */
 export const CHANGES = [
-  'Exposure is a page of its own under Network: each way into a cluster from outside it, with its address, ports, hosts and paths, who may connect and the workloads behind it',
-  "Ingresses, Gateway API routes and Istio's Gateways with their VirtualServices are followed to the workloads they lead to, and a route netatlas cannot follow says why",
-  "Workloads has a Ways in column that shows the count and where each workload is first reached, with how many more, and the filter Exposed only, and a workload's page has a Ways in tab with one line for each host and path that leads to it and what it goes through",
-  "A workload's panel on the Policy map starts with its ways in from outside, and the map draws a line from the Internet to each workload a way in reaches, labelled with its first host and path, or its first address, and how many more; Ways in in the Lines dropdown turns them off",
-  "On a phone the menu is a bar with netatlas's mark, the cluster's name and a Menu button, which lists every page by name",
-  "The reader role also reads Ingresses, IngressClasses, the five Gateway API route kinds, and Istio's Gateways and VirtualServices: upgrading the chart grants them, and a cluster added on the page must be set up again",
+  "Alerts is a page of its own under Security: what Kubescape's node agent detected in each workload, newest first, read from the node agent's log through each cluster's API server, with the rules in force and every log netatlas could not read named",
+  "Workloads has an Alerts column with the alerts of the last 24 hours and the filter With alerts, and a workload's page has an Alerts tab",
+  'A line of a way in shows the address and ports of the server it is on, not those of the whole way, and an Istio route on a port that nothing outside the cluster carries is no longer counted as a way in',
+  "On a phone the Menu opens the list of pages also when the page's scripts fail to load",
+  "The reader role also lists Kubescape's rules and rule bindings, and a Role in Kubescape's namespace lets netatlas read the node agent's log there: upgrading the chart grants them, and a cluster added on the page must be set up again",
+  "The chart value alerts.logRole, set to always, makes the Role that reads the node agent's log in a render without a cluster, as a GitOps tool does",
 ];

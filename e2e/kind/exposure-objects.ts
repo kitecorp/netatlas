@@ -56,6 +56,19 @@ const WEB_EXTERNAL = {
   spec: { type: 'ClusterIP', externalIPs: ['203.0.113.10'], selector: { app: 'web' }, ports: [{ protocol: 'TCP', port: 8080 }] },
 };
 
+/**
+ * db: one pod on 5432 behind a ClusterIP Service on 5432, which the Istio route's tcp route alone leads to, on the
+ * gateway's TCP server. No host line names it, so its one way in is the route's address on that server's ports.
+ */
+const DB = deployment('db', { app: 'db' }, { containers: [{ name: 'pause', image: IMAGE, ports: [{ containerPort: 5432 }] }] });
+
+const DB_SERVICE = {
+  apiVersion: 'v1',
+  kind: 'Service',
+  metadata: { name: 'db', namespace: EXPOSURE_NAMESPACE },
+  spec: { type: 'ClusterIP', selector: { app: 'db' }, ports: [{ protocol: 'TCP', port: 5432, targetPort: 5432 }] },
+};
+
 /** A pod that opens a port on its node's address. */
 const HOST_PORT = deployment('host-port', { app: 'host-port' }, { containers: [{ name: 'pause', image: IMAGE, ports: [{ containerPort: 8443, hostPort: 30443 }] }] });
 
@@ -82,12 +95,22 @@ const PUBLIC_GW = deployment(
   { labels: { ...GATEWAY_LABELS, 'sidecar.istio.io/inject': 'true' }, annotations: { 'inject.istio.io/templates': 'gateway' } },
 );
 
-/** The gateway's load balancer, which also opens a node port. No controller in kind gives it an address: the journey writes one. */
+/**
+ * The gateway's load balancer, which also opens a node port for each of its ports: 30480 for the HTTP server's port 80
+ * and 30432 for the TCP server's port 5432. No controller in kind gives it an address: the journey writes one.
+ */
 const PUBLIC_GW_SERVICE = {
   apiVersion: 'v1',
   kind: 'Service',
   metadata: { name: 'public-gw', namespace: EXPOSURE_NAMESPACE },
-  spec: { type: 'LoadBalancer', selector: GATEWAY_LABELS, ports: [{ name: 'http', protocol: 'TCP', port: 80, targetPort: 'http', nodePort: 30480 }] },
+  spec: {
+    type: 'LoadBalancer',
+    selector: GATEWAY_LABELS,
+    ports: [
+      { name: 'http', protocol: 'TCP', port: 80, targetPort: 'http', nodePort: 30480 },
+      { name: 'tcp-postgres', protocol: 'TCP', port: 5432, targetPort: 5432, nodePort: 30432 },
+    ],
+  },
 };
 
 /** The address the load balancer's status says it has, as a cloud's controller would write it. */
@@ -112,18 +135,28 @@ const STOREFRONT_INGRESS = {
 };
 
 /**
- * Istio's Gateway on the example gateway's pod. Its server port is the Service's port 80, as Istio's default install
+ * Istio's Gateway on the example gateway's pod. Its HTTP server port is the Service's port 80, as Istio's default install
  * pairs them: istiod makes the pod listen on that Service port's target port, http (8080), so the load balancer's port
- * 80 and the node port 30480 both reach the server.
+ * 80 and the node port 30480 both reach the server. Its TCP server port 5432 is the Service's port 5432, which the load
+ * balancer's port 5432 and the node port 30432 reach.
  */
 const ISTIO_GATEWAY = {
   apiVersion: 'networking.istio.io/v1',
   kind: 'Gateway',
   metadata: { name: 'public', namespace: EXPOSURE_NAMESPACE },
-  spec: { selector: GATEWAY_LABELS, servers: [{ port: { number: 80, name: 'http', protocol: 'HTTP' }, hosts: ['shop.example.com'] }] },
+  spec: {
+    selector: GATEWAY_LABELS,
+    servers: [
+      { port: { number: 80, name: 'http', protocol: 'HTTP' }, hosts: ['shop.example.com'] },
+      { port: { number: 5432, name: 'tcp-postgres', protocol: 'TCP' }, hosts: ['*'] },
+    ],
+  },
 };
 
-/** One path to the shop's recommender, and one by a regular expression to web, which netatlas cannot follow for sure. */
+/**
+ * One path to the shop's recommender, one by a regular expression to web, which netatlas cannot follow for sure, and a
+ * tcp route on port 5432 to db, which writes no host and path.
+ */
 const STOREFRONT_VIRTUAL_SERVICE = {
   apiVersion: 'networking.istio.io/v1',
   kind: 'VirtualService',
@@ -135,6 +168,7 @@ const STOREFRONT_VIRTUAL_SERVICE = {
       { match: [{ uri: { prefix: '/recommend' } }], route: [{ destination: { host: 'recommender.shop.svc.cluster.local', port: { number: 8080 } } }] },
       { match: [{ uri: { regex: '^/v[0-9]+/' } }], route: [{ destination: { host: 'web.exposure.svc.cluster.local', port: { number: 80 } } }] },
     ],
+    tcp: [{ match: [{ port: 5432 }], route: [{ destination: { host: 'db.exposure.svc.cluster.local', port: { number: 5432 } } }] }],
   },
 };
 
@@ -150,7 +184,7 @@ function applyIstioObjects(): string {
 }
 
 /**
- * Makes the example objects in atlas-b and waits until the three Deployments are available and istiod took Istio's
+ * Makes the example objects in atlas-b and waits until the four Deployments are available and istiod took Istio's
  * objects. It applies, so a run stopped before its cleanup leaves nothing that makes a second call fail.
  */
 export async function makeExposureObjects(): Promise<void> {
@@ -158,7 +192,7 @@ export async function makeExposureObjects(): Promise<void> {
   applyObject(ATLAS_B, {
     apiVersion: 'v1',
     kind: 'List',
-    items: [WEB, WEB_SERVICE, WEB_EXTERNAL, HOST_PORT, HOST_PORT_CALLERS, PUBLIC_GW, PUBLIC_GW_SERVICE, EXAMPLE_CLASS, STOREFRONT_INGRESS],
+    items: [WEB, WEB_SERVICE, WEB_EXTERNAL, DB, DB_SERVICE, HOST_PORT, HOST_PORT_CALLERS, PUBLIC_GW, PUBLIC_GW_SERVICE, EXAMPLE_CLASS, STOREFRONT_INGRESS],
   });
   kubectl(
     ATLAS_B,

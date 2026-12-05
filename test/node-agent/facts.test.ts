@@ -22,8 +22,10 @@ const nameOf = (profile: unknown) => String(field(field(profile, 'metadata'), 'n
 const lengthOf = (value: unknown) => (Array.isArray(value) ? value.length : value);
 
 describe("what netatlas relies on in the records of Kubescape's real node agent", () => {
-  it('the reader may read what 0.4.0 reads and nothing else', () => {
-    const asked = [
+  // The node agent's log in Kubescape's namespace alone, through the chart's Role there: any other pod's log may hold
+  // anything. Kubescape's rules and bindings are listed, never read one by one.
+  it("the reader may read what netatlas reads, Kubescape's rules and the node agent's log among them, and nothing else", () => {
+    const asked: readonly (readonly [verb: string, resource: string, namespace: string, subresource?: string])[] = [
       ['list', 'containerprofiles.spdx.softwarecomposition.kubescape.io', 'traffic'],
       ['get', 'generatednetworkpolicies.spdx.softwarecomposition.kubescape.io', 'traffic'],
       ['create', 'networkpolicies', 'shop'],
@@ -31,9 +33,27 @@ describe("what netatlas relies on in the records of Kubescape's real node agent"
       ['update', 'networkpolicies', 'shop'],
       ['update', 'networkpolicies', 'traffic'],
       ['get', 'secrets', 'netatlas-access'],
-    ] as const;
+      ['get', 'pods', 'kubescape', 'log'],
+      ['get', 'pods', 'alerts', 'log'],
+      ['list', 'rules.kubescape.io', 'kubescape'],
+      ['list', 'runtimerulealertbindings.kubescape.io', 'kubescape'],
+      ['get', 'rules.kubescape.io', 'kubescape'],
+    ];
 
-    expect(asked.map(([verb, resource, namespace]) => asReader(verb, resource, namespace))).toStrictEqual(['yes', 'yes', 'no', 'no', 'no', 'no', 'no']);
+    expect(asked.map(([verb, resource, namespace, subresource]) => asReader(verb, resource, namespace, subresource))).toStrictEqual([
+      'yes',
+      'yes',
+      'no',
+      'no',
+      'no',
+      'no',
+      'no',
+      'yes',
+      'no',
+      'yes',
+      'yes',
+      'no',
+    ]);
   });
 
   // netatlas lists the profiles to learn their names and versions, and GETs one for its connections, because the list

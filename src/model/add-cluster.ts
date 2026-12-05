@@ -27,23 +27,34 @@ export const ownContextSentence = (cluster: string): string => `Use your own kub
 
 /**
  * What someone with admin in the cluster runs to remove what a setup made there: the account, the Role and RoleBinding
- * that let it renew its own token, the token Secret an earlier release's setup made, then the cluster roles, and the
- * namespace last, only once no access release is left in it, since the commands delete only what carries the setup's
- * label and a namespace an access release made carries none. They name the context with the placeholder, which
- * ownContextSentence explains above them.
+ * that let it renew its own token, the token Secret an earlier release's setup made, the Role and RoleBinding that let
+ * it read the node agent's log in `kubescapeNamespace` (settings' kubescapeNamespace, where the setup made them), then
+ * the cluster roles, and the namespace last, only once no access release is left in it, since the commands delete only
+ * what carries the setup's label and a namespace an access release made carries none. They name the context with the
+ * placeholder, which ownContextSentence explains above them.
  */
-export function removalCommands(): readonly string[] {
+export function removalCommands(kubescapeNamespace: string): readonly string[] {
   const context = CONTEXT_PLACEHOLDER;
   return [
     `kubectl --context ${context} -n ${ACCESS_NAMESPACE} delete serviceaccount,role,rolebinding,secret -l ${BY_SETUP}`,
+    `kubectl --context ${context} -n ${kubescapeNamespace} delete role,rolebinding -l ${BY_SETUP}`,
     `kubectl --context ${context} delete clusterrolebinding,clusterrole -l ${BY_SETUP}`,
     `# Last, and only when no Helm release is left there (helm --kube-context ${context} -n ${ACCESS_NAMESPACE} list prints none):`,
     `kubectl --context ${context} delete namespace -l ${BY_SETUP}`,
   ];
 }
 
+/** What every note on a cluster added on the page asks, when the person must paste a kubeconfig for it again. */
+export const setUpAgain = (cluster: string): string => `Set it up again: paste a kubeconfig for ${cluster}.`;
+
 /** "Set it up again": the form to add a cluster, with the name filled in. */
 export const setUpAgainPath = (cluster: string): string => `/clusters/add?${new URLSearchParams({ name: cluster }).toString()}`;
+
+/** The link that leads to setting a cluster up again: its words, its address and its spoken label. */
+export function setUpAgainLink(cluster: string): { readonly text: string; readonly href: string; readonly label: string } {
+  const text = 'Set it up again';
+  return { text, href: setUpAgainPath(cluster), label: `${text}: ${cluster}` };
+}
 
 /** What one line of a setup shows: its text, and for the last line whether the cluster was set up. */
 export interface ShownLine {

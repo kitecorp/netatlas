@@ -2,7 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { allowPodsIn, CART_ALLOW, changesLine } from './editor';
 
 // What Copy YAML copies after the recommender rule is added: cart-allow as the cluster has it, without
-// the fields the server keeps for itself, and the new rule after the frontend one.
+// the fields the server keeps for itself, and the new rule after the frontend one. Its last egress rule lets cart's
+// sidecar reach istiod, which gives it its certificate and configuration on port 15012.
 const YAML = `apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -52,6 +53,16 @@ spec:
         - port: 53
           protocol: UDP
         - port: 53
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+          podSelector:
+            matchLabels:
+              app: istiod
+      ports:
+        - port: 15012
           protocol: TCP
 `;
 

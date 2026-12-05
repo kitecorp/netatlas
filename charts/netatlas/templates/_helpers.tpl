@@ -67,6 +67,38 @@ subjects:
   {{- toYaml .subjects | nindent 2 }}
 {{- end -}}
 
+{{/*
+"true" when the chart renders the log Role in Kubescape's namespace (kubescape-operator.ksNamespace), whose one rule,
+files/log-rules.yaml, lets netatlas read the node agent's log there and nowhere else. A Role in a namespace that is not
+there fails the install, so with alerts.logRole auto the Role is made when this chart installs Kubescape, which makes
+the namespace, or when the namespace exists at install or upgrade time: lookup asks the cluster then, and answers
+nothing under a render with no cluster (helm template, a GitOps tool that renders on its own). always makes it without
+asking, for such a render. Any other word would leave whether the Role is made unsaid, so it fails the render; the
+mode's check in validate.yaml is written the same way, for the same reasons.
+*/}}
+{{- define "netatlas.logRole" -}}
+{{- $kubescape := index .Values "kubescape-operator" -}}
+{{- $logRole := (.Values.alerts | default dict).logRole -}}
+{{- if not (and (kindIs "string" $logRole) (has $logRole (list "auto" "always"))) -}}
+{{- fail (printf "alerts.logRole %q is not auto or always" (ternary "" (toString $logRole) (kindIs "invalid" $logRole))) -}}
+{{- end -}}
+{{- if or (eq $logRole "always") $kubescape.enabled (lookup "v1" "Namespace" "" $kubescape.ksNamespace) -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+The namespace of the log Role, kubescape-operator.ksNamespace, for the templates that render it. readAccess renders a
+ClusterRole when it is given no namespace, and a log grant as a ClusterRole would read every pod's log in the cluster,
+so an empty one fails the render here. validate.yaml refuses such a value first, with its own message; this stays so
+that no later change to that check, or to a caller, can turn the log grant cluster-wide.
+*/}}
+{{- define "netatlas.logNamespace" -}}
+{{- $namespace := (index .Values "kubescape-operator").ksNamespace -}}
+{{- if empty $namespace -}}
+{{- fail "the log Role needs kubescape-operator.ksNamespace: without a namespace it would grant every pod's log in the cluster" -}}
+{{- end -}}
+{{- $namespace -}}
+{{- end -}}
+
 {{/* netatlas's own ServiceAccount, as JSON: the one subject of every role writer and viewer bind. */}}
 {{- define "netatlas.subjects" -}}
 {{- toJson (list (dict "kind" "ServiceAccount" "name" (include "netatlas.name" .) "namespace" .Release.Namespace)) -}}
@@ -232,7 +264,8 @@ settings.json, what the server reads at start beside the registry. netatlas refu
 its own namespace too, so the release's namespace is added to apply.refusedNamespaces, once. The sign-in's fields sit
 in one login object whose type names its form, because each form has fields of its own: the password's Secret and
 file, or the address people open netatlas on and login.proxy.writers. tokenMinutes is how long the
-server asks the token of each cluster added on the page to last.
+server asks the token of each cluster added on the page to last. kubescapeNamespace is where netatlas reads the node
+agent's log, in every cluster, and where the setup of a cluster added on the page makes the log Role.
 */}}
 {{- define "netatlas.settings" -}}
 {{- $refused := .Values.apply.refusedNamespaces -}}
@@ -261,6 +294,7 @@ server asks the token of each cluster added on the page to last.
   "addedDir" (include "netatlas.addedDir" .)
   "refusedNamespaces" $refused
   "hosts" (include "netatlas.hosts" . | fromJsonArray)
+  "kubescapeNamespace" (index .Values "kubescape-operator").ksNamespace
 ) -}}
 {{- end -}}
 

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { isNamespaceName } from '@/model/format';
 import { isRecord } from '@/model/is-record';
 import { codeOf } from '@/model/status';
 import { messageOf } from './message-of';
@@ -38,10 +39,12 @@ export interface Settings {
   addedDir: string;
   refusedNamespaces: readonly string[];
   hosts: readonly string[];
+  /** Kubescape's namespace (kubescape-operator.ksNamespace): where netatlas reads the node agent's log, in every cluster. */
+  kubescapeNamespace: string;
 }
 
 const DEFAULT_FILE = '/etc/netatlas/settings.json';
-const NAMES = ['release', 'namespace', 'clustersSecret', 'addedDir'] as const;
+const NAMES = ['release', 'namespace', 'clustersSecret', 'addedDir', 'kubescapeNamespace'] as const;
 const PASSWORD_NAMES = ['username', 'passwordSecret', 'passwordFile'] as const;
 const LISTS = ['refusedNamespaces', 'hosts'] as const;
 /** A TokenRequest takes no fewer than 10 minutes, and a day is the longest lifetime EKS grants. */
@@ -115,6 +118,8 @@ export function parseSettings(source: string, baseDir: string): Settings {
   ) as Record<(typeof LISTS)[number], string[]>;
   if (typeof tokenMinutes !== 'number' || !Number.isInteger(tokenMinutes) || tokenMinutes < TOKEN_MINUTES.least || tokenMinutes > TOKEN_MINUTES.most)
     fail(`tokenMinutes is not a whole number from ${TOKEN_MINUTES.least} to ${TOKEN_MINUTES.most}`);
+  // It goes into a path of every cluster's API server, so a name no namespace can have is refused here, once.
+  if (!isNamespaceName(names.kubescapeNamespace)) fail('kubescapeNamespace is not a namespace name');
   return { mode, ...names, login, tokenMinutes, addedDir: file(names.addedDir), ...lists };
 }
 
@@ -127,7 +132,7 @@ export function passwordLoginOf(s: Settings): PasswordLogin {
   return s.login;
 }
 
-/** NETATLAS_SETTINGS_FILE, else the chart's mount point: where the settings are, and beside them both rules files. */
+/** NETATLAS_SETTINGS_FILE, else the chart's mount point: where the settings are, and beside them the rules files. */
 export const settingsFile = (): string => resolve(/* turbopackIgnore: true */ process.env.NETATLAS_SETTINGS_FILE || DEFAULT_FILE);
 
 /**

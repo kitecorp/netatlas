@@ -4,8 +4,9 @@ import type { WayInLine, WaysIn } from './exposure-types';
 import type { FindingsSnapshot } from './findings-status';
 import { NOW, PROD } from './fixtures/clusters';
 import { linesTo } from './exposure';
-import { waysIn } from './fixtures/exposure';
+import { wayInLine, waysIn } from './fixtures/exposure';
 import { COUNTED_RESOURCES, COUNTED_WAYS, INVOICES_ROUTE, NO_WAYS, NO_WAYS_INGRESSES_REFUSED, snapshotOf, STOREFRONT_INGRESS, STOREFRONT_RESOURCES } from './fixtures/exposure-pages';
+import { ATLAS_B_AGENT, atlasB, recommenderAlert } from './fixtures/alerts';
 import { about, DATA, withCounts, withLabel, withLoaded, withStatus } from './fixtures/findings';
 import recApp from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.get.json';
 import recAppListItem from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.list-item.json';
@@ -128,10 +129,14 @@ describe('the address of a workload', () => {
 
   it('the tabs', () => {
     expect([WORKLOAD_TABS.map((t) => t.label), workloadTabsLabel('recommender'), workloadsLead('atlas-b')]).toStrictEqual([
-      ['Summary', 'Findings', 'Behaviour', 'Ways in'],
+      ['Summary', 'Findings', 'Behaviour', 'Alerts', 'Ways in'],
       'What recommender shows',
       'Every workload of atlas-b, with what restricts it, its ways in from outside, the calls Kubescape saw and what Kubescape found.',
     ]);
+  });
+
+  it("a workload's Alerts tab", () => {
+    expect(workloadHref('atlas-b', RECOMMENDER, 'alerts')).toBe('/workloads/atlas-b/shop/Deployment/recommender/alerts');
   });
 
   it("a workload's Ways in tab", () => {
@@ -142,13 +147,13 @@ describe('the address of a workload', () => {
 describe('the Workloads filters', () => {
   it("the filter's parameters", () => {
     expect([workloadsFilter({ ns: ['shop', 'traffic'], open: '1', severe: '1', q: ' rec ' }), workloadsFilter({})]).toStrictEqual<WorkloadsFilter[]>([
-      { namespaces: ['shop', 'traffic'], open: true, severe: true, exposed: false, query: 'rec' },
-      { namespaces: null, open: false, severe: false, exposed: false, query: '' },
+      { namespaces: ['shop', 'traffic'], open: true, severe: true, exposed: false, alerts: false, query: 'rec' },
+      { namespaces: null, open: false, severe: false, exposed: false, alerts: false, query: '' },
     ]);
   });
 
   it('the parameter of Exposed only', () => {
-    expect(workloadsFilter({ exposed: '1' })).toStrictEqual<WorkloadsFilter>({ namespaces: null, open: false, severe: false, exposed: true, query: '' });
+    expect(workloadsFilter({ exposed: '1' })).toStrictEqual<WorkloadsFilter>({ namespaces: null, open: false, severe: false, exposed: true, alerts: false, query: '' });
   });
 
   // SHOP's open workloads are recommender and coredns; recommender has 9 high on both sides, cart 8 failed controls
@@ -338,7 +343,7 @@ describe("a workload's cells", () => {
 describe('the Summary tab', () => {
   // recommender in the traffic cluster: open with no policy, 0 critical and 9 high on both sides, its record started
   // late with one call in. Kubescape's summary of its container names no loaded counts, and the container is not
-  // learning, so Loaded is not known.
+  // learning, so Loaded is not known. netatlas has not read the node agents' logs there, so Alerts says it is reading them.
   it('the Summary tab of the recommender', () => {
     expect(summaryCards(snapshot(trafficResources(), read(DATA), recorded(TRAFFIC_RECORDS)), REC, NO_WAYS)).toStrictEqual<SummaryCard[]>([
       { label: 'Pods', value: '1', note: null },
@@ -347,6 +352,7 @@ describe('the Summary tab', () => {
       { label: 'Vulnerabilities', value: '0 · 9', note: 'critical · high' },
       { label: 'Loaded', value: 'not known', note: 'Kubescape gave no loaded counts for a container of this workload' },
       { label: 'Failed controls', value: '0 · 9', note: 'critical · high' },
+      { label: 'Alerts', value: 'reading the node agents', note: 'last 24 h' },
       { label: 'Calls Kubescape saw', value: '1, started late', note: null },
     ]);
   });
@@ -425,15 +431,15 @@ describe('the ways in of each workload', () => {
   it('the Summary tab gives the count after the policies', () => {
     const cards = summaryCards(COUNTED, WEB, COUNTED_WAYS);
     expect([cards.map((card) => card.label), cards.find((card) => card.label === 'Ways in')]).toStrictEqual([
-      ['Pods', 'Policies', 'Ways in', 'Vulnerabilities', 'Loaded', 'Failed controls', 'Calls Kubescape saw'],
+      ['Pods', 'Policies', 'Ways in', 'Vulnerabilities', 'Loaded', 'Failed controls', 'Alerts', 'Calls Kubescape saw'],
       { label: 'Ways in', value: '2', note: null },
     ]);
   });
 });
 
 describe('the lines under the Ways in count', () => {
-  const FIRST: WayInLine = { host: 'shop.example.com/', way: STOREFRONT_INGRESS, sure: true };
-  const SECOND: WayInLine = { host: 'shop.example.com/cart', way: STOREFRONT_INGRESS, sure: true };
+  const FIRST = wayInLine('shop.example.com/', STOREFRONT_INGRESS, true);
+  const SECOND = wayInLine('shop.example.com/cart', STOREFRONT_INGRESS, true);
   const unsure = (line: WayInLine): WayInLine => ({ ...line, sure: false });
 
   it.each<[string, readonly WayInLine[], readonly string[]]>([
@@ -550,5 +556,61 @@ describe('what a row gives the table to mark', () => {
   ])('the line that says open: %s', (_case, s, id, expected) => {
     const row = rowOf(view(s), id);
     expect(row && [row.policies, row.openLine]).toStrictEqual(expected);
+  });
+});
+
+// atlas-b's shop with alerts of recommender kept: one at 09:58 and one more than 24 hours before the read of 10:00.
+describe('the alerts of a workload in the Workloads list', () => {
+  const TWO_DAYS = [recommenderAlert('2026-12-05T09:58:00.000Z'), recommenderAlert('2026-12-04T09:59:00.000Z')];
+  const FAILED_AGENT = { pod: 'node-agent-fghij', node: 'atlas-b-worker', read: { state: 'failed', reason: 'the API server did not answer in 10 s' }, unread: [], skipped: 0, from: null } as const;
+
+  it('the parameter of With alerts', () => {
+    expect(workloadsFilter({ alerts: '1' }).alerts).toBe(true);
+  });
+
+  it('With alerts keeps the workloads with an alert of the last 24 hours', () => {
+    expect(shownNames(view(atlasB(TWO_DAYS), { alerts: '1' }))).toStrictEqual(['recommender']);
+  });
+
+  // While a node agent could not be read every cell may be more: a workload with none read still has 0 or more.
+  it('With alerts keeps a workload whose count may be more, and leaves out one with 0 or more', () => {
+    expect(shownNames(view(atlasB(TWO_DAYS, { agents: [ATLAS_B_AGENT, FAILED_AGENT] }), { alerts: '1' }))).toStrictEqual(['recommender']);
+  });
+
+  // A first read of a node agent that began at 09:30 may not hold an alert of the 24 hours before it.
+  const FIRST_READ_AT_0930 = atlasB([recommenderAlert('2026-12-05T09:58:00.000Z')], { agents: [{ ...ATLAS_B_AGENT, from: '2026-12-05T09:30:00.000Z' }] });
+
+  it('With alerts keeps a workload whose count is 1 or more since a first read began within the 24 hours, not one of 0 or more', () => {
+    expect(shownNames(view(FIRST_READ_AT_0930, { alerts: '1' }))).toStrictEqual(['recommender']);
+  });
+
+  it('the Alerts card says there may be more since a first read began within the 24 hours', () => {
+    expect(summaryCards(FIRST_READ_AT_0930, REC, NO_WAYS).find((card) => card.label === 'Alerts')).toStrictEqual({ label: 'Alerts', value: '1 or more', note: 'last 24 h' });
+  });
+
+  // With alerts leaves out every row whose cell is a state's words, which must not read as no workload having an alert.
+  const REFUSED = atlasB([], { agents: [{ ...ATLAS_B_AGENT, read: { state: 'refused' } }] });
+  const NOT_INSTALLED = atlasB([], { agents: [], rules: { kind: 'read', served: false, rules: [], bindings: [] } });
+  it.each<[string, ClusterSnapshot, string]>([
+    ["netatlas may not read the node agent's log", REFUSED, "netatlas cannot tell which workloads have an alert: may not read the node agent's log."],
+    ['Kubescape is not installed', NOT_INSTALLED, 'netatlas cannot tell which workloads have an alert: Kubescape is not installed.'],
+    // Counted, with none of 1 or more: the filter left every workload out.
+    ['the alerts were counted and no workload has one', atlasB([]), 'No workload matches these filters.'],
+  ])('With alerts, in a cluster where %s', (_case, s, expected) => {
+    const v = view(s, { alerts: '1' });
+    expect([v.groups, v.empty]).toStrictEqual([[], expected]);
+  });
+
+  it("without With alerts, a cluster whose cells are a state's words lists its workloads as before", () => {
+    const v = view(REFUSED);
+    expect([v.empty, rowOf(v, REC)?.alerts]).toStrictEqual(['No workload matches these filters.', "may not read the node agent's log"]);
+  });
+
+  it('the Summary tab gives the Alerts card of the last 24 hours before the calls', () => {
+    const cards = summaryCards(atlasB(TWO_DAYS), REC, NO_WAYS);
+    expect([cards.map((card) => card.label).slice(-2), cards.find((card) => card.label === 'Alerts')]).toStrictEqual([
+      ['Alerts', 'Calls Kubescape saw'],
+      { label: 'Alerts', value: '1', note: 'last 24 h' },
+    ]);
   });
 });

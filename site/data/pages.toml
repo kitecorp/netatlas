@@ -48,6 +48,10 @@ description = 'An egress NetworkPolicy that blocks istiod on TCP 15012 keeps new
 title = 'A UI for Kubescape: vulnerabilities per workload · netatlas'
 description = "Read Kubescape's vulnerability and configuration results for each workload of each cluster you connect, with the most severe first in each namespace."
 
+['docs/alerts.html']
+title = 'Kubernetes runtime alerts from Kubescape · netatlas'
+description = "See what Kubescape's node agent detected in each Kubernetes workload, read from its log, with every rule in force and what netatlas cannot know."
+
 ['docs/kubescape.html']
 title = 'Install Kubescape with the netatlas Helm chart · netatlas'
 description = 'Turn on Kubescape inside the netatlas chart, see what its node agent needs from each node, and apply its CRDs first in a release that exists.'

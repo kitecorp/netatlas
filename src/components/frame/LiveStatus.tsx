@@ -21,8 +21,8 @@ export interface LiveProps extends EventsQuery {
 }
 
 /**
- * Listens to the change stream (`/api/events`, for one cluster or all of them, with traffic, findings and
- * connections changes only for a page that shows them) and renders the page again from the server when something
+ * Listens to the change stream (`/api/events`, for one cluster or all of them, with traffic, findings, connections and
+ * alerts changes only for a page that shows them) and renders the page again from the server when something
  * changed. The stream is told the store's version the page was rendered from (`since`), so a change the
  * page follows, made between the render and the stream's opening, is sent at once instead of waiting for
  * the next one. Changes that arrive within 2 s of a refresh are gathered into one refresh at the end of
@@ -31,7 +31,7 @@ export interface LiveProps extends EventsQuery {
  * eye only, and the tooltip says them. Anything else shows an amber ring and the words. A stream closed for good is opened again unless GET /api/clusters, asked once for
  * each closed stream, answers 401 (afterStreamClosed); then the page goes to the sign-in page.
  */
-export function LiveStatus({ cluster, traffic, findings, connections, since, state, age, renderedAt }: LiveProps) {
+export function LiveStatus({ cluster, traffic, findings, connections, alerts, since, state, age, renderedAt }: LiveProps) {
   const router = useRouter();
   const [connected, setConnected] = useState(true);
   // The version of the latest render, read when a stream opens. Each refresh renders a newer one, which must not
@@ -56,7 +56,7 @@ export function LiveStatus({ cluster, traffic, findings, connections, since, sta
       // A stream this page opens again refreshes the page when it opens, so it needs no version to catch up from.
       // The browser's own reconnect after a network error keeps this address, the first render's version included,
       // so the server sends one change when the page missed one while the connection was down.
-      source = new EventSource(eventsAddress({ cluster, traffic, findings, connections, since: reopened ? undefined : renderedSince.current }));
+      source = new EventSource(eventsAddress({ cluster, traffic, findings, connections, alerts, since: reopened ? undefined : renderedSince.current }));
       source.addEventListener('change', () => {
         if (pending) return;
         const wait = last + REFRESH_MS - Date.now();
@@ -100,7 +100,7 @@ export function LiveStatus({ cluster, traffic, findings, connections, since, sta
       clearTimeout(pending);
       clearTimeout(reopen);
     };
-  }, [cluster, traffic, findings, connections, router]);
+  }, [cluster, traffic, findings, connections, alerts, router]);
   // One clock for the age shown and the tooltip's, so the two never differ by a second.
   const now = useServerNow(renderedAt);
   const label: LiveLabel = connected ? { state, ...(age ? { age: { lead: age.lead, at: new Date(age.at) } } : {}) } : { state: 'Not live: reconnecting' };

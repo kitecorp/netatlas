@@ -25,6 +25,13 @@ metadata:
 # tokens that work outside IAM. It is rendered always: a cluster read through IAM on EKS never uses it, and it does not
 # change who can get a first token of the ServiceAccount: the Role works only for someone who already holds one.
 {{ include "netatlas.readAccess" (dict "root" . "name" "netatlas-renew" "rulesFile" "files/renew-rules.yaml" "subjects" (list $serviceAccount) "namespace" .Release.Namespace) }}
+{{- if include "netatlas.logRole" . }}
+---
+# netatlas reads what Kubescape's node agent detected from its log, in Kubescape's namespace only: a Role there, never a
+# ClusterRole, since the log of every other application may hold anything. Given to the reader role's two subjects, so
+# netatlas reads the log through IAM on EKS too.
+{{ include "netatlas.readAccess" (dict "root" . "name" "netatlas-logs" "rulesFile" "files/log-rules.yaml" "subjects" $subjects "namespace" (include "netatlas.logNamespace" .)) }}
+{{- end }}
 {{- if .Values.access.writer }}
 ---
 # With access.writer, a netatlas in mode writer applies NetworkPolicies in this cluster with its own account, as it does

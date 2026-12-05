@@ -35,10 +35,18 @@ test("atlas-b's workloads with their pods, policies, findings and the calls Kube
   // recommender: one pod and no policy, so it is open, and its map box carries the open and vulnerable mark (journey
   // 14), which already says open, so its Policies cell is that mark alone; 9 high vulnerabilities and 9 high failed
   // controls; one call Kubescape saw, client's on TCP 8080 (journey 17), in a record that started late, as every record
-  // of atlas-b did. No way in leads to it: journey 34's example objects do not exist while this file runs.
-  await expect(rowCells(workloads(page, 'atlas-b'), 'recommender')).toHaveText(['recommender', 'Deployment', '1', 'open and vulnerable', '0', '0 · 9', '0 · 9', '1, started late'], {
-    timeout: KUBESCAPE_WAIT,
-  });
+  // of atlas-b did. No way in leads to it: journey 34's example objects do not exist while this file runs. No node agent
+  // runs in atlas-b, so its Alerts cell says so rather than count: journey 35's stand-in for one is gone after that file,
+  // and the cell then says the same, also with the alerts netatlas keeps from it.
+  await expect(rowCells(workloads(page, 'atlas-b'), 'recommender')).toHaveText(
+    ['recommender', 'Deployment', '1', 'open and vulnerable', '0', '0 · 9', '0 · 9', 'no node agent runs', '1, started late'],
+    { timeout: KUBESCAPE_WAIT },
+  );
+  // Each column's name, with the line under it that says how its cells read.
+  await expect(workloads(page, 'atlas-b').getByRole('columnheader')).toHaveText(
+    ['Workload', 'Kind', 'Pods', 'Policies', 'Ways in', 'Vulnerabilities critical · high', 'Failed controls critical · high', 'Alerts last 24 h', 'Calls Kubescape saw'],
+    { useInnerText: true },
+  );
   // The open line is the badge the Findings table draws: one element in the Policies cell, holding the words whole.
   await expect(rowCells(workloads(page, 'atlas-b'), 'recommender').nth(3).locator('*')).toHaveText(['open and vulnerable']);
   // cart has a configuration summary and no vulnerability scan.
@@ -85,13 +93,13 @@ test('the filters narrow the list, and a link keeps them', async ({ page }) => {
   await expect(names(page, 'atlas-b')).toHaveCount(0);
 });
 
-test('atlas-a has no Kubescape, so each row says so for its findings and its calls, never 0, and Critical or high only says why it lists none', async ({ page }) => {
+test('atlas-a has no Kubescape, so each row says so for its findings, its alerts and its calls, never 0, and Critical or high only says why it lists none', async ({ page }) => {
   await page.goto('/workloads/atlas-a');
   const cells = workloads(page, 'atlas-a').getByRole('row', { name: /^recommender\b/ }).getByRole('cell');
-  // Vulnerabilities, Failed controls and Calls Kubescape saw are the row's last three cells.
+  // Vulnerabilities, Failed controls, Alerts and Calls Kubescape saw are the row's last four cells.
   await expect
-    .poll(async () => (await cells.allInnerTexts()).slice(-3), { timeout: KUBESCAPE_WAIT })
-    .toStrictEqual(['Kubescape is not installed', 'Kubescape is not installed', 'Kubescape is not installed']);
+    .poll(async () => (await cells.allInnerTexts()).slice(-4), { timeout: KUBESCAPE_WAIT })
+    .toStrictEqual(['Kubescape is not installed', 'Kubescape is not installed', 'Kubescape is not installed', 'Kubescape is not installed']);
 
   // Findings never read cannot say which workloads have a critical or high one, so the empty table says why, not none.
   await page.getByRole('checkbox', { name: 'Critical or high only' }).check();
@@ -100,7 +108,7 @@ test('atlas-a has no Kubescape, so each row says so for its findings and its cal
   await expect(names(page, 'atlas-a')).toHaveCount(0);
 });
 
-test("a workload's page has the tabs Summary, Findings, Behaviour and Ways in", async ({ page }) => {
+test("a workload's page has the tabs Summary, Findings, Behaviour, Alerts and Ways in", async ({ page }) => {
   await page.goto('/workloads/atlas-b');
   await workloads(page, 'atlas-b').getByRole('link', { name: 'recommender', exact: true }).click({ timeout: KUBESCAPE_WAIT });
   await expect(page).toHaveURL(/\/workloads\/atlas-b\/shop\/Deployment\/recommender$/);
@@ -110,7 +118,7 @@ test("a workload's page has the tabs Summary, Findings, Behaviour and Ways in", 
 
   const tabs = page.getByRole('navigation', { name: 'What recommender shows', exact: true });
   const tab = (name: string) => tabs.getByRole('link', { name, exact: true });
-  await expect(tabs.getByRole('link')).toHaveText(['Summary', 'Findings', 'Behaviour', 'Ways in']);
+  await expect(tabs.getByRole('link')).toHaveText(['Summary', 'Findings', 'Behaviour', 'Alerts', 'Ways in']);
   await expect(tab('Summary')).toHaveAttribute('aria-current', 'page');
   // The Summary's cards, by their labels in the order the page shows them. Each label is a card's term, so the tab
   // named Ways in, a link, is not read as the card of that name.
@@ -121,6 +129,7 @@ test("a workload's page has the tabs Summary, Findings, Behaviour and Ways in", 
     'Vulnerabilities',
     'Loaded',
     'Failed controls',
+    'Alerts',
     'Calls Kubescape saw',
   ]);
 
@@ -133,4 +142,9 @@ test("a workload's page has the tabs Summary, Findings, Behaviour and Ways in", 
   await expect(page).toHaveURL(/\/workloads\/atlas-b\/shop\/Deployment\/recommender\/behaviour$/);
   await expect(tab('Behaviour')).toHaveAttribute('aria-current', 'page');
   await expect(tab('Findings')).not.toHaveAttribute('aria-current');
+
+  await tab('Alerts').click();
+  await expect(page).toHaveURL(/\/workloads\/atlas-b\/shop\/Deployment\/recommender\/alerts$/);
+  await expect(tab('Alerts')).toHaveAttribute('aria-current', 'page');
+  await expect(tab('Behaviour')).not.toHaveAttribute('aria-current');
 });

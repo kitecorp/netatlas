@@ -1,14 +1,14 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
-import { CONTEXT_PLACEHOLDER, ownContextSentence } from '@/model/add-cluster';
+import { CONTEXT_PLACEHOLDER, ownContextSentence, setUpAgain } from '@/model/add-cluster';
 import { isNamespaceName } from '@/model/format';
 import { codeOf } from '@/model/status';
 import { logLine } from './log-line';
 import { ISTIO_DEFAULTS, type ClusterConfig } from './registry';
 import { settingsFile } from './settings';
 import { recordOf, type AddedRecord, type OldRecord, type ReleaseRules, type SetupMode } from './setup';
-import { setUpAgain, utcMinute } from './token-renewal';
+import { utcMinute } from './token-renewal';
 
 // The clusters added on the page, as `<release>-clusters` keeps them: one record per cluster, holding netatlas's own
 // token there and when it expires, from which netatlas reads the cluster at once and again at every start.
@@ -25,9 +25,9 @@ function rulesFile(file: string): unknown[] {
   return rules;
 }
 
-/** The rules this release grants netatlas's account in a cluster it sets up, from the chart's three rules files. */
+/** The rules this release grants netatlas's account in a cluster it sets up, from the chart's four rules files. */
 export function releaseRules(): ReleaseRules {
-  return { reader: rulesFile('reader-rules.yaml'), writer: rulesFile('writer-rules.yaml'), renew: rulesFile('renew-rules.yaml') };
+  return { reader: rulesFile('reader-rules.yaml'), writer: rulesFile('writer-rules.yaml'), renew: rulesFile('renew-rules.yaml'), logs: rulesFile('log-rules.yaml') };
 }
 
 /** What this release gives a cluster it sets up: the rulesHash of its rules, and the mode it runs in. */

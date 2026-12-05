@@ -24,7 +24,10 @@ export const PASSWORD_LOGIN: PasswordLogin = {
  */
 export const PROXY_LOGIN: ProxyLogin = { type: 'proxy', address: 'https://netatlas.test', writers: ['e2e-writer'] };
 
-/** settings.json as the chart writes it for a release t in the namespace default, with ingress.host netatlas.example.com. */
+/**
+ * settings.json as the chart writes it for a release t in the namespace default, with ingress.host netatlas.example.com
+ * and Kubescape's namespace at its default, kubescape.
+ */
 export const SETTINGS: Settings = {
   mode: 'writer',
   release: 't',
@@ -35,6 +38,7 @@ export const SETTINGS: Settings = {
   addedDir: '/var/run/netatlas/added',
   refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
   hosts: ['t', 't.default.svc', 't.default.svc.cluster.local', 'netatlas.example.com'],
+  kubescapeNamespace: 'kubescape',
 };
 
 /** A password netatlas takes, made for each run and never written in the repository: 16 characters. */

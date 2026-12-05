@@ -1,8 +1,11 @@
 import { request as httpRequest, type RequestOptions } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 
-/** A request's outcome: the whole body with its status, a body over the cap (not read on), or the error that ended it. */
-export type StreamedAnswer = { type: 'body'; status: number; text: string } | { type: 'too-large' } | { type: 'failed'; error: unknown };
+/**
+ * A request's outcome: the whole body with its status and the bytes received, a body over the cap (not read on), or the
+ * error that ended it.
+ */
+export type StreamedAnswer = { type: 'body'; status: number; text: string; bytes: number } | { type: 'too-large' } | { type: 'failed'; error: unknown };
 
 /** What bounds one request: the body's cap, the time limit and the error that names it, and the caller's abort. */
 export interface StreamedLimits {
@@ -43,7 +46,7 @@ export function streamedRequest(
             req.destroy();
           }
         });
-        res.on('end', () => settle({ type: 'body', status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
+        res.on('end', () => settle({ type: 'body', status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8'), bytes }));
         // An answer cut off before its end closes without `end`.
         res.on('error', fail);
         res.on('close', () => fail(res.errored));

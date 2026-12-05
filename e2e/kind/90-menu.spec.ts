@@ -1,13 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
-import { boxOf, clusterPicker, clusterSummary, menuButton, near, PHONE, SHORT, SMALL_PHONE } from './frame';
+import { boxOf, clusterPicker, clusterSummary, menuButton, near, PHONE, phoneMenu, phoneMenuOpen, SHORT, SMALL_PHONE } from './frame';
 import { drawer, layoutCookie, pageWidths, WIDE } from './map';
 import { columnPlace, expectViewIcons, sidesInWindow, signOut, VIEWS, viewsColumn, whereInWindow } from './views-menu';
 
-// The menu folds away to give the page the window: to a rail of the eight views' icons on a wide window, and on a phone
-// to a bar above the page with netatlas's mark, the cluster and a Menu button, which opens every page by name under the
-// bar. On a wide window the browser keeps the fold in the layout cookie, so it holds on every page and after a reload; a
-// phone keeps nothing, and starts every page with its list folded. Each test starts in a context of its own, with no
-// layout cookie.
+// The menu folds away to give the page the window: to a rail of the nine views' icons on a wide window, and on a phone
+// to a bar above the page with netatlas's mark, the cluster and a Menu disclosure, which opens every page by name under
+// the bar, with or without the page's scripts. On a wide window the browser keeps the fold in the layout cookie, so it
+// holds on every page and after a reload; a phone keeps nothing, and starts every page with its list folded. Each test
+// starts in a context of its own, with no layout cookie.
 
 /** Written in the layout cookie once the menu is folded; the other keys of the cookie do not matter here. */
 const FOLDED = /(?:^|&)menu=collapsed(?:&|$)/;
@@ -22,7 +22,7 @@ const LARGE_PHONE = { width: 430, height: 932 };
 const PHONES = [SMALL_PHONE, PHONE, LARGE_PHONE];
 
 /** Where each view's link opens from atlas-b's Policy map, in the order of `VIEWS`. */
-const PATHS = ['/', '/workloads/atlas-b', '/map/atlas-b', '/policies/atlas-b', '/traffic/atlas-b', '/outbound/atlas-b', '/exposure/atlas-b', '/findings/atlas-b'];
+const PATHS = ['/', '/workloads/atlas-b', '/map/atlas-b', '/policies/atlas-b', '/traffic/atlas-b', '/outbound/atlas-b', '/exposure/atlas-b', '/findings/atlas-b', '/alerts/atlas-b'];
 
 const atBy = (s: { readonly width: number; readonly height: number }) => `${s.width} by ${s.height}`;
 
@@ -46,26 +46,32 @@ const pressable = (box: { readonly width: number; readonly height: number }) => 
 
 /**
  * The phone's folded bar: one row 61 px tall with the mark and Menu, which a finger can press, and no link, since the
- * bar draws no view and the cluster list is closed. The server renders Menu as on a wide window, where it reads open,
- * so its state is waited for, never read once: it says the list is folded only once the page's script runs.
+ * bar draws no view and the cluster list is closed. The bar's size settles as the page's styles and script come in, so
+ * it is waited for, never read once.
  */
 async function expectFoldedBar(page: Page): Promise<void> {
-  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(phoneMenuOpen(page)).not.toHaveAttribute('open');
   await expect
-    .poll(async () => ({ column: near((await boxOf(viewsColumn(page))).height, 61, 1), menu: pressable(await boxOf(menuButton(page))) }))
+    .poll(async () => ({ column: near((await boxOf(viewsColumn(page))).height, 61, 1), menu: pressable(await boxOf(phoneMenu(page))) }))
     .toStrictEqual({ column: 61, menu: { width: 'at least 44', height: 'at least 44' } });
   await expect(columnLinks(page)).toHaveCount(0);
   await expect(mark(page)).toBeVisible();
 }
 
-/** Opens the phone's list with a press on Menu, once the page's script runs, as a person does. */
+/**
+ * Opens the phone's list with a press on Menu, as a person does, and waits until the page's script says it is open. The
+ * browser opens the disclosure by itself on the press, scripts or not; only the script writes Menu's title `Hide the
+ * menu`, in the render that marks the list open for Escape, so a row that presses Escape after this presses it once
+ * something listens.
+ */
 async function openList(page: Page): Promise<void> {
-  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
-  await menuButton(page).click();
-  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(phoneMenuOpen(page)).not.toHaveAttribute('open');
+  await phoneMenu(page).click();
+  await expect(phoneMenuOpen(page)).toHaveAttribute('open', '');
+  await expect(phoneMenu(page)).toHaveAttribute('title', 'Hide the menu');
 }
 
-test('the Menu button folds the menu to a rail of the eight views from the keyboard, and brings it back', async ({ page }) => {
+test('the Menu button folds the menu to a rail of the nine views from the keyboard, and brings it back', async ({ page }) => {
   await page.setViewportSize(WIDE);
   await page.goto('/map/atlas-b');
   const menu = menuButton(page);
@@ -99,7 +105,7 @@ test('the Menu button folds the menu to a rail of the eight views from the keybo
   await expect(menu).toHaveAttribute('title', 'Hide the menu');
 });
 
-// The rail holds the eight views and Sign out in one column a laptop window shows whole, so Sign out is in view at a
+// The rail holds the nine views and Sign out in one column a laptop window shows whole, so Sign out is in view at a
 // page's top without a scroll of the page or of the rail. atlas-b's Traffic page is longer than the window.
 test('at 1440 by 900 the folded menu shows Sign out inside the window, with the page at its top', async ({ page }) => {
   await page.setViewportSize(WIDE);
@@ -125,19 +131,20 @@ test('a folded menu stays folded on the next page and after a reload', async ({ 
   await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
 });
 
-// The bar holds no view: eight do not fit 360 px at a finger's size beside the cluster picker and Menu. It keeps the
+// The bar holds no view: nine do not fit 360 px at a finger's size beside the cluster picker and Menu. It keeps the
 // mark, the cluster's name, cut where it is long, and Menu at the row's end; Menu says its word, since a phone has no
-// tooltip to read.
+// tooltip to read. Only one Menu is drawn at a width, so the wide window's button is not there to be found.
 for (const size of PHONES) {
   test(`on a phone the menu is a bar with the mark, the cluster and a Menu button, and no view, at ${atBy(size)}`, async ({ page }) => {
     await page.setViewportSize(size);
     await page.goto('/map/atlas-b');
     await expectFoldedBar(page);
 
-    const menu = menuButton(page);
+    const menu = phoneMenu(page);
     await expect(menu.getByText('Menu', { exact: true })).toBeVisible();
     await expect(menu).toHaveAccessibleName('Menu');
     await expect(menu).toHaveAttribute('title', 'Show the menu');
+    await expect(menuButton(page)).toHaveCount(0);
     await expect(viewsColumn(page).getByText('Network', { exact: true })).toBeHidden();
     await expect(signOut(page)).toBeHidden();
     const cluster = clusterSummary(page, 'atlas-b');
@@ -165,16 +172,16 @@ for (const size of PHONES) {
   test(`Menu opens every page by name under the bar, the current page marked, at ${atBy(size)}`, async ({ page }) => {
     await page.setViewportSize(size);
     await page.goto('/map/atlas-b');
-    const menu = menuButton(page);
-    await expect(menu).toHaveAttribute('aria-expanded', 'false');
+    const menu = phoneMenu(page);
+    await expect(phoneMenuOpen(page)).not.toHaveAttribute('open');
     const before = await boxOf(menu);
 
     await menu.click();
-    await expect(menu).toHaveAttribute('aria-expanded', 'true');
+    await expect(phoneMenuOpen(page)).toHaveAttribute('open', '');
     await expect(menu).toHaveAttribute('title', 'Hide the menu');
     // Each view by its icon and its name, in the column's order.
     await expectViewIcons(page);
-    await expect.poll(() => currentMarks(page)).toStrictEqual([null, null, 'page', null, null, null, null, null]);
+    await expect.poll(() => currentMarks(page)).toStrictEqual([null, null, 'page', null, null, null, null, null, null]);
     for (const label of ['Network', 'Security']) await expect(viewsColumn(page).getByText(label, { exact: true })).toBeVisible();
     await expect
       .poll(async () => {
@@ -220,6 +227,27 @@ test('every page is two presses away on a phone', async ({ page }) => {
   }
 });
 
+// A page whose scripts fail to load still draws its frame, as the server rendered it: Menu opens the list of pages by
+// itself, and a link of the list loads its page.
+test("on a phone Menu opens the list of pages and a link of it leads to its page when the page's scripts fail to load", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.route('**/_next/static/**/*.js', (route) => route.abort());
+  await page.goto('/workloads/atlas-b');
+  await expect(phoneMenuOpen(page)).not.toHaveAttribute('open');
+  // Only before the press: with no script, nothing changes the title once the list is open.
+  await expect(phoneMenu(page)).toHaveAttribute('title', 'Show the menu');
+  await expect(columnLinks(page)).toHaveCount(0);
+
+  await phoneMenu(page).click();
+  await expect(phoneMenuOpen(page)).toHaveAttribute('open', '');
+  const links = columnLinks(page);
+  await expect(links).toHaveCount(VIEWS.length);
+  for (const [i, name] of VIEWS.entries()) await expect(links.nth(i)).toHaveAccessibleName(name);
+
+  await viewsColumn(page).getByRole('link', { name: 'Policy map', exact: true }).click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe('/map/atlas-b');
+});
+
 test('Escape closes the open list and gives the focus back to Menu', async ({ page }) => {
   await page.setViewportSize(PHONE);
   await page.goto('/map/atlas-b');
@@ -228,8 +256,8 @@ test('Escape closes the open list and gives the focus back to Menu', async ({ pa
   await viewsColumn(page).getByRole('link', { name: 'Overview', exact: true }).focus();
 
   await page.keyboard.press('Escape');
-  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
-  await expect(menuButton(page)).toBeFocused();
+  await expect(phoneMenuOpen(page)).not.toHaveAttribute('open');
+  await expect(phoneMenu(page)).toBeFocused();
   await expect(columnLinks(page)).toHaveCount(0);
 });
 
@@ -244,11 +272,11 @@ test('with the cluster list open over the open list, the first Escape closes the
   await page.keyboard.press('Escape');
   await expect(clusterPicker(page, 'atlas-b')).not.toHaveAttribute('open');
   await expect(clusterSummary(page, 'atlas-b')).toBeFocused();
-  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(phoneMenuOpen(page)).toHaveAttribute('open', '');
 
   await page.keyboard.press('Escape');
-  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
-  await expect(menuButton(page)).toBeFocused();
+  await expect(phoneMenuOpen(page)).not.toHaveAttribute('open');
+  await expect(phoneMenu(page)).toBeFocused();
 });
 
 // On a phone a workload's drawer lies over the bar and its open list, so Escape closes the drawer the person sees first,
@@ -260,15 +288,15 @@ test('on a phone the open list closes last: the first Escape closes the drawer o
   await page.getByRole('link', { name: /^cart\b/ }).click();
   await expect(drawer(page)).toHaveAttribute('data-drawer', 'open');
   // The drawer opens in the page's own state, so the list is still open under it.
-  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(phoneMenuOpen(page)).toHaveAttribute('open', '');
 
   await page.keyboard.press('Escape');
   await expect(drawer(page)).not.toHaveAttribute('data-drawer', 'open');
-  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(phoneMenuOpen(page)).toHaveAttribute('open', '');
 
   await page.keyboard.press('Escape');
-  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
-  await expect(menuButton(page)).toBeFocused();
+  await expect(phoneMenuOpen(page)).not.toHaveAttribute('open');
+  await expect(phoneMenu(page)).toBeFocused();
 });
 
 // The control is the wide window's fold below, which writes menu=collapsed. The map writes the width it was packed for
@@ -286,7 +314,7 @@ test('a phone keeps no open list: the press writes nothing', async ({ page, cont
 test('at 360 px the cluster list opened from the bar lies inside the window', async ({ page }) => {
   await page.setViewportSize(SMALL_PHONE);
   await page.goto('/map/atlas-b');
-  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(phoneMenuOpen(page)).not.toHaveAttribute('open');
 
   await clusterSummary(page, 'atlas-b').click();
   await expect(clusterPicker(page, 'atlas-b')).toHaveAttribute('open', '');
@@ -329,7 +357,7 @@ test('a menu folded on a wide window becomes the bar on a phone, and the rail ag
   await expect.poll(() => layoutCookie(context)).toMatch(OPENED);
   await page.setViewportSize(PHONE);
   await page.reload();
-  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(phoneMenuOpen(page)).not.toHaveAttribute('open');
   await expect(columnLinks(page)).toHaveCount(0);
 });
 

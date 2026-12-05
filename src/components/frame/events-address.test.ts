@@ -8,4 +8,5 @@ it.each<[string, Parameters<typeof eventsAddress>[0], string]>([
   ['a stream opened again, which asks for no version', { cluster: 'atlas-a', traffic: true }, '/api/events?cluster=atlas-a&traffic=1'],
   ["a page that shows a cluster's connections", { cluster: 'atlas-b', connections: true }, '/api/events?cluster=atlas-b&connections=1'],
   ['a page that shows traffic, findings and connections', { cluster: 'atlas-b', traffic: true, findings: true, connections: true }, '/api/events?cluster=atlas-b&traffic=1&findings=1&connections=1'],
+  ["a page that shows a cluster's alerts", { cluster: 'atlas-b', alerts: true }, '/api/events?cluster=atlas-b&alerts=1'],
 ])('the change stream address %#: %s', (_name, live, expected) => expect(eventsAddress(live)).toBe(expected));

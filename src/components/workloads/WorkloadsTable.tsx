@@ -1,7 +1,7 @@
 import { workloadHref, type WorkloadRow, type WorkloadsView } from '@/model/workloads-page';
 
 /** The table's columns; a namespace's row spans them all. */
-const COLUMNS = 8;
+const COLUMNS = 9;
 
 /** A column name, with the line that says how its cells read under it. */
 function Head({ name, line, num = false }: { name: string; line?: string; num?: boolean }) {
@@ -61,6 +61,7 @@ function Row({ cluster, row }: { cluster: string; row: WorkloadRow }) {
       </td>
       <FiguresCell text={row.vulnerabilities} severe={row.severe.vulnerabilities} />
       <FiguresCell text={row.controls} severe={row.severe.controls} />
+      <td>{row.alerts}</td>
       <td>{row.calls}</td>
     </tr>
   );
@@ -91,6 +92,7 @@ export function WorkloadsTable({ cluster, view }: WorkloadsTableProps) {
             <Head name="Ways in" />
             <Head name="Vulnerabilities" line="critical · high" />
             <Head name="Failed controls" line="critical · high" />
+            <Head name="Alerts" line="last 24 h" />
             <Head name="Calls Kubescape saw" />
           </tr>
         </thead>

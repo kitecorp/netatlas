@@ -1,3 +1,4 @@
+import { setUpAgain } from '@/model/add-cluster';
 import { field, text } from '@/model/is-record';
 import { answerReason, type KubeAnswer } from './kube-request';
 import { logLine } from './log-line';
@@ -85,9 +86,6 @@ export const storedText = (record: object): string => Buffer.from(JSON.stringify
 
 /** A note puts a period or a closing bracket after its reason; a reason from tokenUser ends with a period of its own. */
 const withoutPeriod = (reason: string): string => (reason.endsWith('.') ? reason.slice(0, -1) : reason);
-
-/** What every note on a cluster added on the page asks, when the person must paste a kubeconfig for it again. */
-export const setUpAgain = (cluster: string): string => `Set it up again: paste a kubeconfig for ${cluster}.`;
 
 const notRenewedNote = (cluster: string, reason: string, expiry: Date): string =>
   `netatlas could not renew its token in ${cluster}: ${withoutPeriod(reason)}. The token stops working at ${utcMinute(expiry)} UTC. ${setUpAgain(cluster)}`;

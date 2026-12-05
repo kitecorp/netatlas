@@ -8,7 +8,7 @@ The Findings view shows what Kubescape found in each workload of a cluster: the 
 
 Kubescape is a separate project, which netatlas's chart can install for you in each cluster you want findings for: turn it on there first ([Kubescape](kubescape.md)). This section installs it with Kubescape's own chart instead, for a cluster that keeps a Kubescape of its own. A cluster without Kubescape shows `Kubescape is not installed in this cluster` on its Findings page, with a link to this section.
 
-netatlas 0.11.0 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
+netatlas 0.12.0 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
 
 ### The values
 
@@ -81,7 +81,7 @@ The install tested, with the values above, is set up to call these hosts:
 
 ## What the Findings view shows
 
-Choose Findings in the views column, under Security. It shows one cluster at a time: choose the cluster in the dropdown under the name netatlas, at the top of the views column, which is the side menu. With All clusters chosen, the view says `Choose a cluster to see its findings.`
+Choose Findings in the views column, under Security. It shows one cluster at a time: choose the cluster in the dropdown under the name netatlas, at the top of the views column, which is the side menu. With All clusters chosen, the view says `Choose a cluster to see its findings.` What Kubescape's node agent detected while workloads ran is not here: it has [its own page](alerts.md), under Security after Findings.
 
 Above the table, `Kubescape · newest scan` gives the time of the newest scan of anything in the cluster that netatlas joined to a workload. Times show as `HH:MM` in your browser's time zone. The list `Data sources`, which opens from the header of every page, has the line `Kubescape, 1 of 2`: the clusters netatlas could read Kubescape in, out of all.
 
@@ -122,7 +122,7 @@ When the table has no row, it says why. `No workload matches these filters.` mea
 
 ### A workload's Findings tab
 
-The name of a workload opens its page at the tab Findings. [Workloads](workloads.md#a-workloads-page) describes the head of the page, with the namespace, the kind and the `open` mark, and its three tabs. The tab's address is the workload's address followed by `/findings`. The old address, `/findings/<cluster>/<namespace>/<kind>/<name>`, answers 308 and leads there. The tab starts with figures: its vulnerabilities, its loaded vulnerabilities ([Loaded packages](#loaded-packages)), its failed controls, and the number of Istio's containers it has, which appears only for a workload that has some. Where only some of its own containers have a result, the vulnerabilities figure names the others: `1 of 2 containers scanned, not worker`. A figure with no counts says `not scanned` or `cannot read`.
+The name of a workload opens its page at the tab Findings. [Workloads](workloads.md#a-workloads-page) describes the head of the page, with the namespace, the kind and the `open` mark, and its tabs. The tab's address is the workload's address followed by `/findings`. The old address, `/findings/<cluster>/<namespace>/<kind>/<name>`, answers 308 and leads there. The tab starts with figures: its vulnerabilities, its loaded vulnerabilities ([Loaded packages](#loaded-packages)), its failed controls, and the number of Istio's containers it has, which appears only for a workload that has some. Where only some of its own containers have a result, the vulnerabilities figure names the others: `1 of 2 containers scanned, not worker`. A figure with no counts says `not scanned` or `cannot read`.
 
 Under Containers, each of the workload's own containers shows its image, its counts of every grade, including a grade with 0, and the time of its scan, and under them its `Loaded` line ([Loaded packages](#loaded-packages)). A container with no counts says `not scanned`, or `cannot read` when Kubescape holds a result about it that netatlas could not read. Below it is the image's list of vulnerabilities: the CVE, its severity, the package and its version, and the version that fixes it. The list has the most severe first. Has a fix shows only those with a fix, and Show all brings the rest back. A fix that names no version reads `fixed, version not given`, and a vulnerability that Kubescape does not call fixed reads `not fixed`.
 
@@ -245,7 +245,7 @@ Apply them the way you set the access up. Each way needs its own command, and ea
 - A cluster read with a token (`login.type: token`): if you installed netatlas's chart in access mode in that cluster, upgrade that release:
 
   ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.11.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
   ```
 
   The upgrade ends the token an earlier release made in the Secret `netatlas-token`. If netatlas reads the cluster with a copy of it, list the cluster with a token of your own making, or with `clusters[].login.type: added` and add it on the page ([A cluster read with a token](clusters.md#a-cluster-read-with-a-token)).
@@ -253,7 +253,7 @@ Apply them the way you set the access up. Each way needs its own command, and ea
 - A cluster read with an EKS access entry (`login.type: eks`): install or upgrade netatlas's chart in access mode in that cluster. It binds its ClusterRole to the group `netatlas.dev:netatlas`, which the access entry maps netatlas's IAM role to ([EKS](eks.md#access-in-each-cluster)). A cluster that the Terraform example of 0.3.1 or earlier set up follows [A cluster set up with an earlier example](eks.md#a-cluster-set-up-with-an-earlier-example) first.
 
   ```sh
-  helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.11.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true --reset-then-reuse-values
+  helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true --reset-then-reuse-values
   ```
 
   The page leaves out `--set access.writer=true` for a netatlas in mode viewer, which applies nothing there. It shows this command, which installs the chart where it is missing, only for a cluster read through an EKS access entry, whose access comes from that chart: a cluster of another login may never have had it.
@@ -263,10 +263,10 @@ Apply them the way you set the access up. Each way needs its own command, and ea
 - The cluster netatlas runs in (`login.type: inCluster`): upgrade its chart. Here `<cluster-to-read>` is that cluster.
 
   ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.11.0 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values
   ```
 
-The rules are the same for all of them. They are the last three rules of [reader-rules.yaml](../charts/netatlas/files/reader-rules.yaml), and [The role](traffic.md#the-role) lists everything the role grants.
+The rules are the same for all of them. They are the last four rules of [reader-rules.yaml](../charts/netatlas/files/reader-rules.yaml), and [The role](traffic.md#the-role) lists everything the role grants. The Role that lets netatlas read the node agent's log, in Kubescape's namespace, is a rule of its own file, and [The role](alerts.md#the-role) of the Alerts page says how it is granted.
 
 ## What netatlas reads from Kubescape
 

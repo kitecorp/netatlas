@@ -18,8 +18,9 @@ function LineName({ line }: { line: WayInLine }) {
 /**
  * A workload's Ways in tab: the lead, what netatlas could not read, since it may hide a way in, then one row per host and
  * path that leads to the workload, with the cells of the way it goes through as the Exposure page writes them and that
- * way's notes under its name; or, with none, why none is listed. A way with several lines repeats its cells and notes on
- * each, so every row reads whole on its own. The table is wider than a phone, so its box scrolls sideways and takes the
+ * way's notes under its name; or, with none, why none is listed. The Address and Ports cells are the line's own, those
+ * of the server, listener or TLS host it is on: the Exposure page lists every one of the way. A way with several lines
+ * repeats its other cells and notes on each, so every row reads whole on its own. The table is wider than a phone, so its box scrolls sideways and takes the
  * focus, as the Workloads table's does.
  */
 export function WaysInTab({ name, cluster, tab }: { name: string; cluster: string; tab: WaysInTabModel }) {
@@ -52,10 +53,10 @@ export function WaysInTab({ name, cluster, tab }: { name: string; cluster: strin
                     <LineName line={line} />
                   </th>
                   <td>
-                    <CellLines lines={line.way.address} />
+                    <CellLines lines={line.address} />
                   </td>
                   <td>
-                    <CellLines lines={line.way.ports} />
+                    <CellLines lines={line.ports} />
                   </td>
                   <td>
                     {/* Only the way is monospaced: a note under it reads as the notes of the other cells do. */}

@@ -2,6 +2,7 @@ import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { deleteExposureObjects, EXPOSURE_OBJECTS_MS, makeExposureObjects } from '../kind/exposure-objects';
+import { DELETE_MESH_EGRESS_MS, deleteMeshEgressObjects, MAKE_MESH_EGRESS_MS, makeMeshEgressObjects, PROBE_EGRESS_TEXT, PROBE_EGRESS_WAIT, PROBE_POLICY, probeEgressLine } from '../kind/mesh-egress-objects';
 import { rowCells } from '../kind/tables';
 import { doCallCell, FIGURES_WAIT, IDLE_EDGE } from '../kind/traffic';
 
@@ -10,7 +11,9 @@ import { doCallCell, FIGURES_WAIT, IDLE_EDGE } from '../kind/traffic';
 // docs/demo/. It shows only the example clusters, never a token or a terminal, and applies nothing: the policy it
 // edits stays a draft in the browser, shown as YAML and copied. It goes through the Overview, the Policy map and the
 // editor, Traffic, Outbound, Workloads with one workload's Behaviour, and Findings, each after its title card. atlas-b
-// holds journey 34's example ways in for the walk, so its Policy map draws the Internet's lines.
+// holds journey 34's example ways in for the walk, so its Policy map draws the Internet's lines, and journey 08's example
+// of an egress policy that cuts a sidecar off from istiod, so the Overview has egress the mesh needs to name and the
+// editor a policy to fix: the shop's own policies let its sidecars reach istiod.
 //
 // The page is laid out 1440 CSS pixels wide, the width the README's pictures are taken at, where the editor shows both
 // of its sides, and drawn at 1280 by 720 device pixels, so the text is drawn sharp at the video's size rather than
@@ -182,6 +185,7 @@ const workloadsTable = (page: Page) => page.getByRole('region', { name: 'Workloa
 async function waitForData(page: Page): Promise<void> {
   await page.goto('/');
   await expect(page.getByRole('row', { name: /^atlas-b/ }).getByRole('cell').nth(7)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
+  await expect(probeEgressLine(page)).toHaveText(PROBE_EGRESS_TEXT, { timeout: PROBE_EGRESS_WAIT });
   await page.goto('/map/atlas-b');
   await expect(page.getByRole('link', { name: /^recommender\b/ })).toContainText('open and vulnerable', { timeout: KUBESCAPE_WAIT });
   // The Internet's line to recommender, through the example Istio route, once netatlas has read the example objects.
@@ -194,25 +198,31 @@ async function waitForData(page: Page): Promise<void> {
   await expect(await doCallCell(page, /^outside-http\.example/)).toHaveText(/traffic \/ client\s*\d/, { timeout: FIGURES_WAIT });
   await page.goto('/workloads/atlas-b');
   await expect(rowCells(workloadsTable(page), 'recommender').nth(5)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
-  await expect(rowCells(workloadsTable(page), 'recommender').nth(7)).toHaveText('1, started late', { timeout: KUBESCAPE_WAIT });
+  // Calls Kubescape saw comes after the Alerts column.
+  await expect(rowCells(workloadsTable(page), 'recommender').nth(8)).toHaveText('1, started late', { timeout: KUBESCAPE_WAIT });
   await page.goto('/workloads/atlas-b/traffic/Deployment/client/behaviour');
   await expect(page.getByRole('region', { name: 'outside-tcp', exact: true }).getByText('/bin/nc', { exact: true })).toBeVisible({ timeout: KUBESCAPE_WAIT });
   await page.goto('/findings/atlas-b');
   await expect(page.getByText('Kubescape · newest scan 14:53')).toBeVisible({ timeout: KUBESCAPE_WAIT });
 }
 
-// The example ways in of journey 34, made for the walk and deleted after it, so the Policy map shows the Internet's
-// lines to the workloads a way in reaches.
+// The example ways in of journey 34, so the Policy map shows the Internet's lines to the workloads a way in reaches,
+// and journey 08's example of egress the mesh needs, made for the walk and deleted after it, also when it fails.
 test.beforeAll(async () => {
-  // The objects may first have to go: a run stopped before its afterAll.
-  test.setTimeout(EXPOSURE_OBJECTS_MS + 30_000);
+  // The objects may first have to go: a run stopped before its afterAll. makeMeshEgressObjects deletes its own first.
+  test.setTimeout(EXPOSURE_OBJECTS_MS + MAKE_MESH_EGRESS_MS + 30_000);
   deleteExposureObjects();
   await makeExposureObjects();
+  makeMeshEgressObjects();
 });
 
 test.afterAll(() => {
-  test.setTimeout(210_000);
-  deleteExposureObjects();
+  test.setTimeout(210_000 + DELETE_MESH_EGRESS_MS);
+  try {
+    deleteExposureObjects();
+  } finally {
+    deleteMeshEgressObjects();
+  }
 });
 
 test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads with a workload's Behaviour, and Findings", async ({ page }) => {
@@ -230,8 +240,9 @@ test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads wi
   const attention = page.getByRole('complementary', { name: 'Needs attention' });
   await attention.getByRole('region', { name: 'Open and vulnerable' }).hover();
   await recording.step('needs attention: the open and vulnerable workload', 1800);
+  // The region lists mesh-egress / probe, which waitForData waited for.
   await attention.getByRole('region', { name: 'Egress the mesh needs' }).hover();
-  await recording.step('needs attention: the egress the mesh needs', 2000);
+  await recording.step('needs attention: the egress the mesh needs, probe cut off from istiod', 2000);
 
   // The Policy map of atlas-b: recommender is open and vulnerable, and its panel says why and what Kubescape found.
   await nav(page, 'Policy map').click();
@@ -253,16 +264,18 @@ test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads wi
   recording.poster();
   await recording.step("recommender's panel: open, with its findings", 2400);
 
-  // cart-allow, the policy the Overview named for keeping cart from istiod, in the editor: the egress rule
-  // docs/mesh-egress.md gives for istiod, drafted, reviewed and copied.
+  // probe-egress, the policy the Overview named for keeping probe from istiod, in the editor: the egress rule
+  // docs/mesh-egress.md gives for istiod, drafted, reviewed and copied. The policy restricts egress alone, so its calls
+  // out are the restricted side; its one rule, to kube-dns, is in the side's box Across the cluster, where the rule for
+  // istiod in istio-system goes too.
   await nav(page, 'Policies').click();
-  const cartAllow = page.getByRole('region', { name: 'atlas-b' }).getByRole('link', { name: 'cart-allow', exact: true });
-  await expect(cartAllow).toBeVisible();
+  const probeEgress = page.getByRole('region', { name: 'atlas-b' }).getByRole('link', { name: PROBE_POLICY, exact: true });
+  await expect(probeEgress).toBeVisible();
   await recording.step("atlas-b's policies", 1000);
-  await bringIntoView(page, cartAllow);
-  await cartAllow.click();
-  await expect(page).toHaveURL(/\/policies\/atlas-b\/shop\/networkpolicies\/cart-allow$/);
-  await recording.step('cart-allow in the editor', 1200);
+  await bringIntoView(page, probeEgress);
+  await probeEgress.click();
+  await expect(page).toHaveURL(/\/policies\/atlas-b\/mesh-egress\/networkpolicies\/probe-egress$/);
+  await recording.step('probe-egress in the editor', 1200);
   await page.getByRole('button', { name: 'Add rule: calls out across the cluster' }).click();
   await page.getByRole('button', { name: /^Pods in chosen namespaces/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Pods in chosen namespaces' });

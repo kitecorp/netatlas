@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { linesTo } from './exposure';
 import { gatewayRouteWaysIn, routeHosts } from './exposure-gateway-api';
 import type { WayIn } from './exposure-types';
 import {
@@ -8,6 +9,7 @@ import {
   exposureResources,
   gatewayOf,
   hostBehindOf,
+  hostLinesOf,
   httpRoute,
   listenerOf,
   parentRef,
@@ -18,6 +20,7 @@ import {
   routeRule,
   namespaceOf,
   wayIn,
+  waysIn,
   waysWhoseHostsDiffer,
 } from './fixtures/exposure';
 import { CLUSTER_DOMAIN, hostnamesOf, manyLines, manyRules, shopBackend } from './fixtures/exposure-gateway-cases';
@@ -209,7 +212,7 @@ describe('gatewayRouteWaysIn', () => {
   it('names the workload as sure on the plain path of a rule that also matches a regular expression, and as not sure on the regular expression', () => {
     const rule = routeRule([backendRef('shop', 'frontend', 80)], [pathMatch('RegularExpression', '^/v[0-9]+/'), pathMatch('PathPrefix', '/a')]);
     const way = storefrontWay(cluster([storefront({ rules: [rule] })]));
-    expect(pickWay(way, 'hostsBehind', 'behind', 'notes')).toStrictEqual({
+    expect({ hostsBehind: hostLinesOf(way), ...pickWay(way, 'behind', 'notes') }).toStrictEqual({
       hostsBehind: [
         hostBehindOf('shop.example.com, paths matching a regular expression', behindOf('shop/Deployment/frontend', false)),
         hostBehindOf('shop.example.com/a', behindOf('shop/Deployment/frontend', true)),
@@ -222,7 +225,7 @@ describe('gatewayRouteWaysIn', () => {
   it('names the workload as sure on both paths of a rule with two plain matches, and says nothing about regular expressions', () => {
     const rule = routeRule([backendRef('shop', 'frontend', 80)], [pathMatch('PathPrefix', '/a'), pathMatch('PathPrefix', '/b')]);
     const way = storefrontWay(cluster([storefront({ rules: [rule] })]));
-    expect(pickWay(way, 'hostsBehind', 'behind', 'notes')).toStrictEqual({
+    expect({ hostsBehind: hostLinesOf(way), ...pickWay(way, 'behind', 'notes') }).toStrictEqual({
       hostsBehind: [
         hostBehindOf('shop.example.com/a', behindOf('shop/Deployment/frontend', true)),
         hostBehindOf('shop.example.com/b', behindOf('shop/Deployment/frontend', true)),
@@ -668,7 +671,7 @@ describe('gatewayRouteWaysIn: which workloads each host and path leads to', () =
   const cluster = (routes: readonly RouteInfo[], over: Partial<ClusterResources> = {}): ClusterResources =>
     exposureResources({ ...SERVICES, gateways: [edge()], gatewayClasses: [ISTIO_GATEWAY_CLASS], routes: routesOf(routes), ...over });
   const shopWorkload = (name: string, sure = true) => behindOf(`shop/Deployment/${name}`, sure);
-  const linesOf = (route: RouteInfo, id = STOREFRONT_ID, over: Partial<ClusterResources> = {}) => wayById(gatewayRouteWaysIn(cluster([route], over), CLUSTER_DOMAIN), id).hostsBehind;
+  const linesOf = (route: RouteInfo, id = STOREFRONT_ID, over: Partial<ClusterResources> = {}) => hostLinesOf(wayById(gatewayRouteWaysIn(cluster([route], over), CLUSTER_DOMAIN), id));
 
   it('names for each path the workload of its own rule', () => {
     const route = storefrontRules(routeRule([backendRef('shop', 'a', 80)], [pathMatch('PathPrefix', '/a')]), routeRule([backendRef('shop', 'b', 80)], [pathMatch('PathPrefix', '/b')]));
@@ -679,7 +682,7 @@ describe('gatewayRouteWaysIn: which workloads each host and path leads to', () =
     const older = storefrontRules(routeRule([backendRef('shop', 'frontend', 80)], [ROOT_PATH]));
     const newer = httpRoute('shop', 'storefront-v2', { hostnames: ['shop.example.com'], rules: [routeRule([backendRef('shop', 'frontend-v2', 80)], [ROOT_PATH])], ...accepted, createdAt: '2026-12-02T10:00:00Z' });
     const ways = gatewayRouteWaysIn(cluster([newer, { ...older, createdAt: '2026-12-01T10:00:00Z' }]), CLUSTER_DOMAIN);
-    expect(wayById(ways, 'gateway-route/shop/HTTPRoute/storefront-v2/edge/public').hostsBehind).toStrictEqual([hostBehindOf('shop.example.com/')]);
+    expect(hostLinesOf(wayById(ways, 'gateway-route/shop/HTTPRoute/storefront-v2/edge/public'))).toStrictEqual([hostBehindOf('shop.example.com/')]);
   });
 
   // The later rule's match that an earlier rule takes adds nothing to that host and path; its other match still leads on.
@@ -761,6 +764,40 @@ describe('gatewayRouteWaysIn: which workloads each host and path leads to', () =
     ];
     const ways = gatewayRouteWaysIn(cluster(routes, { gateways: [edge(listeners)] }), CLUSTER_DOMAIN);
     expect([ways.length, waysWhoseHostsDiffer(ways)]).toStrictEqual([11, []]);
+  });
+});
+
+// A route's line is reached on the listeners its use is on, so a TCP listener of the same Gateway adds nothing to an
+// HTTP route's line. The address is the Gateway's, which every listener shares.
+describe('gatewayRouteWaysIn: the ports of each line', () => {
+  const ROOT_PATH = pathMatch('PathPrefix', '/');
+  const onListener = (sectionName: string) => parentRef('edge', 'public', { sectionName });
+  const acceptedOn = (...refs: readonly RouteParentRef[]) => ({ parentRefs: refs, parents: refs.map((ref) => parentStatus(ref, ACCEPTED, RESOLVED)) });
+
+  /** A cluster with the Gateway edge/public and these listeners, the Services of shop and these routes. */
+  const linesThrough = (listeners: readonly GatewayListener[], routes: readonly RouteInfo[], workload: string) =>
+    linesTo(waysIn(gatewayRouteWaysIn(cluster(routes, { gateways: [edge(listeners)] }), CLUSTER_DOMAIN)), `shop/Deployment/${workload}`).map((l) => [l.host, l.address, l.ports]);
+
+  const AT_EDGE = ['198.51.100.24, public address'];
+
+  it("gives an HTTPRoute's line the HTTP listener it is on, and a TCPRoute's line with no host the TCP listener", () => {
+    const listeners = [listenerOf('http', 80, 'HTTP', { from: 'All' }), listenerOf('postgres', 5432, 'TCP', { from: 'All' })];
+    const web = httpRoute('shop', 'web', { rules: [routeRule([backendRef('shop', 'frontend', 80)], [ROOT_PATH])], ...acceptedOn(onListener('http')) });
+    const postgres = routeOf('TCPRoute', 'shop', 'postgres', { rules: [routeRule([backendRef('shop', 'postgres', 5432)])], ...acceptedOn(onListener('postgres')) });
+    expect([linesThrough(listeners, [web, postgres], 'frontend'), linesThrough(listeners, [web, postgres], 'postgres')]).toStrictEqual([
+      [['any host, /', AT_EDGE, ['HTTP 80']]],
+      [[null, AT_EDGE, ['TCP 5432']]],
+    ]);
+  });
+
+  it('gives a line written on two listeners the ports of both, in the order of the listeners', () => {
+    const listeners = [listenerOf('http', 80, 'HTTP', { from: 'All' }), listenerOf('alt', 8080, 'HTTP', { from: 'All' })];
+    const route = httpRoute('shop', 'storefront', {
+      hostnames: ['shop.example.com'],
+      rules: [routeRule([backendRef('shop', 'frontend', 80)], [ROOT_PATH])],
+      ...acceptedOn(onListener('http'), onListener('alt')),
+    });
+    expect(linesThrough(listeners, [route], 'frontend')).toStrictEqual([['shop.example.com/', AT_EDGE, ['HTTP 80', 'HTTP 8080']]]);
   });
 });
 

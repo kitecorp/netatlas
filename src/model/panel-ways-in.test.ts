@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NO_ADDRESS_YET } from './address-words';
 import type { WayIn, WaysIn } from './exposure-types';
-import { behindOf, hostBehindOf, wayIn, waysIn } from './fixtures/exposure';
+import { behindOf, hostBehindOf, reachedAt, wayIn, waysIn } from './fixtures/exposure';
 import { COUNTED_WAYS, INGRESSES_REFUSED_LINE, INVOICES_ROUTE, NO_WAYS, NO_WAYS_INGRESSES_REFUSED, STOREFRONT_INGRESS } from './fixtures/exposure-pages';
 import { STOREFRONT_AT_NODE_PORTS, STOREFRONT_ROUTE, STOREFRONT_WAITING, WEB_EXTERNAL } from './fixtures/way-in-lines';
 import { allWaysInText, panelWaysIn, type PanelWayInLine } from './panel-ways-in';
@@ -61,7 +61,7 @@ describe("the Ways in section of a workload's panel", () => {
   });
 
   it('says a host line has no address yet where its way has none, and joins the ports', () => {
-    const noAddressYet: WayIn = { ...STOREFRONT_INGRESS, address: [NO_ADDRESS_YET], ports: ['HTTP 80', 'HTTPS 443'] };
+    const noAddressYet: WayIn = reachedAt(STOREFRONT_INGRESS, { address: [NO_ADDRESS_YET], ports: ['HTTP 80', 'HTTPS 443'] });
     expect(panelWaysIn(waysIn([noAddressYet]), CLUSTER, CART).lines).toStrictEqual<PanelWayInLine[]>([
       {
         key: 'ingress/shop/storefront shop.example.com/cart',
@@ -112,6 +112,48 @@ describe("the Ways in section of a workload's panel", () => {
     ]);
   });
 
+  // The storefront's tcp route to cart is on its TCP server alone: cart's line is reached at the node port that carries
+  // port 5432 and names that server's ports, not the HTTP server's, which the way also lists.
+  it("names a line with no host at its own server's address and ports, not those of its way's other server", () => {
+    expect(panelWaysIn(waysIn([STOREFRONT_AT_NODE_PORTS]), CLUSTER, CART).lines).toStrictEqual<PanelWayInLine[]>([
+      {
+        key: 'istio-route/shop/storefront/istio-ingress/public',
+        text: "every node's address, port 30432, through Service istio-ingress / istio-ingressgateway",
+        host: false,
+        note: 'through VirtualService shop / storefront on Gateway istio-ingress / public',
+        rule: 'TCP 5432, TCP 30432',
+        sure: true,
+      },
+    ]);
+  });
+
+  // The host line is on a server that only the load balancer with no address yet carries, while a node port carries
+  // another server of the same way: the note and the ports follow the line, not the way.
+  it("says a host line has no address yet where its own server has none, though its way is reached elsewhere", () => {
+    const waiting = 'no address yet, through Service istio-ingress / istio-ingressgateway';
+    const route = wayIn(
+      { kind: 'istio-route', id: 'istio-route/shop/storefront/istio-ingress/public', namespace: 'shop', object: 'VirtualService shop / storefront on Gateway istio-ingress / public' },
+      {
+        address: [waiting, "every node's address, port 30432, through Service istio-ingress / istio-ingressgateway"],
+        ports: ['HTTP 80', 'TCP 5432', 'TCP 30432'],
+        hosts: ['shop.example.com/cart'],
+        hostsBehind: [{ ...hostBehindOf('shop.example.com/cart', behindOf(CART.id)), address: [waiting], ports: ['HTTP 80'] }],
+        from: ['any address'],
+        behind: [behindOf(CART.id)],
+      },
+    );
+    expect(panelWaysIn(waysIn([route]), CLUSTER, CART).lines).toStrictEqual<PanelWayInLine[]>([
+      {
+        key: 'istio-route/shop/storefront/istio-ingress/public shop.example.com/cart',
+        text: 'shop.example.com/cart',
+        host: true,
+        note: 'through VirtualService shop / storefront on Gateway istio-ingress / public; no address yet',
+        rule: 'HTTP 80',
+        sure: true,
+      },
+    ]);
+  });
+
   // The line's text already says it has no address yet, so the note does not say it a second time.
   it('names a line with no host and no address yet by those words, and its note names only the way', () => {
     const balancer = wayIn(
@@ -125,13 +167,13 @@ describe("the Ways in section of a workload's panel", () => {
 
   // An Ingress whose status gives an address and a name: the note is one line, so it gives the first only.
   it("gives a host line's first address only", () => {
-    const twoAddresses: WayIn = { ...STOREFRONT_INGRESS, address: ['203.0.113.10, public address', 'lb-7f3a.example.net, a name netatlas does not resolve'] };
+    const twoAddresses: WayIn = reachedAt(STOREFRONT_INGRESS, { address: ['203.0.113.10, public address', 'lb-7f3a.example.net, a name netatlas does not resolve'] });
     expect(panelWaysIn(waysIn([twoAddresses]), CLUSTER, CART).lines.map((l: PanelWayInLine) => l.note)).toStrictEqual(['through Ingress shop / storefront, at 203.0.113.10, public address']);
   });
 
   // A way whose status gives no address at all: there is no address to name after the way.
   it('names only the way under a host line whose way has no address', () => {
-    const noAddress: WayIn = { ...STOREFRONT_INGRESS, address: [] };
+    const noAddress: WayIn = reachedAt(STOREFRONT_INGRESS, { address: [] });
     expect(panelWaysIn(waysIn([noAddress]), CLUSTER, CART).lines.map((l: PanelWayInLine) => l.note)).toStrictEqual(['through Ingress shop / storefront']);
   });
 
@@ -144,7 +186,7 @@ describe("the Ways in section of a workload's panel", () => {
   });
 
   it('gives no ports for a sure line whose way names none', () => {
-    const noPorts: WayIn = { ...STOREFRONT_INGRESS, ports: [] };
+    const noPorts: WayIn = reachedAt(STOREFRONT_INGRESS, { ports: [] });
     expect(panelWaysIn(waysIn([noPorts]), CLUSTER, CART).lines.map((l: PanelWayInLine) => [l.rule, l.sure])).toStrictEqual([['', true]]);
   });
 

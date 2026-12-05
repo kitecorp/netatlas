@@ -36,18 +36,23 @@ const GROUP = { kind: 'Group', apiGroup: 'rbac.authorization.k8s.io', name: 'net
  * serviceaccounts/token for the name netatlas only. A literal for the same reason as SA and GROUP.
  */
 const RENEW_RULES = [{ apiGroups: [''], resources: ['serviceaccounts/token'], verbs: ['create'], resourceNames: ['netatlas'] }];
+/**
+ * The one rule of the Role in Kubescape's namespace: get on the pods' logs there, so netatlas reads what the node agent
+ * wrote and no other namespace's log. A literal for the same reason as SA and GROUP.
+ */
+const LOG_RULES = [{ apiGroups: [''], resources: ['pods/log'], verbs: ['get'] }];
 
 const manifests = (yaml: string) => objects(yaml).map(({ doc }) => doc);
 
-/** What helm template prints; a refusal throws with helm's message. */
-function template(args: string[]) {
-  const run = helm('template', args);
+/** What helm template prints for the release `release`, t unless named; a refusal throws with helm's message. */
+function template(args: string[], release = 't') {
+  const run = helm('template', args, release);
   if (run.status !== 0) throw new Error(`helm template failed: ${run.stderr}`);
   return run.stdout;
 }
 
-function render(args: string[] = CI_VALUES): Manifest[] {
-  return manifests(template(args));
+function render(args: string[] = CI_VALUES, release = 't'): Manifest[] {
+  return manifests(template(args, release));
 }
 
 /** The objects of Kubescape's chart, each with the file its `# Source:` line names. */
@@ -151,8 +156,8 @@ describe('the netatlas chart', () => {
     const shown = (annotation('artifacthub.io/screenshots') as { title: string; url: string }[]).map(({ url }) => url);
 
     expect(shown).toStrictEqual(
-      ['traffic.png', 'overview.png', 'workloads.png', 'map.png', 'connections.png', 'suggestion.png', 'outbound.png', 'exposure.png', 'findings.png'].map(
-        (file) => `https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/docs/screenshots/${file}`,
+      ['traffic.png', 'overview.png', 'workloads.png', 'map.png', 'connections.png', 'suggestion.png', 'outbound.png', 'exposure.png', 'findings.png', 'alerts.png'].map(
+        (file) => `https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/docs/screenshots/${file}`,
       ),
     );
   });
@@ -329,7 +334,7 @@ describe('the netatlas chart', () => {
     const { container } = pod(render());
 
     expect([container.image, container.env, container.ports, container.readinessProbe, container.livenessProbe, container.resources]).toStrictEqual([
-      'ghcr.io/kitecorp/netatlas:0.11.0',
+      'ghcr.io/kitecorp/netatlas:0.12.0',
       [
         { name: 'NETATLAS_CLUSTERS_FILE', value: '/etc/netatlas/clusters.yaml' },
         { name: 'NETATLAS_SETTINGS_FILE', value: '/etc/netatlas/settings.json' },
@@ -699,6 +704,34 @@ describe('the netatlas chart', () => {
     ['a login.proxy.writers entry with a space', withWriters('e2e writer'), WRITER_NAME('e2e writer')],
     ['a login.proxy.writers entry with a comma', withWriters('a,b'), WRITER_NAME('a,b')],
     ['a login.proxy.writers entry of 257 characters', withWriters('a'.repeat(257)), WRITER_NAME('a'.repeat(257))],
+    // alerts.logRole takes two words, and a word the chart does not know would leave whether the log Role is made unsaid.
+    ['alerts.logRole set to another word', ['--set', 'alerts.logRole=sometimes'], 'alerts.logRole "sometimes" is not auto or always'],
+    ['alerts.logRole set to another word in access mode', [...ACCESS_MODE, '--set', 'alerts.logRole=sometimes'], 'alerts.logRole "sometimes" is not auto or always'],
+    // The log Role lives in Kubescape's namespace. A name that is no namespace (the empty one a GitOps value gives when its
+    // variable is unset, among them) would make the grant a ClusterRole, which reads every pod's log in the cluster, so
+    // every mode refuses it, with the log Role at its default and when it is always made.
+    ...(
+      [
+        ['the default mode', []],
+        ['viewer mode', withMode('viewer')],
+        ['access mode', ACCESS_MODE],
+      ] as [string, string[]][]
+    ).flatMap(([mode, modeArgs]) =>
+      (
+        [
+          ['by default', []],
+          ['with alerts.logRole=always', ['--set', 'alerts.logRole=always']],
+        ] as [string, string[]][]
+      ).map(([role, roleArgs]): [string, string[], string] => [
+        `an empty kubescape-operator.ksNamespace in ${mode} ${role}`,
+        [...modeArgs, ...roleArgs, '--set', 'kubescape-operator.ksNamespace='],
+        'kubescape-operator.ksNamespace "" is not a namespace name',
+      ]),
+    ),
+    ['a kubescape-operator.ksNamespace that is no namespace name', ['--set', 'kubescape-operator.ksNamespace=Bad_Name'], 'kubescape-operator.ksNamespace "Bad_Name" is not a namespace name'],
+    ['a kubescape-operator.ksNamespace that is no namespace name in viewer mode', [...withMode('viewer'), '--set', 'kubescape-operator.ksNamespace=Bad_Name'], 'kubescape-operator.ksNamespace "Bad_Name" is not a namespace name'],
+    ['a kubescape-operator.ksNamespace that is no namespace name in access mode', [...ACCESS_MODE, '--set', 'kubescape-operator.ksNamespace=Bad_Name'], 'kubescape-operator.ksNamespace "Bad_Name" is not a namespace name'],
+    ['a kubescape-operator.ksNamespace that is no namespace name with alerts.logRole=always', ['--set', 'alerts.logRole=always', '--set', 'kubescape-operator.ksNamespace=Bad_Name'], 'kubescape-operator.ksNamespace "Bad_Name" is not a namespace name'],
   ])('refuses %s', (_name, args, message) => {
     const run = helm('template', args);
 
@@ -1091,6 +1124,7 @@ describe('the netatlas chart', () => {
   // list. The password's fields sit in one login object, because the sign-in can take another form; tokenMinutes is
   // addedClusters.tokenMinutes, how long the token of each cluster added on the page lasts. With login.type proxy the
   // login object names the address and login.proxy.writers, and the address's host joins the names netatlas answers to.
+  // kubescapeNamespace is kubescape-operator.ksNamespace, where netatlas reads the node agent's log.
   it.each<[string, string[], unknown]>([
     [
       'writer, the default, with the ingress on',
@@ -1105,6 +1139,7 @@ describe('the netatlas chart', () => {
         addedDir: '/var/run/netatlas/added',
         refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
         hosts: ['t', 't.default.svc', 't.default.svc.cluster.local', 'netatlas.example.com'],
+        kubescapeNamespace: 'kubescape',
       },
     ],
     [
@@ -1120,6 +1155,7 @@ describe('the netatlas chart', () => {
         addedDir: '/var/run/netatlas/added',
         refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
         hosts: ['t', 't.default.svc', 't.default.svc.cluster.local'],
+        kubescapeNamespace: 'kubescape',
       },
     ],
     [
@@ -1135,6 +1171,7 @@ describe('the netatlas chart', () => {
         addedDir: '/var/run/netatlas/added',
         refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
         hosts: ['t', 't.default.svc', 't.default.svc.cluster.local', 'proxy.example'],
+        kubescapeNamespace: 'kubescape',
       },
     ],
     [
@@ -1150,6 +1187,7 @@ describe('the netatlas chart', () => {
         addedDir: '/var/run/netatlas/added',
         refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
         hosts: ['t', 't.default.svc', 't.default.svc.cluster.local', 'netatlas.example'],
+        kubescapeNamespace: 'kubescape',
       },
     ],
     [
@@ -1165,6 +1203,7 @@ describe('the netatlas chart', () => {
         addedDir: '/var/run/netatlas/added',
         refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
         hosts: ['t', 't.default.svc', 't.default.svc.cluster.local', 'netatlas.example'],
+        kubescapeNamespace: 'kubescape',
       },
     ],
   ])('settings.json for %s', (_name, args, settings) => {
@@ -1210,9 +1249,9 @@ describe('the netatlas chart', () => {
     expect([Object.keys(a), a['checksum/config'] === b['checksum/config'], a['checksum/config'] === again['checksum/config']]).toStrictEqual([['checksum/config'], false, true]);
   });
 
-  // A cluster added on the page is set up with the three rules files, and its record keeps their hash, so the ConfigMap
-  // carries them as the chart grants them. The renew rules are written out whole: grants() reads only four keys.
-  it('the ConfigMap carries the registry, the three rules files and settings.json', () => {
+  // A cluster added on the page is set up with the four rules files, and its record keeps their hash, so the ConfigMap
+  // carries them as the chart grants them. The renew and log rules are written out whole: grants() reads only four keys.
+  it('the ConfigMap carries the registry, the four rules files and settings.json', () => {
     const data = render([]).find((d) => d.kind === 'ConfigMap' && d.metadata.name === 't')?.data ?? {};
 
     expect([
@@ -1220,7 +1259,14 @@ describe('the netatlas chart', () => {
       grants((parse(data['reader-rules.yaml'] ?? '[]') ?? []) as Rule[]),
       grants((parse(data['writer-rules.yaml'] ?? '[]') ?? []) as Rule[]),
       parse(data['renew-rules.yaml'] ?? '[]') as unknown,
-    ]).toStrictEqual([['clusters.yaml', 'reader-rules.yaml', 'renew-rules.yaml', 'settings.json', 'writer-rules.yaml'], READER_GRANTS, WRITES, RENEW_RULES]);
+      parse(data['log-rules.yaml'] ?? '[]') as unknown,
+    ]).toStrictEqual([
+      ['clusters.yaml', 'log-rules.yaml', 'reader-rules.yaml', 'renew-rules.yaml', 'settings.json', 'writer-rules.yaml'],
+      READER_GRANTS,
+      WRITES,
+      RENEW_RULES,
+      LOG_RULES,
+    ]);
   });
 
   // access mode installs only the read access, under fixed names: the ServiceAccount a token login reads with, the role,
@@ -1264,6 +1310,86 @@ describe('the netatlas chart', () => {
     ]);
   });
 
+  // netatlas reads the node agent's log with a Role in Kubescape's namespace, never a ClusterRole: the log of every other
+  // application may hold anything. The chart makes it where that namespace will be there: when it installs Kubescape
+  // itself, or with alerts.logRole=always, for a render that asks no cluster (helm template, a GitOps tool) while
+  // Kubescape is installed apart. access mode binds it to the reader role's two subjects.
+  it.each<[string, string[]]>([
+    ['Kubescape on', [...ACCESS_MODE, '--set', 'kubescape-operator.enabled=true']],
+    ['Kubescape off and alerts.logRole=always', [...ACCESS_MODE, '--set', 'alerts.logRole=always']],
+  ])("access mode with %s renders the Role netatlas-logs in kubescape, whose one rule is get on pods/log, bound to the two subjects", (_name, args) => {
+    const docs = render(args);
+    const role = docs.find((d) => d.kind === 'Role' && d.metadata.name === 'netatlas-logs');
+    const binding = docs.find((d) => d.kind === 'RoleBinding' && d.metadata.name === 'netatlas-logs');
+
+    expect([role?.metadata.namespace, role?.rules, binding?.metadata.namespace, binding?.roleRef, binding?.subjects]).toStrictEqual([
+      'kubescape',
+      LOG_RULES,
+      'kubescape',
+      { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'netatlas-logs' },
+      [SA, GROUP],
+    ]);
+  });
+
+  // Whatever the mode and the namespace, a log grant is a Role and RoleBinding in one namespace and no ClusterRole or
+  // ClusterRoleBinding holds it: not by a rule on pods/log, and not by a binding to a role that does. The mode's own
+  // cluster-wide roles stay, so the row looks for the grant, not for the absence of cluster-wide roles.
+  describe.each<[string, string[]]>([
+    ['the default mode', []],
+    ['viewer mode', withMode('viewer')],
+    ['writer mode', withMode('writer')],
+    ['access mode', ACCESS_MODE],
+    ['access mode with the writer role', ACCESS_WRITER],
+  ])('with alerts.logRole=always in %s', (_mode, modeArgs) => {
+    it.each<[string, string[], string]>([
+      ['the default namespace', [], 'kubescape'],
+      ['the namespace security', ['--set', 'kubescape-operator.ksNamespace=security'], 'security'],
+    ])('the log grant is a Role and RoleBinding in %s and no cluster-wide role grants pods/log', (_name, namespaceArgs, namespace) => {
+      const docs = render([...modeArgs, '--set', 'alerts.logRole=always', ...namespaceArgs]);
+      const grantsLog = (d: Manifest) => (d.rules ?? []).some((rule) => rule.resources.includes('pods/log'));
+      const logRoles = docs.filter((d) => d.kind === 'Role' && grantsLog(d));
+      const clusterRoles = docs.filter((d) => d.kind === 'ClusterRole' && grantsLog(d)).map((d) => d.metadata.name);
+      const clusterBindings = docs
+        .filter((d) => d.kind === 'ClusterRoleBinding' && (clusterRoles.includes(d.roleRef?.name ?? '') || d.roleRef?.name === logRoles[0]?.metadata.name))
+        .map((d) => d.metadata.name);
+      const bindings = docs.filter((d) => d.kind === 'RoleBinding' && d.roleRef?.name === logRoles[0]?.metadata.name);
+
+      expect([clusterRoles, clusterBindings, logRoles.map((d) => d.metadata.namespace), bindings.map((d) => d.metadata.namespace)]).toStrictEqual([
+        [],
+        [],
+        [namespace],
+        [namespace],
+      ]);
+    });
+  });
+
+  // In viewer and writer the log Role is <release>-logs beside <release>-reader, in the namespace
+  // kubescape-operator.ksNamespace names, and settings.json names that namespace, where netatlas asks for the log. The
+  // reader role lists Kubescape's runtime rules and their bindings, to say whether detection is set up and name each rule.
+  it("viewer with Kubescape in the namespace security renders the Role netatlas-logs there, names it in settings.json, and lists Kubescape's rules", () => {
+    const docs = render([...withMode('viewer'), '--set', 'kubescape-operator.enabled=true', '--set', 'kubescape-operator.ksNamespace=security'], 'netatlas');
+    const role = docs.find((d) => d.kind === 'Role' && d.metadata.name === 'netatlas-logs');
+    const binding = docs.find((d) => d.kind === 'RoleBinding' && d.metadata.name === 'netatlas-logs');
+    const reader = docs.find((d) => d.kind === 'ClusterRole' && d.metadata.name === 'netatlas-reader');
+
+    expect([
+      role?.metadata.namespace,
+      role?.rules,
+      binding?.subjects,
+      configJson(docs, 'netatlas', 'settings.json').kubescapeNamespace,
+      grants(reader?.rules ?? []).filter(([kind]) => kind.startsWith('kubescape.io/')),
+    ]).toStrictEqual([
+      'security',
+      LOG_RULES,
+      [{ kind: 'ServiceAccount', name: 'netatlas', namespace: 'default' }],
+      'security',
+      [
+        ['kubescape.io/rules', ['list'], []],
+        ['kubescape.io/runtimerulealertbindings', ['list'], []],
+      ],
+    ]);
+  });
+
   /** access mode with every value that would rename or move a writer or viewer object. */
   const ACCESS_RENAMED = [...ACCESS_MODE, '--set', 'fullnameOverride=x', '--set', 'nameOverride=x', '--set', 'serviceAccount.name=x', '--set', 'serviceAccount.namespace=x', '--set', 'serviceAccount.annotations.a=b'];
 
@@ -1296,6 +1422,7 @@ describe('the netatlas chart', () => {
     ['writer mode, ClusterRoleBinding t-reader', CI_VALUES, 'ClusterRoleBinding', 't-reader', 'ClusterRole', [{ kind: 'ServiceAccount', name: 't', namespace: 'default' }]],
     ['writer mode, ClusterRoleBinding t-writer', CI_VALUES, 'ClusterRoleBinding', 't-writer', 'ClusterRole', [{ kind: 'ServiceAccount', name: 't', namespace: 'default' }]],
     ['writer mode, RoleBinding t', CI_VALUES, 'RoleBinding', 't', 'Role', [{ kind: 'ServiceAccount', name: 't', namespace: 'default' }]],
+    ['writer mode with Kubescape on, RoleBinding t-logs', KUBESCAPE_ON, 'RoleBinding', 't-logs', 'Role', [{ kind: 'ServiceAccount', name: 't', namespace: 'default' }]],
   ])('%s binds its role to exactly these subjects, named and namespaced', (_name, args, kind, name, roleKind, subjects) => {
     const binding = render(args).find((d) => d.kind === kind && d.metadata.name === name);
 
@@ -1410,8 +1537,9 @@ describe('the netatlas chart', () => {
   });
 
   // Whoever a cluster's authenticator puts in the group netatlas.dev:netatlas, through an EKS access entry or otherwise,
-  // reads what every role bound to it grants, so the group sits only in access mode's binding, with Kubescape's own
-  // bindings rendered too: the battery's access mode values in atlas-b, and writer mode's.
+  // reads what every role bound to it grants, so the group sits only in access mode's bindings, with Kubescape's own
+  // bindings rendered too: the battery's access mode values in atlas-b, and writer mode's. With Kubescape on, access mode
+  // also binds the log Role to it, so netatlas read through IAM on EKS reads the node agent's log too.
   it('only access mode binds the group netatlas.dev:netatlas, with Kubescape on too', () => {
     const boundTo = (docs: Manifest[]) =>
       docs
@@ -1419,7 +1547,7 @@ describe('the netatlas chart', () => {
         .map((d) => `${d.kind} ${d.metadata.name}`)
         .sort();
 
-    expect([boundTo(render([...ACCESS_MODE, '-f', 'e2e/kubescape-values.yaml'])), boundTo(render(KUBESCAPE_ON))]).toStrictEqual([['ClusterRoleBinding netatlas-reader'], []]);
+    expect([boundTo(render([...ACCESS_MODE, '-f', 'e2e/kubescape-values.yaml'])), boundTo(render(KUBESCAPE_ON))]).toStrictEqual([['ClusterRoleBinding netatlas-reader', 'RoleBinding netatlas-logs'], []]);
   });
 
   // The example only maps the role to a group; access mode's binding gives the group its read. A group name other than
@@ -1447,11 +1575,12 @@ describe('the netatlas chart', () => {
   // lookup answers empty under helm template and a client-side dry run, so only the text shows which templates read the
   // cluster: one that does may render on an install what no test here sees. Notes are stored with the release and printed
   // by helm get notes, so a looked-up Secret there would keep its token and print it each time. validate.yaml looks up
-  // Kubescape's CRDs, and it renders nothing.
-  it('no template but validate.yaml reads from the cluster', () => {
+  // Kubescape's CRDs, and it renders nothing. _helpers.tpl looks up Kubescape's namespace, to tell whether the log Role
+  // can be made there, and keeps nothing of it.
+  it('no template but validate.yaml and the helpers read from the cluster', () => {
     const lookups = (file: string) => readFileSync(`${root}charts/netatlas/templates/${file}`, 'utf8').split('lookup').length - 1;
 
-    expect(readdirSync(`${root}charts/netatlas/templates`).filter((file) => lookups(file) > 0).sort()).toStrictEqual(['validate.yaml']);
+    expect(readdirSync(`${root}charts/netatlas/templates`).filter((file) => lookups(file) > 0).sort()).toStrictEqual(['_helpers.tpl', 'validate.yaml']);
   });
 
   // The lines every writer and viewer install prints first: how to open the page.
@@ -1459,11 +1588,12 @@ describe('the netatlas chart', () => {
   // The lines every writer and viewer install prints last: helm uninstall leaves what netatlas made in each cluster added
   // on the page, whose tokens stay valid until they expire, so the notes list those clusters and give the commands that
   // remove it there. The first takes netatlas's account with its renew Role and binding, and the token Secret an earlier
-  // release's setup made.
+  // release's setup made; the second the log Role and its binding in Kubescape's namespace (kubescape-operator.ksNamespace).
   const UNINSTALL = [
     "Before helm uninstall, list the clusters added on the page: kubectl -n default get secret t-clusters -o go-template='{{range $k, $v := .data}}{{$k}}{{\"\\n\"}}{{end}}'",
     'helm uninstall removes nothing in the other clusters. Per cluster added on the page, someone with admin there runs:',
     'kubectl --context <cluster> -n netatlas-access delete serviceaccount,role,rolebinding,secret -l app.kubernetes.io/managed-by=netatlas-setup',
+    'kubectl --context <cluster> -n kubescape delete role,rolebinding -l app.kubernetes.io/managed-by=netatlas-setup',
     'kubectl --context <cluster> delete clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup',
     '# Last, and only when no Helm release is left there (helm --kube-context <cluster> -n netatlas-access list prints none):',
     'kubectl --context <cluster> delete namespace -l app.kubernetes.io/managed-by=netatlas-setup',

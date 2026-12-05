@@ -35,8 +35,18 @@ export interface Behind {
   readonly anyWorkload: boolean;
 }
 
-/** One line of a way's Hosts and paths cell and the workloads its requests reach, with the sureness of each. */
-export interface HostBehind {
+/** Where one line of a way in is reached: its address lines and its ports. */
+export interface ReachedAt {
+  readonly address: readonly string[];
+  readonly ports: readonly string[];
+}
+
+/**
+ * One line of a way's Hosts and paths cell and the workloads its requests reach, with the sureness of each, and the
+ * address lines and ports of the servers, listeners or TLS hosts it is on: a way of several of them lists them all, and
+ * one host is reached on its own.
+ */
+export interface HostBehind extends ReachedAt {
   readonly host: string;
   readonly behind: readonly BehindWorkload[];
 }
@@ -66,6 +76,17 @@ export interface WayIn {
    * workload of `behind` that no host line names is reached by the way's address alone.
    */
   readonly behindWithoutHost?: readonly BehindWorkload[];
+  /**
+   * Where its parts that write no host line are reached, where that is not the way's whole address and ports (an Istio
+   * tcp route on a server of its own). Absent, such a line is at the way's.
+   */
+  readonly byAddress?: ReachedAt;
+  /**
+   * Where the line with no host of a workload is reached, by the workload's id, where that is not `byAddress` (or the
+   * way's): its parts that write no host line are on servers of their own, and the workload is behind some of them only,
+   * as with two tcp routes on two servers. A workload it does not name is at `byAddress`, else at the way's.
+   */
+  readonly byAddressOf?: Readonly<Record<string, ReachedAt>>;
   readonly notes: readonly string[];
   /** Its requests may reach a workload netatlas cannot name. */
   readonly anyWorkload: boolean;
@@ -77,7 +98,7 @@ export interface WayIn {
  * One line of a workload's ways in: a host and path of an opened way that leads to it, or `host: null` where the way
  * leads to it through no host and path of its own, by its address only.
  */
-export interface WayInLine {
+export interface WayInLine extends ReachedAt {
   readonly host: string | null;
   readonly way: WayIn;
   readonly sure: boolean;

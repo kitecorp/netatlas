@@ -1,9 +1,10 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { setUpAgainPath } from '@/model/add-cluster';
+import { setUpAgainLink, setUpAgainPath } from '@/model/add-cluster';
 import type { FindingsCells } from '@/model/findings';
 import { count } from '@/model/format';
 import { CANNOT_READ, emptyTableText, NO_ENFORCER, policyCountText, type OverviewRow } from '@/model/overview';
+import { serverSettings } from '@/server/settings';
 import { RemoveCluster, RemovedClusters } from '../clusters/RemoveCluster';
 import { Age } from '../frame/Age';
 import { LocalTime } from '../frame/LocalTime';
@@ -27,6 +28,8 @@ const mapHref = (name: string) => `/map/${encodeURIComponent(name)}`;
  * words shown, so a person using speech input reaches the control by saying them.
  */
 function RowActions({ name, added }: { name: string; added: AddedCluster }) {
+  // The Alerts page offers the same button where the role may not read the node agent's log, so its words come from one place.
+  const again = added.setUpAgain ? setUpAgainLink(name) : undefined;
   return (
     <div className="actions row-actions">
       {added.addOnPage ? (
@@ -34,9 +37,9 @@ function RowActions({ name, added }: { name: string; added: AddedCluster }) {
           Add it
         </a>
       ) : null}
-      {added.setUpAgain ? (
-        <a className="button button-link" href={setUpAgainPath(name)} aria-label={`Set it up again: ${name}`}>
-          Set it up again
+      {again ? (
+        <a className="button button-link" href={again.href} aria-label={again.label}>
+          {again.text}
         </a>
       ) : null}
       {added.remove ? <RemoveCluster cluster={name} /> : null}
@@ -146,7 +149,7 @@ export function ClusterTable({
   query: string;
 }) {
   return (
-    <RemovedClusters>
+    <RemovedClusters kubescapeNamespace={serverSettings().kubescapeNamespace}>
       <section className="section" aria-labelledby="clusters-title">
         <div className="section-head">
           <h2 className="section-title" id="clusters-title">

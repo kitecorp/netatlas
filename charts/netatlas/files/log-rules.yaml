@@ -1,0 +1,7 @@
+# The rules of netatlas's log Role: get on the pods' logs, which is how it reads what Kubescape's node agent detected.
+# A Role in Kubescape's namespace grants them, never a ClusterRole, because the log of every other application may hold
+# anything. netatlas reads only the node agent's pods there.
+# A test compares this file with the grants the alerts read needs, so the two change together.
+- apiGroups: [""]
+  resources: [pods/log]
+  verbs: [get]

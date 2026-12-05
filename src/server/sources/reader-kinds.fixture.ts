@@ -51,6 +51,12 @@ export const KUBESCAPE_RESULTS: Rule[] = [
 ];
 
 /**
+ * Kubescape's runtime rules and the bindings that turn them on, which netatlas lists to say whether runtime detection
+ * is set up at all and to name each rule. A list, never a watch or a get: netatlas reads them once a poll.
+ */
+export const RUNTIME_RULES: Rule[] = [{ apiGroups: ['kubescape.io'], resources: ['rules', 'runtimerulealertbindings'], verbs: ['list'] }];
+
+/**
  * The objects every reader role may read by name only: Istio's mesh config, the ConfigMap `istio`, and Cilium's
  * settings, the ConfigMap `cilium-config`.
  */
@@ -58,14 +64,21 @@ export const NAMED: [string, string[], string[]][] = [['/configmaps', ['get', 'l
 
 /**
  * Every reader role grants exactly these, in its rules' order: no write verb, the ConfigMaps `istio` and
- * `cilium-config` by name, the watched kinds with watch, Kubescape's results without it, and no other kind (so no Secrets
- * and no other ConfigMap).
+ * `cilium-config` by name, the watched kinds with watch, Kubescape's results without it, then Kubescape's runtime rules
+ * and their bindings with list alone, and no other kind (so no Secrets, no other ConfigMap and no pod log).
  */
 export const READER_GRANTS: [string, string[], string[]][] = [
   ...NAMED,
   ...EXPECTED.map((k): [string, string[], string[]] => [k, ['get', 'list', 'watch'], []]),
   ...grants(KUBESCAPE_RESULTS),
+  ...grants(RUNTIME_RULES),
 ];
+
+/**
+ * The log Role grants exactly this, in Kubescape's namespace only: get on the pods' logs, so netatlas reads what the node
+ * agent wrote. Never a ClusterRole: the log of every other application may hold anything.
+ */
+export const LOG_GRANTS: [string, string[], string[]][] = [['/pods/log', ['get'], []]];
 
 /**
  * Every writer role grants exactly this, beside a reader role: create and update on NetworkPolicies, the

@@ -34,6 +34,10 @@ export function WorkloadsFilters({ action, filter, namespaces }: WorkloadsFilter
         <Check type="checkbox" name="severe" value="1" checked={filter.severe} />
         Critical or high only
       </label>
+      <label className="toggle check-toggle">
+        <Check type="checkbox" name="alerts" value="1" checked={filter.alerts} />
+        With alerts
+      </label>
       <label className="search">
         Search <input type="search" name="q" defaultValue={filter.query} placeholder="workload name" />
       </label>

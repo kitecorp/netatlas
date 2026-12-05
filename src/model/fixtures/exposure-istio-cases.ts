@@ -79,3 +79,68 @@ export const rulesVs = (name: string, hosts: readonly string[], rules: number, d
 
 /** `count` hosts h0.example.com, h1.example.com and so on. */
 export const numberedHosts = (count: number): readonly string[] => Array.from({ length: count }, (_, i) => `h${i}.example.com`);
+
+/** A tcp route of a VirtualService that sends what reaches port 5432 to cart. */
+export const TCP_TO_CART: VsRoute = vsRoute([vsDestination('cart')], [vsMatch({ port: 5432 })]);
+
+/** A tcp route of a VirtualService that sends what reaches port 6379 to checkout. */
+export const TCP_TO_CHECKOUT: VsRoute = vsRoute([vsDestination('checkout')], [vsMatch({ port: 6379 })]);
+
+/** The ingress gateway's load balancer with no address yet, its ports 80 and 5432 given the node ports 30080 and 30432. */
+export const WAITING_BALANCER_PORTS: readonly ServicePortInfo[] = [portTo(80, 80, { nodePort: 30080 }), portTo(5432, 5432, { nodePort: 30432 })];
+
+/**
+ * The workloads of shop behind the ingress gateway's load balancer with no address yet and these ports, by default 80
+ * and 5432 on node ports 30080 and 30432; the Gateway public serving these servers, by default HTTP on 80 and TCP on
+ * 5432; and the storefront with these routes, no http route unless `over` names one.
+ */
+export const storefrontAtNodePorts = (
+  over: Partial<VirtualServiceInfo>,
+  servers: readonly IstioServer[] = [httpServer(80), istioServer(5432, 'TCP', ['*'])],
+  ports: readonly ServicePortInfo[] = WAITING_BALANCER_PORTS,
+): ClusterResources =>
+  istioShop({
+    ...together(SHOP_WORKLOADS, { services: [ingressGatewayLb(ports, { loadBalancerIngress: [] })], pods: [ingressGatewayPod()] }),
+    istioGateways: [publicIstioGateway(servers)],
+    virtualServices: [storefrontVs({ http: [], ...over })],
+  });
+
+/**
+ * The workloads of shop behind the ingress gateway's load balancer at 203.0.113.15, which carries port 80 alone; the
+ * Gateway public serving HTTP on 80 and TCP on 5432, so nothing outside the cluster leads to its TCP server; and the
+ * storefront with these http routes, by default every request to frontend, and its tcp route to cart.
+ */
+export const storefrontBesideUncarriedTcp = (http: readonly VsRoute[] = [vsRoute([vsDestination('frontend')])]): ClusterResources =>
+  istioShop({
+    istioGateways: [publicIstioGateway([httpServer(80), istioServer(5432, 'TCP', ['*'])])],
+    virtualServices: [storefrontVs({ http, tcp: [TCP_TO_CART] })],
+  });
+
+/**
+ * The workloads of shop behind the ingress gateway's load balancer at 203.0.113.15, which carries port 5432 alone; the
+ * Gateway public serving TCP on 5432 and on 6379, so nothing outside the cluster leads to its server on 6379; and the
+ * storefront with no http route, its tcp route on 5432 to cart and its tcp route on 6379 to checkout.
+ */
+export const storefrontOnTwoTcpServers = (): ClusterResources =>
+  istioShop({
+    ...together(SHOP_WORKLOADS, { services: [ingressGatewayLb([portTo(5432, 5432)])], pods: [ingressGatewayPod()] }),
+    istioGateways: [publicIstioGateway([istioServer(5432, 'TCP', ['*']), istioServer(6379, 'TCP', ['*'])])],
+    virtualServices: [storefrontVs({ http: [], tcp: [TCP_TO_CART, TCP_TO_CHECKOUT] })],
+  });
+
+/**
+ * The workloads of shop behind the ingress gateway's load balancer with no address yet, which carries 5432 on node port
+ * 30432 and 6379 on node port 30379, and 80 on node port 30080 where `http` names a route; the Gateway public serving TCP
+ * on 5432 and on 6379, and HTTP on 80 where `http` names a route; and the storefront with these http routes, none by
+ * default, its tcp route on 5432 to cart and its tcp route on 6379 to checkout.
+ */
+export const storefrontOnTwoCarriedTcpServers = (http: readonly VsRoute[] = []): ClusterResources => {
+  const tcpServers = [istioServer(5432, 'TCP', ['*']), istioServer(6379, 'TCP', ['*'])];
+  const tcpPorts = [portTo(5432, 5432, { nodePort: 30432 }), portTo(6379, 6379, { nodePort: 30379 })];
+  const withHttp = http.length > 0;
+  return storefrontAtNodePorts(
+    { http, tcp: [TCP_TO_CART, TCP_TO_CHECKOUT] },
+    withHttp ? [httpServer(80), ...tcpServers] : tcpServers,
+    withHttp ? [portTo(80, 80, { nodePort: 30080 }), ...tcpPorts] : tcpPorts,
+  );
+};

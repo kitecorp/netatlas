@@ -6,6 +6,12 @@
 # file, which access mode and the setup of a cluster added on the page also grant. This binding names no group: only
 # access mode binds netatlas.dev:netatlas.
 {{ include "netatlas.readAccess" (dict "root" . "name" (printf "%s-reader" $name) "rulesFile" "files/reader-rules.yaml" "subjects" $subjects) }}
+{{- if include "netatlas.logRole" . }}
+---
+# The node agent's log, in Kubescape's namespace only: a Role there, never a ClusterRole, since the log of every other
+# application may hold anything.
+{{ include "netatlas.readAccess" (dict "root" . "name" (printf "%s-logs" $name) "rulesFile" "files/log-rules.yaml" "subjects" $subjects "namespace" (include "netatlas.logNamespace" .)) }}
+{{- end }}
 {{- if eq .Values.mode "writer" }}
 ---
 # writer only: create and update on NetworkPolicies in every namespace of this cluster, for Apply with netatlas's

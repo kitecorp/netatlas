@@ -1,19 +1,27 @@
 import { describe, expect, test } from 'vitest';
-import { ownContextSentence, removalCommands, setUpAgainPath, shownLine } from './add-cluster';
+import { ownContextSentence, removalCommands, setUpAgainLink, setUpAgainPath, shownLine } from './add-cluster';
 
 describe('removalCommands', () => {
   // What a removal shows: netatlas forgets the cluster, and what it made there stays until someone with admin there runs
   // these. They delete only what carries the setup's label, and the namespace last: the account, the Role and RoleBinding
-  // that let it renew its own token, and the token Secret an earlier release's setup made. netatlas's name for a cluster
-  // is not the person's kubectl context for it, so the commands hold the placeholder the docs and the chart's notes write
-  // in the same commands, and ownContextSentence says above them what goes in its place.
-  test('are four lines, with the placeholder <cluster> for the context', () => {
-    expect(removalCommands()).toStrictEqual([
+  // that let it renew its own token, and the token Secret an earlier release's setup made; then the Role and RoleBinding
+  // that let it read the node agent's log, in Kubescape's namespace. netatlas's name for a cluster is not the person's
+  // kubectl context for it, so the commands hold the placeholder the docs and the chart's notes write in the same
+  // commands, and ownContextSentence says above them what goes in its place.
+  test('are five lines, with the placeholder <cluster> for the context, the log Role in kubescape second', () => {
+    expect(removalCommands('kubescape')).toStrictEqual([
       'kubectl --context <cluster> -n netatlas-access delete serviceaccount,role,rolebinding,secret -l app.kubernetes.io/managed-by=netatlas-setup',
+      'kubectl --context <cluster> -n kubescape delete role,rolebinding -l app.kubernetes.io/managed-by=netatlas-setup',
       'kubectl --context <cluster> delete clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup',
       '# Last, and only when no Helm release is left there (helm --kube-context <cluster> -n netatlas-access list prints none):',
       'kubectl --context <cluster> delete namespace -l app.kubernetes.io/managed-by=netatlas-setup',
     ]);
+  });
+
+  // Kubescape's namespace is the one the chart names (kubescape-operator.ksNamespace), so a renamed one is where the log
+  // Role was made.
+  test("names Kubescape's namespace as given", () => {
+    expect(removalCommands('security')[1]).toBe('kubectl --context <cluster> -n security delete role,rolebinding -l app.kubernetes.io/managed-by=netatlas-setup');
   });
 });
 
@@ -29,6 +37,13 @@ describe('setUpAgainPath', () => {
   // "Set it up again" is the form to add a cluster with the name filled in.
   test('opens the form with the name filled in', () => {
     expect(setUpAgainPath('atlas-b-added')).toBe('/clusters/add?name=atlas-b-added');
+  });
+});
+
+describe('setUpAgainLink', () => {
+  // The overview's button and the Alerts page's refused state lead to the same form with the same words.
+  test('gives the words, the form with the name filled in, and a spoken label that names the cluster', () => {
+    expect(setUpAgainLink('atlas-b')).toStrictEqual({ text: 'Set it up again', href: '/clusters/add?name=atlas-b', label: 'Set it up again: atlas-b' });
   });
 });
 
