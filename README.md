@@ -28,7 +28,7 @@ Three steps get netatlas running:
 1. **Install it** in the cluster netatlas should run in.
 
    ```sh
-   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --namespace netatlas --create-namespace
+   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --namespace netatlas --create-namespace
    ```
 
 2. **Open it** at http://localhost:3000 through a port-forward.
@@ -64,7 +64,7 @@ The default: step 1 installed it. Whoever signs in may apply a NetworkPolicy wit
 netatlas shows the same pages, and its account changes no NetworkPolicy: Apply takes your own token.
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --namespace netatlas --create-namespace --set mode=viewer
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --namespace netatlas --create-namespace --set mode=viewer
 ```
 
 ### access
@@ -72,7 +72,7 @@ helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --
 Pick it to add a cluster on the page without pasting an admin kubeconfig into netatlas.
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
 ```
 
 `access.writer=true` lets netatlas apply NetworkPolicies there. Leave it out for mode viewer.
@@ -96,7 +96,7 @@ Then:
 2. Upgrade netatlas with that file:
 
    ```sh
-   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --kube-context <netatlas-cluster> --namespace netatlas --reset-then-reuse-values -f values.yaml
+   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --kube-context <netatlas-cluster> --namespace netatlas --reset-then-reuse-values -f values.yaml
    ```
 
 3. On the Overview, press Add it under `<name>`. Paste the cluster's kubeconfig, and in the token box the token this command prints:
@@ -116,7 +116,7 @@ Each command below is a complete install. To combine them, put their flags on on
 Is netatlas already installed? Use `helm upgrade` with the same flags and `--reset-then-reuse-values`, which keeps the values you set. To turn Kubescape on, apply its CRDs first ([Turn Kubescape on](docs/kubescape.md#turn-kubescape-on)), then run:
 
 ```sh
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --namespace netatlas --reset-then-reuse-values --set kubescape-operator.enabled=true
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --namespace netatlas --reset-then-reuse-values --set kubescape-operator.enabled=true
 ```
 
 ### Kubescape's findings
@@ -126,7 +126,7 @@ Adds Kubescape, so netatlas shows each workload's findings, the calls Kubescape'
 Kubescape's accounts can then read every Secret of the cluster, netatlas's password and tokens among them. Add `--set kubescape-operator.global.enableClusterWideSecretAccess=false` to take that away. [Kubescape and Secrets](docs/kubescape.md#kubescape-and-secrets) says what you lose.
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true
 ```
 
 A cluster that already runs a Kubescape installed with Kubescape's own chart keeps it, and leaves this flag off ([Install Kubescape](docs/findings.md#install-kubescape)).
@@ -151,7 +151,7 @@ clusters:
 The chart's default list holds only the cluster netatlas runs in. Your list replaces it, so it names that cluster again. Install with that file:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --namespace netatlas --create-namespace -f values.yaml
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --namespace netatlas --create-namespace -f values.yaml
 ```
 
 To show the traffic of a cluster added on the page, list it with clusters[].login.type: added and its Prometheus. For a Prometheus with a login or a private CA, or one for several clusters, see [Connect netatlas to Prometheus](docs/traffic.md#connect-netatlas-to-prometheus).
@@ -163,7 +163,7 @@ Adds an Ingress, so you open netatlas at a host name instead of a port-forward. 
 Replace `nginx`, `netatlas.example.com` and `netatlas-tls` with your ingress class, host and Secret:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --namespace netatlas --create-namespace --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=netatlas.example.com --set ingress.tls.secretName=netatlas-tls
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --namespace netatlas --create-namespace --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=netatlas.example.com --set ingress.tls.secretName=netatlas-tls
 ```
 
 If netatlas helps you, a star on GitHub helps other engineers find it.
@@ -185,7 +185,7 @@ Upgrade netatlas with the flags you installed it with and `--reset-then-reuse-va
 2. Upgrade each access release ([Upgrades](docs/access-mode.md#upgrades) says more). The upgrade grants the new rules there:
 
    ```sh
-   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
+   helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
    ```
 
 A cluster that does not run Cilium needs neither step. A cluster that netatlas reads with a role of your own making needs the rules added to that role by hand ([The rules the role needs](docs/cilium-network-policies.md#the-rules-the-role-needs)).
@@ -259,7 +259,7 @@ Access: who may do what, checked against Krane's risk rules.
 
 0.3.1 also counts a workload as open when a policy selects it but lets every caller in: NetworkPolicies whose rules let any caller in on every port no longer count as restricting it, and neither does an ALLOW AuthorizationPolicy with an empty rule.
 
-The views column lists the views in this order: Overview and Workloads; under Network, Policy map, Policies, Traffic, Outbound and Exposure; under Security, Findings, Alerts and Access. On a window narrower than 784 px the column is a bar with netatlas's mark, the cluster's name and a `Menu` button, which opens a list of every page by name ([the menu on a narrow window](docs/policy-map.md#moving-around-the-map)). A view's link keeps the cluster you chose, except the Overview's, which shows every cluster, and the links of Traffic and Outbound keep the time you chose too. The list `Data sources`, in the header of every page, counts the clusters each source answers for: `Kubernetes API, 2 of 2`, `Prometheus, 1 of 2` while a cluster names a Prometheus, and `Kubescape, 1 of 2`. While a source answers for no cluster, the summary shows a small empty ring.
+The views column lists the views in this order: Overview and Workloads; under Network, Policy map, Policies, Traffic, Outbound and Exposure; under Security, Findings, Alerts and Access. On a window narrower than 784 px the column is a bar with netatlas's mark, the cluster's name and a `Menu` button, which opens a list of every page by name ([the menu on a narrow window](docs/policy-map.md#moving-around-the-map)). A view's link keeps the cluster you chose, except the Overview's, which shows every cluster, and the links of Traffic and Outbound keep the time you chose too. The list `Data sources`, in the header of every page, counts the clusters each source answers for: `Kubernetes API, 2 of 2`, `Prometheus, 1 of 2` while a cluster names a Prometheus, and `Kubescape, 1 of 2`. While a source answers for no cluster, the summary shows a small empty ring. Above `Sign out`, `Theme` switches netatlas between `Dark`, which it opens in, and `White`; on a narrow window it is in the list `Menu` opens. With the menu folded, one button shows the theme in use and switches to the other. The browser remembers the choice for up to a year, for every page and the sign-in page, also where the page runs no script, and each browser keeps its own. The pictures on this page show `Dark`.
 
 - **Overview**: a row per cluster with its Kubernetes version, workloads, policies, open workloads (a workload is open when no NetworkPolicy, no Cilium policy and no ALLOW AuthorizationPolicy restricts who may call it and no DENY AuthorizationPolicy refuses every request to it, so Istio lets in every request its DENY and CUSTOM policies do not refuse: [Open workloads](docs/open-workloads.md)), the enforcer it found, its Istio mode, the critical and high vulnerabilities and failed controls Kubescape found in its workloads, and a list of what needs attention. The list names the open workloads that have a critical or high vulnerability. It also warns when an egress NetworkPolicy keeps a workload from istiod, so new pods do not become ready, or from the cluster's DNS, so names do not resolve ([Egress the mesh needs](docs/mesh-egress.md)).
 - **Workloads**: every workload of one cluster in one table, in groups by namespace: its kind, its pods, the service account they run as, what its policies do to it, how many ways into the cluster from outside it lead to it, where it is first reached and how many more, its critical and high vulnerabilities and failed controls from Kubescape, the alerts Kubescape's node agent raised about it in the last 24 hours, and the calls Kubescape's node agent saw. Filters keep the open workloads, the exposed ones, the ones with a critical or high count, the ones with alerts, a namespace or a name. A workload's page has the tabs Summary, Findings, Behaviour, Alerts, Ways in and Access: Findings is what Kubescape found in it, Behaviour lists the programs, files, system calls and Linux capabilities Kubescape saw each container use while it learned it, Alerts lists what the node agent detected about it, Ways in lists one line for each host and path that leads to the workload, with what it goes through, and Access names the service accounts its pods run as and what Krane's risk rules say about them. An empty list in Behaviour says netatlas cannot tell whether the container did nothing, and a count in Ways in that may be too low says so and never reads 0 ([Workloads](docs/workloads.md), [Behaviour](docs/behaviour.md), [Exposure](docs/exposure.md), [Access](docs/access.md)).

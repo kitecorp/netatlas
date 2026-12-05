@@ -5,9 +5,11 @@ import '@xyflow/react/dist/style.css';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { updateChoices } from '@/components/frame/choices-cookie';
+import { useTheme } from '@/components/frame/ThemeRoot';
 import { TRAFFIC_LOOK } from '@/components/traffic/look';
 import { useClearChoice } from '@/components/traffic/TrafficChoice';
 import type { FlowEdge } from '@/model/flow';
+import { flowColourMode } from '@/model/layout-choices';
 import { alikeColumns } from '@/model/alike-columns';
 import { moveIntoSight } from '@/model/keep-in-sight';
 import type { Point, Rect } from '@/model/label-spots';
@@ -31,12 +33,13 @@ const nodeTypes: NodeTypes = { workload: WorkloadNode, outside: WorkloadNode, na
 // Every edge, of either kind of policy or of traffic, is drawn by one component, which puts its label where the placement put it.
 const edgeTypes: EdgeTypes = { map: MapEdge };
 
-// Each arrowhead's colour is written out, because React Flow builds the arrowhead's id from it; the stylesheet
-// draws the lines in the same colours. A way in's is the value of map.css's `--way-in-line`, as Cilium's is `--cilium`.
-const COLOURS = { networkpolicy: '#6cb6ff', cilium: '#b69cff', istio: '#ffb454', 'ways-in': '#e8edf5' } as const;
+// Each arrowhead's colour is the token map.css strokes its line with, so the browser paints both in the theme's
+// colour, also in the HTML the server sends. React Flow names an arrowhead after its colour's text, so one token gives
+// one arrowhead, the same in both themes.
+const COLOURS = { networkpolicy: 'var(--link)', cilium: 'var(--cilium)', istio: 'var(--warn-line)', 'ways-in': 'var(--way-in-line)' } as const;
 /** The muted text colour, which a line netatlas cannot tell takes whatever its kind. */
-const CANNOT_TELL_COLOUR = '#c3cfe0';
-const OBSERVED_COLOURS: Readonly<Record<ObservedMark, string>> = { allowed: '#7bd88f', uncovered: '#ffb3bd', refused: '#ff7b72', 'not-evaluated': '#7f93b2' };
+const CANNOT_TELL_COLOUR = 'var(--muted)';
+const OBSERVED_COLOURS: Readonly<Record<ObservedMark, string>> = { allowed: 'var(--ok)', uncovered: 'var(--open)', refused: 'var(--refused)', 'not-evaluated': 'var(--outside-line)' };
 
 /**
  * The drawing order, set by hand (`zIndexMode="manual"`): namespace boxes, then the outlines of the Traffic map's
@@ -346,6 +349,8 @@ export function PolicyMap(props: PolicyMapProps) {
 function DrawnMap({ name, flow, grouped, packedFor, rowsFor, alike, fit, hrefs, selected, highlighted, opensDrawer = true, choice }: PolicyMapProps) {
   // In full screen the map fills the room: it is packed and fitted to the room, and the wheel moves it.
   const { full } = useRoom();
+  // React Flow's own controls and minimap follow the theme; a change of theme draws them again with no reload.
+  const { theme } = useTheme();
   const box = useRef<HTMLDivElement>(null);
   const { width: boxWidth, shown } = useShownWidth(box);
   // Held in the page alone: the Grid only hides the map, so the zoom and place the person gave it outlast a look at the
@@ -511,7 +516,7 @@ function DrawnMap({ name, flow, grouped, packedFor, rowsFor, alike, fit, hrefs, 
             defaultViewport={{ x: 0, y: 0, zoom: 1 }}
             minZoom={MIN_ZOOM}
             maxZoom={MAX_ZOOM}
-            colorMode="dark"
+            colorMode={flowColourMode(theme)}
             nodesDraggable={false}
             nodesConnectable={false}
             nodesFocusable={false}

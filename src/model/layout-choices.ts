@@ -8,6 +8,7 @@ export const COOKIE = 'netatlas-layout',
   DEFAULT_MAP_WIDTH = 1119; // the Map's width at 1440 × 900, menu open
 
 export type Fold = 'expanded' | 'collapsed';
+export type Theme = 'dark' | 'white';
 export type MapView = 'map' | 'grid';
 export type GroupState = 'open' | 'folded';
 export type PanelGroupId = 'ways-in' | 'may-call-it' | 'it-may-call' | 'no-port' | 'selected-by' | 'findings' | 'waypoint' | 'mesh-egress' | 'kubescape-saw';
@@ -15,6 +16,8 @@ export type PanelGroupId = 'ways-in' | 'may-call-it' | 'it-may-call' | 'no-port'
 export interface LayoutChoices {
   /** Absent until the person folds or opens the menu: until then the frame decides from the window's width. */
   readonly menu?: Fold;
+  /** Absent until the person picks one: the app then opens in Dark. */
+  readonly theme?: Theme;
   readonly legend: Fold;
   /** The legend in full screen, which starts folded so the map keeps the room. */
   readonly legendFull: Fold;
@@ -32,6 +35,7 @@ export const DEFAULT_CHOICES: LayoutChoices = { legend: 'expanded', legendFull: 
 /** The groups in the order the drawer shows them, which is also the order they are written in. */
 const PANEL_GROUPS: readonly PanelGroupId[] = ['ways-in', 'may-call-it', 'it-may-call', 'no-port', 'selected-by', 'findings', 'waypoint', 'mesh-egress', 'kubescape-saw'];
 const FOLDS: readonly string[] = ['expanded', 'collapsed'] satisfies Fold[];
+const THEMES: readonly string[] = ['dark', 'white'] satisfies Theme[];
 const MAP_VIEWS: readonly string[] = ['map', 'grid'] satisfies MapView[];
 const GROUP_STATES: readonly string[] = ['open', 'folded'] satisfies GroupState[];
 const MAP_WIDTH_MIN = 200;
@@ -45,6 +49,11 @@ const isFold = (value: string): value is Fold => FOLDS.includes(value);
 const isMapView = (value: string): value is MapView => MAP_VIEWS.includes(value);
 const isGroupState = (value: string): value is GroupState => GROUP_STATES.includes(value);
 const isPanelGroup = (value: string): value is PanelGroupId => (PANEL_GROUPS as readonly string[]).includes(value);
+
+/** Whether a value names a theme. It takes `null` and `undefined` because a form's missing field reads as one of them. */
+export function isTheme(value: string | null | undefined): value is Theme {
+  return typeof value === 'string' && THEMES.includes(value);
+}
 
 /** A whole number of pixels in the range a window can give, written without a sign, a point or leading zeros. */
 function mapWidthOf(value: string): number | undefined {
@@ -61,6 +70,7 @@ function mapWidthOf(value: string): number | undefined {
 export function parseChoices(raw: string | undefined): LayoutChoices {
   if (raw === undefined || raw === '' || raw.length > COOKIE_MAX) return DEFAULT_CHOICES;
   let menu: Fold | undefined;
+  let theme: Theme | undefined;
   let legend = DEFAULT_CHOICES.legend;
   let legendFull = DEFAULT_CHOICES.legendFull;
   let mapWidth: number | undefined;
@@ -71,6 +81,8 @@ export function parseChoices(raw: string | undefined): LayoutChoices {
   for (const [key, value] of new URLSearchParams(raw)) {
     if (key === 'menu') {
       if (isFold(value)) menu = value;
+    } else if (key === 'theme') {
+      if (isTheme(value)) theme = value;
     } else if (key === 'legend') {
       if (isFold(value)) legend = value;
     } else if (key === 'legendFull') {
@@ -91,6 +103,7 @@ export function parseChoices(raw: string | undefined): LayoutChoices {
   }
   return {
     ...(menu === undefined ? {} : { menu }),
+    ...(theme === undefined ? {} : { theme }),
     legend,
     legendFull,
     views: Object.fromEntries(views),
@@ -103,6 +116,8 @@ export function parseChoices(raw: string | undefined): LayoutChoices {
 function serialised(c: LayoutChoices, views: readonly (readonly [string, MapView])[], rest: readonly (readonly [string, string])[]): string {
   const params = new URLSearchParams();
   if (c.menu !== undefined) params.append('menu', c.menu);
+  // Before every view, so the theme is never among what the cap drops.
+  if (c.theme !== undefined) params.append('theme', c.theme);
   params.append('legend', c.legend);
   params.append('legendFull', c.legendFull);
   if (c.mapWidth !== undefined) params.append('mapWidth', String(c.mapWidth));
@@ -149,6 +164,21 @@ export function withView(c: LayoutChoices, cluster: string, view: MapView): Layo
  */
 export function viewOf(c: LayoutChoices, cluster: string): MapView | undefined {
   return Object.hasOwn(c.views, cluster) ? c.views[cluster] : undefined;
+}
+
+/** The choices with this theme; every other choice stays as the person left it. */
+export function withTheme(c: LayoutChoices, theme: Theme): LayoutChoices {
+  return { ...c, theme };
+}
+
+/** The theme the page renders in: the choice, or Dark where none was made. */
+export function themeOf(c: LayoutChoices): Theme {
+  return c.theme ?? 'dark';
+}
+
+/** React Flow's colour mode for a theme: it names its two looks `dark` and `light`. */
+export function flowColourMode(theme: Theme): 'dark' | 'light' {
+  return theme === 'white' ? 'light' : 'dark';
 }
 
 /** Whether the legend starts open: the page and full screen each keep their own choice. */

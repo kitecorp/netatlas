@@ -5,6 +5,7 @@ import type { SignedInBy } from '@/server/signed-in';
 import { LinkPicker, type PickerChoice } from './LinkPicker';
 import { MenuToggle } from './MenuToggle';
 import { SignOut } from './SignOut';
+import { ThemeSwitch } from './ThemeSwitch';
 
 export interface NavProps {
   readonly view: View;
@@ -82,8 +83,9 @@ const ICONS: Record<View, ReactNode> = {
 
 /**
  * netatlas's mark, the drawing of src/app/icon.svg, the tab icon, copied: an open atlas with a route cut out of its two
- * pages. It is drawn here rather than shown as that file, which picks its blue by the reader's system: a light system's
- * blue is 2.69:1 on the column, under the 3:1 a graphic needs. Every shape is currentColor, so it takes the colour the
+ * pages. It is drawn here rather than shown as that file, which picks its blue by the reader's system, not by the
+ * page's theme: a light system's blue is 2.69:1 on the Dark column, and a dark system's 2.02:1 on the White one, each
+ * under the 3:1 a graphic needs. Every shape is currentColor, so it takes the colour the
  * column head gives it. The mask's white keeps the pages and its black cuts the route out of them; they say what the
  * mask lets through and never show. A page shows the logo once, in the column head or on the sign-in page, so the
  * mask's id is not repeated on it.
@@ -128,12 +130,12 @@ const CLUSTER_ICON = (
 );
 
 /**
- * The views column: the cluster dropdown under the name, the views, and Sign out. Where the data comes from is in the
- * header, which every page shows, so the column has room for more views. With login.type proxy, the name the
+ * The views column: the cluster dropdown under the name, the views, Theme, and Sign out. Where the data comes from is
+ * in the header, which every page shows, so the column has room for more views. With login.type proxy, the name the
  * proxy gave stands above Sign out, as login.proxy.writers must write it. The Menu button folds it to a rail of icons:
  * every word stays in the DOM, hidden from the eye only, so each item keeps its name for assistive technology, and a
- * view's name is its tooltip. On a phone it is a bar above the page with the mark, the cluster picker and Menu, which
- * opens the views, the person and Sign out under it by name.
+ * view's name is its tooltip. Theme alone becomes one square there, whose name says the theme. On a phone it is a bar above the page with the mark, the cluster picker and Menu, which
+ * opens the views, Theme, the person and Sign out under it by name.
  */
 export function Nav({ view, cluster, time, choices, by }: NavProps) {
   const link = (to: View, label: string) => (
@@ -174,6 +176,7 @@ export function Nav({ view, cluster, time, choices, by }: NavProps) {
             </Fragment>
           ))}
         </div>
+        <ThemeSwitch />
         {'user' in by ? <div className="nav-user">{`Signed in as ${by.user}`}</div> : null}
         <SignOut proxy={'user' in by} />
       </div>

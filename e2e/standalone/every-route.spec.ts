@@ -1,6 +1,7 @@
 import { globSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { PAGES } from './pages';
 
 // Every page and route but the sign-in and the probe asks for a session first, before it reads anything, so a person
 // without one cannot tell which cluster names exist: each address names the cluster no-such-cluster and none answers
@@ -10,45 +11,6 @@ test.use({ storageState: { cookies: [], origins: [] } });
 
 // Playwright loads this file as CommonJS, so __dirname is this folder.
 const APP = join(__dirname, '../../src/app');
-
-/** Each page under src/app with the address this file asks for. A page added later fails the first test until it is listed. */
-const PAGES: readonly (readonly [file: string, path: string])[] = [
-  ['access/[cluster]/findings/page.tsx', '/access/no-such-cluster/findings'],
-  ['access/[cluster]/page.tsx', '/access/no-such-cluster'],
-  ['access/[cluster]/reach/page.tsx', '/access/no-such-cluster/reach'],
-  ['access/[cluster]/rules/page.tsx', '/access/no-such-cluster/rules'],
-  ['access/[cluster]/tree/page.tsx', '/access/no-such-cluster/tree'],
-  ['access/page.tsx', '/access'],
-  ['alerts/[cluster]/page.tsx', '/alerts/no-such-cluster'],
-  ['alerts/page.tsx', '/alerts'],
-  ['clusters/add/page.tsx', '/clusters/add'],
-  ['exposure/[cluster]/page.tsx', '/exposure/no-such-cluster'],
-  ['exposure/page.tsx', '/exposure'],
-  ['findings/[cluster]/page.tsx', '/findings/no-such-cluster'],
-  ['findings/page.tsx', '/findings'],
-  ['map/[cluster]/page.tsx', '/map/no-such-cluster'],
-  ['map/page.tsx', '/map'],
-  ['outbound/[cluster]/page.tsx', '/outbound/no-such-cluster'],
-  ['outbound/page.tsx', '/outbound'],
-  ['page.tsx', '/'],
-  ['policies/[cluster]/[namespace]/authorizationpolicies/[name]/page.tsx', '/policies/no-such-cluster/default/authorizationpolicies/allow-api'],
-  ['policies/[cluster]/[namespace]/ciliumnetworkpolicies/[name]/page.tsx', '/policies/no-such-cluster/default/ciliumnetworkpolicies/allow-api'],
-  ['policies/[cluster]/[namespace]/networkpolicies/[name]/page.tsx', '/policies/no-such-cluster/default/networkpolicies/allow-api'],
-  ['policies/[cluster]/[namespace]/suggested/[kind]/[name]/page.tsx', '/policies/no-such-cluster/default/suggested/deployment/api'],
-  ['policies/[cluster]/ciliumclusterwidenetworkpolicies/[name]/page.tsx', '/policies/no-such-cluster/ciliumclusterwidenetworkpolicies/allow-api'],
-  ['policies/[cluster]/page.tsx', '/policies/no-such-cluster'],
-  ['policies/page.tsx', '/policies'],
-  ['traffic/[cluster]/page.tsx', '/traffic/no-such-cluster'],
-  ['traffic/page.tsx', '/traffic'],
-  ['workloads/[cluster]/[namespace]/[kind]/[name]/access/page.tsx', '/workloads/no-such-cluster/default/Deployment/api/access'],
-  ['workloads/[cluster]/[namespace]/[kind]/[name]/alerts/page.tsx', '/workloads/no-such-cluster/default/Deployment/api/alerts'],
-  ['workloads/[cluster]/[namespace]/[kind]/[name]/behaviour/page.tsx', '/workloads/no-such-cluster/default/Deployment/api/behaviour'],
-  ['workloads/[cluster]/[namespace]/[kind]/[name]/findings/page.tsx', '/workloads/no-such-cluster/default/Deployment/api/findings'],
-  ['workloads/[cluster]/[namespace]/[kind]/[name]/page.tsx', '/workloads/no-such-cluster/default/Deployment/api'],
-  ['workloads/[cluster]/[namespace]/[kind]/[name]/ways-in/page.tsx', '/workloads/no-such-cluster/default/Deployment/api/ways-in'],
-  ['workloads/[cluster]/page.tsx', '/workloads/no-such-cluster'],
-  ['workloads/page.tsx', '/workloads'],
-];
 
 /**
  * The routes of src/server/every-route.test.ts, which holds their list and their 401, with the method each answers, and
@@ -61,6 +23,7 @@ const ROUTES: readonly (readonly [path: string, method: string])[] = [
   ['/api/clusters/no-such-cluster', 'DELETE'],
   ['/api/clusters', 'GET'],
   ['/api/events?cluster=no-such-cluster', 'GET'],
+  ['/api/theme', 'POST'],
   // A workload's old findings address, which leads to its Findings tab only for a person signed in.
   ['/findings/no-such-cluster/default/Deployment/api', 'GET'],
   ['/api/session', 'POST'],

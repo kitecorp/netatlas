@@ -150,7 +150,7 @@ Measured once, in a trial on one node with small example containers: the node ag
 In the cluster netatlas runs in, add `--set kubescape-operator.enabled=true` to the command of [Install](install.md). One install then gives netatlas and Kubescape:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true
 ```
 
 Kubescape's accounts can then read every Secret of that cluster, the tokens netatlas holds among them, unless you also set `kubescape-operator.global.enableClusterWideSecretAccess=false`. [Kubescape and Secrets](#kubescape-and-secrets) says what that takes away and what it costs.
@@ -158,21 +158,21 @@ Kubescape's accounts can then read every Secret of that cluster, the tokens neta
 In a cluster netatlas reads, add it to the command of [Access mode](access-mode.md):
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set kubescape-operator.enabled=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set kubescape-operator.enabled=true
 ```
 
 Helm installs a chart's CRDs only on its first install, so to turn Kubescape on in a release that exists, apply Kubescape's CRDs first, then upgrade the release in its namespace:
 
 ```sh
-kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.13.0/deploy/kubescape-crds.yaml
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.enabled=true
+kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.14.0/deploy/kubescape-crds.yaml
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.enabled=true
 ```
 
 ### When the chart refuses
 
 With Kubescape on, the chart checks that Kubescape's CRDs are in the cluster, and fails when one is missing. In a cluster that holds none of them, the message is:
 
-`Kubescape's CRDs are missing (clustersecurityexceptions.kubescape.io, operatorcommands.kubescape.io, rules.kubescape.io, runtimerulealertbindings.kubescape.io, securityexceptions.kubescape.io, servicesscanresults.kubescape.io). Helm installs a chart's CRDs only on its first install: apply them first with kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.13.0/deploy/kubescape-crds.yaml`
+`Kubescape's CRDs are missing (clustersecurityexceptions.kubescape.io, operatorcommands.kubescape.io, rules.kubescape.io, runtimerulealertbindings.kubescape.io, securityexceptions.kubescape.io, servicesscanresults.kubescape.io). Helm installs a chart's CRDs only on its first install: apply them first with kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.14.0/deploy/kubescape-crds.yaml`
 
 You meet it when an upgrade turns Kubescape on before the CRDs are applied: apply them, then upgrade again. You also meet it when you preview a first install with `helm install --dry-run=server`, because a dry run installs no CRD: apply the CRDs first, or preview with `--dry-run=client`, which reads nothing from the cluster and skips the check.
 
@@ -196,7 +196,7 @@ Deleting the namespace removes Kubescape's results and records with it. Kubescap
 Turn Kubescape off with an upgrade:
 
 ```sh
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.enabled=false
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.enabled=false
 ```
 
 That, or `helm uninstall` of the release, deletes Kubescape's objects and the namespace `kubescape`, with everything Kubescape kept there: its results and its records. Kubescape's six CRDs stay, because Helm never deletes a CRD it installed as one, and so does any resource made of them, such as a security exception. The eleven CRDs rendered as ordinary objects go with the release.

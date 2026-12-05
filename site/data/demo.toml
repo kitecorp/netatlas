@@ -9,7 +9,7 @@ seconds = 9
 seconds = 10
 
 [netatlas-demo]
-seconds = 89
+seconds = 88
 
 [outbound]
 seconds = 8

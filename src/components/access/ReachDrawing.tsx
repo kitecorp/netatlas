@@ -2,6 +2,8 @@
 
 import { ReactFlow, ReactFlowProvider, type Node, type NodeProps, type NodeTypes } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { useTheme } from '@/components/frame/ThemeRoot';
+import { flowColourMode } from '@/model/layout-choices';
 import type { ReachBox } from '@/server/reach-layout';
 
 type ReachNodeData = { readonly box: ReachBox; readonly href: string | null };
@@ -57,6 +59,7 @@ export interface ReachDrawingProps {
  * window, and would otherwise take Space from the page. Skip the drawing passes every link in it.
  */
 export function ReachDrawing({ id, name, boxes, width, height, steps }: ReachDrawingProps) {
+  const { theme } = useTheme();
   const nodes: ReachFlowNode[] = boxes.map((box) => {
     const size = { width: box.width, height: box.height };
     return {
@@ -93,7 +96,7 @@ export function ReachDrawing({ id, name, boxes, width, height, steps }: ReachDra
               defaultViewport={{ x: 0, y: 0, zoom: 1 }}
               minZoom={1}
               maxZoom={1}
-              colorMode="dark"
+              colorMode={flowColourMode(theme)}
               nodesDraggable={false}
               nodesConnectable={false}
               nodesFocusable={false}

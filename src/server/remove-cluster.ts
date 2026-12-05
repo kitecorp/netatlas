@@ -2,6 +2,7 @@ import { unknownCluster } from './apply';
 import { misdirectedRequest } from './hosts';
 import { answerReason, type KubeAnswer } from './kube-request';
 import { logLine } from './log-line';
+import { refusal } from './refusal';
 import type { Settings } from './settings';
 import { hostOf, settingUp, type AddedRecord, type OldRecord } from './setup';
 import { recordDeps } from './setup-deps';
@@ -36,8 +37,6 @@ export function removeDepsFor(signedIn: SignedIn): RemoveDeps {
   assertSignedIn(signedIn);
   return { ...recordDeps, settingUp, listedAsAdded: (name) => listedLogin(name) === 'added', remove: removeCluster };
 }
-
-const refusal = (status: number, message: string): Response => Response.json({ message }, { status, headers: { 'Cache-Control': 'no-store' } });
 
 /**
  * DELETE /api/clusters/<cluster>, for a session: 204 once a cluster added on the page is forgotten. The record goes

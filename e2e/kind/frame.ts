@@ -1,7 +1,21 @@
-import type { Locator, Page } from '@playwright/test';
+import type { BrowserContextOptions, Locator, Page, PlaywrightWorkerArgs } from '@playwright/test';
 import { nextFrames } from './map';
 import { escaped } from './tables';
 import { viewsColumn } from './views-menu';
+
+/**
+ * Runs `row` on a page of a Chromium of its own that draws its scroll bars. Playwright launches its browsers with
+ * --hide-scrollbars, so a row about the room a scroll bar takes launches one without it; the browser closes after the
+ * row, pass or fail.
+ */
+export async function withScrollbars(playwright: PlaywrightWorkerArgs['playwright'], options: BrowserContextOptions, row: (page: Page) => Promise<void>): Promise<void> {
+  const browser = await playwright.chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
+  try {
+    await row(await browser.newPage(options));
+  } finally {
+    await browser.close();
+  }
+}
 
 /** A phone's window, too narrow for the views column to stand beside the page. */
 export const PHONE = { width: 390, height: 844 };

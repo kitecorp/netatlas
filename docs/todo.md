@@ -1,6 +1,6 @@
 # What netatlas does not do yet
 
-netatlas 0.13.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It reads and shows the network policies of your clusters, Cilium's as well, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads, the connections its node agent saw and the alerts it raised, who may do what in each cluster, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
+netatlas 0.14.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It reads and shows the network policies of your clusters, Cilium's as well, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads, the connections its node agent saw and the alerts it raised, who may do what in each cluster, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
 
 ## Signing in and adding clusters
 
@@ -52,6 +52,10 @@ netatlas 0.13.0 signs people in with a password or through your identity provide
 - Krane's check at the time of reading that is not a rule in its file: bindings with no subject.
 - Reach saying which role grants which line in which namespace. Its drawing has no lines between boxes, because that pairing is not computed ([Reach](access.md#reach)).
 - Rules about PodSecurityPolicy, and rules written as graph queries. They are listed as not evaluated ([What netatlas cannot know](access.md#what-netatlas-cannot-know)).
+
+## Themes
+
+- Following the system's light or dark setting: netatlas opens in Dark until a person chooses White.
 
 ## Reading more sources
 

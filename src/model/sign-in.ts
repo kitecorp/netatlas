@@ -2,8 +2,8 @@
 const LOOPBACK_NAMES: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
- * Whether the name is exactly one of the three a port-forward is opened on: the session cookie leaves out Secure on
- * these alone (src/server/sign-in.ts), and the sign-in page sends a password over http to these alone. An IPv6 address
+ * Whether the name is exactly one of the three a port-forward is opened on: a cookie the server sets leaves out Secure
+ * on these alone (cookiesSecure, src/server/hosts.ts), and the sign-in page sends a password over http to these alone. An IPv6 address
  * keeps its brackets, as a Host header and URL.hostname write it.
  */
 export function isLoopbackName(name: string | null): boolean {

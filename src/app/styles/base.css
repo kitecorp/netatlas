@@ -1,5 +1,6 @@
-/* The prototype's look: a dark frame with a views column on the left, a header row, the page and an
-   optional side column. Colours are tokens so every component reads the same ones. */
+/* The prototype's look: a frame with a views column on the left, a header row, the page and an optional side
+   column. Colours are tokens so every component reads the same ones. The app has two themes: Dark, on :root, and
+   White, where the page's html says data-theme="white". Both read one list of token names. */
 :root {
   --bg: #0e1420;
   --bg-deep: #0b111b;
@@ -28,6 +29,30 @@
   --warn-line: #ffb454;
   --warn-bg: #2b2315;
   --outside-line: #7f93b2;
+  /* The ground of a box that policies restrict both ways, under which its --ok border is 9.3:1 in Dark and 4.02:1
+     in White, its --ok-text words 11.1:1 and 6.47:1, and its name 13.7:1 and 16.96:1. */
+  --ok-ground: #14241f;
+  /* The Cilium kind's violet, one look on the map, its legend, the Lines dropdown, the panel and the policy list:
+     8.3:1 on the map's ground and 6.7:1 on a raised row in Dark, 6.00:1 and 5.74:1 in White. */
+  --cilium: #b69cff;
+  /* Colours the stylesheets and the maps wrote as literals, each with that literal as its Dark value, so the Dark
+     theme looks as it did and White can give each its own value. */
+  --chosen: #1e2d47;
+  --token-bg: #1f1a12;
+  --warn-note-text: #ffe2b8;
+  --code-text: #d5deeb;
+  --traffic-seen-text: #8fe3d8;
+  --traffic-denied-text: #e2c5ff;
+  /* A toggle, a plain dropdown, Add rule, the map bar and a two-choice switch take their edge from here, not from the
+     separator --line, because in White a separator is too faint to show where a control is. */
+  --control-edge: #2c3a52;
+  --ok-line: #3f7a52;
+  --traffic-seen: #5fd3c4;
+  --traffic-idle: #9fb0c8;
+  --traffic-denied: #d2a8ff;
+  --scrim: rgb(5 8 14 / 0.75);
+  --minimap-mask: rgb(11 17 27 / 0.6);
+  --drawer-shadow: -16px 0 40px rgb(5 8 14 / 0.55);
   /* The keyboard focus ring's width, and the gap that keeps it off its control: a control filled or edged in the
      ring's colour, such as a primary button, would otherwise hide it. */
   --ring-width: 2px;
@@ -37,6 +62,65 @@
   --mono: var(--font-jetbrains-mono), ui-monospace, monospace;
   color-scheme: dark;
 }
+/* The White theme: the same token names with the values for a light ground. Measured with WCAG 2.2's formula, every
+   token that colours words reads at 4.5:1 or more on the grounds the page draws it on. The edges that tell a control
+   or a workload where it is reach 3:1 on their grounds: a control's (--control-edge, 3.69:1 or more), a button's,
+   a dialog's and a workload box's (--line-strong, 3.69:1 or more), a field's and a box outside the cluster's
+   (--outside-line), and the maps' lines on the map's ground (--traffic-idle the faintest, 3.29:1). --line and
+   --line-soft are soft lines, under 3:1: the hairlines between rows and around cards and tables, the minimap's frame
+   and a faded Traffic box (--line, 1.32:1 on the map's ground), and a namespace's box on the map (--line-soft, 1.17:1),
+   which its title in the corner and the room around it set apart instead. color-scheme gives the browser's own
+   controls and scroll bars the light look. */
+:root[data-theme='white'] {
+  --bg: #ffffff;
+  --bg-deep: #f6f8fb;
+  --panel: #f6f8fb;
+  --card: #ffffff;
+  --raised: #f0f3f7;
+  --selected: #dce8f8;
+  --button: #e9f1fc;
+  --chosen: #e3edfa;
+  --ok-bg: #e7f5eb;
+  --ok-ground: #eef8f1;
+  --open-bg: #fbe8ee;
+  --warn-bg: #fff3df;
+  --token-bg: #fff3df;
+  --text: #0e1420;
+  --muted: #435066;
+  --quiet: #56637a;
+  --link: #0b5fb8;
+  --link-hover: #084a8f;
+  --ok-text: #1a6630;
+  --refused-text: #a40e26;
+  --open: #ad2357;
+  --warn: #875000;
+  --warn-note-text: #875000;
+  --code-text: #0e1420;
+  --cilium: #7041c9;
+  --traffic-seen-text: #0a6a60;
+  --traffic-denied-text: #6a3bbf;
+  --line-strong: #717e93;
+  --control-edge: #717e93;
+  --outside-line: #6c7a90;
+  --ok: #2b8a3e;
+  --ok-line: #2b8a3e;
+  --refused: #d1242f;
+  --warn-line: #9a5700;
+  --traffic-seen: #0d7d72;
+  --traffic-idle: #7d8a9f;
+  --traffic-denied: #8250df;
+  --line: #d3dae4;
+  --line-soft: #e2e7ee;
+  --scrim: rgb(14 20 32 / 0.45);
+  --minimap-mask: rgb(240 243 247 / 0.7);
+  --drawer-shadow: -16px 0 40px rgb(14 20 32 / 0.14);
+  color-scheme: light;
+}
+/* The hint text of an empty field, in White: the browser's own grey is 4.33:1 on the deeper ground the editor's fields
+   use, under the 4.5:1 words need, so it takes --quiet, 6.07:1 on the page's ground and 5.70:1 on the deeper one. No
+   other rule colours it, so this one reaches every field. Firefox draws it translucent by default, which would lower
+   the ratio, so it is drawn whole. */
+:root[data-theme='white'] ::placeholder { color: var(--quiet); opacity: 1; }
 
 * { box-sizing: border-box; }
 
@@ -52,7 +136,7 @@ body {
 a { color: var(--link); }
 a:hover { color: var(--link-hover); }
 /* One keyboard focus ring for every link, button, summary, field and focusable box, where each browser drew its own;
-   it follows each control's round corners and is 7.86:1 on --panel. */
+   it follows each control's round corners and is 7.86:1 on --panel, 5.90:1 in White. */
 :focus-visible { outline: var(--ring-width) solid var(--link); outline-offset: var(--ring-gap); }
 /* A ring outside these links would be cut, so each draws it inside itself, the same gap in from its edge: a table's
    name link, on a row with no actions under it, and Kubescape's control link fill their row's height down to the bottom
