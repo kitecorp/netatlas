@@ -159,6 +159,14 @@ describe('cutting a text', () => {
 
     expect([cut, cut.length, cut.at(-1), cut.at(-2)]).toStrictEqual([`${'a'.repeat(298)}\u2026`, 299, '\u2026', 'a']);
   });
+
+  // A name in Kubernetes is at most 253 characters, so a role's or a subject's name is cut there and not at 300.
+  it.each<[string, string, string]>([
+    ['keeps a text of exactly the most characters given as it is', 'd'.repeat(253), 'd'.repeat(253)],
+    ['cuts a text of one more than the most given to one less and an ellipsis', 'd'.repeat(254), `${'d'.repeat(252)}\u2026`],
+  ])('%s', (_name, text, expected) => {
+    expect(cutText(text, 253)).toBe(expected);
+  });
 });
 
 // A character that turns the direction of the text around would make a cell read as another command than the one that

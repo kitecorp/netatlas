@@ -16,6 +16,7 @@ import {
   pathMatch,
   routeRule,
 } from '@/model/fixtures/exposure';
+import { clusterRole, clusterRoleBinding, group as subjectGroup, rbacOf, role, roleBinding, sa, user } from '@/model/fixtures/rbac';
 import { SHOP, SHOP_LISTED } from '@/model/fixtures/shop';
 import type { CiliumSettings, ClusterResources, MeshSettings } from '@/model/types';
 import type { RawPod } from '@/model/workloads';
@@ -41,6 +42,61 @@ const podJson = (p: RawPod) => ({
   },
   status: { phase: p.phase },
 });
+
+const RBAC_PATH = '/apis/rbac.authorization.k8s.io/v1/';
+const ROLE_BINDINGS_PATH = `${RBAC_PATH}rolebindings`;
+const CLUSTER_ROLE_BINDINGS_PATH = `${RBAC_PATH}clusterrolebindings`;
+
+/** What a write through kubectl apply leaves on every object, none of which a rule reads. */
+const APPLIED = {
+  annotations: { 'kubectl.kubernetes.io/last-applied-configuration': '{}' },
+  managedFields: [{ manager: 'kubectl', operation: 'Apply', apiVersion: 'rbac.authorization.k8s.io/v1', fieldsType: 'FieldsV1', fieldsV1: { 'f:rules': {} } }],
+};
+
+/**
+ * One object of each of the four kinds that say who may do what, as the API server lists them: the Role shop/deployer and
+ * the RoleBinding of it, as the rows of what netatlas keeps of them write them, and the ClusterRole monitoring that a
+ * ClusterRoleBinding gives Prometheus's account.
+ */
+const RBAC_LISTS: Record<string, unknown[]> = {
+  [`${RBAC_PATH}roles`]: [
+    {
+      metadata: { name: 'deployer', namespace: 'shop', resourceVersion: '1', labels: { app: 'x' }, ...APPLIED },
+      rules: [
+        { apiGroups: ['apps'], resources: ['deployments'], verbs: ['create', 'patch'] },
+        { apiGroups: [''], resources: ['secrets'], verbs: ['get'], resourceNames: ['db-password'] },
+      ],
+    },
+  ],
+  [`${RBAC_PATH}clusterroles`]: [{ metadata: { name: 'monitoring', resourceVersion: '1', ...APPLIED }, rules: [{ apiGroups: [''], resources: ['pods'], verbs: ['get', 'list', 'watch'] }] }],
+  [ROLE_BINDINGS_PATH]: [
+    {
+      metadata: { name: 'deployer', namespace: 'shop', resourceVersion: '1', ...APPLIED },
+      roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'deployer' },
+      subjects: [
+        { kind: 'ServiceAccount', name: 'deployer' },
+        { kind: 'User', apiGroup: 'rbac.authorization.k8s.io', name: 'alice', namespace: 'x' },
+        { kind: 'Group', apiGroup: 'rbac.authorization.k8s.io', name: 'auditors' },
+      ],
+    },
+  ],
+  [CLUSTER_ROLE_BINDINGS_PATH]: [
+    {
+      metadata: { name: 'monitoring', resourceVersion: '1', ...APPLIED },
+      roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'monitoring' },
+      subjects: [{ kind: 'ServiceAccount', name: 'prometheus', namespace: 'monitoring' }],
+    },
+  ],
+};
+
+/** What netatlas keeps of RBAC_LISTS' four objects: only what the rules read. */
+const DEPLOYER_ROLE = role('shop', 'deployer', [
+  [['apps'], ['deployments'], ['create', 'patch']],
+  [[''], ['secrets'], ['get'], ['db-password']],
+]);
+const MONITORING_ROLE = clusterRole('monitoring', [[[''], ['pods'], ['get', 'list', 'watch']]]);
+const DEPLOYER_BINDING = roleBinding('shop', 'deployer', DEPLOYER_ROLE, [sa('', 'deployer'), user('alice', 'x'), subjectGroup('auditors')]);
+const MONITORING_BINDING = clusterRoleBinding('monitoring', MONITORING_ROLE, [sa('monitoring', 'prometheus')]);
 
 const SERVICES_PATH = '/api/v1/services';
 const ENDPOINT_SLICES_PATH = '/apis/discovery.k8s.io/v1/endpointslices';
@@ -86,6 +142,7 @@ const LISTS: Record<string, unknown[]> = {
   '/apis/networking.k8s.io/v1/ingressclasses': [
     { metadata: { name: 'nginx', resourceVersion: '1', annotations: { 'ingressclass.kubernetes.io/is-default-class': 'true' } }, spec: { controller: 'k8s.io/ingress-nginx' } },
   ],
+  ...RBAC_LISTS,
 };
 
 const json = (res: ServerResponse, status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
@@ -233,7 +290,10 @@ const forbidden = (res: ServerResponse, path: string) =>
  * does: HTTPRoutes at v1, listing one, and TLSRoutes at v1alpha2 alone. `virtualServices: 'forbidden'` refuses every
  * VirtualServices request. `istioDiscovery` answers the list of kinds of networking.istio.io/v1 with that status.
  * For each group it serves, the fake answers `/apis/<group>/<version>` with the kinds it lists or refuses there, and the
- * Cilium kind `ciliumMissing` names, which is gone by the time the source lists it.
+ * Cilium kind `ciliumMissing` names, which is gone by the time the source lists it. It lists one Role, ClusterRole,
+ * RoleBinding and ClusterRoleBinding, and `clusterRoleBindings: 'forbidden'` refuses every ClusterRoleBindings request.
+ * It keeps the path and query of every request in `requests`, and `send` writes a watch event to each watch open on a
+ * path, answering how many it wrote to.
  */
 async function fakeApiServer({
   networking = false,
@@ -248,6 +308,7 @@ async function fakeApiServer({
   ciliumMissing,
   ciliumConfig,
   daemonSets,
+  clusterRoleBindings,
 }: {
   networking?: boolean;
   configMaps?: 'forbidden' | unknown[];
@@ -261,11 +322,15 @@ async function fakeApiServer({
   ciliumMissing?: 'ciliumnetworkpolicies' | 'ciliumclusterwidenetworkpolicies';
   ciliumConfig?: 'forbidden' | unknown[];
   daemonSets?: 'forbidden' | unknown[];
+  clusterRoleBindings?: 'forbidden';
 } = {}): Promise<{
   url: string;
   revokeNetworkPolicies: () => void;
+  requests: readonly string[];
+  send: (path: string, event: { type: string; object: unknown }) => number;
 }> {
   const watches: { path: string; res: ServerResponse }[] = [];
+  const requests: string[] = [];
   const lists: Record<string, unknown[]> = {
     ...LISTS,
     ...(networking && NETWORKING_LISTS),
@@ -282,6 +347,7 @@ async function fakeApiServer({
     ...(networking ? [SIDECARS_PATH] : []),
     ...(virtualServices === 'forbidden' ? [VIRTUAL_SERVICES_PATH] : []),
     ...(cilium === 'forbidden' ? CILIUM_KINDS.map((k) => `${CILIUM_PATH}${k}`) : []),
+    ...(clusterRoleBindings === 'forbidden' ? [CLUSTER_ROLE_BINDINGS_PATH] : []),
   ];
   const groups = [
     group('security.istio.io'),
@@ -297,6 +363,7 @@ async function fakeApiServer({
   };
   let revoked = false;
   const server = createServer((req, res) => {
+    requests.push(req.url ?? '');
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/apis') return json(res, 200, { kind: 'APIGroupList', apiVersion: 'v1', groups });
     const groupVersion = /^\/apis\/([^/]+\/[^/]+)$/.exec(url.pathname)?.[1];
@@ -336,6 +403,12 @@ async function fakeApiServer({
     revokeNetworkPolicies: () => {
       revoked = true;
       for (const w of watches.filter((x) => x.path === NP_PATH)) w.res.end();
+    },
+    requests,
+    send: (path, event) => {
+      const open = watches.filter((w) => w.path === path && !w.res.writableEnded);
+      for (const w of open) w.res.write(`${JSON.stringify(event)}\n`);
+      return open.length;
     },
   };
 }
@@ -713,5 +786,88 @@ it('reads Ingresses and IngressClasses, which every cluster serves', async () =>
       ingressOf('shop', 'storefront', [ingressRule('shop.example.com', [ingressPath('/', ingressService('storefront', 80))])], { className: 'nginx', addresses: ['198.51.100.7'] }),
     ],
     ingressClasses: [ingressClassOf('nginx', 'k8s.io/ingress-nginx', true)],
+  });
+});
+
+/**
+ * A direct source reading a fake API server started with `api`: the fake, and `snapshot(holds)`, which resolves with the
+ * first snapshot sent, from the start on, that `holds` is true of.
+ */
+async function reading(api: Parameters<typeof fakeApiServer>[0]) {
+  const fake = await fakeApiServer(api);
+  const source = directSource(await kubeConfigAt(fake.url), cluster);
+  cleanups.unshift(() => source.stop());
+  const sent: ClusterResources[] = [];
+  const waiting: { holds: (r: ClusterResources) => boolean; resolve: (r: ClusterResources) => void }[] = [];
+  const failed = new Promise<never>((_resolve, reject) => {
+    source
+      .start({
+        update: (u) => {
+          const resources = resourcesOf(u);
+          sent.push(resources);
+          for (const w of waiting.filter((x) => x.holds(resources))) w.resolve(resources);
+        },
+        lost: reject,
+      })
+      .catch(reject);
+  });
+  const snapshot = (holds: (r: ClusterResources) => boolean = () => true) =>
+    Promise.race([failed, new Promise<ClusterResources>((resolve) => (sent.some(holds) ? resolve(sent.find(holds) as ClusterResources) : waiting.push({ holds, resolve })))]);
+  return { fake, snapshot };
+}
+
+// Roles, ClusterRoles and their bindings are read as every other kind is, and kept with only what the rules read: their
+// managedFields, annotations and labels never reach the cache.
+it('reads Roles, ClusterRoles, RoleBindings and ClusterRoleBindings, keeping only what the rules read', async () => {
+  const first = await firstResources({});
+
+  expect({ rbac: first.rbac, readErrors: first.readErrors }).toStrictEqual({
+    rbac: rbacOf(DEPLOYER_ROLE, MONITORING_ROLE, DEPLOYER_BINDING, MONITORING_BINDING),
+    readErrors: [{ kind: 'authorizationpolicies', reason: 'forbidden' }],
+  });
+});
+
+// The first snapshot comes once every kind's list is in and its watch is open, so by then the source has asked for the
+// RoleBindings twice: their list, then their watch from the list's resourceVersion.
+it('lists RoleBindings, then watches them from the version the list gave', async () => {
+  const { fake, snapshot } = await reading({});
+  await snapshot();
+
+  expect(fake.requests.filter((r) => r.split('?')[0] === ROLE_BINDINGS_PATH)).toStrictEqual([ROLE_BINDINGS_PATH, `${ROLE_BINDINGS_PATH}?watch=true&resourceVersion=1`]);
+});
+
+// A role from before netatlas read who may do what refuses one of the four kinds: a read error beside an empty list, the
+// other three read as usual. The read error is what keeps a page from showing the other three as the whole picture.
+it('reports ClusterRoleBindings when the role refuses them, reads them as none beside the read error, and still reads the other three kinds', async () => {
+  const first = await firstResources({ clusterRoleBindings: 'forbidden' });
+
+  expect({ rbac: first.rbac, readErrors: first.readErrors }).toStrictEqual({
+    rbac: rbacOf(DEPLOYER_ROLE, MONITORING_ROLE, DEPLOYER_BINDING),
+    readErrors: [
+      { kind: 'clusterrolebindings', reason: 'forbidden' },
+      { kind: 'authorizationpolicies', reason: 'forbidden' },
+    ],
+  });
+});
+
+// A RoleBinding made after the list comes as a watch event, trimmed as the listed ones are, and the next snapshot holds it.
+it('a RoleBinding added after the list is in the next snapshot, trimmed', async () => {
+  const { fake, snapshot } = await reading({});
+  await snapshot();
+  const added = {
+    apiVersion: 'rbac.authorization.k8s.io/v1',
+    kind: 'RoleBinding',
+    metadata: { name: 'cart-reader', namespace: 'shop', resourceVersion: '2', ...APPLIED },
+    roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'deployer' },
+    subjects: [{ kind: 'ServiceAccount', name: 'cart', namespace: 'shop' }],
+  };
+
+  const written = fake.send(ROLE_BINDINGS_PATH, { type: 'ADDED', object: added });
+  // With no watch open, no snapshot would ever hold it: the row then shows that nothing was written.
+  const next = written === 1 ? await snapshot((r) => r.rbac.roleBindings.some((b) => b.name === 'cart-reader')) : undefined;
+
+  expect({ written, roleBindings: next?.rbac.roleBindings }).toStrictEqual({
+    written: 1,
+    roleBindings: [DEPLOYER_BINDING, roleBinding('shop', 'cart-reader', DEPLOYER_ROLE, [sa('shop', 'cart')])],
   });
 });

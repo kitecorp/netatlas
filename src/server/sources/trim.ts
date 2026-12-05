@@ -23,41 +23,48 @@ import type {
   V1Service,
 } from '@kubernetes/client-node';
 import { parse } from 'yaml';
+import { isPlatformRole } from '@/model/access-default-roles';
+import { cutText } from '@/model/alerts';
 import { canonicalAddress } from '@/model/cidr';
 import { isRecord } from '@/model/is-record';
 import { isIstiod } from '@/model/istio-proxies';
 import { CILIUM_ENV_PREFIX, CILIUM_SETTING_KEYS, type CiliumConfig } from '@/model/snapshot';
-import type {
-  EndpointSliceInfo,
-  GatewayClassInfo,
-  GatewayInfo,
-  GatewayListener,
-  IngressBackendInfo,
-  IngressClassInfo,
-  IngressInfo,
-  IstioGatewayInfo,
-  LabelSelector,
-  Labels,
-  Mesh,
-  MeshSettings,
-  OutboundSetting,
-  Protocol,
-  ProxyRole,
-  RouteBackendRef,
-  RouteCondition,
-  RouteInfo,
-  RouteKind,
-  RouteMatch,
-  RouteParentRef,
-  RouteRule,
-  ServiceEntryVisibility,
-  ServiceInfo,
-  ServiceType,
-  VirtualServiceInfo,
-  VsDestination,
-  VsMatch,
-  VsRoute,
-  WorkloadRef,
+import {
+  type BindingInfo,
+  type EndpointSliceInfo,
+  type GatewayClassInfo,
+  type GatewayInfo,
+  type GatewayListener,
+  type IngressBackendInfo,
+  type IngressClassInfo,
+  type IngressInfo,
+  type IstioGatewayInfo,
+  type LabelSelector,
+  type Labels,
+  type Mesh,
+  type MeshSettings,
+  type OutboundSetting,
+  type Protocol,
+  type ProxyRole,
+  RBAC_MOST,
+  type RbacRule,
+  type RoleInfo,
+  type RouteBackendRef,
+  type RouteCondition,
+  type RouteInfo,
+  type RouteKind,
+  type RouteMatch,
+  type RouteParentRef,
+  type RouteRule,
+  type ServiceEntryVisibility,
+  type ServiceInfo,
+  type ServiceType,
+  type SubjectInfo,
+  type VirtualServiceInfo,
+  type VsDestination,
+  type VsMatch,
+  type VsRoute,
+  type WorkloadRef,
 } from '@/model/types';
 import type { DaemonSetInfo, OwnedObject, RawPod } from '@/model/workloads';
 
@@ -869,5 +876,72 @@ export function trimVirtualService(o: KubernetesObject): VirtualServiceInfo {
     http: routes(v.spec?.http),
     tls: routes(v.spec?.tls),
     tcp: routes(v.spec?.tcp),
+  };
+}
+
+// Access reads of a role only its rules, kind, namespace and name, and whether Kubernetes or a cloud provider made it;
+// of a binding, the role it names and its subjects. The API server bounds none of their lists, and a User's or a
+// Group's name may be any text, so each list is kept to RBAC_MOST and each text cut as an alert's is.
+
+/** The first `most` strings of a list, each cut as a name is, and whether the list held more. */
+function keptStrings(v: unknown, most: number): { readonly list: readonly string[]; readonly cut: boolean } {
+  const all = Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  return { list: all.slice(0, most).map((x) => cutText(x, RBAC_MOST.text)), cut: all.length > most };
+}
+
+function ruleOf(r: Record<string, unknown>): { readonly rule: RbacRule; readonly cut: boolean } {
+  let cut = false;
+  const list = (key: keyof RbacRule): readonly string[] => {
+    const kept = keptStrings(r[key], RBAC_MOST.entries);
+    cut ||= kept.cut;
+    return kept.list;
+  };
+  const rule: RbacRule = { apiGroups: list('apiGroups'), resources: list('resources'), verbs: list('verbs'), resourceNames: list('resourceNames'), nonResourceURLs: list('nonResourceURLs') };
+  return { rule, cut };
+}
+
+const nameOf = (o: KubernetesObject): string => cutText(o.metadata?.name ?? '', RBAC_MOST.text);
+
+/** A ClusterRole's namespace is `''`, whatever its object says, as a ClusterRoleBinding's is. */
+const namespaceOf = (o: KubernetesObject, clusterWide: boolean): string => (clusterWide ? '' : cutText(o.metadata?.namespace ?? '', RBAC_MOST.text));
+
+/**
+ * A Role or ClusterRole as Access keeps it. An aggregated ClusterRole's rules are kept as the control plane wrote them,
+ * since Krane reads those and follows no aggregation.
+ */
+export function trimRole(o: KubernetesObject & { rules?: unknown }, kind: 'Role' | 'ClusterRole'): RoleInfo {
+  const all = Array.isArray(o.rules) ? o.rules.filter(isRecord) : [];
+  const rules = all.slice(0, RBAC_MOST.rules).map(ruleOf);
+  const namespace = namespaceOf(o, kind === 'ClusterRole');
+  return {
+    kind,
+    namespace,
+    name: nameOf(o),
+    rules: rules.map((r) => r.rule),
+    platform: isPlatformRole(namespace, o.metadata?.name ?? '', o.metadata?.labels ?? {}),
+    cut: all.length > RBAC_MOST.rules || rules.some((r) => r.cut),
+  };
+}
+
+const SUBJECT_KINDS: ReadonlySet<unknown> = new Set<SubjectInfo['kind']>(['User', 'Group', 'ServiceAccount']);
+
+const isSubject = (s: unknown): s is Record<string, unknown> & { kind: SubjectInfo['kind'] } => isRecord(s) && SUBJECT_KINDS.has(s.kind);
+
+const textOf = (v: unknown): string => cutText(typeof v === 'string' ? v : '', RBAC_MOST.text);
+
+/**
+ * A RoleBinding or ClusterRoleBinding as Access keeps it. A subject of a kind the API server refuses is dropped, and a
+ * ServiceAccount keeps the namespace it was written with: the grants fill in the binding's, as Kubernetes does.
+ */
+export function trimBinding(o: KubernetesObject & { roleRef?: unknown; subjects?: unknown }, kind: 'RoleBinding' | 'ClusterRoleBinding'): BindingInfo {
+  const all = Array.isArray(o.subjects) ? o.subjects.filter(isSubject) : [];
+  const ref = isRecord(o.roleRef) ? o.roleRef : {};
+  return {
+    kind,
+    namespace: namespaceOf(o, kind === 'ClusterRoleBinding'),
+    name: nameOf(o),
+    roleRef: { kind: textOf(ref.kind), name: textOf(ref.name) },
+    subjects: all.slice(0, RBAC_MOST.subjects).map((s) => ({ kind: s.kind, name: textOf(s.name), namespace: textOf(s.namespace) })),
+    cut: all.length > RBAC_MOST.subjects,
   };
 }

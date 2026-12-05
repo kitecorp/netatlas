@@ -186,6 +186,27 @@ apply:
   # every cluster. This is netatlas's check: the account's rights in Kubernetes are not limited by namespace.
   refusedNamespaces: [kube-system, kube-public, kube-node-lease, netatlas-access]
 
+# krane: the Access page evaluates Krane's risk rules against each cluster's Roles and bindings. These two values change
+# them as Krane's own files do, each given as the text of that file, most easily with --set-file. Empty, the default,
+# keeps Krane's rules as they are and hides nothing. Each must be a YAML map of at most 65536 bytes. netatlas reads both when
+# it starts, and does not start when it cannot read one, with a sentence that names the value.
+#   customRules: Krane's custom-rules.yaml, which adds a rule, changes one of Krane's or turns one off. A rule written
+#     as a graph query (query and writer) is listed on the page and not evaluated. For example, with
+#     --set-file krane.customRules=custom-rules.yaml and that file holding:
+#       rules:
+#         - id: risky-get-secrets
+#           disabled: true
+#   allowList: Krane's whitelist.yaml, the role, subject and namespace names a rule leaves out: under global for every
+#     rule, under common for one rule, or under cluster for one cluster's rule, by the cluster's name. For example,
+#     with --set-file krane.allowList=allow-list.yaml and that file holding:
+#       rules:
+#         common:
+#           risky-get-secrets:
+#             whitelist_role_names: [allowed-secret-reader]
+krane:
+  customRules: ""
+  allowList: ""
+
 image:
   repository: ghcr.io/kitecorp/netatlas
   # Empty means the chart's appVersion.
@@ -227,7 +248,19 @@ kubescape-operator:
     seccompProfileService: disable
     nodeProfileService: disable
     networkEventsStreaming: disable
+    # On, where Kubescape's own default is off: the node agent compares what each container runs with what it learned
+    # and raises an alert for the rest, which the Alerts page shows. An alert names the process and its arguments, and
+    # everyone who signs in to netatlas sees them. To turn it off, set this to disable and alertCRD.installDefault
+    # (below) to false.
+    runtimeDetection: enable
     httpDetection: disable
+  # With false, Kubescape's own default, it installs no rules and no rule binding, and the node agent raises no alert
+  # even with runtimeDetection on. True installs its default Rules object (default-rules) and its default rule binding
+  # (all-rules-all-pods), which applies those rules to the pods of every namespace except those Kubescape's own value
+  # excludeNamespaces names: by default kube-system and Kubescape's namespace among them. Set both this and
+  # runtimeDetection back to turn alerts off.
+  alertCRD:
+    installDefault: true
   continuousScanning:
     matchingRules:
       namespaces: []

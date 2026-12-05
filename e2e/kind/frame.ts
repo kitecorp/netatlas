@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { nextFrames } from './map';
+import { escaped } from './tables';
 import { viewsColumn } from './views-menu';
 
 /** A phone's window, too narrow for the views column to stand beside the page. */
@@ -16,6 +17,19 @@ export const SHORT = { width: 1008, height: 457 };
  * box of their own inside it, so a long one can be cut, and a search by text alone would find that box, which takes no focus.
  */
 export const dropdownSummary = (within: Page | Locator, words: RegExp): Locator => within.locator('summary').filter({ hasText: words });
+
+/**
+ * Chooses in one of a filter bar's dropdowns of radios, as a person does: a press on its summary while it reads
+ * `<legend>: any`, then the choice in the group its legend names. With the page's scripts the form sends itself on the
+ * choice; without them a Filter button sends it.
+ */
+export async function choose(page: Page, legend: string, choice: string): Promise<void> {
+  await dropdownSummary(page, new RegExp(`^${escaped(legend)}: any$`)).click();
+  await page.getByRole('group', { name: legend, exact: true }).getByRole('radio', { name: choice, exact: true }).check();
+}
+
+/** The page's own search, apart from the search in the header. */
+export const search = (page: Page) => page.getByRole('main').getByRole('searchbox', { name: 'Search', exact: true });
 
 /**
  * The button that folds the views column away and brings it back on a window 784 px wide or wider. Its name stays

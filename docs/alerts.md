@@ -29,7 +29,7 @@ The line about the read says `Read from <n> of <m> node agents, last at <time>.`
 
 An alert's text is shown as text only: never as markup, and never as a link, whatever it holds. netatlas cuts each text of an alert at 300 characters and ends it with `…`, because a process's arguments can be as long as they like. It shows each direction-control character in a text, the marks that make a text read right to left or back, as the replacement character U+FFFD (`�`), so that a cell cannot read as another command than the one that ran.
 
-The process's arguments are shown as the node agent wrote them, and a password given to a program as an argument is among them. Everyone who signs in sees them, with every cluster's alerts ([Who can reach netatlas](install.md#who-can-reach-netatlas)), so decide who signs in before you turn runtime detection on.
+The process's arguments are shown as the node agent wrote them, and a password given to a program as an argument is among them. Everyone who signs in sees them, with every cluster's alerts ([Who can reach netatlas](install.md#who-can-reach-netatlas)), so decide who signs in before you install Kubescape with netatlas's chart, which turns runtime detection on, and before you turn it on in a Kubescape of your own.
 
 The page lists the workload the alert names when the cluster still holds it, so an alert of a pod that has been replaced still links to its workload. Otherwise it lists the workload of a pod the cluster holds under the alert's pod name, and otherwise `pod <name>`.
 
@@ -52,18 +52,20 @@ The node agent writes its own lines beside its alerts. A line is an alert only w
 
 ## Turn runtime detection on
 
-Kubescape raises alerts only while its runtime detection is on, and its chart turns it off by default. netatlas's chart keeps Kubescape's defaults for the two values that matter, `capabilities.runtimeDetection: disable` and `alertCRD.installDefault: false` ([The values netatlas's chart sets](kubescape.md#the-values-netatlass-chart-sets)), so a Kubescape installed by netatlas's chart raises no alert until you set both:
+Kubescape raises alerts only while its runtime detection is on, and Kubescape's own chart turns it off by default. netatlas's chart turns it on where it installs Kubescape: it sets the two values that matter, `capabilities.runtimeDetection: enable` and `alertCRD.installDefault: true` ([The values netatlas's chart sets](kubescape.md#the-values-netatlass-chart-sets)). A Kubescape installed by netatlas's chart raises alerts from the install, and everyone who signs in sees each alert's process arguments ([The columns](#the-columns)). A Kubescape you installed with Kubescape's own chart needs both values set:
 
 | Value in Kubescape's chart | What it does |
 |---|---|
 | `capabilities.runtimeDetection: enable` | The node agent evaluates its rules and writes an alert to its log for each rule that fires. |
-| `alertCRD.installDefault: true` | Kubescape installs its default rules, the `Rules` object `default-rules` in Kubescape's namespace, and its default rule binding, `all-rules-all-pods`. A binding says which rules apply to which pods ([Rules in force](#rules-in-force)). |
+| `alertCRD.installDefault: true` | Kubescape installs its default rules, the `Rules` object `default-rules` in Kubescape's namespace, and its default rule binding, `all-rules-all-pods`. A binding says which rules apply to which pods, and the default one leaves some namespaces out ([Rules in force](#rules-in-force)). |
 
-With netatlas's chart, set them under `kubescape-operator`. In a release that exists, upgrade it:
+To keep runtime detection off with netatlas's chart, set both values to Kubescape's defaults under `kubescape-operator`, on the install or on an upgrade of the release:
 
 ```sh
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.capabilities.runtimeDetection=enable --set kubescape-operator.alertCRD.installDefault=true
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.capabilities.runtimeDetection=disable --set kubescape-operator.alertCRD.installDefault=false
 ```
+
+An upgrade of a release that has Kubescape on, without those two values, turns runtime detection on: the node agent's pods restart, and Kubescape installs its default rules and rule binding.
 
 With a Kubescape you installed with Kubescape's own chart ([Install Kubescape](findings.md#install-kubescape)), put `runtimeDetection: enable` under the `capabilities:` that `kubescape-values.yaml` already has, add `alertCRD:` at the top level of the file, and run its `helm upgrade --install` again. A key written twice in one YAML file is an error, so do not add a second `capabilities:`. With the file of that page it reads:
 
@@ -84,7 +86,7 @@ The other values of that file stay as you chose them.
 
 netatlas's chart keeps `capabilities.httpDetection` at `disable` also with runtime detection on, and netatlas does not read what it would add, so leave it off. Alerts reach the node agent's log through its stdout exporter, which Kubescape's chart turns on by default (`nodeAgent.config.stdoutExporter: true`).
 
-Then wait. By default the node agent learns each container for up to 24 hours (`nodeAgent.config.maxLearningPeriod`, which netatlas's chart sets to `24h`), and the rules that compare a container with what it did while it was learned raise nothing for that container before its learning ends. In Kubescape's chart a rule raises one alert for each container and is then quiet for that container for an hour (`nodeAgent.config.ruleCooldown.ruleCooldownAfterCount` is `1` and `ruleCooldownDuration` is `1h`). netatlas has not measured what runtime detection costs, so this page gives no figure ([What it costs](kubescape.md#what-it-costs)).
+Then wait, also after a first install with netatlas's chart. By default the node agent learns each container for up to 24 hours (`nodeAgent.config.maxLearningPeriod`, which netatlas's chart sets to `24h`), and the rules that compare a container with what it did while it was learned raise nothing for that container before its learning ends. In Kubescape's chart a rule raises one alert for each container and is then quiet for that container for an hour (`nodeAgent.config.ruleCooldown.ruleCooldownAfterCount` is `1` and `ruleCooldownDuration` is `1h`). netatlas has not measured what runtime detection costs, so this page gives no figure ([What it costs](kubescape.md#what-it-costs)).
 
 The page also needs the Role that lets netatlas read the node agent's log ([The role](#the-role)).
 
@@ -118,6 +120,8 @@ Under the table, `Rules in force` is a fold, open when the page loads and workin
 A rule binding names the rules it applies by ID, by exact name or by a tag. An entry that names an ID binds the rule with that ID, an entry that names a name binds the rule with exactly that name, in the same letters, and an entry that names tags binds each rule that has one of them. The node agent reads an entry by the first of these it holds: the ID, then the name, then the tags. A rule is bound when one entry of one binding names it, and a rule that is off raises no alert whatever binds it.
 
 An entry that names a name no rule has binds nothing. In Kubescape's chart 1.42.0 the default binding names `Process executed from malicious source`, and none of the chart's default rules has that name, so that entry binds none of them.
+
+A binding also says which namespaces it covers. Kubescape's default binding, `all-rules-all-pods`, covers every namespace except those in Kubescape's chart value `excludeNamespaces`, which by default are `kubescape`, `kube-system`, `kube-public`, `kube-node-lease`, `kubeconfig`, `gmp-system` and `gmp-public`. That binding raises no alert for a pod in one of them. netatlas does not read a binding's namespaces, so this page does not say which pods a binding covers.
 
 A cluster whose rules netatlas may not list, or could not list, says so ([Every state](#every-state)), and has no rows here.
 

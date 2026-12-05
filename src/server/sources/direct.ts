@@ -21,6 +21,7 @@ import {
 import { buildResources, ciliumSettingsOf, type CiliumConfig } from '@/model/snapshot';
 import type {
   AuthorizationPolicyObject,
+  BindingInfo,
   CiliumPolicyObject,
   CiliumSettings,
   ClusterResources,
@@ -34,6 +35,8 @@ import type {
   MeshSettings,
   NetworkPolicyObject,
   NotServed,
+  RbacObjects,
+  RoleInfo,
   RouteInfo,
   RouteKind,
   ServiceEntryObject,
@@ -49,6 +52,7 @@ import { kubeGetter } from './kube-get';
 import { listedResources, notServedOf, type ServedGroup } from './served';
 import type { Source, SourceSink } from './source';
 import {
+  trimBinding,
   trimCiliumConfig,
   trimDaemonSet,
   trimEndpointSlice,
@@ -62,6 +66,7 @@ import {
   trimOwned,
   trimPod,
   trimPolicy,
+  trimRole,
   trimRoute,
   trimService,
   trimVirtualService,
@@ -97,6 +102,10 @@ export const WATCHED = [
   { group: 'networking.k8s.io', version: 'v1', resource: 'ingressclasses', kind: 'ingressclasses' },
   { group: 'networking.k8s.io', version: 'v1', resource: 'ingresses', kind: 'ingresses' },
   { group: 'networking.k8s.io', version: 'v1', resource: 'networkpolicies', kind: 'networkpolicies' },
+  { group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'clusterrolebindings', kind: 'clusterrolebindings' },
+  { group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'clusterroles', kind: 'clusterroles' },
+  { group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'rolebindings', kind: 'rolebindings' },
+  { group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'roles', kind: 'roles' },
   { group: 'security.istio.io', version: 'v1', resource: 'authorizationpolicies', kind: 'authorizationpolicies' },
 ] as const satisfies readonly { group: string; version: 'v1' | 'v2'; resource: string; kind: WatchedKind }[];
 
@@ -155,6 +164,10 @@ interface Held {
   authorizationpolicies: AuthorizationPolicyObject;
   ciliumnetworkpolicies: CiliumPolicyObject;
   ciliumclusterwidenetworkpolicies: CiliumPolicyObject;
+  roles: RoleInfo;
+  clusterroles: RoleInfo;
+  rolebindings: BindingInfo;
+  clusterrolebindings: BindingInfo;
   meshconfig: MeshSettings;
   ciliumconfig: CiliumConfig;
 }
@@ -188,6 +201,10 @@ const TRIM: { [K in ReadKind]: (o: KubernetesObject) => Held[K] } = {
     const p = trimPolicy(o as CiliumPolicyObject, { apiVersion: 'cilium.io/v2', kind: 'CiliumClusterwideNetworkPolicy' });
     return { ...p, metadata: { ...p.metadata, namespace: '' } };
   },
+  roles: (o) => trimRole(o, 'Role'),
+  clusterroles: (o) => trimRole(o, 'ClusterRole'),
+  rolebindings: (o) => trimBinding(o, 'RoleBinding'),
+  clusterrolebindings: (o) => trimBinding(o, 'ClusterRoleBinding'),
   // A ConfigMap istio with no data is Istio's defaults; only an absent one is missing.
   meshconfig: (o) => trimMeshConfig((o as V1ConfigMap).data ?? {}),
   ciliumconfig: (o) => trimCiliumConfig(o.metadata?.namespace ?? '', (o as V1ConfigMap).data),
@@ -466,6 +483,14 @@ class Session {
     return ciliumSettingsOf(read, this.held('daemonsets'));
   }
 
+  /**
+   * The four kinds that say who may do what. A refused kind adds nothing, and its read error says so: a page that showed
+   * the other three alone would show grants as the whole of them when they are not.
+   */
+  private rbac(): RbacObjects {
+    return { roles: this.held('roles'), clusterRoles: this.held('clusterroles'), roleBindings: this.held('rolebindings'), clusterRoleBindings: this.held('clusterrolebindings') };
+  }
+
   private snapshot(): ClusterResources {
     return buildResources({
       namespaces: this.held('namespaces'),
@@ -493,6 +518,7 @@ class Session {
       routes: this.routes(),
       istioGateways: this.servedOrHeld('istiogateways'),
       virtualServices: this.servedOrHeld('virtualservices'),
+      rbac: this.rbac(),
     });
   }
 }

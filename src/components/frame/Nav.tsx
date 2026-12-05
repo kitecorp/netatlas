@@ -71,6 +71,13 @@ const ICONS: Record<View, ReactNode> = {
   ),
   // A bell: what the node agent raised.
   alerts: <path d="M4 11 V7.25 A4 4 0 0 1 12 7.25 V11 L13.25 12.25 H2.75 Z M6.5 14.25 H9.5" />,
+  // A key: who may open what in the cluster.
+  access: (
+    <>
+      <circle cx="5" cy="8" r="2.75" />
+      <path d="M7.75 8 H14.25 M11.5 8 V10.5 M14 8 V10" />
+    </>
+  ),
 };
 
 /**

@@ -12,6 +12,7 @@ import './globals.css';
 import './styles/room.css';
 import './styles/drawer.css';
 import './styles/grid.css';
+import './styles/access.css';
 
 // next/font downloads the fonts at build time and serves them from netatlas itself, so a browser
 // never asks Google for them.

@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { type AllowList, NO_ALLOW_LIST, parseAllowList } from '@/model/access-allow-list';
 import { isNamespaceName } from '@/model/format';
-import { isRecord } from '@/model/is-record';
+import { field, isRecord } from '@/model/is-record';
+import { parseRuleFile, resolveRules, type RuleFile } from '@/model/krane-rules';
 import { codeOf } from '@/model/status';
+import { KraneRulesError, loadKraneRules } from './krane-rules-file';
 import { messageOf } from './message-of';
 
 /** The sign-in with one username and one password. */
@@ -41,6 +44,8 @@ export interface Settings {
   hosts: readonly string[];
   /** Kubescape's namespace (kubescape-operator.ksNamespace): where netatlas reads the node agent's log, in every cluster. */
   kubescapeNamespace: string;
+  /** Krane's custom rules and allow list (krane.customRules, krane.allowList), each null or empty when not given. */
+  readonly krane: { readonly customRules: RuleFile | null; readonly allowList: AllowList };
 }
 
 const DEFAULT_FILE = '/etc/netatlas/settings.json';
@@ -49,6 +54,11 @@ const PASSWORD_NAMES = ['username', 'passwordSecret', 'passwordFile'] as const;
 const LISTS = ['refusedNamespaces', 'hosts'] as const;
 /** A TokenRequest takes no fewer than 10 minutes, and a day is the longest lifetime EKS grants. */
 const TOKEN_MINUTES = { least: 10, most: 1440 } as const;
+/**
+ * The bounds of Krane's two values, read at every start: a text's bytes, and the custom rules, each of which every
+ * snapshot evaluates. The YAML parser's own limit of aliases stays its default.
+ */
+const KRANE_MOST = { bytes: 65_536, rules: 1000 } as const;
 
 /** Why the settings cannot be read; loadSettings adds the file. */
 class SettingsError extends Error {
@@ -96,6 +106,38 @@ function loginOf(raw: unknown, file: (p: string) => string): Settings['login'] {
   return { type, ...names, makesPassword, passwordFile: file(names.passwordFile) };
 }
 
+/** A value of Krane's in its text form, refused when longer than a value may be; null when empty. */
+function kraneText(text: string, name: string): string | null {
+  if (text === '') return null;
+  if (Buffer.byteLength(text) > KRANE_MOST.bytes) fail(`${name} is longer than ${KRANE_MOST.bytes} bytes`);
+  return text;
+}
+
+/**
+ * krane.customRules and krane.allowList, which the chart writes as the values' text. Custom rules are resolved against
+ * Krane's carried file here, since only its ids tell a new rule, which must have every field, from a changed one; so a
+ * value netatlas cannot read stops the start, with a reason that holds no text of the value but a rule's id or a key.
+ */
+function kraneOf(raw: unknown): Settings['krane'] {
+  const customText = field(raw, 'customRules');
+  const allowText = field(raw, 'allowList');
+  if (typeof customText !== 'string' || typeof allowText !== 'string') return fail('krane is not an object with customRules and allowList');
+  const custom = kraneText(customText, 'krane.customRules');
+  let customRules: RuleFile | null = null;
+  if (custom !== null) {
+    const file = parseRuleFile(custom);
+    if ('error' in file) fail(`krane.customRules ${file.error}`);
+    if (file.rules.length > KRANE_MOST.rules) fail(`krane.customRules holds more than ${KRANE_MOST.rules} rules`);
+    const resolved = resolveRules(loadKraneRules(), file);
+    if ('error' in resolved) fail(`krane.customRules ${resolved.error}`);
+    customRules = file;
+  }
+  const allow = kraneText(allowText, 'krane.allowList');
+  const allowList = allow === null ? NO_ALLOW_LIST : parseAllowList(allow);
+  if ('error' in allowList) fail(`krane.allowList ${allowList.error}`);
+  return { customRules, allowList };
+}
+
 /**
  * Reads settings.json's text. Relative login.passwordFile and addedDir paths resolve against `baseDir`, as the
  * registry's do.
@@ -120,7 +162,7 @@ export function parseSettings(source: string, baseDir: string): Settings {
     fail(`tokenMinutes is not a whole number from ${TOKEN_MINUTES.least} to ${TOKEN_MINUTES.most}`);
   // It goes into a path of every cluster's API server, so a name no namespace can have is refused here, once.
   if (!isNamespaceName(names.kubescapeNamespace)) fail('kubescapeNamespace is not a namespace name');
-  return { mode, ...names, login, tokenMinutes, addedDir: file(names.addedDir), ...lists };
+  return { mode, ...names, login, tokenMinutes, addedDir: file(names.addedDir), ...lists, krane: kraneOf(raw.krane) };
 }
 
 /**
@@ -144,6 +186,8 @@ export function loadSettings(path?: string): Settings {
   try {
     return parseSettings(readFileSync(/* turbopackIgnore: true */ file, 'utf8'), dirname(file));
   } catch (err) {
+    // Krane's own file is not the settings: its sentence names it.
+    if (err instanceof KraneRulesError) throw err;
     const reason = err instanceof SettingsError ? err.message : codeOf(err) === 'ENOENT' ? 'there is no such file' : messageOf(err);
     throw new Error(`netatlas cannot read its settings (${file}): ${reason}.`);
   }

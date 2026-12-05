@@ -9,7 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ONE_SAMPLE } from '@/model/fixtures/prometheus';
 import type { KubeAnswer, KubeRequester } from './kube-request';
 import type { ClusterConfig } from './registry';
-import { PROXY_LOGIN, serverSettingsFile } from './session.fixture';
+import { PROXY_LOGIN, serverSettingsFile, type KraneTexts } from './session.fixture';
 import type { Settings } from './settings';
 import type { AddedRecord } from './setup';
 import { fakeCluster, mountedSecret, PATHS, RECORD, RECORD_OF_0_5_1, storedTextOf, writeRulesFiles, type FakeCluster, type FakeClusterOptions } from './setup.fixture';
@@ -135,10 +135,10 @@ const KUBESCAPE_API = '/apis/spdx.softwarecomposition.kubescape.io/v1beta1';
 
 /**
  * An API server over TLS on 127.0.0.1, with `tls`'s certificate, that answers the probe, serves no API
- * group, lists no object of any kind and holds each watch open, and answers 503 for Kubescape's API, as
- * the aggregated API does while Kubescape's storage is down. Resolves with its address.
+ * group, lists no object of any kind but those `lists` gives by path and holds each watch open, and answers 503 for
+ * Kubescape's API, as the aggregated API does while Kubescape's storage is down. Resolves with its address.
  */
-async function fakeApiServer(tls: { cert: string; key: string }): Promise<string> {
+async function fakeApiServer(tls: { cert: string; key: string }, lists: Readonly<Record<string, unknown[]>> = {}): Promise<string> {
   const watches: ServerResponse[] = [];
   const server = createTlsServer(tls, (req, res) => {
     const url = new URL(req.url ?? '/', 'https://127.0.0.1');
@@ -151,7 +151,7 @@ async function fakeApiServer(tls: { cert: string; key: string }): Promise<string
       watches.push(res);
       return;
     }
-    json(200, { kind: 'List', apiVersion: 'v1', metadata: { resourceVersion: '1' }, items: [] });
+    json(200, { kind: 'List', apiVersion: 'v1', metadata: { resourceVersion: '1' }, items: lists[url.pathname] ?? [] });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   cleanups.push(() => {
@@ -255,20 +255,22 @@ interface Scenario {
   /** The fake API server at each server address. */
   fakes?: Readonly<Record<string, FakeClusterOptions>>;
   settings?: Partial<Settings>;
+  /** krane.customRules and krane.allowList as settings.json holds them, two empty texts unless given. */
+  krane?: KraneTexts;
 }
 
 /**
- * Starts a server as the pod starts it, in a module graph of its own, since the settings are read once per graph: its
+ * Readies a server as the pod starts it, in a module graph of its own, since the settings are read once per graph: its
  * settings, values and rules files, the records mounted from <release>-clusters, and its own API server at OWN. The
- * registry and the store live on globalThis, so the ones a row before made are dropped first. The clock and the timers
- * are fake from the start, at `at`; only a row moves them.
+ * registry and the store live on globalThis, so the ones a row before made are dropped first. Every printed line is kept.
+ * Nothing is started: `m.start()` starts it.
  */
-async function started(s: Scenario) {
+async function prepared(s: Pick<Scenario, 'values' | 'records' | 'fakes' | 'settings' | 'krane'>) {
   const dir = mkdtempSync(join(tmpdir(), 'netatlas-start-'));
   writeFileSync(join(dir, 'clusters.yaml'), s.values ?? 'clusters: []\n');
   vi.stubEnv('NETATLAS_CLUSTERS_FILE', join(dir, 'clusters.yaml'));
   mountedSecret(join(dir, 'added'), s.records ?? {});
-  serverSettingsFile({ addedDir: join(dir, 'added'), ...s.settings });
+  serverSettingsFile({ addedDir: join(dir, 'added'), ...s.settings }, s.krane);
   writeRulesFiles(dirname(process.env.NETATLAS_SETTINGS_FILE ?? ''));
   vi.stubEnv('KUBERNETES_SERVICE_HOST', 'own.example');
   vi.stubEnv('KUBERNETES_SERVICE_PORT', '6443');
@@ -299,14 +301,21 @@ async function started(s: Scenario) {
   const m = await import('./start');
   const { recordDeps } = await import('./setup-deps');
   const views = await import('./views');
+  // The store start() made: getStore asks for a signed-in person, and this key is the one every bundle of the server reads.
+  const store = () => shared[Symbol.for('netatlas.store')] as Store;
+  return { m, recordDeps, fakes, printed, views, store };
+}
+
+/** Starts a server readied as `prepared` says, with every fake on. The clock and the timers are fake from the start, at `at`; only a row moves them. */
+async function started(s: Scenario) {
+  const { m, recordDeps, fakes, printed, views, store: storeOf } = await prepared(s);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
   vi.setSystemTime(new Date(s.at));
   wire.on = true;
   m.start();
   // Every fake answers at once, so what start() set going has run once its promises have.
   await vi.advanceTimersByTimeAsync(0);
-  // The store start() made: getStore asks for a signed-in person, and this key is the one every bundle of the server reads.
-  const store = shared[Symbol.for('netatlas.store')] as Store;
+  const store = storeOf();
   return {
     m,
     recordDeps,
@@ -597,3 +606,84 @@ it('at start, such a record of a values entry with login type added leaves it wa
   });
   expect(s.m.currentToken('lab')).toBe(undefined);
 });
+
+/** Custom rules that hold 1001 rules, one more than netatlas reads: each turns one of Krane's rules off. */
+const TOO_MANY_RULES = `rules:\n${'  - {id: risky-get-secrets, disabled: true}\n'.repeat(1001)}`;
+
+/** Values that list atlas-a, read with a token: a cluster start() starts at once. */
+const tokenValues = () =>
+  ['clusters:', '  - name: atlas-a', '    server: https://h:6443', '    caData: LS0t', '    login:', '      type: token', `      tokenFile: ${secretFile('token', 'cluster-token-fixture\n')}`, ''].join('\n');
+
+/** What `run` throws, by its message; undefined when it returns. */
+function thrownBy(run: () => void): string | undefined {
+  try {
+    run();
+    return undefined;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+// The settings are read before anything else, so a settings value netatlas cannot read stops the server before it starts
+// any cluster, with the sentence every settings value it cannot read gives.
+it('a settings value netatlas cannot read stops the start with the settings sentence, and no cluster is started', async () => {
+  const s = await prepared({ values: tokenValues(), krane: { customRules: TOO_MANY_RULES, allowList: '' } });
+  const file = process.env.NETATLAS_SETTINGS_FILE;
+  wire.on = true;
+
+  expect({ thrown: thrownBy(() => s.m.start()), started: wire.started }).toStrictEqual({
+    thrown: `netatlas cannot read its settings (${file}): krane.customRules holds more than 1000 rules.`,
+    started: [],
+  });
+});
+
+// With both Krane values empty the settings never read Krane's file, so the start's own read is the only one: without it
+// a missing file would show as an error on every Access page instead of stopping the server.
+it("Krane's carried file that is missing stops the start with the loader's sentence, and no cluster is started", async () => {
+  const s = await prepared({ values: tokenValues() });
+  const folder = mkdtempSync(join(tmpdir(), 'netatlas-no-krane-'));
+  const cwd = vi.spyOn(process, 'cwd').mockReturnValue(folder);
+  cleanups.push(() => cwd.mockRestore());
+  wire.on = true;
+
+  expect({ thrown: thrownBy(() => s.m.start()), started: wire.started }).toStrictEqual({
+    thrown: `netatlas cannot read Krane's rules (${join(folder, 'third-party', 'krane', 'rules.yaml')}): there is no such file.`,
+    started: [],
+  });
+});
+
+/** A User's name a binding of the cluster holds, which a page shows and netatlas's own log never holds. */
+const SUBJECT = 'secret-subject-name';
+
+// RBAC objects name users and groups: the Access page shows them to whoever signed in, and netatlas's own log never holds
+// one. The real reader, Kubescape and alerts sources read a cluster whose one ClusterRoleBinding names a User, until the
+// cluster's page holds that binding.
+it("netatlas's own log holds no name of a subject that the cluster's bindings name, while its page holds the binding", async () => {
+  const certs = testCertificates();
+  const binding = {
+    metadata: { name: 'secret-readers', resourceVersion: '1' },
+    roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'view' },
+    subjects: [{ kind: 'User', apiGroup: 'rbac.authorization.k8s.io', name: SUBJECT }],
+  };
+  const server = await fakeApiServer(certs, { '/apis/rbac.authorization.k8s.io/v1/clusterrolebindings': [binding] });
+  const values = [
+    'clusters:',
+    '  - name: atlas-b',
+    `    server: ${server}`,
+    `    caData: ${Buffer.from(certs.ca).toString('base64')}`,
+    '    login:',
+    '      type: token',
+    `      tokenFile: ${secretFile('token', 'cluster-token-fixture\n')}`,
+    '',
+  ].join('\n');
+  const s = await prepared({ values });
+  s.m.start();
+  // start() gives no way to stop what it started: the registry's entry for atlas-b holds the reading, stopped before the
+  // fake API server closes, so nothing it does after the row is printed.
+  cleanups.push(() => (globalThis as Record<symbol, { clusters: Map<string, { reading?: { stop(): Promise<void> } }> } | undefined>)[Symbol.for('netatlas.registry')]?.clusters.get('atlas-b')?.reading?.stop());
+  const subjects = () => (s.views.snapshotOf(s.store(), 'atlas-b')?.resources?.rbac?.clusterRoleBindings ?? []).flatMap((b) => b.subjects.map((x) => `${x.kind} ${x.name}`));
+
+  await vi.waitFor(() => expect(subjects()).toStrictEqual([`User ${SUBJECT}`]), { timeout: 10_000 });
+
+  expect({ subjects: subjects(), printed: s.printed.filter((line) => line.includes(SUBJECT)) }).toStrictEqual({ subjects: [`User ${SUBJECT}`], printed: [] });
+}, 15_000);

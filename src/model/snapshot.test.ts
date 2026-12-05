@@ -11,9 +11,10 @@ import {
   parentRef,
   ROUTES_NOT_INSTALLED,
 } from './fixtures/exposure';
+import { rbacOf, role, roleBinding, sa } from './fixtures/rbac';
 import { SHOP, SHOP_LISTED } from './fixtures/shop';
 import { buildResources, ciliumSettingsOf } from './snapshot';
-import type { CiliumSettings, PodInfo } from './types';
+import { NO_RBAC, type CiliumSettings, type PodInfo } from './types';
 import type { DaemonSetInfo } from './workloads';
 
 /** Kubescape's node agent as its chart labels the DaemonSet, scheduled on 3 nodes and ready on 2. */
@@ -51,6 +52,7 @@ it("names each pod by its workload and finds the enforcer, Istio and Kubescape's
       networkPolicies: SHOP.networkPolicies,
       authorizationPolicies: SHOP.authorizationPolicies,
       readErrors: [],
+      rbac: NO_RBAC,
       istioSettings: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' },
       serviceEntries: [],
       sidecars: [],
@@ -81,6 +83,7 @@ it('leaves out pods that finished', () => {
     networkPolicies: [],
     authorizationPolicies: 'not-installed',
     readErrors: [],
+    rbac: NO_RBAC,
     istioSettings: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' },
     serviceEntries: 'not-installed',
     sidecars: 'not-installed',
@@ -112,6 +115,7 @@ it("the snapshot carries the EndpointSlices and each pod's addresses as read", (
     networkPolicies: [],
     authorizationPolicies: 'not-installed',
     readErrors: [],
+    rbac: NO_RBAC,
     istioSettings: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' },
     serviceEntries: 'not-installed',
     sidecars: 'not-installed',
@@ -165,6 +169,7 @@ it("the snapshot carries Cilium's policies and the state of its settings as read
     networkPolicies: [],
     authorizationPolicies: 'not-installed',
     readErrors: [],
+    rbac: NO_RBAC,
     istioSettings: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' },
     serviceEntries: 'not-installed',
     sidecars: 'not-installed',
@@ -197,6 +202,7 @@ it('the snapshot carries the Ingresses, IngressClasses, routes, Istio Gateways a
     networkPolicies: [],
     authorizationPolicies: [],
     readErrors: [],
+    rbac: NO_RBAC,
     istioSettings: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' },
     serviceEntries: [],
     sidecars: [],
@@ -403,3 +409,59 @@ it.each<[Record<string, string>, CiliumSettings]>([
   [{ 'allow-localhost': 'sometimes' }, { state: 'unparsable' }],
 ])("Cilium's settings from the ConfigMap data %j", (data, expected) =>
   expect(ciliumSettingsOf([{ namespace: 'kube-system', data }], [ciliumAgent('kube-system', [CONFIG_DIR])])).toStrictEqual(expected));
+
+// Roles and bindings are read by the source and passed to every page as read: the snapshot keeps the four lists whole.
+it('the snapshot carries the Roles, ClusterRoles and their bindings as read', () => {
+  const deployer = role('shop', 'deployer', [[['apps'], ['deployments'], ['create', 'patch']]]);
+  const r = buildResources({
+    namespaces: SHOP.namespaces,
+    pods: SHOP_LISTED.pods,
+    replicaSets: SHOP_LISTED.replicaSets,
+    jobs: [],
+    daemonSets: SHOP_LISTED.daemonSets,
+    networkPolicies: [],
+    authorizationPolicies: 'not-installed',
+    readErrors: [],
+    rbac: rbacOf(deployer, roleBinding('shop', 'deployer', deployer, [sa('shop', 'deployer')])),
+    istioSettings: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' },
+    serviceEntries: 'not-installed',
+    sidecars: 'not-installed',
+    meshConfig: { state: 'not-installed' },
+    services: [],
+    gateways: 'not-installed',
+    gatewayClasses: 'not-installed',
+    endpointSlices: [],
+    ciliumPolicies: 'not-installed',
+    ciliumSettings: { state: 'not-installed' },
+    ingresses: [],
+    ingressClasses: [],
+    routes: ROUTES_NOT_INSTALLED,
+    istioGateways: 'not-installed',
+    virtualServices: 'not-installed',
+  });
+
+  expect(r.rbac).toStrictEqual({
+    roles: [
+      {
+        kind: 'Role',
+        namespace: 'shop',
+        name: 'deployer',
+        rules: [{ apiGroups: ['apps'], resources: ['deployments'], verbs: ['create', 'patch'], resourceNames: [], nonResourceURLs: [] }],
+        platform: false,
+        cut: false,
+      },
+    ],
+    clusterRoles: [],
+    roleBindings: [
+      {
+        kind: 'RoleBinding',
+        namespace: 'shop',
+        name: 'deployer',
+        roleRef: { kind: 'Role', name: 'deployer' },
+        subjects: [{ kind: 'ServiceAccount', name: 'deployer', namespace: 'shop' }],
+        cut: false,
+      },
+    ],
+    clusterRoleBindings: [],
+  });
+});

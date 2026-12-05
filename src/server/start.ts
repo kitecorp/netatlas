@@ -21,6 +21,7 @@ import { loadRegistry, type ClusterConfig, type Login } from './registry';
 import { alertsSink } from './alerts';
 import { findingsSink } from './findings';
 import { detailsReader, registerDetails } from './findings-details';
+import { accessRules } from './krane-rules';
 import { createRunner } from './runner';
 import { clustersSecretPath, patchOwnSecret, serverPassword } from './session-deps';
 import { serverSettings } from './settings';
@@ -271,14 +272,16 @@ function listensOnLoopback(): void {
 }
 
 /**
- * Reads the settings and the registry, makes the store, starts each cluster, those added on the page from their records,
- * and makes the sign-in's password when netatlas makes it. A settings file or a registry it cannot read stops the server.
- * With login.type proxy, the address it listens on is checked first, before the registry or anything else is read, and
- * no password is made: there is none.
+ * Reads the settings, Krane's rules and the registry, makes the store, starts each cluster, those added on the page from
+ * their records, and makes the sign-in's password when netatlas makes it. A settings file, a rules file or a registry it
+ * cannot read stops the server. With login.type proxy, the address it listens on is checked first, before the rules, the
+ * registry or anything else is read, and no password is made: there is none.
  */
 export function start(): void {
   const settings = serverSettings();
   if (settings.login.type === 'proxy') listensOnLoopback();
+  // Read now, so a rules file that cannot be read stops the start instead of the first Access page.
+  accessRules();
   const registry = loadRegistry();
   const store = initStore(registry);
   const running: Running = { store, clusters: new Map() };

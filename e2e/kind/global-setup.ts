@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { chromium, type FullConfig } from '@playwright/test';
 import { signIn } from '../sign-in';
+import { deleteAccessObjects } from './access-objects';
 import { restoreCartAllow } from './editor';
 import { deleteExposureObjects } from './exposure-objects';
 import { ATLAS_A, ATLAS_B, kubectl } from './kube';
@@ -242,8 +243,9 @@ async function addAtlasB(config: FullConfig): Promise<void> {
 
 /**
  * Puts back, before the first journey, what a run stopped inside a journey leaves behind, so that a rerun
- * starts from the clusters as scripts/e2e/up.sh leaves them: the namespaces journeys 07, 08, 16 and 34 make in
- * atlas-b, which journey 01 would count, with journey 34's IngressClass, journeys 05's and 23's change to cart-allow in atlas-a and 23's in atlas-b,
+ * starts from the clusters as scripts/e2e/up.sh leaves them: the namespaces journeys 07, 08, 16, 34 and 36 make in
+ * atlas-b, which journey 01 would count, with journey 34's IngressClass and journey 36's ClusterRole and
+ * ClusterRoleBinding, which the Access page would list, journeys 05's and 23's change to cart-allow in atlas-a and 23's in atlas-b,
  * journey 09's Prometheus at zero replicas, journey 10's DENY policy in atlas-b's shop, which journey 01 would count
  * too, journey 15's Kubescape record netatlas cannot read, which journey 11 would see as recommender's
  * vulnerabilities, journey 35's stand-in for the node agent in atlas-b's kubescape, which journey 17 would see as a node
@@ -272,6 +274,8 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   for (const ns of JOURNEY_NAMESPACES) kubectl(ATLAS_B, 'delete', 'namespace', ns, '--ignore-not-found', '--wait=true', '--timeout=120s');
   // Journey 34's namespace, and its IngressClass, which is cluster-wide and so outlives the namespace.
   deleteExposureObjects();
+  // Journey 36's two namespaces, and its ClusterRole and ClusterRoleBinding, which outlive the namespaces too.
+  deleteAccessObjects();
   kubectl(ATLAS_B, '--namespace', 'shop', 'delete', 'authorizationpolicy', 'recommender-deny', '--ignore-not-found');
   kubectl(ATLAS_B, '--namespace', 'traffic', 'delete', 'networkpolicy', 'deployment-client', '--ignore-not-found');
   deleteUnreadable();

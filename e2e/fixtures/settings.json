@@ -14,5 +14,6 @@
   "addedDir": "../.generated/standalone/added",
   "refusedNamespaces": ["kube-system", "kube-public", "kube-node-lease", "netatlas-access", "default"],
   "hosts": ["t", "t.default.svc", "t.default.svc.cluster.local"],
-  "kubescapeNamespace": "kubescape"
+  "kubescapeNamespace": "kubescape",
+  "krane": { "customRules": "", "allowList": "" }
 }

@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
 import { POST as signInPOST } from '@/app/api/session/route';
+import { setupNote } from './added';
 import type { KubeAnswer, KubeRequester } from './kube-request';
 import type { ClusterConfig } from './registry';
 import { bodyOf, cookieOf, SETTINGS, signInRequest, tagOf, withSession } from './session.fixture';
@@ -320,7 +323,7 @@ const relabelled = (obj: unknown, labels: Record<string, string>): unknown => {
   return { ...o, metadata: { ...o.metadata, labels } };
 };
 /** The label an access release of the chart gives its objects, as Helm writes it. */
-const CHART_LABEL = { 'helm.sh/chart': 'netatlas-0.12.0' };
+const CHART_LABEL = { 'helm.sh/chart': 'netatlas-0.13.0' };
 
 // The account is bound by name only: netatlas reads an added cluster with that ServiceAccount's token, so the group of
 // an access release is never bound here. No token Secret: netatlas asks the cluster for a token that expires. viewer
@@ -410,7 +413,7 @@ it.each<[string, SetupObject, KubeAnswer, 'setup' | 'release', ReturnType<typeof
     {
       type: 'ok',
       status: 200,
-      body: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRole', metadata: { name: 'netatlas-writer', labels: { 'helm.sh/chart': 'netatlas-0.12.0' } }, rules: RULES.writer },
+      body: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRole', metadata: { name: 'netatlas-writer', labels: { 'helm.sh/chart': 'netatlas-0.13.0' } }, rules: RULES.writer },
     },
     'release',
     { action: 'use' },
@@ -1660,7 +1663,7 @@ it('a writer setup beside an access release with the writer role uses it, with n
 // two subjects. Beside it the setup reads that Role and its binding as it reads the release's other objects, and uses
 // them as they are; it makes nothing, so it does not ask whether the namespace is there.
 it("a writer setup beside an access release that made the log Role uses it and its binding, with no read of Kubescape's namespace", async () => {
-  const labels = { 'helm.sh/chart': 'netatlas-0.12.0' };
+  const labels = { 'helm.sh/chart': 'netatlas-0.13.0' };
   const cluster = fakeCluster({
     objects: {
       ...accessRelease({ reader: RULES.reader, writer: RULES.writer }),
@@ -2133,4 +2136,23 @@ it.each<[string, AddedRecord | null, unknown]>([
     contentType: 'application/merge-patch+json',
     answer: { type: 'ok', status: 200, body: { kind: 'Secret' } },
   });
+});
+
+/** One of the chart's four rules files as this release ships it, parsed as netatlas parses the ConfigMap's copy. */
+const chartRules = (file: string): unknown[] => parse(readFileSync(new URL(`../../charts/netatlas/files/${file}`, import.meta.url), 'utf8')) as unknown[];
+
+/**
+ * The rules hash a record that netatlas 0.12.0 made keeps: rulesHash of that release's four rules files, measured once
+ * on them. A record keeps the hash of the rules it was set up with, so a release whose rules differ asks for a new setup.
+ */
+const RULES_OF_0_12_0 = '7b3f4cd1db4e4fe9d674b885e54220e06ce5e22112ce7d6d01a5649c3bed2d47';
+
+// This release's reader rules read Roles, ClusterRoles and their bindings, which an account set up by 0.12.0 may not
+// read, so each cluster added on the page before is asked to be set up again, and then reads them.
+it("a cluster netatlas 0.12.0 set up is asked to be set up again, since this release's rules differ", () => {
+  const now = { rules: rulesHash(chartRules('reader-rules.yaml'), chartRules('writer-rules.yaml'), chartRules('renew-rules.yaml'), chartRules('log-rules.yaml')), mode: 'writer' } as const;
+
+  expect(setupNote('atlas-b', { ...RECORD, rules: RULES_OF_0_12_0, version: '0.12.0' }, now, undefined)).toBe(
+    "netatlas's access in atlas-b was set up by netatlas 0.12.0, and this release needs other rules. Set it up again: paste a kubeconfig for atlas-b.",
+  );
 });

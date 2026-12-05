@@ -8,6 +8,7 @@ import { clusterGraph, defaultHidden } from '../graph';
 import { observedModel, type ObservedWorkload } from '../observed';
 import { connectionsData, readProfile, type ConnectionsData } from '../profiles';
 import type { ClusterResources, ContainerPort, Labels, PodInfo } from '../types';
+import { NO_RBAC } from '../types';
 import starterFirst from './kubescape/containerprofiles.init.replicaset-starter-57578c9c4d-app-84c5-fa35.json';
 import starterRestarted from './kubescape/containerprofiles.init.replicaset-starter-9c6c4c578-app-7c78-79a0.json';
 import meshClientProxy from './kubescape/containerprofiles.mesh.replicaset-client-76b88bfdfd-istio-proxy-7b58-0e7d.json';
@@ -261,6 +262,7 @@ export function trafficResources(hashes: Hashes = {}): ClusterResources {
     routes: ROUTES_NOT_INSTALLED,
     istioGateways: [],
     virtualServices: [],
+    rbac: NO_RBAC,
   };
 }
 

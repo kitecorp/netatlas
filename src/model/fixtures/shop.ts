@@ -3,6 +3,7 @@
 // postgres. Every egress side also reaches kube-dns.
 import { compareText, refOf } from '../classes';
 import { evaluateAuthorizationPolicies } from '../istio';
+import { NO_RBAC } from '../types';
 import type {
   AuthorizationPolicyObject,
   AuthorizationPolicySpec,
@@ -165,6 +166,8 @@ export const SHOP: ClusterResources = {
   routes: ROUTES_NOT_INSTALLED,
   istioGateways: [],
   virtualServices: [],
+  // Only Access reads Roles and bindings: the shop holds none, and src/model/fixtures/rbac.ts adds them.
+  rbac: NO_RBAC,
 };
 
 /**

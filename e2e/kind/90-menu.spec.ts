@@ -3,7 +3,7 @@ import { boxOf, clusterPicker, clusterSummary, menuButton, near, PHONE, phoneMen
 import { drawer, layoutCookie, pageWidths, WIDE } from './map';
 import { columnPlace, expectViewIcons, sidesInWindow, signOut, VIEWS, viewsColumn, whereInWindow } from './views-menu';
 
-// The menu folds away to give the page the window: to a rail of the nine views' icons on a wide window, and on a phone
+// The menu folds away to give the page the window: to a rail of the ten views' icons on a wide window, and on a phone
 // to a bar above the page with netatlas's mark, the cluster and a Menu disclosure, which opens every page by name under
 // the bar, with or without the page's scripts. On a wide window the browser keeps the fold in the layout cookie, so it
 // holds on every page and after a reload; a phone keeps nothing, and starts every page with its list folded. Each test
@@ -22,7 +22,7 @@ const LARGE_PHONE = { width: 430, height: 932 };
 const PHONES = [SMALL_PHONE, PHONE, LARGE_PHONE];
 
 /** Where each view's link opens from atlas-b's Policy map, in the order of `VIEWS`. */
-const PATHS = ['/', '/workloads/atlas-b', '/map/atlas-b', '/policies/atlas-b', '/traffic/atlas-b', '/outbound/atlas-b', '/exposure/atlas-b', '/findings/atlas-b', '/alerts/atlas-b'];
+const PATHS = ['/', '/workloads/atlas-b', '/map/atlas-b', '/policies/atlas-b', '/traffic/atlas-b', '/outbound/atlas-b', '/exposure/atlas-b', '/findings/atlas-b', '/alerts/atlas-b', '/access/atlas-b'];
 
 const atBy = (s: { readonly width: number; readonly height: number }) => `${s.width} by ${s.height}`;
 
@@ -71,7 +71,7 @@ async function openList(page: Page): Promise<void> {
   await expect(phoneMenu(page)).toHaveAttribute('title', 'Hide the menu');
 }
 
-test('the Menu button folds the menu to a rail of the nine views from the keyboard, and brings it back', async ({ page }) => {
+test('the Menu button folds the menu to a rail of the ten views from the keyboard, and brings it back', async ({ page }) => {
   await page.setViewportSize(WIDE);
   await page.goto('/map/atlas-b');
   const menu = menuButton(page);
@@ -105,7 +105,7 @@ test('the Menu button folds the menu to a rail of the nine views from the keyboa
   await expect(menu).toHaveAttribute('title', 'Hide the menu');
 });
 
-// The rail holds the nine views and Sign out in one column a laptop window shows whole, so Sign out is in view at a
+// The rail holds the ten views and Sign out in one column a laptop window shows whole, so Sign out is in view at a
 // page's top without a scroll of the page or of the rail. atlas-b's Traffic page is longer than the window.
 test('at 1440 by 900 the folded menu shows Sign out inside the window, with the page at its top', async ({ page }) => {
   await page.setViewportSize(WIDE);
@@ -131,7 +131,7 @@ test('a folded menu stays folded on the next page and after a reload', async ({ 
   await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
 });
 
-// The bar holds no view: nine do not fit 360 px at a finger's size beside the cluster picker and Menu. It keeps the
+// The bar holds no view: ten do not fit 360 px at a finger's size beside the cluster picker and Menu. It keeps the
 // mark, the cluster's name, cut where it is long, and Menu at the row's end; Menu says its word, since a phone has no
 // tooltip to read. Only one Menu is drawn at a width, so the wide window's button is not there to be found.
 for (const size of PHONES) {
@@ -181,7 +181,7 @@ for (const size of PHONES) {
     await expect(menu).toHaveAttribute('title', 'Hide the menu');
     // Each view by its icon and its name, in the column's order.
     await expectViewIcons(page);
-    await expect.poll(() => currentMarks(page)).toStrictEqual([null, null, 'page', null, null, null, null, null, null]);
+    await expect.poll(() => currentMarks(page)).toStrictEqual([null, null, 'page', null, null, null, null, null, null, null]);
     for (const label of ['Network', 'Security']) await expect(viewsColumn(page).getByText(label, { exact: true })).toBeVisible();
     await expect
       .poll(async () => {

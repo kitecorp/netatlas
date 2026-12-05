@@ -17,7 +17,7 @@ flowchart TB
     end
 
     you -->|"signs in, opens the views,<br/>gets live updates"| netatlas
-    netatlas -->|"reads policies,<br/>workloads, findings,<br/>connections and alerts"| apiA
+    netatlas -->|"reads policies,<br/>workloads, findings,<br/>connections, alerts<br/>and Roles and bindings"| apiA
     netatlas -->|"reads Istio's<br/>call rates"| promA
     ksA -->|"publishes its findings as<br/>Kubernetes resources"| apiA
     netatlas -->|"the same reads, alerts<br/>included, in every other<br/>cluster you add or list,<br/>with its own token there,<br/>which it renews, a token<br/>you list or an EKS login"| apiB

@@ -1,7 +1,7 @@
 import { workloadHref, type WorkloadRow, type WorkloadsView } from '@/model/workloads-page';
 
 /** The table's columns; a namespace's row spans them all. */
-const COLUMNS = 9;
+const COLUMNS = 10;
 
 /** A column name, with the line that says how its cells read under it. */
 function Head({ name, line, num = false }: { name: string; line?: string; num?: boolean }) {
@@ -47,6 +47,8 @@ function Row({ cluster, row }: { cluster: string; row: WorkloadRow }) {
       </th>
       <td>{row.kind}</td>
       <td className="num">{row.pods}</td>
+      {/* The accounts the pods run as, by name: the namespace is the row's group's. */}
+      <td className="mono">{row.runsAs}</td>
       <td>
         <PoliciesCell lines={row.policies} openLine={row.openLine} />
       </td>
@@ -87,6 +89,7 @@ export function WorkloadsTable({ cluster, view }: WorkloadsTableProps) {
             <Head name="Kind" />
             {/* Right-aligned over its numbers, which are. */}
             <Head name="Pods" num />
+            <Head name="Runs as" />
             <Head name="Policies" />
             {/* Left-aligned, unlike Pods: the lines under each count read from where the count starts. */}
             <Head name="Ways in" />

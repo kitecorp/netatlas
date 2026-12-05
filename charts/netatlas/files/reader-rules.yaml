@@ -40,6 +40,11 @@
 - apiGroups: [networking.k8s.io]
   resources: [ingressclasses, ingresses, networkpolicies]
   verbs: [get, list, watch]
+# Roles, ClusterRoles and their bindings say who may do what. They hold no secret; they name users and groups, which
+# the Access page shows to whoever signed in and netatlas never writes to its own log.
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [clusterrolebindings, clusterroles, rolebindings, roles]
+  verbs: [get, list, watch]
 - apiGroups: [security.istio.io]
   resources: [authorizationpolicies]
   verbs: [get, list, watch]

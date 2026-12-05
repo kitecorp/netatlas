@@ -39,7 +39,23 @@ export const SETTINGS: Settings = {
   refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
   hosts: ['t', 't.default.svc', 't.default.svc.cluster.local', 'netatlas.example.com'],
   kubescapeNamespace: 'kubescape',
+  krane: { customRules: null, allowList: { global: {}, common: {}, cluster: {} } },
 };
+
+/** krane.customRules and krane.allowList as settings.json holds them: the chart writes each value's text as given. */
+export interface KraneTexts {
+  readonly customRules: string;
+  readonly allowList: string;
+}
+
+/** Krane's two values as the chart writes them when neither is given: two empty texts, no custom rule and no name allowed. */
+export const NO_KRANE_TEXTS: KraneTexts = { customRules: '', allowList: '' };
+
+/**
+ * `settings` as settings.json holds them, with `krane` as its texts: the server parses the texts when it reads the file,
+ * so the settings it gives back hold what they parse to, which SETTINGS shows for two empty texts.
+ */
+export const writtenSettings = (settings: object, krane: KraneTexts = NO_KRANE_TEXTS): object => ({ ...settings, krane });
 
 /** A password netatlas takes, made for each run and never written in the repository: 16 characters. */
 export const madePassword = (): string => randomBytes(12).toString('base64url');
@@ -56,14 +72,15 @@ export function settingsHolding(text: string | null, changes: Partial<Pick<Passw
  * Points NETATLAS_SETTINGS_FILE at a settings.json beside a password file holding a password made now, as the pod
  * mounts both. The login's makesPassword is false and its password's Secret is t-login-values, as the chart renders
  * them for login.password, so nothing asks an API server for one; `changes` replace any field, the whole login
- * included. `change` writes another password into the file, as the kubelet does when the Secret changes.
+ * included; `krane` gives Krane's two values as the texts the chart writes, which the file holds in place of a parsed
+ * `krane` of `changes`. `change` writes another password into the file, as the kubelet does when the Secret changes.
  */
-export function serverSettingsFile(changes: Partial<Settings> = {}): { password(): string; change(next: string): void } {
+export function serverSettingsFile(changes: Partial<Settings> = {}, krane: KraneTexts = NO_KRANE_TEXTS): { password(): string; change(next: string): void } {
   let current = madePassword();
   const passwordFile = secretFile('password', current);
   const settingsFile = join(dirname(passwordFile), 'settings.json');
   const login: PasswordLogin = { ...PASSWORD_LOGIN, makesPassword: false, passwordSecret: 't-login-values', passwordFile };
-  writeFileSync(settingsFile, JSON.stringify({ ...SETTINGS, login, ...changes }));
+  writeFileSync(settingsFile, JSON.stringify(writtenSettings({ ...SETTINGS, login, ...changes }, krane)));
   vi.stubEnv('NETATLAS_SETTINGS_FILE', settingsFile);
   return {
     password: () => current,

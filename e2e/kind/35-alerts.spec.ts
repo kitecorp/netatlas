@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { boxOf, dropdownSummary, PHONE } from './frame';
+import { boxOf, choose, dropdownSummary, PHONE, search } from './frame';
 import { pageWidths, WIDE } from './map';
 import { deleteStandIn, makeStandIn, makeStandInRules, QUIET_LINES, replaceStandInLines, runningPod, STAND_IN_MS, standInLines } from './node-agent-stand-in';
 import { cellsOf, columnTexts, escaped, linesOf, rowCells } from './tables';
@@ -84,8 +84,8 @@ const expectWorkloads = (page: Page, expected: readonly string[], timeout?: numb
 /** The table of one cluster's workloads, as journey 31 reads it. */
 const workloads = (page: Page, cluster: string) => page.getByRole('region', { name: `Workloads of ${cluster}`, exact: true });
 
-/** A workload's Alerts cell: after its name, Kind, Pods, Policies, Ways in, Vulnerabilities and Failed controls. */
-const alertsCell = (page: Page, name: string) => rowCells(workloads(page, 'atlas-b'), name).nth(7);
+/** A workload's Alerts cell: after its name, Kind, Pods, Runs as, Policies, Ways in, Vulnerabilities and Failed controls. */
+const alertsCell = (page: Page, name: string) => rowCells(workloads(page, 'atlas-b'), name).nth(8);
 
 /** The workload the Workloads table lists by that name, once or not at all. A namespace's group row links nowhere. */
 const listed = (page: Page, name: string) =>
@@ -93,15 +93,6 @@ const listed = (page: Page, name: string) =>
     .getByRole('rowheader')
     .filter({ has: page.getByRole('link') })
     .filter({ hasText: new RegExp(`^${escaped(name)}$`) });
-
-/** A dropdown of the filters: its summary while nothing is chosen, and the group of its choices, named by its legend. */
-async function choose(page: Page, legend: string, choice: string): Promise<void> {
-  await dropdownSummary(page, new RegExp(`^${legend}: any$`)).click();
-  await page.getByRole('group', { name: legend, exact: true }).getByRole('radio', { name: choice, exact: true }).check();
-}
-
-/** The page's own search, apart from the search in the header. */
-const search = (page: Page) => page.getByRole('main').getByRole('searchbox', { name: 'Search', exact: true });
 
 /** atlas-b's Alerts page once it lists the stand-in's four alerts, newest first: what every test after they are read starts from. */
 async function openAlerts(page: Page): Promise<void> {
