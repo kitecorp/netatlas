@@ -612,6 +612,9 @@ export const linesDropdown = (page: Page) => linesSummary(page).locator('xpath=a
 export const linesGroup = (page: Page) => page.getByRole('group', { name: 'Lines', exact: true });
 
 /** One kind of line's checkbox in the Lines dropdown, by its name. */
+/** The page's drawer, on either map, which says by `data-drawer` whether it is open. */
+export const drawer = (page: Page) => page.locator('[data-drawer]');
+
 export const lineCheckbox = (page: Page, name: string) => linesGroup(page).getByRole('checkbox', { name, exact: true });
 
 /** Opens the Lines dropdown with a press on its summary, as a person does, and waits until it is open. */

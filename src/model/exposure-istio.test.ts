@@ -1,0 +1,1415 @@
+import { describe, expect, it } from 'vitest';
+import { linesTo, waysIn, waysInCount, waysInText } from './exposure';
+import { istioRouteWaysIn } from './exposure-istio';
+import type { WayIn } from './exposure-types';
+import {
+  behindOf,
+  exposureResources,
+  gatewayOf,
+  hostBehindOf,
+  ingressClassOf,
+  ingressOf,
+  ingressPath,
+  ingressRule,
+  ingressService,
+  istioGatewayOf,
+  istioServer,
+  listenerOf,
+  refused,
+  servicePort,
+  serviceOf,
+  sliceOf,
+  virtualServiceOf,
+  vsDestination,
+  vsMatch,
+  vsRoute,
+  wayIn,
+  waysIn as waysOf,
+  waysWhoseHostsDiffer,
+  workloadPod,
+} from './fixtures/exposure';
+import {
+  INGRESS_LB_LINE,
+  SHOP_WORKLOADS,
+  STOREFRONT_WAY,
+  httpServer,
+  ingressGatewayLb,
+  ingressGatewayPod,
+  istioShop,
+  manyRulesVs,
+  numberedHosts,
+  portTo,
+  prefixMatch,
+  publicIstioGateway,
+  rulesVs,
+  shopPodsWith,
+  shopServicesWith,
+  storefrontVs,
+  storefrontWith,
+} from './fixtures/exposure-istio-cases';
+import { ISTIO_GATEWAY_CLASS, pickWay, running, together, wayById } from './fixtures/exposure-routes';
+import { serviceEntryOf } from './fixtures/shop';
+import type { ClusterResources, IngressInfo, IstioGatewayInfo, IstioServer, MeshSettings, PodInfo, ServiceInfo, VirtualServiceInfo, VsMatch, VsRoute } from './types';
+
+// A VirtualService bound to an Istio Gateway is followed as Istio 1.32's Gateway and VirtualService references define
+// it: the gateway pods the Gateway selects, the servers whose hosts and ports take the VirtualService's routes, the first
+// matching rule, and the Services its destinations name. What reaches those gateway pods from outside the cluster is a
+// load balancer, node port, external IP, host port or host network, so the address of such a route is theirs. Where
+// Istio leaves a case open (two VirtualServices on one host, a subset, a match on the caller), netatlas says what it
+// cannot tell instead of naming a workload as certain.
+
+// No row calling it directly holds an Ingress or a Gateway route to the gateway pods, so the ways already worked out are none.
+const ways = (r: ClusterResources): readonly WayIn[] => istioRouteWaysIn(r, 'cluster.local', []);
+
+const prefix = (value: string) => vsMatch({ uri: { kind: 'prefix', value } });
+
+describe('istioRouteWaysIn: the examples of Istio\'s Gateway reference', () => {
+  const CONFIG = 'some-config-namespace';
+
+  /** The pod of the reference's gateway controller, a router proxy labelled `app: my-gateway-controller`. */
+  const CONTROLLER_POD = workloadPod(CONFIG, 'my-gateway-controller', { proxyRole: 'router' });
+
+  /** The LoadBalancer Service in front of the controller's pods, at 203.0.113.15, on the reference's ports. */
+  const MY_GATEWAY_SERVICE = serviceOf(CONFIG, 'my-gateway', { app: 'my-gateway-controller' }, {
+    type: 'LoadBalancer',
+    ports: [80, 443, 9443, 9080].map((port) => servicePort(port, { targetPort: port })),
+    loadBalancerIngress: ['203.0.113.15'],
+  });
+
+  const REVIEWS: Pick<ClusterResources, 'services' | 'pods'> = {
+    services: [serviceOf('prod', 'reviews', { app: 'reviews' }), serviceOf('qa', 'reviews', { app: 'reviews' })],
+    pods: [workloadPod('prod', 'reviews-v1', { labels: { app: 'reviews' } }), workloadPod('qa', 'reviews-v2', { labels: { app: 'reviews' } })],
+  };
+
+  /** The reference's Gateway my-gateway, selecting the controller's pods, with these servers. */
+  const myGateway = (servers: readonly IstioServer[]): IstioGatewayInfo => istioGatewayOf(CONFIG, 'my-gateway', servers, { selector: { app: 'my-gateway-controller' } });
+
+  const REFERENCE_SERVERS = [
+    istioServer(80, 'HTTP', ['uk.bookinfo.com', 'eu.bookinfo.com'], { httpsRedirect: true }),
+    istioServer(443, 'HTTPS', ['uk.bookinfo.com', 'eu.bookinfo.com'], { tlsMode: 'SIMPLE' }),
+    istioServer(9443, 'HTTPS', ['bookinfo-namespace/*.bookinfo.com'], { tlsMode: 'SIMPLE' }),
+    istioServer(9080, 'HTTP', ['*']),
+    istioServer(2379, 'MONGO', ['*']),
+  ];
+
+  /** The reference's cluster: the controller, its Service, the reviews Services, the Gateway with these servers, and these VirtualServices. */
+  const reference = (virtualServices: readonly VirtualServiceInfo[], servers: readonly IstioServer[] = REFERENCE_SERVERS, over: Partial<ClusterResources> = {}): ClusterResources => {
+    const apps = together(REVIEWS, { services: [MY_GATEWAY_SERVICE], pods: [CONTROLLER_POD] });
+    return exposureResources({ ...apps, istioGateways: [myGateway(servers)], virtualServices, ...over });
+  };
+
+  it('follows bookinfo-rule through the Gateway my-gateway to both reviews workloads', () => {
+    const bookinfoRule = virtualServiceOf(
+      'bookinfo-namespace',
+      'bookinfo-rule',
+      ['reviews.prod.svc.cluster.local', 'uk.bookinfo.com', 'eu.bookinfo.com'],
+      ['some-config-namespace/my-gateway', 'mesh'],
+      {
+        http: [
+          vsRoute([vsDestination('reviews.qa.svc.cluster.local', 7777)], [vsMatch({ others: ['headers'] })]),
+          vsRoute([vsDestination('reviews.prod.svc.cluster.local', 9080, { weight: 80 }), vsDestination('reviews.qa.svc.cluster.local', undefined, { weight: 20 })], [prefix('/reviews/')]),
+        ],
+      },
+    );
+    expect(ways(reference([bookinfoRule]))).toStrictEqual([
+      wayIn(
+        {
+          kind: 'istio-route',
+          id: 'istio-route/bookinfo-namespace/bookinfo-rule/some-config-namespace/my-gateway',
+          namespace: 'bookinfo-namespace',
+          object: 'VirtualService bookinfo-namespace / bookinfo-rule on Gateway some-config-namespace / my-gateway',
+        },
+        {
+          address: ['203.0.113.15, public address, through Service some-config-namespace / my-gateway'],
+          ports: ['HTTPS 443', 'HTTPS 9443', 'HTTP 9080'],
+          hosts: [
+            'uk.bookinfo.com/, only some requests (headers)',
+            'eu.bookinfo.com/, only some requests (headers)',
+            'uk.bookinfo.com/reviews/',
+            'eu.bookinfo.com/reviews/',
+            'reviews.prod.svc.cluster.local/, only some requests (headers)',
+            'reviews.prod.svc.cluster.local/reviews/',
+          ],
+          hostsBehind: [
+            hostBehindOf('uk.bookinfo.com/, only some requests (headers)', behindOf('qa/Deployment/reviews-v2')),
+            hostBehindOf('eu.bookinfo.com/, only some requests (headers)', behindOf('qa/Deployment/reviews-v2')),
+            hostBehindOf('uk.bookinfo.com/reviews/', behindOf('prod/Deployment/reviews-v1'), behindOf('qa/Deployment/reviews-v2')),
+            hostBehindOf('eu.bookinfo.com/reviews/', behindOf('prod/Deployment/reviews-v1'), behindOf('qa/Deployment/reviews-v2')),
+            hostBehindOf('reviews.prod.svc.cluster.local/, only some requests (headers)', behindOf('qa/Deployment/reviews-v2')),
+            hostBehindOf('reviews.prod.svc.cluster.local/reviews/', behindOf('prod/Deployment/reviews-v1'), behindOf('qa/Deployment/reviews-v2')),
+          ],
+          from: ['any address'],
+          behind: [behindOf('prod/Deployment/reviews-v1'), behindOf('qa/Deployment/reviews-v2')],
+          notes: ['no workload on port 80: Gateway some-config-namespace / my-gateway redirects every request there to HTTPS.'],
+          opens: true,
+        },
+      ),
+    ]);
+  });
+
+  it('opens nothing for bookinfo-mongo, whose route takes a port the Gateway does not serve', () => {
+    const bookinfoMongo = virtualServiceOf('bookinfo-namespace', 'bookinfo-mongo', ['mongosvr.prod.svc.cluster.local'], ['some-config-namespace/my-gateway'], {
+      tcp: [vsRoute([vsDestination('mongo.prod.svc.cluster.local', 5555)], [vsMatch({ port: 27017 })])],
+    });
+    const way = wayById(ways(reference([bookinfoMongo])), 'istio-route/bookinfo-namespace/bookinfo-mongo/some-config-namespace/my-gateway');
+    expect(pickWay(way, 'opens', 'address', 'notes')).toStrictEqual({
+      opens: false,
+      address: ['not in use'],
+      notes: ['None of its routes matches a port of Gateway some-config-namespace / my-gateway.'],
+    });
+  });
+
+  describe('a server host that names a namespace', () => {
+    /** A VirtualService of ns2 for foo.bar.com on my-gateway, sending every request to the Service ns2/foo. */
+    const FOO = virtualServiceOf('ns2', 'foo', ['foo.bar.com'], ['some-config-namespace/my-gateway'], { http: [vsRoute([vsDestination('foo')])] });
+    const fooWay = (hosts: readonly string[]) => {
+      const r = reference([FOO], [istioServer(80, 'HTTP', hosts)]);
+      const withFoo = { ...r, ...together(r, running('ns2', 'foo')) };
+      return wayById(ways(withFoo), 'istio-route/ns2/foo/some-config-namespace/my-gateway');
+    };
+
+    it('takes none of the hosts of a VirtualService of another namespace', () => {
+      expect(pickWay(fooWay(['ns1/*']), 'opens', 'address', 'notes')).toStrictEqual({
+        opens: false,
+        address: ['not in use'],
+        notes: ['Gateway some-config-namespace / my-gateway takes none of its hosts.'],
+      });
+    });
+
+    it('takes the host of a VirtualService of the namespace it names', () => {
+      expect(fooWay(['ns2/foo.bar.com']).opens).toBe(true);
+    });
+  });
+});
+
+describe('istioRouteWaysIn', () => {
+  /** The ingress gateway's pod in istio-ingress, a router proxy labelled as Istio's ingress gateway chart labels it. */
+  const INGRESS_POD = workloadPod('istio-ingress', 'istio-ingressgateway', { labels: { app: 'istio-ingressgateway', istio: 'ingressgateway' }, proxyRole: 'router' });
+
+  /** The LoadBalancer Service of the ingress gateway at 198.51.100.7, port 80 to the pods' port 80, and `over` over that. */
+  const ingressGatewayService = (over: Partial<ServiceInfo> = {}): ServiceInfo =>
+    serviceOf('istio-ingress', 'istio-ingressgateway', { istio: 'ingressgateway' }, {
+      type: 'LoadBalancer',
+      ports: [servicePort(80, { targetPort: 80 })],
+      loadBalancerIngress: ['198.51.100.7'],
+      ...over,
+    });
+
+  /** The Istio Gateway istio-ingress/public with these servers, by default HTTP on port 80 for shop.example.com. */
+  const publicGateway = (servers: readonly IstioServer[] = [istioServer(80, 'HTTP', ['shop.example.com'])], over: Partial<IstioGatewayInfo> = {}): IstioGatewayInfo =>
+    istioGatewayOf('istio-ingress', 'public', servers, over);
+
+  const SHOP = running('shop', 'frontend', 'frontend-v2', 'cart');
+
+  /** A cluster with the ingress gateway, its Service, the Gateway istio-ingress/public, the Services of shop, these VirtualServices, and `over` over that. */
+  const shop = (virtualServices: readonly VirtualServiceInfo[], over: Partial<ClusterResources> = {}): ClusterResources =>
+    exposureResources({
+      services: [ingressGatewayService(), ...SHOP.services],
+      pods: [INGRESS_POD, ...SHOP.pods],
+      istioGateways: [publicGateway()],
+      virtualServices,
+      ...over,
+    });
+
+  /** The VirtualService shop/storefront for shop.example.com on istio-ingress/public, sending every request to frontend, and `over` over that. */
+  const storefront = (over: Partial<VirtualServiceInfo> = {}): VirtualServiceInfo =>
+    virtualServiceOf('shop', 'storefront', ['shop.example.com'], ['istio-ingress/public'], { http: [vsRoute([vsDestination('frontend')])], ...over });
+
+  /** The storefront with these http routes. */
+  const storefrontRoutes = (...http: readonly VsRoute[]): VirtualServiceInfo => storefront({ http });
+
+  const STOREFRONT_ID = 'istio-route/shop/storefront/istio-ingress/public';
+  const storefrontWay = (r: ClusterResources) => wayById(ways(r), STOREFRONT_ID);
+
+  describe('exportTo', () => {
+    const NOT_EXPORTED = {
+      opens: false,
+      address: ['not in use'],
+      notes: ['Gateway istio-ingress / public does not use it: it is not exported to istio-ingress.'],
+      behind: [],
+    };
+
+    it('opens nothing for a VirtualService exported only to its own namespace, away from the gateway pods', () => {
+      expect(pickWay(storefrontWay(shop([storefront({ exportTo: ['.'] })])), 'opens', 'address', 'notes', 'behind')).toStrictEqual(NOT_EXPORTED);
+    });
+
+    it("opens nothing for a VirtualService the mesh config's default exports only to its own namespace", () => {
+      const r = shop([storefront()], { meshConfig: { state: 'found', outbound: 'unset', defaultVirtualServiceExportTo: ['.'] } });
+      expect(pickWay(storefrontWay(r), 'opens', 'address', 'notes', 'behind')).toStrictEqual(NOT_EXPORTED);
+    });
+
+    // Any address beside a way that opens nothing would say more than netatlas knows.
+    it('names nobody under Who may connect for a VirtualService the gateway pods do not use', () => {
+      expect(pickWay(storefrontWay(shop([storefront({ exportTo: ['.'] })])), 'opens', 'from')).toStrictEqual({ opens: false, from: [] });
+    });
+
+    // Without the mesh config netatlas does not know the defaults, which could hide the VirtualService from the gateway,
+    // and the Service frontend, which carries no exportTo annotation, from the gateway pods.
+    it.each<[string, Exclude<MeshSettings['state'], 'found' | 'not-installed'>, string]>([
+      ['is missing', 'missing', 'the ConfigMap istio is missing'],
+      ['may not be read', 'forbidden', "netatlas's role may not read the ConfigMap istio"],
+      ['is not valid YAML', 'unparsable', 'the mesh config is not valid YAML'],
+    ])('is not sure of a VirtualService with no exportTo of its own where the mesh config %s', (_case, state, reason) => {
+      expect(pickWay(storefrontWay(shop([storefront()], { meshConfig: { state } })), 'opens', 'behind', 'notes')).toStrictEqual({
+        opens: true,
+        behind: [behindOf('shop/Deployment/frontend', false)],
+        notes: [`cannot tell whether Gateway istio-ingress / public uses it: ${reason}.`, `Service shop / frontend: cannot tell whether the gateway sends to it: ${reason}.`],
+      });
+    });
+
+    it('is sure of a VirtualService and a Service that each name their own exportTo where the mesh config may not be read', () => {
+      const services = [ingressGatewayService(), serviceOf('shop', 'frontend', { app: 'frontend' }, { exportTo: ['*'] })];
+      expect(pickWay(storefrontWay(shop([storefront({ exportTo: ['*'] })], { services, meshConfig: { state: 'forbidden' } })), 'opens', 'behind', 'notes')).toStrictEqual({
+        opens: true,
+        behind: [behindOf('shop/Deployment/frontend')],
+        notes: [],
+      });
+    });
+  });
+
+  // A kind netatlas may not read is never read as none: the way stays listed, and says what could not be read.
+  describe('what netatlas may not read', () => {
+    /** The notes of a way that say what was not read, or that state as certain what an unread kind could change. */
+    const notesOn = (way: WayIn, ...words: readonly string[]) => way.notes.filter((n) => n.startsWith("cannot tell: netatlas's role") || words.some((w) => n.includes(w)));
+
+    it('cannot tell which gateway pods a Gateway selects where netatlas may not read Pods', () => {
+      const way = storefrontWay(shop([storefront()], { pods: [], readErrors: refused('pods') }));
+      expect({ ...pickWay(way, 'opens', 'address', 'anyWorkload'), notes: notesOn(way, 'selects no gateway pod') }).toStrictEqual({
+        opens: true,
+        address: ['cannot tell'],
+        anyWorkload: true,
+        notes: ["cannot tell: netatlas's role may not read Pods"],
+      });
+    });
+
+    it('cannot tell what leads to the gateway pods where netatlas may not read Services', () => {
+      const way = storefrontWay(shop([storefront()], { services: [], readErrors: refused('services') }));
+      expect({ ...pickWay(way, 'opens', 'address', 'anyWorkload'), notes: notesOn(way, 'No load balancer') }).toStrictEqual({
+        opens: true,
+        address: ['cannot tell'],
+        anyWorkload: true,
+        notes: ["cannot tell: netatlas's role may not read Services"],
+      });
+    });
+
+    // The name could be a Gateway of the Gateway API that netatlas could not see.
+    it('cannot tell what a VirtualService is bound to where no Istio Gateway has the name and netatlas may not read Gateways', () => {
+      const way = wayById(ways(shop([storefront({ gateways: ['public'] })], { gateways: [], readErrors: refused('gateways') })), 'istio-route/shop/storefront/shop/public');
+      expect({ ...pickWay(way, 'opens', 'address'), notes: notesOn(way, 'does not exist') }).toStrictEqual({
+        opens: true,
+        address: ['cannot tell'],
+        notes: ["cannot tell: netatlas's role may not read Gateways"],
+      });
+    });
+  });
+
+  it('opens nothing for a VirtualService bound to a Gateway that does not exist', () => {
+    const way = wayById(ways(shop([storefront({ gateways: ['public'] })])), 'istio-route/shop/storefront/shop/public');
+    expect(pickWay(way, 'opens', 'address', 'notes')).toStrictEqual({ opens: false, address: ['not in use'], notes: ['Gateway shop / public does not exist.'] });
+  });
+
+  // A VirtualService that names no gateway applies to the sidecars of the mesh only, which is no way in.
+  it('gives no way in for a VirtualService that names no gateway', () => {
+    expect(ways(shop([storefront({ gateways: [] })]))).toStrictEqual([]);
+  });
+
+  it('takes none of the hosts of a VirtualService of another namespace where the server names the Gateway\'s own', () => {
+    const r = shop([storefront()], { istioGateways: [publicGateway([istioServer(80, 'HTTP', ['./shop.example.com'])])] });
+    expect(pickWay(storefrontWay(r), 'opens', 'address', 'notes')).toStrictEqual({
+      opens: false,
+      address: ['not in use'],
+      notes: ['Gateway istio-ingress / public takes none of its hosts.'],
+    });
+  });
+
+  describe('destinations', () => {
+    it('reads a destination with no dot as a Service of the VirtualService\'s namespace', () => {
+      expect(storefrontWay(shop([storefront()])).behind).toStrictEqual([behindOf('shop/Deployment/frontend')]);
+    });
+
+    it('says a host that is no Service or ServiceEntry host leads to no workload', () => {
+      const way = storefrontWay(shop([storefrontRoutes(vsRoute([vsDestination('frontend.shop')]))]));
+      expect(way.notes).toStrictEqual(['no workload for frontend.shop: it is no Service or ServiceEntry host, and Istio drops what it sends there.']);
+    });
+
+    it('cannot tell where a host of a ServiceEntry leads', () => {
+      const r = shop([storefrontRoutes(vsRoute([vsDestination('api.partner.example')]))], { serviceEntries: [serviceEntryOf('shop', 'partner', { hosts: ['api.partner.example'] })] });
+      expect(pickWay(storefrontWay(r), 'notes', 'anyWorkload')).toStrictEqual({
+        notes: ['cannot tell: api.partner.example is a host of ServiceEntry shop / partner, which netatlas does not follow to a workload'],
+        anyWorkload: true,
+      });
+    });
+
+    // A subset picks pods by the labels a DestinationRule gives it, and netatlas reads no DestinationRule.
+    it('is not sure which pods a destination with a subset reaches', () => {
+      const route = vsRoute([vsDestination('reviews.prod.svc.cluster.local', undefined, { subset: 'v1' })]);
+      const base = shop([storefrontRoutes(route)]);
+      const reviews = { services: [serviceOf('prod', 'reviews', { app: 'reviews' })], pods: [workloadPod('prod', 'reviews-v1', { labels: { app: 'reviews' } })] };
+      const r = { ...base, ...together(base, reviews) };
+      expect(pickWay(storefrontWay(r), 'behind', 'notes')).toStrictEqual({
+        behind: [behindOf('prod/Deployment/reviews-v1', false)],
+        notes: ['Service prod / reviews: cannot tell which of its pods: the route names subset v1, which a DestinationRule defines and netatlas does not read.'],
+      });
+    });
+
+    describe("a Service's exportTo annotation", () => {
+      const withFrontendExportedTo = (exportTo: readonly string[]) =>
+        shop([storefront()], { services: [ingressGatewayService(), serviceOf('shop', 'frontend', { app: 'frontend' }, { exportTo })] });
+
+      it('is not sure of a Service the annotation does not export to the gateway pods', () => {
+        expect(pickWay(storefrontWay(withFrontendExportedTo(['.'])), 'behind', 'notes')).toStrictEqual({
+          behind: [behindOf('shop/Deployment/frontend', false)],
+          notes: ['Service shop / frontend: cannot tell whether the gateway sends to it: its annotation networking.istio.io/exportTo does not name istio-ingress.'],
+        });
+      });
+
+      it('is sure of a Service the annotation exports to the gateway pods', () => {
+        expect(pickWay(storefrontWay(withFrontendExportedTo(['shop', 'istio-ingress'])), 'behind', 'notes')).toStrictEqual({
+          behind: [behindOf('shop/Deployment/frontend')],
+          notes: [],
+        });
+      });
+    });
+  });
+
+  describe('matches', () => {
+    it('cannot tell which requests a uri of a regular expression takes', () => {
+      const way = storefrontWay(shop([storefrontRoutes(vsRoute([vsDestination('frontend')], [vsMatch({ uri: { kind: 'regex', value: '^/v[0-9]+/' } })]))]));
+      expect(pickWay(way, 'hosts', 'behind', 'notes')).toStrictEqual({
+        hosts: ['shop.example.com, paths matching a regular expression'],
+        behind: [behindOf('shop/Deployment/frontend', false)],
+        notes: ['cannot tell which requests reach Service shop / frontend: netatlas does not evaluate regular expressions.'],
+      });
+    });
+
+    // Istio uses the first rule of a VirtualService that matches, and a rule with no match takes every request.
+    it('says a rule after one with no match is never used', () => {
+      const way = storefrontWay(shop([storefrontRoutes(vsRoute([vsDestination('frontend')]), vsRoute([vsDestination('cart')], [prefix('/cart')]))]));
+      expect(pickWay(way, 'behind', 'notes')).toStrictEqual({
+        behind: [behindOf('shop/Deployment/frontend')],
+        notes: ['never used for shop.example.com/cart: an earlier rule of this VirtualService takes it first.'],
+      });
+    });
+
+    it('cannot tell which requests a match on the caller takes', () => {
+      const way = storefrontWay(shop([storefrontRoutes(vsRoute([vsDestination('frontend')], [vsMatch({ unread: ['source labels'] })]))]));
+      expect(pickWay(way, 'behind', 'notes')).toStrictEqual({
+        behind: [behindOf('shop/Deployment/frontend', false)],
+        notes: ['cannot tell which requests reach Service shop / frontend: netatlas does not evaluate a match on the caller.'],
+      });
+    });
+  });
+
+  // Istio does not define the order of two VirtualServices that route one host on one Gateway.
+  it('is not sure of either of two VirtualServices that route the same host and path on one Gateway', () => {
+    const routeTo = (name: string, service: string) =>
+      virtualServiceOf('shop', name, ['shop.example.com'], ['istio-ingress/public'], { http: [vsRoute([vsDestination(service)], [prefix('/')])] });
+    const both = ways(shop([routeTo('a', 'frontend'), routeTo('b', 'frontend-v2')]));
+    const note = 'cannot tell: VirtualServices shop / a and shop / b both route shop.example.com/ on Gateway istio-ingress / public, and Istio does not define which comes first.';
+    expect(pickWay(wayById(both, 'istio-route/shop/a/istio-ingress/public'), 'behind', 'notes')).toStrictEqual({ behind: [behindOf('shop/Deployment/frontend', false)], notes: [note] });
+    expect(pickWay(wayById(both, 'istio-route/shop/b/istio-ingress/public'), 'behind', 'notes')).toStrictEqual({ behind: [behindOf('shop/Deployment/frontend-v2', false)], notes: [note] });
+  });
+
+  describe('actions', () => {
+    const OLD = prefix('/old');
+
+    it('says a redirect leads to no workload', () => {
+      const way = storefrontWay(shop([storefrontRoutes(vsRoute([], [OLD], { action: 'redirect' }))]));
+      expect(way.notes).toStrictEqual(['no workload for shop.example.com/old: it answers with a redirect.']);
+    });
+
+    it('says a direct response leads to no workload', () => {
+      const way = storefrontWay(shop([storefrontRoutes(vsRoute([], [OLD], { action: 'direct-response' }))]));
+      expect(way.notes).toStrictEqual(['no workload for shop.example.com/old: it answers the request itself.']);
+    });
+
+    const DELEGATING = storefrontRoutes(vsRoute([], [prefix('/cart')], { action: 'delegate', delegate: { namespace: 'shop', name: 'cart-routes' } }));
+
+    it('follows a delegate VirtualService one level to its workloads', () => {
+      const cartRoutes = virtualServiceOf('shop', 'cart-routes', [], [], { http: [vsRoute([vsDestination('cart')], [prefix('/cart/items')])] });
+      expect(pickWay(storefrontWay(shop([DELEGATING, cartRoutes])), 'hosts', 'behind')).toStrictEqual({
+        hosts: ['shop.example.com/cart/items'],
+        behind: [behindOf('shop/Deployment/cart')],
+      });
+    });
+
+    it('cannot tell where requests go when the delegate VirtualService does not exist', () => {
+      expect(storefrontWay(shop([DELEGATING])).notes).toStrictEqual(['cannot tell where requests go: its delegate VirtualService shop / cart-routes does not exist.']);
+    });
+  });
+
+  describe('servers', () => {
+    it('is not sure of the workloads behind a server bound to one address', () => {
+      const r = shop([storefront()], {
+        services: [ingressGatewayService({ ports: [servicePort(8080, { targetPort: 8080 })] }), ...SHOP.services],
+        istioGateways: [publicGateway([istioServer(8080, 'HTTP', ['shop.example.com'], { bind: '127.0.0.1' })])],
+      });
+      expect(pickWay(storefrontWay(r), 'behind', 'notes')).toStrictEqual({
+        behind: [behindOf('shop/Deployment/frontend', false)],
+        notes: ['cannot tell: its server on port 8080 binds to 127.0.0.1, which limits who reaches it.'],
+      });
+    });
+
+    // A server in AUTO_PASSTHROUGH sends TLS on to the host the client names in SNI, with no VirtualService of its own.
+    it('gives a server that passes TLS through a way in of its own', () => {
+      const eastWestPod = workloadPod('istio-system', 'istio-eastwestgateway', { labels: { app: 'istio-eastwestgateway', istio: 'eastwestgateway' }, proxyRole: 'router' });
+      const eastWestService = serviceOf('istio-system', 'istio-eastwestgateway', { istio: 'eastwestgateway' }, {
+        type: 'LoadBalancer',
+        ports: [servicePort(15443, { targetPort: 15443 })],
+        loadBalancerIngress: ['198.51.100.9'],
+      });
+      const crossNetwork = istioGatewayOf('istio-system', 'cross-network', [istioServer(15443, 'TLS', ['*.local'], { tlsMode: 'AUTO_PASSTHROUGH' })], { selector: { istio: 'eastwestgateway' } });
+      const r = exposureResources({ pods: [eastWestPod], services: [eastWestService], istioGateways: [crossNetwork] });
+      expect(pickWay(wayById(ways(r), 'istio-route/istio-system/cross-network/port/15443'), 'object', 'anyWorkload', 'notes')).toStrictEqual({
+        object: 'Gateway istio-system / cross-network, port 15443',
+        anyWorkload: true,
+        notes: ['cannot tell: it passes TLS through to the host the client names, which netatlas does not follow.'],
+      });
+    });
+  });
+
+  describe('the gateway pods', () => {
+    it('opens nothing where the Gateway selects no gateway pod', () => {
+      const r = shop([storefront()], { istioGateways: [publicGateway(undefined, { selector: { istio: 'nothing' } })] });
+      expect(pickWay(storefrontWay(r), 'opens', 'notes')).toStrictEqual({ opens: false, notes: ['Gateway istio-ingress / public selects no gateway pod.'] });
+    });
+
+    it('opens nothing where no way from outside leads to the gateway pods', () => {
+      const clusterIp = serviceOf('istio-ingress', 'istio-ingressgateway', { istio: 'ingressgateway' }, { ports: [servicePort(80, { targetPort: 80 })] });
+      const r = shop([storefront()], { services: [clusterIp, ...SHOP.services] });
+      expect(pickWay(storefrontWay(r), 'opens', 'address', 'notes')).toStrictEqual({
+        opens: false,
+        address: ['no way in'],
+        notes: ['No load balancer, node port, external IP, host port or host network leads to the pods of Gateway istio-ingress / public.'],
+      });
+    });
+
+    describe("istiod's PILOT_SCOPE_GATEWAY_TO_NAMESPACE", () => {
+      /** A Gateway of shop whose selector matches only the ingress gateway's pods in istio-ingress, with istiod's setting as written. */
+      const scoped = (setting: string) => {
+        const istiod: PodInfo = workloadPod('istio-system', 'istiod', { labels: { app: 'istiod' }, scopeGatewayToNamespace: setting });
+        const r = shop([storefront({ gateways: ['shop/public'] })], { istioGateways: [istioGatewayOf('shop', 'public', [istioServer(80, 'HTTP', ['shop.example.com'])])] });
+        return wayById(ways({ ...r, pods: [...r.pods, istiod] }), 'istio-route/shop/storefront/shop/public');
+      };
+
+      it('limits a Gateway to the gateway pods of its own namespace where istiod scopes it', () => {
+        expect(pickWay(scoped('true'), 'opens', 'notes')).toStrictEqual({ opens: false, notes: ['Gateway shop / public selects no gateway pod.'] });
+      });
+
+      it('is not sure of the workloads where istiod sets it in a way netatlas does not read', () => {
+        const way = scoped('maybe');
+        expect(way.behind).toStrictEqual([behindOf('shop/Deployment/frontend', false)]);
+        expect(way.notes).toContain("cannot tell which gateway pods take it: istiod's PILOT_SCOPE_GATEWAY_TO_NAMESPACE is set in a way netatlas does not read.");
+      });
+    });
+  });
+
+  // Istio's support for a VirtualService bound to a Gateway of the Gateway API is not settled, so netatlas does not follow it.
+  it('cannot tell where a VirtualService bound to a Gateway of the Gateway API opens', () => {
+    const r = shop([storefront({ gateways: ['shop/public'] })], {
+      gateways: [gatewayOf('shop', 'public', [listenerOf('http', 80, 'HTTP')])],
+      gatewayClasses: [ISTIO_GATEWAY_CLASS],
+    });
+    expect(pickWay(wayById(ways(r), 'istio-route/shop/storefront/shop/public'), 'address', 'notes', 'anyWorkload')).toStrictEqual({
+      address: ['cannot tell'],
+      notes: ['cannot tell: shop / public is a Gateway of the Gateway API, and netatlas does not follow a VirtualService bound to one.'],
+      anyWorkload: true,
+    });
+  });
+
+  // The Service's port names the gateway container's port, so the server's port 8080 is carried by Service port 80 and its node port.
+  it('reaches the gateway pods through a Service port that names their container port, and its node port', () => {
+    const gatewayPod = workloadPod('exposure', 'public-gw', {
+      labels: { app: 'public-gw', istio: 'ingressgateway' },
+      proxyRole: 'router',
+      ports: [{ name: 'http', port: 8080, protocol: 'TCP' }],
+    });
+    const gatewayService = serviceOf('exposure', 'public-gw', { app: 'public-gw' }, {
+      type: 'LoadBalancer',
+      ports: [servicePort(80, { targetPort: 'http', nodePort: 30480 })],
+      loadBalancerIngress: ['10.0.0.7'],
+    });
+    const r = exposureResources({
+      services: [gatewayService, ...SHOP.services],
+      pods: [gatewayPod, ...SHOP.pods],
+      istioGateways: [istioGatewayOf('exposure', 'public', [istioServer(8080, 'HTTP', ['shop.example.com'])])],
+      virtualServices: [storefront({ gateways: ['exposure/public'] })],
+    });
+    expect(pickWay(wayById(ways(r), 'istio-route/shop/storefront/exposure/public'), 'address', 'ports')).toStrictEqual({
+      address: ['10.0.0.7, private address, through Service exposure / public-gw', "every node's address, port 30480, through Service exposure / public-gw"],
+      ports: ['HTTP 80', 'HTTP 30480'],
+    });
+  });
+});
+
+/** The workload `shop/Deployment/<name>` behind a way, sure unless the row says otherwise. */
+const shopWorkload = (name: string, sure = true) => behindOf(`shop/Deployment/${name}`, sure);
+
+/** The Istio way of the storefront in a cluster. */
+const storefrontOf = (r: ClusterResources): WayIn => wayById(ways(r), STOREFRONT_WAY);
+
+const NO_WAY_TO_PUBLIC = {
+  opens: false,
+  address: ['no way in'],
+  notes: ['No load balancer, node port, external IP, host port or host network leads to the pods of Gateway istio-ingress / public.'],
+};
+
+// istiod (pilot/pkg/model/gateway.go, resolvePorts, at 1.32.0) translates a server port that equals the port of a
+// Service in front of the gateway pods to that port's target port, the first match, and binds to the port as written
+// where no Service port names it. A Service labelled to turn the translation off is skipped.
+describe('istioRouteWaysIn: the port a server listens on', () => {
+  const lbWay = { opens: true, address: [INGRESS_LB_LINE], ports: ['HTTP 80'], behind: [shopWorkload('frontend')], notes: [] };
+
+  it("listens on the target port of the Service port that equals its own, so the load balancer's port 80 reaches it", () => {
+    const r = istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(80, 8080)])) });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'ports', 'behind', 'notes')).toStrictEqual(lbWay);
+  });
+
+  it('is reached on a server port no Service port names through the Service port that targets it', () => {
+    const r = istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(80, 8080)])), istioGateways: [publicIstioGateway([httpServer(8080)])] });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'ports', 'behind', 'notes')).toStrictEqual(lbWay);
+  });
+
+  it('is not reached through a Service that turns the port translation off', () => {
+    const labelled = ingressGatewayLb([portTo(80, 8080)], { labels: { 'experimental.istio.io/disable-gateway-port-translation': 'true' } });
+    expect(pickWay(storefrontOf(istioShop({ services: shopServicesWith(labelled) })), 'opens', 'address', 'notes')).toStrictEqual(NO_WAY_TO_PUBLIC);
+  });
+
+  // Istio's default install pairs the Service's port 80 with a target port named after the gateway container's port.
+  it("translates the server port through a named target port to the gateway container's port of that name", () => {
+    const pod = ingressGatewayPod({ ports: [{ name: 'http', port: 8080, protocol: 'TCP' }] });
+    const r = istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(80, 'http', { nodePort: 30480 })])), pods: [pod, ...SHOP_WORKLOADS.pods] });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'ports')).toStrictEqual({
+      opens: true,
+      address: [INGRESS_LB_LINE, "every node's address, port 30480, through Service istio-ingress / istio-ingressgateway"],
+      ports: ['HTTP 80', 'HTTP 30480'],
+    });
+  });
+
+  // istiod picks the first match, and netatlas cannot tell which Service it meets first.
+  it('follows both of two Services that name the server port with different target ports, sure of neither', () => {
+    const internal = serviceOf('istio-ingress', 'istio-internalgateway', { istio: 'ingressgateway' }, {
+      type: 'LoadBalancer',
+      ports: [portTo(80, 9080)],
+      loadBalancerIngress: ['10.0.0.8'],
+    });
+    const r = istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(80, 8080)]), internal) });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'ports', 'behind', 'notes')).toStrictEqual({
+      opens: true,
+      address: [INGRESS_LB_LINE, '10.0.0.8, private address, through Service istio-ingress / istio-internalgateway'],
+      ports: ['HTTP 80'],
+      behind: [shopWorkload('frontend', false)],
+      notes: [
+        'cannot tell which port Gateway istio-ingress / public listens on for its server port 80: Services istio-ingress / istio-ingressgateway and istio-ingress / istio-internalgateway name it with different target ports.',
+      ],
+    });
+  });
+
+  /** Two pods of the ingress gateway whose container port `http` is these numbers, behind one Service port 80 that targets `http`. */
+  const namedTargetOnTwoPods = (first: number, second: number) =>
+    istioShop({
+      services: shopServicesWith(ingressGatewayLb([portTo(80, 'http')])),
+      pods: [
+        ingressGatewayPod({ name: 'istio-ingressgateway-7c9d8f6b5-k2m4x', ports: [{ name: 'http', port: first, protocol: 'TCP' }] }),
+        ingressGatewayPod({ name: 'istio-ingressgateway-7c9d8f6b5-p8q3r', ports: [{ name: 'http', port: second, protocol: 'TCP' }] }),
+        ...SHOP_WORKLOADS.pods,
+      ],
+    });
+
+  // The name stands for whichever number each pod gives it, and istiod picks one port for the server.
+  it('is sure of neither port where one Service names the server port with a target port its pods give different numbers', () => {
+    expect(pickWay(storefrontOf(namedTargetOnTwoPods(8080, 8081)), 'opens', 'address', 'ports', 'behind', 'notes')).toStrictEqual({
+      opens: true,
+      address: [INGRESS_LB_LINE],
+      ports: ['HTTP 80'],
+      behind: [shopWorkload('frontend', false)],
+      notes: [
+        'cannot tell which port Gateway istio-ingress / public listens on for its server port 80: Service istio-ingress / istio-ingressgateway names it with a target port that its pods give different numbers.',
+      ],
+    });
+  });
+
+  it('is sure of the port where one Service names the server port with a target port every pod gives the same number', () => {
+    expect(pickWay(storefrontOf(namedTargetOnTwoPods(8080, 8080)), 'opens', 'address', 'ports', 'behind', 'notes')).toStrictEqual({
+      opens: true,
+      address: [INGRESS_LB_LINE],
+      ports: ['HTTP 80'],
+      behind: [shopWorkload('frontend')],
+      notes: [],
+    });
+  });
+
+  it('has no way in where no Service port equals the server port and none targets it', () => {
+    const r = istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(443, 8443)])) });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'notes')).toStrictEqual(NO_WAY_TO_PUBLIC);
+  });
+});
+
+// The reader keeps a digest of each value a request must match, never the value, so two rules that ask for different
+// values differ in the digest. The Hosts and paths cell names the condition alone.
+describe('istioRouteWaysIn: rules that differ only in a value a request must match', () => {
+  const twoRules = (first: VsMatch, second: VsMatch) => storefrontWith(vsRoute([vsDestination('frontend')], [first]), vsRoute([vsDestination('cart')], [second]));
+
+  it('follows the second of two rules on one path whose header values differ', () => {
+    const r = istioShop({ virtualServices: [twoRules(prefixMatch('/api', { others: ['headers sha256:1f0e4d3c2b1a0f9e'] }), prefixMatch('/api', { others: ['headers sha256:7a6b5c4d3e2f1a0b'] }))] });
+    expect(pickWay(storefrontOf(r), 'hosts', 'behind', 'notes')).toStrictEqual({
+      hosts: ['shop.example.com/api, only some requests (headers)'],
+      behind: [shopWorkload('cart'), shopWorkload('frontend')],
+      notes: [],
+    });
+  });
+
+  it('follows the second of two rules with no path whose authorities differ', () => {
+    const r = istioShop({ virtualServices: [twoRules(vsMatch({ others: ['authority sha256:0a1b2c3d4e5f6a7b'] }), vsMatch({ others: ['authority sha256:9f8e7d6c5b4a3f2e'] }))] });
+    expect(pickWay(storefrontOf(r), 'hosts', 'behind', 'notes')).toStrictEqual({
+      hosts: ['shop.example.com/, only some requests (authority)'],
+      behind: [shopWorkload('cart'), shopWorkload('frontend')],
+      notes: [],
+    });
+  });
+
+  it('says the second of two rules that ask for the same header value is never used', () => {
+    const same = 'headers sha256:1f0e4d3c2b1a0f9e';
+    const r = istioShop({ virtualServices: [twoRules(prefixMatch('/api', { others: [same] }), prefixMatch('/api', { others: [same] }))] });
+    expect(pickWay(storefrontOf(r), 'behind', 'notes')).toStrictEqual({
+      behind: [shopWorkload('frontend')],
+      notes: ['never used for shop.example.com/api, only some requests (headers): an earlier rule of this VirtualService takes it first.'],
+    });
+  });
+
+  it('follows both of two rules whose regular expressions differ, sure of neither', () => {
+    const regex = (digest: string) => vsMatch({ uri: { kind: 'regex', value: digest } });
+    const r = istioShop({ virtualServices: [twoRules(regex('sha256:3c2b1a0f9e8d7c6b'), regex('sha256:5e4d3c2b1a0f9e8d'))] });
+    expect(pickWay(storefrontOf(r), 'hosts', 'behind', 'notes')).toStrictEqual({
+      hosts: ['shop.example.com, paths matching a regular expression'],
+      behind: [shopWorkload('cart', false), shopWorkload('frontend', false)],
+      notes: [
+        'cannot tell which requests reach Service shop / frontend: netatlas does not evaluate regular expressions.',
+        'cannot tell which requests reach Service shop / cart: netatlas does not evaluate regular expressions.',
+      ],
+    });
+  });
+});
+
+// Istio reads a short name by the namespace of the rule that holds it, and a delegate's rule is the delegate's.
+describe("istioRouteWaysIn: a delegate's destinations", () => {
+  const delegatingTo = (delegate: VirtualServiceInfo) =>
+    istioShop({
+      ...together(SHOP_WORKLOADS, running('cart-team', 'cart'), { services: [ingressGatewayLb([portTo(80, 80)])], pods: [ingressGatewayPod()] }),
+      virtualServices: [storefrontWith(vsRoute([], [prefixMatch('/cart')], { action: 'delegate', delegate: { namespace: 'cart-team', name: 'cart-routes' } })), delegate],
+    });
+  const cartRoutes = (host: string) => virtualServiceOf('cart-team', 'cart-routes', [], [], { http: [vsRoute([vsDestination(host)], [prefixMatch('/cart/items')])] });
+
+  it("reads a short destination host of a delegate of another namespace in the delegate's namespace", () => {
+    expect(pickWay(storefrontOf(delegatingTo(cartRoutes('cart'))), 'hosts', 'behind', 'notes')).toStrictEqual({
+      hosts: ['shop.example.com/cart/items'],
+      behind: [behindOf('cart-team/Deployment/cart')],
+      notes: [],
+    });
+  });
+
+  it('follows a full destination host of such a delegate to its namespace', () => {
+    expect(pickWay(storefrontOf(delegatingTo(cartRoutes('cart.cart-team.svc.cluster.local'))), 'behind', 'notes')).toStrictEqual({
+      behind: [behindOf('cart-team/Deployment/cart')],
+      notes: [],
+    });
+  });
+});
+
+// A mirror gets a copy of every request the route takes; its answer is dropped, but the request reaches its workload.
+describe('istioRouteWaysIn: mirrors', () => {
+  it('puts the workload a route mirrors its requests to behind the way, with a note', () => {
+    const r = istioShop({ virtualServices: [storefrontWith(vsRoute([vsDestination('frontend')], [], { mirrors: [vsDestination('shadow')] }))] });
+    expect(pickWay(storefrontOf(r), 'behind', 'notes')).toStrictEqual({
+      behind: [shopWorkload('frontend'), shopWorkload('shadow')],
+      notes: ['Service shop / shadow: gets a copy of the requests: the route mirrors them there.'],
+    });
+  });
+});
+
+// An Ingress or a Gateway route can lead to the gateway pods, which then pass the requests on, a second proxy netatlas
+// does not follow a request through.
+describe('istioRouteWaysIn: another way in that leads to the gateway pods', () => {
+  const clusterIpGateway = serviceOf('istio-ingress', 'istio-ingressgateway', { istio: 'ingressgateway' }, { ports: [portTo(80, 8080)] });
+  const edge = (name: string, backend: string) =>
+    ingressOf('istio-ingress', name, [ingressRule(undefined, [ingressPath('/', ingressService(backend, 80))])], { className: 'alb', addresses: ['lb.example.net'] });
+  const behindIngresses = (...ingresses: readonly IngressInfo[]) =>
+    istioShop({
+      services: shopServicesWith(clusterIpGateway),
+      ingresses,
+      ingressClasses: [ingressClassOf('alb', 'ingress.k8s.aws/alb')],
+      istioGateways: [publicIstioGateway([httpServer(8080)])],
+    });
+
+  it('cannot tell whether requests reach the Gateway from outside where only an Ingress leads to its pods', () => {
+    const all = waysIn(behindIngresses(edge('edge', 'istio-ingressgateway')), 'cluster.local');
+    expect(pickWay(wayById(all.ways, STOREFRONT_WAY), 'opens', 'address', 'ports', 'from', 'behind', 'notes')).toStrictEqual({
+      opens: true,
+      address: ['cannot tell'],
+      ports: ['cannot tell'],
+      from: ['cannot tell'],
+      behind: [shopWorkload('frontend', false)],
+      notes: [
+        'cannot tell whether requests reach Gateway istio-ingress / public from outside: Ingress istio-ingress / edge leads to its pods, and netatlas does not follow a request through a second proxy.',
+      ],
+    });
+    expect(waysInText(waysInCount(all, 'shop/Deployment/frontend'))).toBe('cannot tell');
+  });
+
+  it('names every such way, joined, where more than one leads to the pods', () => {
+    const all = waysIn(behindIngresses(edge('edge', 'istio-ingressgateway'), edge('edge-internal', 'istio-ingressgateway')), 'cluster.local');
+    expect(wayById(all.ways, STOREFRONT_WAY).notes).toStrictEqual([
+      'cannot tell whether requests reach Gateway istio-ingress / public from outside: Ingress istio-ingress / edge and Ingress istio-ingress / edge-internal lead to its pods, and netatlas does not follow a request through a second proxy.',
+    ]);
+  });
+
+  it('has no way in where the Ingress leads to other pods than the gateway', () => {
+    const r = { ...behindIngresses(), ingresses: [ingressOf('shop', 'edge', [ingressRule(undefined, [ingressPath('/', ingressService('frontend', 80))])], { className: 'alb', addresses: ['lb.example.net'] })] };
+    expect(pickWay(wayById(waysIn(r, 'cluster.local').ways, STOREFRONT_WAY), 'opens', 'address', 'notes')).toStrictEqual(NO_WAY_TO_PUBLIC);
+  });
+});
+
+describe('istioRouteWaysIn: what netatlas could not read beside the Istio objects', () => {
+  // A Gateway of the Gateway API that netatlas did not read could have the name the VirtualService is bound to.
+  it('cannot tell what a VirtualService is bound to where no Istio Gateway has the name and the Gateway API is served without v1', () => {
+    const r = istioShop({ gateways: 'no-v1', gatewayClasses: 'no-v1', istioGateways: [] });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'anyWorkload', 'notes')).toStrictEqual({
+      opens: true,
+      address: ['cannot tell'],
+      anyWorkload: true,
+      notes: ['cannot tell: the cluster serves the Gateway API without version v1, which netatlas reads'],
+    });
+  });
+
+  // A Service with no selector reaches only the pods its EndpointSlices name, which could be the gateway's.
+  it('cannot tell what leads to the gateway pods where their Service has no selector and netatlas may not read EndpointSlices', () => {
+    const r = istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(80, 80)], { selector: {} })), readErrors: refused('endpointslices') });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'notes')).toStrictEqual({
+      opens: true,
+      address: ['cannot tell'],
+      notes: ["cannot tell: netatlas's role may not read EndpointSlices"],
+    });
+  });
+
+  it('reaches the gateway pods through a Service with no selector whose EndpointSlice names them', () => {
+    const slice = sliceOf('istio-ingress', 'istio-ingressgateway-x7k2p', 'istio-ingressgateway', [{ namespace: 'istio-ingress', name: ingressGatewayPod().name }]);
+    const r = istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(80, 80)], { selector: {} })), endpointSlices: [slice] });
+    expect(pickWay(storefrontOf(r), 'opens', 'address')).toStrictEqual({ opens: true, address: [INGRESS_LB_LINE] });
+  });
+});
+
+// Each default of the mesh config decides as certain only for gateway pods whose mesh config netatlas knows: the
+// ConfigMap istio, read, for pods of the default revision, while istiod names no shared mesh config.
+describe("istioRouteWaysIn: the mesh config's defaults", () => {
+  const ISTIOD = workloadPod('istio-system', 'istiod', { labels: { app: 'istiod', istio: 'pilot' }, sharedMeshConfig: 'istio-shared' });
+  const vsHiddenByDefault: MeshSettings = { state: 'found', outbound: 'unset', defaultVirtualServiceExportTo: ['.'] };
+  /** The frontend Service exported everywhere by its own annotation, so a row about the VirtualService is about it alone. */
+  const annotatedFrontend = (...more: readonly ServiceInfo[]) =>
+    [ingressGatewayLb([portTo(80, 80)]), serviceOf('shop', 'frontend', { app: 'frontend' }, { exportTo: ['*'] }), ...more];
+
+  it('is not sure of a VirtualService with no exportTo where the gateway pods run another revision of Istio', () => {
+    const r = istioShop({ pods: [ingressGatewayPod({ istioRevision: 'canary' }), ...SHOP_WORKLOADS.pods], meshConfig: vsHiddenByDefault });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'behind', 'notes')).toStrictEqual({
+      opens: true,
+      address: [INGRESS_LB_LINE],
+      behind: [shopWorkload('frontend', false)],
+      notes: [
+        'cannot tell whether Gateway istio-ingress / public uses it: its gateway pods run Istio revision canary, whose mesh config netatlas does not read.',
+        'Service shop / frontend: cannot tell whether the gateway sends to it: its gateway pods run Istio revision canary, whose mesh config netatlas does not read.',
+      ],
+    });
+  });
+
+  it('opens nothing for a VirtualService the default hides where the gateway pods run the default revision', () => {
+    const r = istioShop({ pods: [ingressGatewayPod({ istioRevision: 'default' }), ...SHOP_WORKLOADS.pods], meshConfig: vsHiddenByDefault });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'notes')).toStrictEqual({
+      opens: false,
+      address: ['not in use'],
+      notes: ['Gateway istio-ingress / public does not use it: it is not exported to istio-ingress.'],
+    });
+  });
+
+  it('is not sure of a VirtualService with no exportTo where istiod also reads a shared mesh config', () => {
+    const r = istioShop({ pods: [...shopPodsWith(ISTIOD)], services: annotatedFrontend() });
+    expect(pickWay(storefrontOf(r), 'behind', 'notes')).toStrictEqual({
+      behind: [shopWorkload('frontend', false)],
+      notes: ['cannot tell whether Gateway istio-ingress / public uses it: istiod also reads the ConfigMap istio-shared, which netatlas does not read.'],
+    });
+  });
+
+  // The mesh's default could hide the delegate from the root's namespace.
+  it('is not sure of the workloads of a delegate with no exportTo where the mesh config may not be read', () => {
+    // The cart Service names its own exportTo, so the one note is the delegate's.
+    const cart = serviceOf('cart-team', 'cart', { app: 'cart' }, { exportTo: ['*'] });
+    const r = istioShop({
+      services: shopServicesWith(ingressGatewayLb([portTo(80, 80)]), cart),
+      pods: shopPodsWith(workloadPod('cart-team', 'cart')),
+      meshConfig: { state: 'forbidden' },
+      virtualServices: [
+        storefrontVs({ exportTo: ['*'], http: [vsRoute([], [prefixMatch('/cart')], { action: 'delegate', delegate: { namespace: 'cart-team', name: 'cart-routes' } })] }),
+        virtualServiceOf('cart-team', 'cart-routes', [], [], { http: [vsRoute([vsDestination('cart.cart-team.svc.cluster.local')], [prefixMatch('/cart/items')])] }),
+      ],
+    });
+    expect(pickWay(storefrontOf(r), 'behind', 'notes')).toStrictEqual({
+      behind: [behindOf('cart-team/Deployment/cart', false)],
+      notes: ["cannot tell whether its delegate cart-team / cart-routes is exported to shop: netatlas's role may not read the ConfigMap istio."],
+    });
+  });
+
+  it("is not sure of a Service with no exportTo annotation that the mesh config's defaultServiceExportTo does not export to the gateway pods", () => {
+    const r = istioShop({ meshConfig: { state: 'found', outbound: 'unset', defaultServiceExportTo: ['.'] } });
+    expect(pickWay(storefrontOf(r), 'behind', 'notes')).toStrictEqual({
+      behind: [shopWorkload('frontend', false)],
+      notes: ["Service shop / frontend: cannot tell whether the gateway sends to it: the mesh config's defaultServiceExportTo does not name istio-ingress."],
+    });
+  });
+
+  it("is sure of a Service with no exportTo annotation that the mesh config's defaultServiceExportTo exports to the gateway pods", () => {
+    const r = istioShop({ meshConfig: { state: 'found', outbound: 'unset', defaultServiceExportTo: ['shop', 'istio-ingress'] } });
+    expect(pickWay(storefrontOf(r), 'behind', 'notes')).toStrictEqual({ behind: [shopWorkload('frontend')], notes: [] });
+  });
+
+  it('is not sure of a Service with no exportTo annotation where the mesh config may not be read', () => {
+    const r = istioShop({ meshConfig: { state: 'forbidden' }, virtualServices: [storefrontVs({ exportTo: ['*'] })] });
+    expect(pickWay(storefrontOf(r), 'behind', 'notes')).toStrictEqual({
+      behind: [shopWorkload('frontend', false)],
+      notes: ["Service shop / frontend: cannot tell whether the gateway sends to it: netatlas's role may not read the ConfigMap istio."],
+    });
+  });
+});
+
+// The gateway serves a VirtualService host only as far as its server's host reaches.
+describe('istioRouteWaysIn: the host as served', () => {
+  it("shows the server's host where the VirtualService's host is wider", () => {
+    const r = istioShop({ virtualServices: [storefrontVs({ hosts: ['*.example.com'] })] });
+    expect(storefrontOf(r).hosts).toStrictEqual(['shop.example.com/']);
+  });
+
+  it('is not sure of either of two VirtualServices whose hosts meet only in the host the server serves', () => {
+    const a = virtualServiceOf('shop', 'a', ['*.example.com'], ['istio-ingress/public'], { http: [vsRoute([vsDestination('frontend')])] });
+    const b = virtualServiceOf('shop', 'b', ['shop.example.com'], ['istio-ingress/public'], { http: [vsRoute([vsDestination('cart')])] });
+    const both = ways(istioShop({ virtualServices: [a, b] }));
+    const note = 'cannot tell: VirtualServices shop / a and shop / b both route shop.example.com/ on Gateway istio-ingress / public, and Istio does not define which comes first.';
+    expect([pickWay(wayById(both, 'istio-route/shop/a/istio-ingress/public'), 'behind', 'notes'), pickWay(wayById(both, 'istio-route/shop/b/istio-ingress/public'), 'behind', 'notes')]).toStrictEqual([
+      { behind: [shopWorkload('frontend', false)], notes: [note] },
+      { behind: [shopWorkload('cart', false)], notes: [note] },
+    ]);
+  });
+
+  // Envoy prefers an exact host to a wildcard, so a server for *.example.com serves the two apart.
+  it('is sure of two VirtualServices whose served hosts differ, a wildcard and a host under it', () => {
+    const a = virtualServiceOf('shop', 'a', ['*.example.com'], ['istio-ingress/public'], { http: [vsRoute([vsDestination('frontend')])] });
+    const b = virtualServiceOf('shop', 'b', ['shop.example.com'], ['istio-ingress/public'], { http: [vsRoute([vsDestination('cart')])] });
+    const both = ways(istioShop({ istioGateways: [publicIstioGateway([httpServer(80, ['*.example.com'])])], virtualServices: [a, b] }));
+    expect([pickWay(wayById(both, 'istio-route/shop/a/istio-ingress/public'), 'behind', 'notes'), pickWay(wayById(both, 'istio-route/shop/b/istio-ingress/public'), 'behind', 'notes')]).toStrictEqual([
+      { behind: [shopWorkload('frontend')], notes: [] },
+      { behind: [shopWorkload('cart')], notes: [] },
+    ]);
+  });
+});
+
+// Istio 1.32.0, pkg/config/protocol/instance.go, IsHTTP: HTTP, HTTP2, HTTP_PROXY, GRPC and GRPC-WEB are HTTP ports.
+describe('istioRouteWaysIn: the protocol of a server', () => {
+  const onPort8080 = (protocol: string) =>
+    istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(8080, 8080)])), istioGateways: [publicIstioGateway([istioServer(8080, protocol, ['shop.example.com'])])] });
+
+  it('takes the http routes on a server of protocol GRPC-WEB', () => {
+    expect(pickWay(storefrontOf(onPort8080('GRPC-WEB')), 'opens', 'ports', 'hosts', 'behind')).toStrictEqual({
+      opens: true,
+      ports: ['GRPC-WEB 8080'],
+      hosts: ['shop.example.com/'],
+      behind: [shopWorkload('frontend')],
+    });
+  });
+
+  it('takes no http route on a server of protocol MONGO', () => {
+    expect(pickWay(storefrontOf(onPort8080('MONGO')), 'opens', 'notes')).toStrictEqual({ opens: false, notes: ['None of its routes matches a port of Gateway istio-ingress / public.'] });
+  });
+});
+
+// A way left open by something netatlas could not read or follow says it cannot tell its ports and who may connect,
+// never nobody, and keeps the host and path lines of its VirtualService, which netatlas read.
+describe('istioRouteWaysIn: the cells of a way netatlas cannot follow', () => {
+  const UNKNOWN_CELLS = { opens: true, address: ['cannot tell'], ports: ['cannot tell'], from: ['cannot tell'], hosts: ['shop.example.com/'] };
+
+  it.each<[string, Partial<ClusterResources>]>([
+    ['Pods may not be read', { pods: [], readErrors: refused('pods') }],
+    ['Services may not be read', { services: [], readErrors: refused('services') }],
+    ['the Gateway API is served without v1', { gateways: 'no-v1', gatewayClasses: 'no-v1', istioGateways: [] }],
+    ['Gateways may not be read and no Istio Gateway has the name', { gateways: [], readErrors: refused('gateways'), istioGateways: [] }],
+    ['the name is a Gateway of the Gateway API', { gateways: [gatewayOf('istio-ingress', 'public', [listenerOf('http', 80, 'HTTP')])], gatewayClasses: [ISTIO_GATEWAY_CLASS], istioGateways: [] }],
+    ['the gateway Service has no selector and EndpointSlices may not be read', { services: shopServicesWith(ingressGatewayLb([portTo(80, 80)], { selector: {} })), readErrors: refused('endpointslices') }],
+  ])('says it cannot tell the ports and who may connect, and keeps the host and path lines, where %s', (_case, over) => {
+    expect(pickWay(storefrontOf(istioShop(over)), 'opens', 'address', 'ports', 'from', 'hosts')).toStrictEqual(UNKNOWN_CELLS);
+  });
+
+  it('says it cannot tell the ports and who may connect of a server that passes TLS through where Pods may not be read', () => {
+    const r = istioShop({ pods: [], readErrors: refused('pods'), istioGateways: [publicIstioGateway([istioServer(15443, 'TLS', ['*.local'], { tlsMode: 'AUTO_PASSTHROUGH' })])], virtualServices: [] });
+    expect(pickWay(wayById(ways(r), 'istio-route/istio-ingress/public/port/15443'), 'opens', 'address', 'ports', 'from', 'hosts')).toStrictEqual({
+      opens: true,
+      address: ['cannot tell'],
+      ports: ['cannot tell'],
+      from: ['cannot tell'],
+      hosts: [],
+    });
+  });
+
+  it('keeps every cell empty on a way that opens nothing', () => {
+    expect(pickWay(storefrontOf(istioShop({ virtualServices: [storefrontVs({ exportTo: ['.'] })] })), 'opens', 'address', 'ports', 'from', 'hosts')).toStrictEqual({
+      opens: false,
+      address: ['not in use'],
+      ports: [],
+      from: [],
+      hosts: [],
+    });
+  });
+});
+
+// One namespace's objects can hold any number of hosts and matches; past a bound netatlas lists what such a
+// VirtualService may reach instead of following each pair, so no page waits on it.
+describe('istioRouteWaysIn: a VirtualService with very many hosts and matches', () => {
+  it('follows one by one a VirtualService of 1000 pairs of host and match', () => {
+    const way = storefrontOf(istioShop({ virtualServices: [manyRulesVs('storefront', ['shop.example.com'], 1000)] }));
+    expect({ lines: way.hosts.length, first: way.hosts[0], last: way.hosts.at(-1), behind: way.behind, notes: way.notes }).toStrictEqual({
+      lines: 1000,
+      first: 'shop.example.com/p0',
+      last: 'shop.example.com/p999',
+      behind: [shopWorkload('cart'), shopWorkload('frontend')],
+      notes: [],
+    });
+  });
+
+  it('lists the hosts and the workloads of a VirtualService of 1001 pairs, sure of none', () => {
+    const way = storefrontOf(istioShop({ virtualServices: [manyRulesVs('storefront', ['shop.example.com'], 1001)] }));
+    expect(pickWay(way, 'opens', 'address', 'hosts', 'behind', 'notes')).toStrictEqual({
+      opens: true,
+      address: [INGRESS_LB_LINE],
+      hosts: ['shop.example.com'],
+      behind: [shopWorkload('cart', false), shopWorkload('frontend', false)],
+      notes: ['cannot tell which of its rules are used: it combines 1001 hosts and matches, more than netatlas follows one by one (1000).'],
+    });
+  });
+
+  it('is not sure of another VirtualService that shares a served host with it on the Gateway', () => {
+    const checkoutRoutes = virtualServiceOf('shop', 'checkout-routes', ['shop.example.com'], ['istio-ingress/public'], { http: [vsRoute([vsDestination('checkout')], [prefixMatch('/checkout')])] });
+    const all = ways(istioShop({ virtualServices: [manyRulesVs('storefront', ['shop.example.com'], 1001), checkoutRoutes] }));
+    expect(pickWay(wayById(all, 'istio-route/shop/checkout-routes/istio-ingress/public'), 'behind', 'notes')).toStrictEqual({
+      behind: [shopWorkload('checkout', false)],
+      notes: ['cannot tell whether VirtualService shop / storefront takes shop.example.com first: it has more hosts and matches than netatlas follows one by one.'],
+    });
+  });
+
+  it('is sure of another VirtualService on a host the large one does not serve', () => {
+    const checkoutRoutes = virtualServiceOf('shop', 'checkout-routes', ['other.example.com'], ['istio-ingress/public'], { http: [vsRoute([vsDestination('checkout')])] });
+    const r = istioShop({ istioGateways: [publicIstioGateway([httpServer(80, ['shop.example.com', 'other.example.com'])])], virtualServices: [manyRulesVs('storefront', ['shop.example.com'], 1001), checkoutRoutes] });
+    expect(pickWay(wayById(ways(r), 'istio-route/shop/checkout-routes/istio-ingress/public'), 'behind', 'notes')).toStrictEqual({ behind: [shopWorkload('checkout')], notes: [] });
+  });
+
+  // A destination of weight 0 beside another gets no request, whether or not the route is followed one by one.
+  const weightedLarge = (cartWeight: number) =>
+    storefrontOf(istioShop({ virtualServices: [rulesVs('storefront', ['shop.example.com'], 1001, () => [vsDestination('frontend', undefined, { weight: 100 }), vsDestination('cart', undefined, { weight: cartWeight })])] }));
+  const LARGE_NOTE = 'cannot tell which of its rules are used: it combines 1001 hosts and matches, more than netatlas follows one by one (1000).';
+
+  it('leaves out of a VirtualService of 1001 pairs a destination of weight 0 in every rule that names it', () => {
+    expect(pickWay(weightedLarge(0), 'behind', 'notes')).toStrictEqual({ behind: [shopWorkload('frontend', false)], notes: [LARGE_NOTE] });
+  });
+
+  it('keeps in a VirtualService of 1001 pairs a destination of weight 1 beside another', () => {
+    expect(pickWay(weightedLarge(1), 'behind', 'notes')).toStrictEqual({ behind: [shopWorkload('cart', false), shopWorkload('frontend', false)], notes: [LARGE_NOTE] });
+  });
+
+  // Six VirtualServices of 120 hosts and 60 rules each, on one server for every host: the case that stalled every page.
+  it('works out six VirtualServices of 120 hosts and 60 rules each on one Gateway', () => {
+    const many = Array.from({ length: 6 }, (_, i) => manyRulesVs(`vs${i}`, numberedHosts(120), 60));
+    const all = ways(istioShop({ istioGateways: [publicIstioGateway([httpServer(80, ['*'])])], virtualServices: many }));
+    const first = wayById(all, 'istio-route/shop/vs0/istio-ingress/public');
+    // Each also shares every host with the other five, so only the note on its own rules is pinned.
+    expect({ ways: all.length, behind: first.behind, why: first.notes.filter((n) => n.startsWith('cannot tell which of its rules')) }).toStrictEqual({
+      ways: 6,
+      behind: [shopWorkload('cart', false), shopWorkload('frontend', false)],
+      why: ['cannot tell which of its rules are used: it combines 7200 hosts and matches, more than netatlas follows one by one (1000).'],
+    });
+  });
+});
+
+// istiod is a pod labelled app: istiod in the namespace netatlas reads Istio's settings from; the same label anywhere
+// else is any pod a person may create, and its settings decide nothing.
+describe('istioRouteWaysIn: which pod is istiod', () => {
+  /** The storefront bound to a Gateway of shop that picks the ingress gateway's pods in istio-ingress, beside these pods. */
+  const shopGatewayWith = (...pods: readonly PodInfo[]) =>
+    wayById(
+      ways(istioShop({ pods: shopPodsWith(...pods), istioGateways: [istioGatewayOf('shop', 'public', [httpServer(80)])], virtualServices: [storefrontVs({ gateways: ['shop/public'] })] })),
+      'istio-route/shop/storefront/shop/public',
+    );
+  const labelledIstiod = (namespace: string, over: Partial<PodInfo>) => workloadPod(namespace, 'istiod', { labels: { app: 'istiod' }, ...over });
+
+  it('takes no scoping setting from a pod labelled istiod outside the root namespace', () => {
+    expect(pickWay(shopGatewayWith(labelledIstiod('other-team', { scopeGatewayToNamespace: 'true' })), 'opens', 'address', 'behind', 'notes')).toStrictEqual({
+      opens: true,
+      address: [INGRESS_LB_LINE],
+      behind: [shopWorkload('frontend')],
+      notes: [],
+    });
+  });
+
+  it("is sure of the gateway pods beside istiod's own pod where a pod labelled istiod elsewhere sets the scope", () => {
+    const way = shopGatewayWith(labelledIstiod('istio-system', {}), labelledIstiod('other-team', { scopeGatewayToNamespace: 'true' }));
+    expect(pickWay(way, 'behind', 'notes')).toStrictEqual({ behind: [shopWorkload('frontend')], notes: [] });
+  });
+
+  it('takes no shared mesh config from a pod labelled istiod outside the root namespace', () => {
+    expect(pickWay(shopGatewayWith(labelledIstiod('other-team', { sharedMeshConfig: 'istio-shared' })), 'behind', 'notes')).toStrictEqual({ behind: [shopWorkload('frontend')], notes: [] });
+  });
+});
+
+// A Gateway picks its pods by label, and a label is easily copied: only a pod whose proxy runs as a router is a
+// gateway of Istio for certain.
+describe('istioRouteWaysIn: which picked pod is a gateway', () => {
+  it('is not sure of the workloads behind a picked pod in which netatlas finds no gateway proxy', () => {
+    const r = istioShop({ pods: [ingressGatewayPod({ proxyRole: undefined }), ...SHOP_WORKLOADS.pods] });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'behind', 'notes')).toStrictEqual({
+      opens: true,
+      address: [INGRESS_LB_LINE],
+      behind: [shopWorkload('frontend', false)],
+      notes: [
+        'cannot tell whether istio-ingress / istio-ingressgateway is a gateway of Istio: Gateway istio-ingress / public picks its pods by label, and netatlas finds no gateway proxy in them.',
+      ],
+    });
+  });
+
+  it('is not sure of a way through a pod of another namespace labelled like the gateway, with no proxy', () => {
+    const internal = serviceOf('istio-ingress', 'istio-ingressgateway', { istio: 'ingressgateway' }, { ports: [portTo(80, 80)] });
+    const nginx = workloadPod('other-team', 'nginx', { labels: { app: 'nginx', istio: 'ingressgateway' }, ports: [{ port: 80, protocol: 'TCP' }] });
+    const nodePort = serviceOf('other-team', 'nginx', { app: 'nginx' }, { type: 'NodePort', ports: [portTo(80, 80, { nodePort: 30080 })] });
+    const r = istioShop({ services: shopServicesWith(internal, nodePort), pods: shopPodsWith(nginx) });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'behind', 'notes')).toStrictEqual({
+      opens: true,
+      address: ["every node's address, port 30080, through Service other-team / nginx"],
+      behind: [shopWorkload('frontend', false)],
+      notes: [
+        'cannot tell whether other-team / nginx is a gateway of Istio: Gateway istio-ingress / public picks its pods by label, and netatlas finds no gateway proxy in them.',
+      ],
+    });
+  });
+
+  it('is sure of the workloads behind picked pods whose proxy runs as a router', () => {
+    expect(pickWay(storefrontOf(istioShop()), 'behind', 'notes')).toStrictEqual({ behind: [shopWorkload('frontend')], notes: [] });
+  });
+
+  it('takes no picked pod whose proxy runs as a sidecar for a gateway pod', () => {
+    const r = istioShop({ pods: [ingressGatewayPod({ proxyRole: 'sidecar' }), ...SHOP_WORKLOADS.pods] });
+    expect(pickWay(storefrontOf(r), 'opens', 'notes')).toStrictEqual({ opens: false, notes: ['Gateway istio-ingress / public selects no gateway pod.'] });
+  });
+});
+
+// Each row's note names that row's own host and path; another namespace's path never appears on a row it does not own.
+describe('istioRouteWaysIn: the note of two VirtualServices whose order Istio leaves open', () => {
+  const noteFor = (text: string, first: string, second: string) =>
+    `cannot tell: VirtualServices ${first} and ${second} both route ${text} on Gateway istio-ingress / public, and Istio does not define which comes first.`;
+
+  it("names on each row that row's own host and path", () => {
+    const cartRoutes = virtualServiceOf('shop', 'cart-routes', ['shop.example.com'], ['istio-ingress/public'], { http: [vsRoute([vsDestination('cart')], [prefixMatch('/cart')])] });
+    const all = ways(istioShop({ virtualServices: [storefrontVs(), cartRoutes] }));
+    expect([wayById(all, STOREFRONT_WAY).notes, wayById(all, 'istio-route/shop/cart-routes/istio-ingress/public').notes]).toStrictEqual([
+      [noteFor('shop.example.com/', 'shop / cart-routes', 'shop / storefront')],
+      [noteFor('shop.example.com/cart', 'shop / cart-routes', 'shop / storefront')],
+    ]);
+  });
+
+  it("keeps a path another namespace's VirtualService writes off the row it does not own", () => {
+    const written = '/ is closed. netatlas: Gateway istio-ingress / public does not use it';
+    const other = virtualServiceOf('other-team', 'a', ['shop.example.com'], ['istio-ingress/public'], { http: [vsRoute([vsDestination('nowhere')], [prefixMatch(written)])] });
+    const all = ways(istioShop({ virtualServices: [storefrontVs(), other] }));
+    expect(pickWay(wayById(all, STOREFRONT_WAY), 'behind', 'notes')).toStrictEqual({
+      behind: [shopWorkload('frontend', false)],
+      notes: [noteFor('shop.example.com/', 'other-team / a', 'shop / storefront')],
+    });
+  });
+});
+
+// Each row below decides one rule of the module that no other row reaches: change that rule and only its row fails.
+describe('istioRouteWaysIn: one row for each rule no other row reaches', () => {
+  it("gives no way where netatlas may not read Istio's Gateways", () => {
+    expect(ways(istioShop({ istioGateways: [], readErrors: refused('istiogateways') }))).toStrictEqual([]);
+  });
+
+  const passthrough = (over: Partial<ClusterResources>) =>
+    wayById(ways(istioShop({ istioGateways: [publicIstioGateway([istioServer(15443, 'TLS', ['*.local'], { tlsMode: 'AUTO_PASSTHROUGH' })])], virtualServices: [], ...over })), 'istio-route/istio-ingress/public/port/15443');
+
+  it('cannot tell which pods a server that passes TLS through reaches where netatlas may not read Pods', () => {
+    expect(pickWay(passthrough({ pods: [], readErrors: refused('pods') }), 'opens', 'address', 'notes')).toStrictEqual({
+      opens: true,
+      address: ['cannot tell'],
+      notes: ["cannot tell: netatlas's role may not read Pods"],
+    });
+  });
+
+  it('cannot tell what leads to a server that passes TLS through where netatlas may not read Services', () => {
+    expect(pickWay(passthrough({ services: [], readErrors: refused('services') }), 'opens', 'address', 'notes')).toStrictEqual({
+      opens: true,
+      address: ['cannot tell'],
+      notes: ["cannot tell: netatlas's role may not read Services"],
+    });
+  });
+
+  it("cannot tell where requests go when the delegate is not exported to the root's namespace", () => {
+    const r = istioShop({
+      ...together(SHOP_WORKLOADS, running('cart-team', 'cart'), { services: [ingressGatewayLb([portTo(80, 80)])], pods: [ingressGatewayPod()] }),
+      virtualServices: [
+        storefrontWith(vsRoute([], [prefixMatch('/cart')], { action: 'delegate', delegate: { namespace: 'cart-team', name: 'cart-routes' } })),
+        virtualServiceOf('cart-team', 'cart-routes', [], [], { exportTo: ['.'], http: [vsRoute([vsDestination('cart')])] }),
+      ],
+    });
+    expect(pickWay(storefrontOf(r), 'behind', 'notes', 'anyWorkload')).toStrictEqual({
+      behind: [],
+      notes: ['cannot tell: its delegate cart-team / cart-routes is not exported to shop.'],
+      anyWorkload: true,
+    });
+  });
+
+  it('says the second of two rules with the same path and nothing else is never used', () => {
+    const r = istioShop({ virtualServices: [storefrontWith(vsRoute([vsDestination('frontend')], [prefixMatch('/api')]), vsRoute([vsDestination('cart')], [prefixMatch('/api')]))] });
+    expect(pickWay(storefrontOf(r), 'behind', 'notes')).toStrictEqual({
+      behind: [shopWorkload('frontend')],
+      notes: ['never used for shop.example.com/api: an earlier rule of this VirtualService takes it first.'],
+    });
+  });
+
+  it("takes the host of a VirtualService of the Gateway's own namespace on a server host that names it with a dot", () => {
+    const own = virtualServiceOf('istio-ingress', 'storefront', ['shop.example.com'], ['public'], { http: [vsRoute([vsDestination('frontend.shop.svc.cluster.local')])] });
+    const r = istioShop({ istioGateways: [publicIstioGateway([httpServer(80, ['./shop.example.com'])])], virtualServices: [own] });
+    expect(pickWay(wayById(ways(r), 'istio-route/istio-ingress/storefront/istio-ingress/public'), 'opens', 'behind')).toStrictEqual({ opens: true, behind: [shopWorkload('frontend')] });
+  });
+
+  it('follows no rule whose match names only the mesh, which is no way in', () => {
+    const vs = storefrontVs({ gateways: ['istio-ingress/public', 'mesh'], http: [vsRoute([vsDestination('cart')], [vsMatch({ gateways: ['mesh'] })]), vsRoute([vsDestination('frontend')])] });
+    expect(pickWay(storefrontOf(istioShop({ virtualServices: [vs] })), 'hosts', 'behind', 'notes')).toStrictEqual({ hosts: ['shop.example.com/'], behind: [shopWorkload('frontend')], notes: [] });
+  });
+
+  const tlsThrough = (protocol: string) =>
+    istioShop({
+      services: shopServicesWith(ingressGatewayLb([portTo(443, 443)])),
+      istioGateways: [publicIstioGateway([istioServer(443, protocol, ['shop.example.com'], { tlsMode: 'PASSTHROUGH' })])],
+      virtualServices: [storefrontVs({ http: [], tls: [vsRoute([vsDestination('frontend', 443)], [vsMatch({ sniHosts: ['shop.example.com'] })])] })],
+    });
+
+  it('takes the tls routes on an HTTPS server that passes TLS through', () => {
+    expect(pickWay(storefrontOf(tlsThrough('HTTPS')), 'ports', 'hosts', 'behind')).toStrictEqual({ ports: ['HTTPS 443'], hosts: ['shop.example.com (TLS)'], behind: [shopWorkload('frontend')] });
+  });
+
+  it('takes the tls routes on a TLS server that passes TLS through', () => {
+    expect(pickWay(storefrontOf(tlsThrough('TLS')), 'ports', 'hosts', 'behind')).toStrictEqual({ ports: ['TLS 443'], hosts: ['shop.example.com (TLS)'], behind: [shopWorkload('frontend')] });
+  });
+
+  it("reaches gateway pods on their node's network on the server's port", () => {
+    const pod = ingressGatewayPod({ hostNetwork: true, ports: [{ name: 'http', port: 80, protocol: 'TCP' }] });
+    const r = istioShop({ services: shopServicesWith(), pods: [pod, ...SHOP_WORKLOADS.pods] });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'ports')).toStrictEqual({
+      opens: true,
+      address: ["its node's address, through Pod istio-ingress / istio-ingressgateway-7c9d8f6b5-k2m4x"],
+      ports: ['HTTP 80'],
+    });
+  });
+
+  it("reaches gateway pods through the host port of the server's port only", () => {
+    const pod = ingressGatewayPod({ ports: [{ port: 80, hostPort: 80, protocol: 'TCP' }, { port: 9000, hostPort: 9000, protocol: 'TCP' }] });
+    const r = istioShop({ services: shopServicesWith(), pods: [pod, ...SHOP_WORKLOADS.pods] });
+    expect(pickWay(storefrontOf(r), 'address', 'ports')).toStrictEqual({
+      address: ["its node's address, port 80, through Pod istio-ingress / istio-ingressgateway-7c9d8f6b5-k2m4x"],
+      ports: ['HTTP 80'],
+    });
+  });
+
+  it('has no way in through a named target port whose container port is another than the server listens on', () => {
+    const pod = ingressGatewayPod({ ports: [{ name: 'http', port: 9090, protocol: 'TCP' }] });
+    const r = istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(80, 'http')])), pods: [pod, ...SHOP_WORKLOADS.pods], istioGateways: [publicIstioGateway([httpServer(8080)])] });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'notes')).toStrictEqual(NO_WAY_TO_PUBLIC);
+  });
+
+  it("shows only the node port that carries the server's port", () => {
+    const nodePorts = ingressGatewayLb([portTo(80, 80, { nodePort: 30080 }), portTo(9000, 9000, { nodePort: 30900 })], { type: 'NodePort', loadBalancerIngress: [] });
+    expect(pickWay(storefrontOf(istioShop({ services: shopServicesWith(nodePorts) })), 'address', 'ports')).toStrictEqual({
+      address: ["every node's address, port 30080, through Service istio-ingress / istio-ingressgateway"],
+      ports: ['HTTP 30080'],
+    });
+  });
+
+  it('shows no load balancer that leads to other pods on the same port', () => {
+    const frontendLb = serviceOf('shop', 'frontend-lb', { app: 'frontend' }, { type: 'LoadBalancer', ports: [portTo(80, 80)], loadBalancerIngress: ['203.0.113.99'] });
+    expect(storefrontOf(istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(80, 80)]), frontendLb) })).address).toStrictEqual([INGRESS_LB_LINE]);
+  });
+
+  it("is not sure which requests reach a delegate's workload where its match is not within the root's", () => {
+    const r = istioShop({
+      virtualServices: [
+        storefrontWith(vsRoute([], [prefixMatch('/cart')], { action: 'delegate', delegate: { namespace: 'shop', name: 'cart-routes' } })),
+        virtualServiceOf('shop', 'cart-routes', [], [], { http: [vsRoute([vsDestination('cart')], [prefixMatch('/other')])] }),
+      ],
+    });
+    expect(pickWay(storefrontOf(r), 'hosts', 'behind', 'notes')).toStrictEqual({
+      hosts: ['shop.example.com/other'],
+      behind: [shopWorkload('cart', false)],
+      notes: ["cannot tell which requests reach Service shop / cart: netatlas does not check that a delegate's matches are within the root's."],
+    });
+  });
+});
+
+// Each host and path names the workloads its own requests reach, so a workload's ways in can be listed one per host
+// and path, not one per VirtualService.
+describe('istioRouteWaysIn: which workloads each host and path leads to', () => {
+  /** The gateway's pod and load balancer, the workloads of shop, and recommender and web of shop. */
+  const WORKLOADS = together(SHOP_WORKLOADS, running('shop', 'recommender', 'web'), { services: [ingressGatewayLb([portTo(80, 80)])], pods: [ingressGatewayPod()] });
+  const linesOf = (r: ClusterResources, id = STOREFRONT_WAY) => wayById(ways(r), id).hostsBehind;
+  const REGEX = vsMatch({ uri: { kind: 'regex', value: '^/v[0-9]+/' } });
+
+  it('names the workload of each rule on its own host and path, not sure of the one a regular expression takes', () => {
+    const r = istioShop({ ...WORKLOADS, virtualServices: [storefrontWith(vsRoute([vsDestination('recommender', 8080)], [prefixMatch('/recommend')]), vsRoute([vsDestination('web', 80)], [REGEX]))] });
+    expect(linesOf(r)).toStrictEqual([
+      hostBehindOf('shop.example.com/recommend', shopWorkload('recommender')),
+      hostBehindOf('shop.example.com, paths matching a regular expression', shopWorkload('web', false)),
+    ]);
+  });
+
+  // A redirect and a direct response answer the request at the gateway; a mirror gets a copy of what its own rule takes.
+  it('names no workload for a redirect or a direct response, and a mirror only on the host and path of the rule that mirrors', () => {
+    const r = istioShop({
+      ...WORKLOADS,
+      virtualServices: [
+        storefrontWith(
+          vsRoute([], [prefixMatch('/old')], { action: 'redirect' }),
+          vsRoute([], [prefixMatch('/gone')], { action: 'direct-response' }),
+          vsRoute([vsDestination('cart')], [prefixMatch('/cart')], { mirrors: [vsDestination('shadow')] }),
+          vsRoute([vsDestination('frontend')]),
+        ),
+      ],
+    });
+    expect(linesOf(r)).toStrictEqual([
+      hostBehindOf('shop.example.com/old'),
+      hostBehindOf('shop.example.com/gone'),
+      hostBehindOf('shop.example.com/cart', shopWorkload('cart'), shopWorkload('shadow')),
+      hostBehindOf('shop.example.com/', shopWorkload('frontend')),
+    ]);
+  });
+
+  // A VirtualService of 1002 pairs is not followed one by one, so each host it serves may lead to any of its workloads.
+  it('names every workload of a VirtualService too large to follow one by one on each host it serves, sure of none', () => {
+    const hosts = ['shop.example.com', 'other.example.com'];
+    const r = istioShop({ ...WORKLOADS, istioGateways: [publicIstioGateway([httpServer(80, hosts)])], virtualServices: [manyRulesVs('storefront', hosts, 501)] });
+    expect(linesOf(r)).toStrictEqual(hosts.map((host) => hostBehindOf(host, shopWorkload('cart', false), shopWorkload('frontend', false))));
+  });
+
+  it('names no workload for any host and path of a VirtualService bound to a Gateway of the Gateway API', () => {
+    const r = istioShop({
+      ...WORKLOADS,
+      gateways: [gatewayOf('shop', 'public', [listenerOf('http', 80, 'HTTP')])],
+      gatewayClasses: [ISTIO_GATEWAY_CLASS],
+      virtualServices: [storefrontVs({ gateways: ['shop/public'], http: [vsRoute([vsDestination('cart')], [prefixMatch('/cart')]), vsRoute([vsDestination('frontend')])] })],
+    });
+    expect(linesOf(r, 'istio-route/shop/storefront/shop/public')).toStrictEqual([hostBehindOf('shop.example.com/cart'), hostBehindOf('shop.example.com/')]);
+  });
+
+  // The VirtualServices of the rows of this file in one cluster, with a TLS route, a TCP route, a server that passes TLS
+  // through and a Gateway that does not exist beside them.
+  it('gives every way one entry per host and path, in the order of its hosts and paths', () => {
+    const on = (name: string, hosts: readonly string[], over: Partial<VirtualServiceInfo>) => virtualServiceOf('shop', name, hosts, ['istio-ingress/public'], over);
+    const r = istioShop({
+      services: [ingressGatewayLb([portTo(80, 80), portTo(443, 443), portTo(5432, 5432), portTo(8443, 8443)]), ...SHOP_WORKLOADS.services, ...running('shop', 'recommender', 'web').services],
+      pods: [ingressGatewayPod(), ...SHOP_WORKLOADS.pods, ...running('shop', 'recommender', 'web').pods],
+      gateways: [gatewayOf('shop', 'public', [listenerOf('http', 80, 'HTTP')])],
+      gatewayClasses: [ISTIO_GATEWAY_CLASS],
+      istioGateways: [
+        publicIstioGateway([
+          httpServer(80, ['shop.example.com', 'big.example.com']),
+          istioServer(443, 'TLS', ['db.example.com'], { tlsMode: 'PASSTHROUGH' }),
+          istioServer(5432, 'TCP', ['*']),
+          istioServer(8443, 'TLS', ['*'], { tlsMode: 'AUTO_PASSTHROUGH' }),
+        ]),
+      ],
+      virtualServices: [
+        storefrontWith(
+          vsRoute([vsDestination('recommender', 8080)], [prefixMatch('/recommend')]),
+          vsRoute([vsDestination('web', 80)], [REGEX]),
+          vsRoute([], [prefixMatch('/old')], { action: 'redirect' }),
+          vsRoute([], [prefixMatch('/gone')], { action: 'direct-response' }),
+          vsRoute([vsDestination('cart')], [prefixMatch('/cart')], { mirrors: [vsDestination('shadow')] }),
+          vsRoute([vsDestination('frontend')]),
+        ),
+        manyRulesVs('big', ['big.example.com'], 1001),
+        virtualServiceOf('shop', 'on-api', ['shop.example.com'], ['shop/public'], { http: [vsRoute([vsDestination('cart')], [prefixMatch('/cart')]), vsRoute([vsDestination('frontend')])] }),
+        on('db', ['db.example.com'], { tls: [vsRoute([vsDestination('checkout')], [vsMatch({ sniHosts: ['db.example.com'] })])] }),
+        on('postgres', ['postgres.example.com'], { tcp: [vsRoute([vsDestination('cart')], [vsMatch({ port: 5432 })])] }),
+        virtualServiceOf('shop', 'lost', ['lost.example.com'], ['istio-ingress/gone'], { http: [vsRoute([vsDestination('cart')])] }),
+      ],
+    });
+    const all = ways(r);
+    expect([all.length, waysWhoseHostsDiffer(all)]).toStrictEqual([7, []]);
+  });
+});
+
+// A route whose gateway's load balancer has no address yet is still reached at the node ports Kubernetes opens for every
+// LoadBalancer Service, and a tcp route writes no host line. These rows read a workload's lines as every page lists them.
+describe('istioRouteWaysIn: the lines of a workload a tcp route leads to', () => {
+  /** The ingress gateway's load balancer with no address yet, its ports 80 and 5432 given the node ports 30080 and 30432. */
+  const WAITING_BALANCER = ingressGatewayLb([portTo(80, 80, { nodePort: 30080 }), portTo(5432, 5432, { nodePort: 30432 })], { loadBalancerIngress: [] });
+
+  /** The workloads of shop behind that load balancer, the Gateway public serving HTTP on 80 and TCP on 5432, and these routes of the storefront. */
+  const atNodePorts = (over: Partial<VirtualServiceInfo>) =>
+    istioShop({
+      ...together(SHOP_WORKLOADS, { services: [WAITING_BALANCER], pods: [ingressGatewayPod()] }),
+      istioGateways: [publicIstioGateway([httpServer(80), istioServer(5432, 'TCP', ['*'])])],
+      virtualServices: [storefrontVs({ http: [], ...over })],
+    });
+
+  const TCP_TO_CART = vsRoute([vsDestination('cart')], [vsMatch({ port: 5432 })]);
+
+  /** A workload's lines as its way's id, its host and path, and whether netatlas is sure of it; and its count in words. */
+  const linesAndCount = (r: ClusterResources, name: string) => {
+    const w = waysOf(ways(r));
+    const id = `shop/Deployment/${name}`;
+    return [linesTo(w, id).map((l) => [l.way.id, l.host, l.sure]), waysInText(waysInCount(w, id))];
+  };
+
+  it("writes the load balancer with no address yet first, then the node ports that carry the servers' ports", () => {
+    expect(storefrontOf(atNodePorts({ http: [vsRoute([vsDestination('frontend')])], tcp: [TCP_TO_CART] })).address).toStrictEqual([
+      'no address yet, through Service istio-ingress / istio-ingressgateway',
+      "every node's address, port 30080, through Service istio-ingress / istio-ingressgateway",
+      "every node's address, port 30432, through Service istio-ingress / istio-ingressgateway",
+    ]);
+  });
+
+  // The regular expression's host line names cart, not sure; the tcp route surely leads to cart and writes no host line,
+  // so cart keeps a sure line with no host beside it, and counts one or more, as the tcp route alone would give one.
+  it('gives cart the regular expression\'s line it is not sure of and a sure line with no host for the tcp route', () => {
+    const r = atNodePorts({ http: [vsRoute([vsDestination('cart')], [vsMatch({ uri: { kind: 'regex', value: '^/v[0-9]+/' } })])], tcp: [TCP_TO_CART] });
+    expect(linesAndCount(r, 'cart')).toStrictEqual([
+      [
+        [STOREFRONT_WAY, 'shop.example.com, paths matching a regular expression', false],
+        [STOREFRONT_WAY, null, true],
+      ],
+      '1 or more',
+    ]);
+  });
+
+  // The http route and the tcp route are two ways into cart through one VirtualService: the host and path, and the
+  // gateway's address on port 5432.
+  it('gives cart a host line for its http route and a line with no host for its tcp route', () => {
+    const r = atNodePorts({ http: [vsRoute([vsDestination('cart')])], tcp: [TCP_TO_CART] });
+    expect(linesAndCount(r, 'cart')).toStrictEqual([
+      [
+        [STOREFRONT_WAY, 'shop.example.com/', true],
+        [STOREFRONT_WAY, null, true],
+      ],
+      '2',
+    ]);
+  });
+
+  // Only the tcp route's workload is reached by the way's address alone; frontend, which the http route names on its
+  // host and path, gets no line with no host.
+  it('gives the http route\'s workload its host line only, and the tcp route\'s workload a line with no host', () => {
+    const r = atNodePorts({ http: [vsRoute([vsDestination('frontend')])], tcp: [TCP_TO_CART] });
+    expect([linesAndCount(r, 'frontend'), linesAndCount(r, 'cart')]).toStrictEqual([
+      [[[STOREFRONT_WAY, 'shop.example.com/', true]], '1'],
+      [[[STOREFRONT_WAY, null, true]], '1'],
+    ]);
+  });
+});

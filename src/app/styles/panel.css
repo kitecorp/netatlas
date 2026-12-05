@@ -8,7 +8,9 @@
 /* The panel of one workload. */
 .panel-title, .part-title { margin: 0; font-family: var(--display); font-size: 24px; line-height: 32px; font-weight: 600; }
 .panel-section { display: flex; flex-direction: column; gap: 8px; }
-.panel-policy { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; min-height: 44px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--text); text-decoration: none; }
+/* A row that links on, such as All findings of <name>: a workload's name is one word to the browser, so a long one
+   breaks inside itself rather than push the drawer wider than a phone's screen. */
+.panel-policy { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; min-height: 44px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
 .panel-policy span:last-child { font-size: 12px; }
 .panel-lines { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
 .panel-lines li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 4px 0; border-bottom: 1px solid var(--line); }

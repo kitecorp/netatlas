@@ -14,6 +14,7 @@ import { WorkloadPanel } from '@/components/map/WorkloadPanel';
 import { cannotReadLines } from '@/model/cannot-read';
 import { OUTSIDE } from '@/model/classes';
 import { connectionsNote, shownRecords } from '@/model/connections-note';
+import { waysIn } from '@/model/exposure';
 import { lastFindings, legendFindings, panelFindings, vulnerableIds } from '@/model/findings';
 import { chooseHref, firstValue, mapState, toFlow } from '@/model/flow';
 import { clusterGraph, defaultHidden, mapPolicyLines, mapWarningLine, workloadDetail } from '@/model/graph';
@@ -23,9 +24,11 @@ import { startingView } from '@/model/map-view';
 import { observedModel } from '@/model/observed';
 import { internetShortList, outboundRows } from '@/model/outbound';
 import { packFlow } from '@/model/pack';
+import { panelWaysIn } from '@/model/panel-ways-in';
 import { trafficNote } from '@/model/traffic-status';
 import { layoutGroups } from '@/server/layout';
 import { readLayoutChoices } from '@/server/layout-choices';
+import { clusterDomainOf } from '@/server/registry';
 import { serverSettings } from '@/server/settings';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
@@ -49,8 +52,9 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
   const { cluster } = await params;
   const query = await searchParams;
   const store = getStore(signedIn);
+  const entry = store?.clusters.get(cluster);
   const c = store ? snapshotOf(store, cluster) : undefined;
-  if (!c) notFound();
+  if (!entry || !c) notFound();
   const renderedAt = new Date().toISOString();
   const frame = { view: 'map', title: 'Policy map', cluster, search: { value: firstValue(query.q) ?? '', placeholder: 'workload or policy' }, renderedAt } as const;
   if (!c.resources) {
@@ -77,8 +81,10 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
   const note = connectionsNote(c, RELEASE_VERSIONS);
   const records = shownRecords(c, note);
   const observed = records && (state.show.observed || node || internet) ? observedModel(c.resources, g, records, state.hidden) : undefined;
+  // Worked out once here, as the Exposure page does, for the Internet's lines and for a workload's panel alike.
+  const ways = waysIn(c.resources, clusterDomainOf(entry.config));
   // A cluster with a traffic source always has the Internet node, whose panel holds the short list of what leaves the cluster.
-  const grouped = await layoutGroups(toFlow(g, { ...state, outside: c.traffic !== undefined, vulnerable }, observed));
+  const grouped = await layoutGroups(toFlow(g, { ...state, outside: c.traffic !== undefined, vulnerable, waysIn: ways }, observed));
   // Packed for the width the browser last wrote, so a page seen at that width is drawn as the browser draws it, before
   // any script runs; the browser packs again only for another width.
   const choices = await readLayoutChoices();
@@ -94,10 +100,9 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
   // The drawer names a workload only when the map draws it; any other `?w=` opens the drawer's empty form.
   const chosenNode = selected === undefined || hrefs[selected] === undefined ? undefined : flow.nodes.find((n) => n.id === selected);
   const chosen = chosenNode ? { id: chosenNode.id, name: chosenNode.label } : undefined;
-  const config = store?.clusters.get(cluster)?.config;
-  const kubescape = { note, hints: config ? grantHint(config, serverSettings().mode) : [], unshown: observed?.unshownUnreadable ?? null };
+  const kubescape = { note, hints: grantHint(entry.config, serverSettings().mode), unshown: observed?.unshownUnreadable ?? null };
   // The view this page opens in: the person's last pick for this cluster, else by whether its map, as chosen now, has a line.
-  const start = startingView(viewOf(choices, cluster),flow.edges.length > 0);
+  const start = startingView(viewOf(choices, cluster), flow.edges);
   const policyLines = mapPolicyLines(c.resources, state.hidden);
   const notes = [...cannotReadLines(c.resources), ...policyLines];
   // Where Cilium enforces no policy, or only logs what it would refuse, every line on the map overstates what is
@@ -139,6 +144,7 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
                         node={node}
                         detail={detail}
                         findings={panelFindings(c, node.id)}
+                        waysIn={panelWaysIn(ways, c.name, node)}
                         kubescape={kubescape}
                         choices={choices}
                         observedShown={state.show.observed}
@@ -168,7 +174,7 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
                 <MapGrid flow={flow} hrefs={hrefs} highlighted={highlighted} {...(selected ? { selected } : {})} />
               </ViewPane>
               <LegendFold choices={choices}>
-                <Legend findings={legendFindings(c)} observed={state.show.observed ? note : null} ciliumServed={g.ciliumServed} />
+                <Legend findings={legendFindings(c)} observed={state.show.observed ? note : null} ciliumServed={g.ciliumServed} waysIn={state.show['ways-in']} />
               </LegendFold>
             </MapViews>
           </MapRoom>

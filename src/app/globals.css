@@ -49,6 +49,11 @@ dialog.dialog p { margin: 0; }
 .findings-lead { margin: 0; }
 .findings-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .findings-filters .picker summary { white-space: nowrap; }
+/* A dropdown's summary names what is chosen, as `Kind of way in: Load balancer, Node port, External IP` does, and kept
+   whole it would make the bar, and the page, wider than a phone. The dropdown may shrink to the bar's width, and its
+   words are cut with an ellipsis inside the button; the summary's title holds them whole. */
+.findings-filters .picker { min-width: 0; }
+.findings-filters .picker-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .picker-check input, .check-toggle input { margin: 0; accent-color: var(--link); }
 .check-toggle { color: var(--text); }
 .check-toggle:has(input:checked) { border-color: var(--link); background: var(--button); }
@@ -59,18 +64,19 @@ dialog.dialog p { margin: 0; }
 .findings-table .num { padding-left: 8px; padding-right: 8px; }
 /* A critical or high count above 0, in the Findings and the Workloads tables alike; the number says it too. */
 :is(.findings-table, .workloads-table) .num-severe { color: var(--open); }
-/* A namespace's row, the same in the Findings and the Workloads tables. */
-:is(.findings-table, .workloads-table) tr.group-sums { background: var(--panel); }
-:is(.findings-table, .workloads-table) tr.group-sums th[scope='rowgroup'] { color: var(--text); font-size: inherit; }
+/* A namespace's row, the same in the Findings and the Workloads tables, and a kind's row in the Exposure table. */
+:is(.findings-table, .workloads-table, .exposure-table) tr.group-sums { background: var(--panel); }
+:is(.findings-table, .workloads-table, .exposure-table) tr.group-sums th[scope='rowgroup'] { color: var(--text); font-size: inherit; }
 .findings-table tr.group-sums .num { font-weight: 600; }
 /* The namespace ends with a space, so its row is read `shop 3 workloads` rather than `shop3 workloads`. In a monospace
    font a space is 1ch wide, so the name's margin takes it back and the gap the eye sees stays 8px. */
 .group-name { margin-right: calc(8px - 1ch); }
 .group-note { font-size: 12px; font-weight: 400; color: var(--muted); }
 .group-open { font-size: 13px; white-space: nowrap; }
-/* The rows under a namespace's row are set in from it, in the Findings and the Workloads tables alike. The row's header is
-   named with its element, so the rule weighs as much as the one that pads every first cell, and wins by coming after it. */
-:is(.findings-table, .workloads-table) th.row-name { padding-left: 28px; }
+/* The rows under a namespace's row are set in from it, in the Findings and the Workloads tables alike, as the rows under a
+   kind's row are in the Exposure table. The row's header is named with its element, so the rule weighs as much as the
+   one that pads every first cell, and wins by coming after it. */
+:is(.findings-table, .workloads-table, .exposure-table) th.row-name { padding-left: 28px; }
 /* A workload's name may break after a hyphen, in the Findings and the Workloads tables alike, as
    kube-controller-manager-atlas-b-control-plane must for the Findings table to fit beside an open menu at 1440 px; kept
    whole, that one name made the column 380 px wide and pushed Failed controls out of the box. A name that fits the
@@ -78,6 +84,31 @@ dialog.dialog p { margin: 0; }
 :is(.findings-table, .workloads-table) th.row-name > a { white-space: normal; }
 /* not scanned broken in two would make its row taller than its neighbours. */
 .findings-table td.loaded-cell { white-space: nowrap; }
+/* The Workloads list, the Exposure table and a workload's Ways in tab: a cell of several lines (the Policies, a Ways in
+   count with its lines, addresses, hosts and paths, the workloads behind a way and its notes) starts at the top of its
+   row, and every cell's first line, the row's name included, stands on one baseline. Aligned to the top instead, the
+   Workloads name, a link as tall as a finger needs with its words in its middle, would sit lower than the Kind beside
+   it, and a monospaced name would not share the baseline of the sans-serif cells. */
+:is(.workloads-table, .exposure-table, .ways-in-table) tbody :is(td, th[scope='row']) { vertical-align: baseline; }
+/* Seven columns need more than a laptop's width, and the box scrolls sideways below it. A mark line such as
+   `open 0 · 9` stays whole. */
+/* A host and path heads its row on the Ways in tab, and under a Workloads count a first host or address names the way
+   in. Either can be longer than its column on a phone, so it breaks inside its cell rather than widening the table. */
+.ways-in-table .line-host, .workloads-table .ways-in-cell .cell-note { overflow-wrap: anywhere; }
+/* The lines under a Workloads count sit close under it, smaller than the count, as a count's note. */
+.workloads-table .ways-in-cell .cell-note { margin-top: 2px; font-size: 12px; line-height: 16px; }
+.exposure-table { min-width: 1100px; }
+.exposure-table .marks { white-space: nowrap; }
+/* A way with several workloads behind it has a row for each, and a last row for its notes if it has any, with the way's
+   own cells spanning them. The way reads as one: no line between its rows, and the gap between two workloads is the
+   gap between two lines of a cell. The spanned cells draw the line under the whole way, and drop it under the last way
+   of a kind, as a last row's cells do. */
+.exposure-table tr.way-part > td:not([rowspan]) { padding-bottom: 0; border-bottom: none; }
+.exposure-table tr.group-end > [rowspan] { border-bottom: none; }
+.exposure-table tr.way-more > td:first-child { padding-left: 12px; }
+/* The notes' own row follows the last workload as the next line of the same cell would: the row's top padding is the
+   gap, not that padding and a note's margin. */
+.exposure-table tr.way-notes .cell-note:first-child { margin-top: 0; }
 /* How many of a workload's containers its counts add up, under the time of its scan. */
 .scan-note { display: block; font-size: 12px; }
 /* Its height is one line's, so its words stay whole on that line: `open and vulnerable` broken would spill out of it. */

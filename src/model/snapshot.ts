@@ -138,6 +138,11 @@ export interface ResourcesInput {
   readonly endpointSlices: ClusterResources['endpointSlices'];
   readonly ciliumPolicies: ClusterResources['ciliumPolicies'];
   readonly ciliumSettings: ClusterResources['ciliumSettings'];
+  readonly ingresses: ClusterResources['ingresses'];
+  readonly ingressClasses: ClusterResources['ingressClasses'];
+  readonly routes: ClusterResources['routes'];
+  readonly istioGateways: ClusterResources['istioGateways'];
+  readonly virtualServices: ClusterResources['virtualServices'];
 }
 
 const FINISHED = new Set(['Succeeded', 'Failed']);
@@ -167,5 +172,10 @@ export function buildResources(input: ResourcesInput): ClusterResources {
     endpointSlices: input.endpointSlices,
     ciliumPolicies: input.ciliumPolicies,
     ciliumSettings: input.ciliumSettings,
+    ingresses: input.ingresses,
+    ingressClasses: input.ingressClasses,
+    routes: input.routes,
+    istioGateways: input.istioGateways,
+    virtualServices: input.virtualServices,
   };
 }

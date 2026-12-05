@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { SHOP } from './fixtures/shop';
-import { bytesWords, cannotReadLine, formatAge, formatBytes, formatRequests, formatShare, installedPolicyKinds, requestWords, shareWords } from './format';
+import { bytesWords, cannotReadLine, formatAge, formatBytes, formatRequests, formatShare, installedPolicyKinds, mayNotReadText, requestWords, shareWords } from './format';
 import type { ClusterResources, WatchedKind } from './types';
 
 it.each<[number, 'short' | 'long', string]>([
@@ -25,8 +25,15 @@ it.each<[WatchedKind, string]>([
   ['gatewayclasses', "Cannot read GatewayClasses: netatlas's role does not allow it."],
   ['ciliumnetworkpolicies', "Cannot read CiliumNetworkPolicies: netatlas's role does not allow it."],
   ['ciliumclusterwidenetworkpolicies', "Cannot read CiliumClusterwideNetworkPolicies: netatlas's role does not allow it."],
+  // Istio's Gateway shares its resource name with the Gateway API's, so the line says whose it is.
+  ['istiogateways', "Cannot read Istio's Gateways: netatlas's role does not allow it."],
+  ['httproutes', "Cannot read HTTPRoutes: netatlas's role does not allow it."],
 ])('cannotReadLine(%s) names the kind as people read it', (kind, expected) => {
   expect(cannotReadLine(kind)).toBe(expected);
+});
+
+it('mayNotReadText names both kinds an Ingress rests on', () => {
+  expect(mayNotReadText(['ingresses', 'ingressclasses'])).toBe("netatlas's role may not read Ingresses and IngressClasses");
 });
 
 // A cluster that serves Cilium's kinds has them as policy kinds even when the role refuses them, so the policy count

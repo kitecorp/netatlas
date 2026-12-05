@@ -188,37 +188,37 @@ test('an address saved before Cilium lines existed draws no Cilium line, and the
 
   await openMap(page, '?show=networkpolicy,istio,observed');
   await expect(line(page, 'From frontend to cart, TCP 8080, allowed by a NetworkPolicy')).toBeVisible({ timeout: FIRST_READ });
-  await expect.soft(linesSummary(page)).toHaveText('Lines: 3 of 4');
+  await expect.soft(linesSummary(page)).toHaveText('Lines: 3 of 5');
   await expect.soft(policyMap(page).getByLabel(/allowed by a Cilium policy/)).toHaveCount(0);
   await openLines(page);
   await expect.soft(lineCheckbox(page, 'Cilium')).not.toBeChecked();
 });
 
-test('the Lines dropdown starts with Cilium lines on, lists the four kinds, and the legend says what a Cilium line means', async ({ page }) => {
+test('the Lines dropdown starts with Cilium lines on, lists the five kinds, and the legend says what a Cilium line means', async ({ page }) => {
   await policiesInForce();
 
   await openMap(page);
   await expect(line(page, 'From frontend to cart, TCP 8080, allowed by a Cilium policy')).toBeVisible({ timeout: FIRST_READ });
-  await expect.soft(linesSummary(page)).toHaveText('Lines: 3 of 4');
+  await expect.soft(linesSummary(page)).toHaveText('Lines: 4 of 5');
   await expect.soft(page.getByText('a Cilium policy allows it', { exact: true })).toBeVisible();
 
   await openLines(page);
   const boxes = linesGroup(page).getByRole('checkbox');
-  await expect(boxes).toHaveCount(4);
-  for (const [i, name] of ['NetworkPolicy', 'Cilium', 'Istio', 'Kubescape saw'].entries()) await expect.soft(boxes.nth(i)).toHaveAccessibleName(name);
-  expect.soft(await Promise.all((await boxes.all()).map((box) => box.isChecked()))).toStrictEqual([true, true, true, false]);
+  await expect(boxes).toHaveCount(5);
+  for (const [i, name] of ['NetworkPolicy', 'Cilium', 'Istio', 'Kubescape saw', 'Ways in'].entries()) await expect.soft(boxes.nth(i)).toHaveAccessibleName(name);
+  expect.soft(await Promise.all((await boxes.all()).map((box) => box.isChecked()))).toStrictEqual([true, true, true, false, true]);
 
   await lineCheckbox(page, 'Kubescape saw').click();
-  await expect.soft(linesSummary(page)).toHaveText('Lines: 4 of 4');
-  await expect.soft.poll(() => new URL(page.url()).searchParams.get('show')).toBe('networkpolicy,cilium,istio,observed');
+  await expect.soft(linesSummary(page)).toHaveText('Lines: 5 of 5');
+  await expect.soft.poll(() => new URL(page.url()).searchParams.get('show')).toBe('networkpolicy,cilium,istio,observed,ways-in');
   await expect.soft(linesDropdown(page)).toHaveAttribute('open', '');
 });
 
-test("at 1280 by 800, in a cluster with Cilium's four kinds, the Namespaces and Lines summaries share a row with the Full screen button", async ({ page }) => {
+test("at 1280 by 800, in a cluster with Cilium's five kinds of line, the Namespaces and Lines summaries share a row with the Full screen button", async ({ page }) => {
   await policiesInForce();
 
   await openSettled(page, '/map/cilium', LAPTOP);
-  await expect(linesSummary(page)).toHaveText('Lines: 3 of 4', { timeout: FIRST_READ });
+  await expect(linesSummary(page)).toHaveText('Lines: 4 of 5', { timeout: FIRST_READ });
   const top = async (target: Locator) => (await target.boundingBox())?.y ?? Number.NaN;
   const full = await top(page.getByRole('button', { name: 'Full screen', exact: true }));
   const namespaces = await top(page.locator('summary').filter({ hasText: /^Namespaces: / }));

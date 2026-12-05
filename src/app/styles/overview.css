@@ -51,8 +51,6 @@
 .empty { color: var(--muted); }
 
 
-/* A cell of several lines, such as the Policies cell, starts at the top of its row, level with the name. */
-.workloads-table td { vertical-align: top; }
 /* A row of figures is a description list (Figures.tsx): the list's own margins would move the cards off the page's gap
    and set each value and note in from its label. */
 dl.cards, .cards dd { margin: 0; }

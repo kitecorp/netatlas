@@ -33,6 +33,8 @@ export function readOpenParts(doc: Document): OpenParts {
     chosen: doc.querySelector('[data-chosen-line]') !== null,
     full: doc.documentElement.hasAttribute('data-full'),
     searchWithText: focused instanceof HTMLInputElement && focused.type === 'search' && focused.value !== '',
+    // The frame carries this mark only while the window is narrow and the list open: a wide window ignores the list.
+    menu: doc.querySelector('[data-menu-list="open"]') !== null,
   };
 }
 

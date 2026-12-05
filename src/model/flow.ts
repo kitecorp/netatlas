@@ -1,4 +1,6 @@
-import { OUTSIDE, uniqueRefs } from './classes';
+import { compareText, OUTSIDE, uniqueRefs } from './classes';
+import { linesTo } from './exposure';
+import type { WaysIn } from './exposure-types';
 import { count, joinNames, workloadText } from './format';
 import { MARK_DOT_WIDTH, MARK_SHIELD_WIDTH, NODE_INNER_WIDTH, wrappedLines } from './map-text';
 import type { ClusterGraph, GraphEdge, WorkloadNode } from './graph';
@@ -11,6 +13,7 @@ import { restrictedState } from './restricted';
 import { addressWith, firstValue } from './span';
 import type { TrafficMark } from './traffic';
 import type { WatchedKind } from './types';
+import { wayInEdgeText } from './way-in-edges';
 
 // The address helpers live with the times, since every link they write applies the rule for a time; the pages read them
 // from here too.
@@ -38,8 +41,9 @@ interface EdgeBase {
   /** The line the layout routed for this edge, on the whole map, from the caller's box to the callee's (`layoutFlow`, `withRoutes`). */
   readonly route?: readonly Point[];
   /**
-   * A policy's line netatlas cannot tell (GraphEdge `cannotTell`), so the map draws it apart; absent on a sure line, and
-   * on every line Traffic measured or Kubescape saw.
+   * A policy's line netatlas cannot tell (GraphEdge `cannotTell`), or a line from the Internet none of whose ways in
+   * netatlas is sure of, so the map draws it apart; absent on a sure line, and on every line Traffic measured or
+   * Kubescape saw.
    */
   readonly cannotTell?: true;
   /**
@@ -47,7 +51,10 @@ interface EdgeBase {
    * the block's one route, each drawn beside the one before (`withRoutes`). Only the server reads them.
    */
   readonly members?: readonly string[];
-  /** The names of the workloads a bundled line stands for, which a person reads by pointing at its label; absent on every other line. */
+  /**
+   * What a person reads by pointing at a line's label: the names of the workloads a bundled line stands for, or every
+   * way in from outside of the workload a line from the Internet reaches; absent on every other line.
+   */
   readonly title?: string;
   /**
    * Set on a Traffic line that is quiet but whose calls the 24-hour pairs name, on a time that holds the last 24 hours
@@ -65,12 +72,14 @@ export interface ObservedFlowEdge extends EdgeBase {
 
 /**
  * An edge of either map: a policy of either kind allows the call, the Traffic view measured it (with how it compares with
- * the policies, absent while the comparison is off), or Kubescape saw it.
+ * the policies, absent while the comparison is off), Kubescape saw it, or a way in from outside leads from the Internet
+ * to the workload.
  */
 export type FlowEdge =
   | (EdgeBase & { readonly kind: 'networkpolicy' | 'cilium' | 'istio'; readonly mark?: undefined })
   | (EdgeBase & { readonly kind: 'traffic'; readonly mark?: TrafficMark })
-  | ObservedFlowEdge;
+  | ObservedFlowEdge
+  | (EdgeBase & { readonly kind: 'ways-in'; readonly mark?: undefined });
 
 export interface Flow {
   readonly nodes: readonly FlowNode[];
@@ -80,7 +89,7 @@ export interface Flow {
 
 export interface FlowOptions {
   readonly hidden: ReadonlySet<string>;
-  /** The lines drawn: what each kind of policy allows, and what Kubescape saw. */
+  /** The lines drawn: what each kind of policy allows, what Kubescape saw, and the ways in from outside. */
   readonly show: Readonly<Record<LineKind, boolean>>;
   /** Draws the Internet node even when no edge reaches it: a cluster with a traffic source always has it. */
   readonly outside?: boolean;
@@ -90,6 +99,8 @@ export interface FlowOptions {
    * such workload (`vulnerableIds`), the Traffic map only the open ones (`openAndVulnerableIds`).
    */
   readonly vulnerable?: ReadonlySet<string>;
+  /** The cluster's ways in from outside, whose lines from the Internet the Policy map draws; the Traffic map passes none. */
+  readonly waysIn?: WaysIn;
 }
 
 
@@ -128,6 +139,12 @@ export const CANNOT_TELL_LEGEND = "netatlas cannot tell whether it is allowed: a
 /** The mark of a workload with a call netatlas cannot tell (WorkloadNode `cannotTell`), before the vulnerable mark. */
 export const NOT_ALL_EVALUATED_MARK = 'not all evaluated';
 export const NOT_ALL_EVALUATED_LEGEND = 'not all evaluated: a rule netatlas does not evaluate decides some of its calls, and its panel says which';
+
+/** The Policy map's legend entries for the lines from the Internet, after the policy lines, while the Ways in kind is on. */
+export const WAY_IN_LEGEND =
+  'a way in from outside the cluster leads to it, labelled with where it is first reached (its host and path, or its address) and how many more. Whether the Internet reaches that address depends on the network around the cluster, which netatlas does not see';
+export const WAY_IN_CANNOT_TELL_LEGEND = 'a way in from outside may lead to it, and netatlas cannot tell; its Ways in tab says why. The line is thin and grey';
+export const WAY_IN_NO_ADDRESS_LEGEND = 'A way in whose address is not there yet draws no line; the panel of the workload behind it lists it.';
 
 /** The legend's open line; it names Cilium's policies only where the cluster serves Cilium's kinds. */
 export const openLegendText = (ciliumServed: boolean): string =>
@@ -254,7 +271,9 @@ function observedEdge(l: ObservedLine, id: string, names: (id: string) => string
  * The map of one cluster as React Flow draws it: each shown namespace as a box before its workloads
  * (React Flow needs a parent before its children), then the Internet as one node with a stable id
  * when an edge reaches it or `outside` asks for it, and the edges of the kinds shown between shown
- * nodes, in the graph's order, with the calls Kubescape saw (`observed`) after them, in its order.
+ * nodes, in the graph's order, with the calls Kubescape saw (`observed`) after them, in its order,
+ * and last one line from the Internet to each shown workload a way in reaches, in the order of the
+ * workloads' ids. Each kind comes after the ones before it, so no earlier line's id changes.
  */
 export function toFlow(g: ClusterGraph, o: FlowOptions, observed?: ObservedLines): Flow {
   const shown = g.namespaces.filter((n) => !o.hidden.has(n.name) && n.workloads.length);
@@ -290,7 +309,14 @@ export function toFlow(g: ClusterGraph, o: FlowOptions, observed?: ObservedLines
     }),
   ]);
   const seen = o.show.observed && observed ? observed.lines.filter((l) => visible(l.from) && visible(l.to)) : [];
-  const reachesOutside = [...drawn, ...seen].some((e) => e.from === OUTSIDE || e.to === OUTSIDE);
+  const ways = o.show['ways-in'] ? o.waysIn : undefined;
+  const reached = ways
+    ? [...workloads].sort((a, b) => compareText(a.id, b.id)).flatMap((w) => {
+        const text = wayInEdgeText(linesTo(ways, w.id), workloadText(w.namespace, w.name), nameOf(w.id));
+        return text ? [{ id: w.id, text }] : [];
+      })
+    : [];
+  const reachesOutside = reached.length > 0 || [...drawn, ...seen].some((e) => e.from === OUTSIDE || e.to === OUTSIDE);
   if (o.outside || reachesOutside) nodes.push({ id: OUTSIDE, type: 'outside', label: 'Internet', sub: 'outside the cluster', tone: 'normal' });
   const shownNamespaces = new Set(shown.map((n) => n.name));
   const workloadName = (id: string) => {
@@ -310,6 +336,16 @@ export function toFlow(g: ClusterGraph, o: FlowOptions, observed?: ObservedLines
         ...(e.cannotTell === undefined ? {} : { cannotTell: true as const }),
       })),
       ...seen.map((l, i) => observedEdge(l, `edge-${drawn.length + i}`, workloadName, observed?.outside ?? [])),
+      ...reached.map(({ id, text }, i): FlowEdge => ({
+        id: `edge-${drawn.length + seen.length + i}`,
+        source: OUTSIDE,
+        target: id,
+        kind: 'ways-in',
+        label: text.label,
+        ariaLabel: text.ariaLabel,
+        title: text.title,
+        ...(text.cannotTell ? { cannotTell: true as const } : {}),
+      })),
     ],
     counts: {
       workloads: workloads.length,
@@ -331,9 +367,10 @@ const list = (v: string) => new Set(v.split(',').map((s) => s.trim()).filter(Boo
 
 /**
  * The map's state from its URL. `ns` lists the namespaces shown (by default every one but
- * `defaultHidden`), `show` the lines drawn (by default every kind of policy, Cilium's too; what
- * Kubescape saw only when it is named; once `show` is given, only the kinds it names), `w` the workload
- * the side panel shows, and `q` the search. A parameter given twice counts once, by its first value.
+ * `defaultHidden`), `show` the lines drawn (by default every kind of policy, Cilium's too, and the
+ * ways in from outside; what Kubescape saw only when it is named; once `show` is given, only the kinds
+ * it names, so an address saved before a kind existed keeps it off), `w` the workload the side panel
+ * shows, and `q` the search. A parameter given twice counts once, by its first value.
  */
 export function mapState(params: Readonly<Record<string, string | string[] | undefined>>, namespaces: readonly string[], defaultHidden: ReadonlySet<string>): MapState {
   const ns = firstValue(params.ns), show = firstValue(params.show), w = firstValue(params.w);
@@ -346,6 +383,7 @@ export function mapState(params: Readonly<Record<string, string | string[] | und
       cilium: kinds?.has('cilium') ?? true,
       istio: kinds?.has('istio') ?? true,
       observed: kinds?.has('observed') ?? false,
+      'ways-in': kinds?.has('ways-in') ?? true,
     },
     ...(w ? { selected: w } : {}),
     query: firstValue(params.q)?.trim() ?? '',

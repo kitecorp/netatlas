@@ -1,4 +1,4 @@
-import type { PodInfo } from './types';
+import type { ClusterResources, Labels, PodInfo } from './types';
 
 /** What these functions read of a pod: its labels and its proxy's role, as a PodInfo or a PodClass carries them. */
 export type ProxySigns = Pick<PodInfo, 'labels' | 'proxyRole'>;
@@ -41,6 +41,13 @@ export function isIngressGateway(pod: ProxySigns): boolean {
 
 /** A pod of istiod: the istiod chart labels each one `app: istiod`, revisioned installs included (istio-discovery templates/deployment.yaml:46). */
 export const isIstiod = ({ labels }: Pick<ProxySigns, 'labels'>): boolean => labels.app === 'istiod';
+
+/**
+ * Whether a pod or class is one of the mesh's istiod: an istiod pod of the Istio root namespace. Anyone who may create a
+ * pod can copy the label into another namespace, so the label alone never makes a pod's settings istiod's.
+ */
+export const servesIstiod = (c: { readonly namespace: string; readonly labels: Labels }, r: Pick<ClusterResources, 'istioSettings'>): boolean =>
+  c.namespace === r.istioSettings.rootNamespace && isIstiod(c);
 
 /** An egress gateway: labelled `istio=egressgateway`. */
 export function isEgressGateway(pod: ProxySigns): boolean {

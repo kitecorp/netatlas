@@ -1,19 +1,51 @@
 import { describe, expect, it } from 'vitest';
-import { clusterChoices, MENU, menuShown, viewHref } from './menu';
+import type { Fold } from './layout-choices';
+import { clusterChoices, MENU, type MenuPress, menuPress, menuShown, viewHref } from './menu';
 import type { SpanKey } from './span';
 
-// With no choice made the menu shows on a window wide enough for it beside the page (784 px or more) and folds on a
-// narrower one; a choice the person made holds at every width.
+// On a window wide enough for the menu beside the page (784 px or more) it shows with no choice made and a choice the
+// person made holds. On a narrower window the menu is the phone's list, which shows only while it is open: a phone
+// starts every page folded, even after the menu was opened on a wide window, so a page opens with the page itself under
+// the bar and not the list, which pushes the page down.
 it('shows the menu on a wide window until it is folded, and on a narrow one only once it is opened', () => {
-  expect([menuShown('auto', true), menuShown('auto', false), menuShown('collapsed', true), menuShown('expanded', false)]).toStrictEqual([true, false, false, true]);
+  expect([
+    menuShown('auto', true, false),
+    menuShown('expanded', true, false),
+    menuShown('collapsed', true, false),
+    menuShown('collapsed', true, true),
+    menuShown('auto', false, false),
+    menuShown('collapsed', false, false),
+    menuShown('expanded', false, false),
+    menuShown('auto', false, true),
+    menuShown('collapsed', false, true),
+  ]).toStrictEqual([true, true, false, false, false, false, false, true, true]);
+});
+
+// A press of Menu on a wide window folds or opens the column and remembers it in the layout cookie, as before. On a
+// phone it opens or closes the list alone: the list is the page's own state, so the press writes nothing and the
+// choice made on a wide window is kept as it was.
+describe('a press of the Menu button', () => {
+  it.each<[string, Fold | 'auto', boolean, boolean, MenuPress]>([
+    ['on a wide window with no choice made, folds the menu and remembers it', 'auto', true, false, { choice: 'collapsed', listOpen: false, write: 'collapsed' }],
+    ['on a wide window with the menu folded, opens it and remembers it', 'collapsed', true, false, { choice: 'expanded', listOpen: false, write: 'expanded' }],
+    ['on a phone with no choice made, opens the list and remembers nothing', 'auto', false, false, { choice: 'auto', listOpen: true, write: null }],
+    ['on a phone after the menu was opened on a wide window, opens the list and remembers nothing', 'expanded', false, false, { choice: 'expanded', listOpen: true, write: null }],
+    ['on a phone with the list open, closes it and remembers nothing', 'collapsed', false, true, { choice: 'collapsed', listOpen: false, write: null }],
+    // Nothing listens for the window's width, so a list left open on a phone is still open when the window has widened;
+    // the wide press acts on the kept choice and closes that list, so a narrower window later starts folded.
+    ['on a wide window with the menu open and a list left open on a phone, folds the menu, remembers it and closes the list', 'expanded', true, true, { choice: 'collapsed', listOpen: false, write: 'collapsed' }],
+    ['on a wide window with the menu folded and a list left open on a phone, opens the menu, remembers it and closes the list', 'collapsed', true, true, { choice: 'expanded', listOpen: false, write: 'expanded' }],
+  ])('%s', (_case, choice, wide, listOpen, expected) => {
+    expect(menuPress(choice, wide, listOpen)).toStrictEqual(expected);
+  });
 });
 
 // Workloads sits under Overview in the first group, which has no label; Outbound is a view of its own under Network,
-// after Traffic.
-it('lists Overview and Workloads, then Network with Policy map, Policies, Traffic and Outbound, then Security with Findings', () => {
+// after Traffic, and Exposure follows it.
+it('lists Overview and Workloads, then Network with Policy map, Policies, Traffic, Outbound and Exposure, then Security with Findings', () => {
   expect(MENU.map((g) => [g.group, g.items.map((item) => item.label)])).toStrictEqual([
     [undefined, ['Overview', 'Workloads']],
-    ['Network', ['Policy map', 'Policies', 'Traffic', 'Outbound']],
+    ['Network', ['Policy map', 'Policies', 'Traffic', 'Outbound', 'Exposure']],
     ['Security', ['Findings']],
   ]);
 });
@@ -34,6 +66,8 @@ describe('the address of a view', () => {
     ['Outbound of a cluster whose name holds dots', () => viewHref('outbound', 'prod.eu-1'), '/outbound/prod.eu-1'],
     ['Outbound of a cluster whose name climbs a path', () => viewHref('outbound', '../x'), '/outbound/..%2Fx'],
     ['Outbound of a cluster whose name is an address with a scheme', () => viewHref('outbound', 'https://evil.example/x'), '/outbound/https%3A%2F%2Fevil.example%2Fx'],
+    ['Exposure of one cluster', () => viewHref('exposure', 'atlas-b'), '/exposure/atlas-b'],
+    ['Exposure of every cluster', () => viewHref('exposure'), '/exposure'],
   ])('%s', (_case, actual, expected) => {
     expect(actual()).toBe(expected);
   });

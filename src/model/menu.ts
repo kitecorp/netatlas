@@ -8,14 +8,37 @@ import { type SpanKey, withSpan } from './span';
 export const WIDE_MENU_QUERY = '(min-width: 784px)';
 
 /**
- * Whether the menu shows its words. With no choice made (`auto`) it shows on a window wide enough for it beside the
- * page and folds on a narrower one; a choice the person made holds at every width.
+ * Whether the menu shows its words. On a wide window the kept choice decides, and with no choice made (`auto`) the
+ * column shows. On a narrower window the menu is the phone's bar, and its list of pages shows only while it is open:
+ * a phone starts every page with the page itself under the bar, whatever was chosen on a wide window, because the list
+ * pushes the page down.
  */
-export function menuShown(choice: Fold | 'auto', wide: boolean): boolean {
-  return choice === 'auto' ? wide : choice === 'expanded';
+export function menuShown(choice: Fold | 'auto', wide: boolean, listOpen: boolean): boolean {
+  return wide ? choice !== 'collapsed' : listOpen;
 }
 
-export type View = 'overview' | 'workloads' | 'map' | 'policies' | 'traffic' | 'outbound' | 'findings';
+/** What one press of the Menu button leaves: the kept choice, whether the phone's list is open, and what to remember. */
+export interface MenuPress {
+  readonly choice: Fold | 'auto';
+  readonly listOpen: boolean;
+  /** The choice the layout cookie remembers, or null where the press changes only the page's own state. */
+  readonly write: Fold | null;
+}
+
+/**
+ * On a wide window a press folds or opens the column and remembers it. It also closes a list left open on a phone:
+ * nothing follows the window's width, so that list may still be open, and closing it here means a window narrowed
+ * later starts folded. On a phone a press opens or closes the list alone and remembers nothing, so the next page
+ * starts folded and the choice made on a wide window is kept for it.
+ */
+export function menuPress(choice: Fold | 'auto', wide: boolean, listOpen: boolean): MenuPress {
+  if (!wide) return { choice, listOpen: !listOpen, write: null };
+  const next: Fold = menuShown(choice, true, listOpen) ? 'collapsed' : 'expanded';
+  return { choice: next, listOpen: false, write: next };
+}
+
+/** Every view with a page. A view may have a page before it has a menu item: MENU alone decides the items. */
+export type View = 'overview' | 'workloads' | 'map' | 'policies' | 'traffic' | 'outbound' | 'exposure' | 'findings';
 
 export interface MenuGroup {
   /** The label above the group's views; the first group, Overview and Workloads, has none. */
@@ -38,6 +61,7 @@ export const MENU: readonly MenuGroup[] = [
       { view: 'policies', label: 'Policies' },
       { view: 'traffic', label: 'Traffic' },
       { view: 'outbound', label: 'Outbound' },
+      { view: 'exposure', label: 'Exposure' },
     ],
   },
   { group: 'Security', items: [{ view: 'findings', label: 'Findings' }] },

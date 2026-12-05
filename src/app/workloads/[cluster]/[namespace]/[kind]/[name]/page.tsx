@@ -1,7 +1,9 @@
 import { KubescapeLines } from '@/components/workloads/KubescapeLines';
 import { WorkloadPage, workloadAt, type WorkloadRoute } from '@/components/workloads/WorkloadPage';
 import { WorkloadSummary } from '@/components/workloads/WorkloadSummary';
+import { waysIn } from '@/model/exposure';
 import { summaryCards } from '@/model/workloads-page';
+import { clusterDomainOf } from '@/server/registry';
 import { serverSettings } from '@/server/settings';
 import { requireSession } from '@/server/signed-in';
 import { grantHint } from '@/server/views';
@@ -22,7 +24,7 @@ export default async function WorkloadSummaryPage({ params }: { params: Promise<
       {at.kind === 'read' ? (
         <>
           <KubescapeLines c={at.c} hints={grantHint(at.entry.config, serverSettings().mode)} />
-          <WorkloadSummary cards={summaryCards(at.c, at.workload.id)} />
+          <WorkloadSummary cards={summaryCards(at.c, at.workload.id, waysIn(at.r, clusterDomainOf(at.entry.config)))} />
         </>
       ) : null}
     </WorkloadPage>

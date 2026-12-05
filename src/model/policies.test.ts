@@ -97,7 +97,7 @@ const aimedAt = (namespace: string, name: string, target: { group: string; kind:
 const GATEWAY_API = 'gateway.networking.k8s.io';
 /** WAYPOINT_SHOP with an ingress Gateway in shop, of Istio's class for gateways, which is no waypoint class. */
 const WITH_INGRESS_GATEWAY: ClusterResources = {
-  ...withGateways(WAYPOINT_SHOP, gateway('shop', 'shop-ingress', { className: 'istio', labels: {}, listeners: [{ port: 80, protocol: 'HTTP', from: 'Same' }] })),
+  ...withGateways(WAYPOINT_SHOP, gateway('shop', 'shop-ingress', { className: 'istio', labels: {}, listeners: [{ name: 'http', port: 80, protocol: 'HTTP', from: 'Same' }] })),
   gatewayClasses: [...(typeof WAYPOINT_SHOP.gatewayClasses === 'string' ? [] : WAYPOINT_SHOP.gatewayClasses), { name: 'istio', controllerName: 'istio.io/gateway-controller', labels: {} }],
 };
 

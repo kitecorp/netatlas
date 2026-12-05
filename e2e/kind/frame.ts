@@ -5,8 +5,17 @@ import { viewsColumn } from './views-menu';
 /** A phone's window, too narrow for the views column to stand beside the page. */
 export const PHONE = { width: 390, height: 844 };
 
+/** The narrowest phone the pages are made for, where a bar or a dropdown has the least room. */
+export const SMALL_PHONE = { width: 360, height: 800 };
+
 /** A short laptop window, about what a browser with its bars and the dock leaves of a small screen. */
 export const SHORT = { width: 1008, height: 457 };
+
+/**
+ * A dropdown's summary, the element that takes the focus and opens the dropdown, found by its words. The words sit in a
+ * box of their own inside it, so a long one can be cut, and a search by text alone would find that box, which takes no focus.
+ */
+export const dropdownSummary = (within: Page | Locator, words: RegExp): Locator => within.locator('summary').filter({ hasText: words });
 
 /** The button that folds the views column away and brings it back. Its name stays `Menu` in both states. */
 export const menuButton = (page: Page) => page.getByRole('button', { name: 'Menu', exact: true });

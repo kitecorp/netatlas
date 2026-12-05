@@ -5,11 +5,13 @@ import type { PanelFindings } from '@/model/findings';
 import { count, POLICY_KIND_TEXT } from '@/model/format';
 import { protocolLine, protocolNote, SUGGESTS_A_POLICY, type WorkloadDetail, type WorkloadNode } from '@/model/graph';
 import type { LayoutChoices } from '@/model/layout-choices';
+import type { PanelWaysIn } from '@/model/panel-ways-in';
 import { policyHref } from '@/model/policies';
 import { workloadHref } from '@/model/workloads-page';
 import { KubescapeSection, type KubescapeNote } from './KubescapeSection';
 import { PanelGroup } from './PanelGroup';
 import { LinesOrEmpty } from './PanelLines';
+import { WaysInSection } from './WaysInSection';
 
 /**
  * The workload's critical and high findings on each side, or the state of Kubescape, and the link to its findings
@@ -47,6 +49,8 @@ export interface WorkloadPanelProps {
   readonly node: WorkloadNode;
   readonly detail: WorkloadDetail;
   readonly findings: PanelFindings;
+  /** Its ways in from outside the cluster, as words and numbers, worked out on the page. */
+  readonly waysIn: PanelWaysIn;
   /** The cluster's note on the connections Kubescape saw. */
   readonly kubescape: KubescapeNote;
   /** The layout cookie, which remembers each group folded or open. */
@@ -58,11 +62,11 @@ export interface WorkloadPanelProps {
 /**
  * The panel of one workload, in the drawer: a head that stays while the rest scrolls, with its namespace, its name, its
  * kind and pods; then why it is open, the policy Kubescape suggests, and what the NetworkPolicies do to it; then its
- * groups, in the order a person asks: what may call it, what it may call, what is allowed with no port to draw (only
- * where a rule allows such a call), the policies that select it, its findings, its waypoint, what its egress keeps it
- * from, and what Kubescape saw it do.
+ * groups, in the order a person asks: what reaches it from outside the cluster, what may call it, what it may call,
+ * what is allowed with no port to draw (only where a rule allows such a call), the policies that select it, its
+ * findings, its waypoint, what its egress keeps it from, and what Kubescape saw it do.
  */
-export function WorkloadPanel({ cluster, node, detail, findings, kubescape, choices, observedShown }: WorkloadPanelProps) {
+export function WorkloadPanel({ cluster, node, detail, findings, waysIn, kubescape, choices, observedShown }: WorkloadPanelProps) {
   const n = detail.selectedBy.length;
   const group = { choices, observedShown };
   return (
@@ -86,6 +90,9 @@ export function WorkloadPanel({ cluster, node, detail, findings, kubescape, choi
           </p>
         ) : null}
         <p className="panel-summary drawer-lead">{detail.summary}</p>
+        <PanelGroup id="ways-in" title="Ways in" count={waysIn.count} {...group}>
+          <WaysInSection name={node.name} waysIn={waysIn} />
+        </PanelGroup>
         <PanelGroup id="may-call-it" title="May call it" count={detail.mayCallIt.length} {...group}>
           <LinesOrEmpty lines={detail.mayCallIt} />
         </PanelGroup>

@@ -1,4 +1,4 @@
-import type { V1DaemonSet, V1Endpoint, V1EndpointSlice, V1Pod, V1PodStatus, V1Service } from '@kubernetes/client-node';
+import type { KubernetesObject, V1DaemonSet, V1Endpoint, V1EndpointSlice, V1Ingress, V1IngressClass, V1Pod, V1PodStatus, V1Service } from '@kubernetes/client-node';
 import { describe, expect, it } from 'vitest';
 import { compareText } from '@/model/classes';
 import {
@@ -24,7 +24,23 @@ import {
 } from '@/model/fixtures/shop';
 import type { ClusterResources, MeshSettings, PodInfo } from '@/model/types';
 import { ambientWaysIn, workloadWays } from '@/model/waypoints';
-import { trimCiliumConfig, trimDaemonSet, trimEndpointSlice, trimGateway, trimGatewayClass, trimMeshConfig, trimPod, trimPolicy, trimService } from './trim';
+import {
+  digestOf,
+  trimCiliumConfig,
+  trimDaemonSet,
+  trimEndpointSlice,
+  trimGateway,
+  trimGatewayClass,
+  trimIngress,
+  trimIngressClass,
+  trimIstioGateway,
+  trimMeshConfig,
+  trimPod,
+  trimPolicy,
+  trimRoute,
+  trimService,
+  trimVirtualService,
+} from './trim';
 
 /** A cart pod as the API returns it, with the fields netatlas must not keep: env from a Secret, volumes, status detail. */
 const cartPod = (): V1Pod => ({
@@ -200,6 +216,35 @@ it.each<[string, (p: V1Pod) => V1Pod, Record<string, boolean>]>([
   ['without the field', (p) => p, { hostNetwork: false }],
 ])('keeps whether a pod runs on the host network as hostNetwork: %s', (_case, change, expected) => expect(hostNetworkOf(change)).toStrictEqual(expected));
 
+/**
+ * What istiod's pod keeps of its ports and of the variable that keeps each gateway to its own namespace: `{}` for a key
+ * that is absent. Its discovery container takes port 15017 on its node's port 8443 at the node address 10.1.2.3, and runs
+ * with `env`.
+ */
+const istiodPortsAndScope = (env: { name: string; value?: string; valueFrom?: { configMapKeyRef: { name: string; key: string } } }[]) => {
+  const p = cartPod();
+  const istiod: V1Pod = {
+    ...p,
+    metadata: { ...p.metadata, name: 'istiod-79f74bbfc4-fbprk', namespace: 'istio-system', labels: { app: 'istiod', istio: 'pilot' } },
+    spec: {
+      ...spec(p),
+      initContainers: [],
+      containers: [{ name: 'discovery', image: 'docker.io/istio/pilot:1.32.0', ports: [{ name: 'https-webhook', containerPort: 15017, protocol: 'TCP', hostPort: 8443, hostIP: '10.1.2.3' }], env }],
+    },
+  };
+  return Object.fromEntries(Object.entries(trimPod(istiod)).filter(([key]) => key === 'ports' || key === 'scopeGatewayToNamespace'));
+};
+
+const ISTIOD_PORTS = [{ name: 'https-webhook', port: 15017, protocol: 'TCP', hostPort: 8443, hostIP: '10.1.2.3' }];
+
+// A port a pod takes on its node is a way in at the node's address. With PILOT_SCOPE_GATEWAY_TO_NAMESPACE, istiod lets a
+// gateway take only the routes of its own namespace; a value from a ConfigMap is not read, so it is kept empty.
+it.each<[string, Parameters<typeof istiodPortsAndScope>[0], Record<string, unknown>]>([
+  ['set to true', [{ name: 'PILOT_SCOPE_GATEWAY_TO_NAMESPACE', value: 'true' }], { ports: ISTIOD_PORTS, scopeGatewayToNamespace: 'true' }],
+  ['set from a ConfigMap', [{ name: 'PILOT_SCOPE_GATEWAY_TO_NAMESPACE', valueFrom: { configMapKeyRef: { name: 'istio-env', key: 'scope' } } }], { ports: ISTIOD_PORTS, scopeGatewayToNamespace: '' }],
+  ['not set', [{ name: 'PILOT_ENABLE_AMBIENT', value: 'true' }], { ports: ISTIOD_PORTS }],
+])("keeps a pod's node ports and istiod's gateway scope %s", (_case, env, expected) => expect(istiodPortsAndScope(env)).toStrictEqual(expected));
+
 it.each<[Record<string, string> | undefined, MeshSettings]>([
   [undefined, { state: 'missing' }],
   [{ mesh: 'outboundTrafficPolicy:\n  mode: REGISTRY_ONLY\n' }, { state: 'found', outbound: 'REGISTRY_ONLY' }],
@@ -250,6 +295,9 @@ it.each<[Record<string, string> | undefined, MeshSettings]>([
   ],
   // jsonpb sets the field from the proto name, then from the JSON name (golang/protobuf jsonpb decode.go:322-334).
   [{ mesh: 'outboundTrafficPolicy:\n  mode: ALLOW_ANY\noutbound_traffic_policy:\n  mode: REGISTRY_ONLY\n' }, { state: 'found', outbound: 'ALLOW_ANY' }],
+  // Which namespaces a VirtualService that names none is exported to, read as the default for Services is.
+  [{ mesh: 'defaultVirtualServiceExportTo: ["."]\n' }, { state: 'found', outbound: 'unset', defaultVirtualServiceExportTo: ['.'] }],
+  [{ mesh: 'default_virtual_service_export_to: ["."]\n' }, { state: 'found', outbound: 'unset', defaultVirtualServiceExportTo: ['.'] }],
   [{ mesh: 'a: [' }, { state: 'unparsable' }],
 ])("reads the mesh config's outbound settings %#", (data, expected) => expect(trimMeshConfig(data)).toStrictEqual(expected));
 
@@ -460,17 +508,93 @@ it('keeps only what the model reads from a Service', () =>
     labels: { app: 'cart', 'istio.io/use-waypoint': 'waypoint' },
     selector: { app: 'cart' },
     headless: false,
+    type: 'ClusterIP',
+    ports: [{ name: 'http', protocol: 'TCP', port: 8080, targetPort: 8080 }],
+    externalIPs: [],
+    loadBalancerIngress: [],
+    loadBalancerSourceRanges: [],
+    externalTrafficPolicy: 'Cluster',
   }));
 
 // Calls to a Service with no cluster IP go to pod addresses, so which waypoint they pass is not known.
 it('reads a Service whose clusterIP is None as headless', () => expect(trimService(cartService('None')).headless).toBe(true));
 
+// A load balancer is a way in from outside the cluster: its ports, node ports, the addresses its status gives, the
+// ranges it admits, its traffic policy and the namespaces Istio exports it to are kept. Its class and the deprecated
+// loadBalancerIP are read by no rule, and the ports of its status are dropped.
+it('keeps what a way in reads of a LoadBalancer Service, and drops its class', () =>
+  expect(
+    trimService({
+      apiVersion: 'v1',
+      kind: 'Service',
+      metadata: {
+        name: 'storefront',
+        namespace: 'shop',
+        uid: '3d9a1f62-8c4b-4e07-b5a3-7f2e6d1c9b84',
+        resourceVersion: '50412',
+        labels: { app: 'storefront' },
+        annotations: { 'networking.istio.io/exportTo': 'shop, istio-ingress', 'kubectl.kubernetes.io/last-applied-configuration': '{"apiVersion":"v1","kind":"Service"}' },
+        managedFields: [{ manager: 'kubectl-client-side-apply', operation: 'Update', apiVersion: 'v1' }],
+      },
+      spec: {
+        type: 'LoadBalancer',
+        selector: { app: 'storefront' },
+        clusterIP: '10.96.0.40',
+        ports: [
+          { name: 'http', port: 80, targetPort: 'http', nodePort: 30080, protocol: 'TCP' },
+          { name: 'https', port: 443, targetPort: 8443, nodePort: 30443 },
+        ],
+        externalIPs: ['192.0.2.50'],
+        loadBalancerSourceRanges: ['198.51.100.0/24'],
+        loadBalancerClass: 'example.com/load-balancer',
+        loadBalancerIP: '10.0.0.7',
+        externalTrafficPolicy: 'Local',
+        sessionAffinity: 'None',
+      },
+      status: { loadBalancer: { ingress: [{ ip: '10.0.0.7', ports: [{ port: 80, protocol: 'TCP' }] }, { hostname: 'lb.example.net' }] } },
+    }),
+  ).toStrictEqual({
+    namespace: 'shop',
+    name: 'storefront',
+    labels: { app: 'storefront' },
+    selector: { app: 'storefront' },
+    headless: false,
+    type: 'LoadBalancer',
+    ports: [
+      { name: 'http', protocol: 'TCP', port: 80, targetPort: 'http', nodePort: 30080 },
+      { name: 'https', protocol: 'TCP', port: 443, targetPort: 8443, nodePort: 30443 },
+    ],
+    externalIPs: ['192.0.2.50'],
+    loadBalancerIngress: ['10.0.0.7', 'lb.example.net'],
+    loadBalancerSourceRanges: ['198.51.100.0/24'],
+    externalTrafficPolicy: 'Local',
+    exportTo: ['shop', 'istio-ingress'],
+  }));
+
+// Kubernetes makes a Service that names no type a ClusterIP one, and one that names no traffic policy sends each request
+// to any node's pod, the policy Cluster.
+it("reads a Service with no type and no traffic policy as Kubernetes's defaults", () =>
+  expect(trimService({ apiVersion: 'v1', kind: 'Service', metadata: { name: 'cart', namespace: 'shop' }, spec: { selector: { app: 'cart' }, clusterIP: '10.96.0.12' } })).toStrictEqual({
+    namespace: 'shop',
+    name: 'cart',
+    labels: {},
+    selector: { app: 'cart' },
+    headless: false,
+    type: 'ClusterIP',
+    ports: [],
+    externalIPs: [],
+    loadBalancerIngress: [],
+    loadBalancerSourceRanges: [],
+    externalTrafficPolicy: 'Cluster',
+  }));
+
 // An ExternalName Service has no cluster IP and no selector: its name resolves to another host, so a call to it never
 // reaches a pod through it, and it is never a way straight to one. It is read as a Service with no cluster IP, and
 // marked as an ExternalName one, which Istio builds no Service of its own for in ambient mode
 // (pilot/pkg/serviceregistry/ambient/services.go:253-260 at 1.32.0), so that an EndpointSlice labelled with its name
-// adds nothing, where one of a headless Service still names the pods its calls go to.
-it('reads an ExternalName Service, which has no cluster IP, as one without a cluster IP, marked as an ExternalName Service', () =>
+// adds nothing, where one of a headless Service still names the pods its calls go to. The host it is an alias of is
+// kept beside the mark, so that an alias of another Service of the cluster can be followed there.
+it('reads an ExternalName Service, which has no cluster IP, as one without a cluster IP, marked as an ExternalName Service with the host it is an alias of', () =>
   expect(
     trimService({
       apiVersion: 'v1',
@@ -479,7 +603,21 @@ it('reads an ExternalName Service, which has no cluster IP, as one without a clu
       spec: { type: 'ExternalName', externalName: 'legacy.shop.example', ports: [{ name: 'http', port: 80, protocol: 'TCP' }], sessionAffinity: 'None' },
       status: { loadBalancer: {} },
     }),
-  ).toStrictEqual({ namespace: 'shop', name: 'legacy', labels: {}, selector: {}, headless: true, externalName: true }));
+  ).toStrictEqual({
+    namespace: 'shop',
+    name: 'legacy',
+    labels: {},
+    selector: {},
+    headless: true,
+    externalName: true,
+    externalNameHost: 'legacy.shop.example',
+    type: 'ExternalName',
+    ports: [{ name: 'http', protocol: 'TCP', port: 80 }],
+    externalIPs: [],
+    loadBalancerIngress: [],
+    loadBalancerSourceRanges: [],
+    externalTrafficPolicy: 'Cluster',
+  }));
 
 /**
  * An ExternalName Service that carries a selector matching recommender's pods and names the waypoint of shop. Kubernetes
@@ -502,6 +640,63 @@ it('keeps no selector of an ExternalName Service, which Kubernetes ignores', () 
     selector: {},
     headless: true,
     externalName: true,
+    externalNameHost: 'legacy.shop.example',
+    type: 'ExternalName',
+    ports: [{ name: 'http', protocol: 'TCP', port: 80 }],
+    externalIPs: [],
+    loadBalancerIngress: [],
+    loadBalancerSourceRanges: [],
+    externalTrafficPolicy: 'Cluster',
+  }));
+
+// The host stays as written, its letter case and a final dot too: whoever follows the alias decides what they mean.
+it('keeps the host an ExternalName Service is an alias of as written', () =>
+  expect(
+    trimService({
+      apiVersion: 'v1',
+      kind: 'Service',
+      metadata: { name: 'alias', namespace: 'shop', uid: '6a2d8e15-3c7b-4f90-a1e4-9b5c2d7f0e38', resourceVersion: '48420' },
+      spec: { type: 'ExternalName', externalName: 'Web.Backend.svc.cluster.local.', sessionAffinity: 'None' },
+      status: { loadBalancer: {} },
+    }),
+  ).toStrictEqual({
+    namespace: 'shop',
+    name: 'alias',
+    labels: {},
+    selector: {},
+    headless: true,
+    externalName: true,
+    externalNameHost: 'Web.Backend.svc.cluster.local.',
+    type: 'ExternalName',
+    ports: [],
+    externalIPs: [],
+    loadBalancerIngress: [],
+    loadBalancerSourceRanges: [],
+    externalTrafficPolicy: 'Cluster',
+  }));
+
+// Only an ExternalName Service is an alias: a Service of another type keeps no host of that kind.
+it('keeps no alias host of a NodePort Service', () =>
+  expect(
+    trimService({
+      apiVersion: 'v1',
+      kind: 'Service',
+      metadata: { name: 'web', namespace: 'backend', uid: '0f4b7c29-8e1d-4a63-b5f2-6c9a3e1d7b05', resourceVersion: '48433' },
+      spec: { type: 'NodePort', selector: { app: 'web' }, clusterIP: '10.96.0.52', ports: [{ port: 80, targetPort: 8080, nodePort: 30180, protocol: 'TCP' }], sessionAffinity: 'None' },
+      status: { loadBalancer: {} },
+    }),
+  ).toStrictEqual({
+    namespace: 'backend',
+    name: 'web',
+    labels: {},
+    selector: { app: 'web' },
+    headless: false,
+    type: 'NodePort',
+    ports: [{ protocol: 'TCP', port: 80, targetPort: 8080, nodePort: 30180 }],
+    externalIPs: [],
+    loadBalancerIngress: [],
+    loadBalancerSourceRanges: [],
+    externalTrafficPolicy: 'Cluster',
   }));
 
 // As read, the Service selects none of recommender's pods, so it is no way in to them and leaves nothing untold: only
@@ -588,12 +783,12 @@ it('keeps only what the model reads from a Gateway', () =>
     name: 'waypoint',
     labels: { 'istio.io/waypoint-for': 'service' },
     className: 'istio-waypoint',
-    listeners: [{ port: 15008, protocol: 'HBONE', from: 'Same' }],
-    addressed: true,
+    listeners: [{ name: 'mesh', port: 15008, protocol: 'HBONE', from: 'Same' }],
+    addresses: ['10.96.15.23'],
   }));
 
 // A Gateway with no address takes no calls, so a Service that names it has no waypoint.
-it('reads a Gateway with no address in its status as not addressed', () => expect(trimGateway(waypointGateway({ status: PENDING })).addressed).toBe(false));
+it('reads a Gateway with no address in its status as one with no address', () => expect(trimGateway(waypointGateway({ status: PENDING })).addresses).toStrictEqual([]));
 
 // Calls that reach a waypoint through an inbound binding take a way netatlas does not read, so the model has to know.
 it("keeps a Gateway's inbound binding annotation as inboundBinding", () =>
@@ -602,15 +797,61 @@ it("keeps a Gateway's inbound binding annotation as inboundBinding", () =>
     name: 'waypoint',
     labels: { 'istio.io/waypoint-for': 'service' },
     className: 'istio-waypoint',
-    listeners: [{ port: 15008, protocol: 'HBONE', from: 'Same' }],
-    addressed: true,
+    listeners: [{ name: 'mesh', port: 15008, protocol: 'HBONE', from: 'Same' }],
+    addresses: ['10.96.15.23'],
     inboundBinding: 'PROXY/15088',
   }));
 
 // A listener that admits namespaces by selector admits those whose labels the selector matches.
+// A Gateway's addresses are where requests from outside reach it, whatever their type. Of the route kinds a listener
+// admits, only the Gateway API's own are kept, a kind with no group being one of them.
+it("keeps a Gateway's addresses of every type and, of the route kinds a listener admits, the Gateway API's", () => {
+  // Bound to a name first: the API's objects reach the trim as client-node's KubernetesObject, which names no spec.
+  const edge = {
+    apiVersion: 'gateway.networking.k8s.io/v1',
+    kind: 'Gateway',
+    metadata: { name: 'public', namespace: 'edge', uid: '6a1c3e85-2f9d-4b70-a4e8-0c5d7b3f1e29', resourceVersion: '50520', managedFields: [{ manager: 'kubectl', operation: 'Update' }] },
+    spec: {
+      gatewayClassName: 'istio',
+      listeners: [
+        {
+          name: 'web',
+          port: 80,
+          protocol: 'HTTP',
+          hostname: '*.example.com',
+          allowedRoutes: {
+            namespaces: { from: 'All' },
+            kinds: [{ kind: 'HTTPRoute' }, { group: 'example.com', kind: 'Other' }, { group: 'gateway.networking.k8s.io', kind: 'GRPCRoute' }],
+          },
+        },
+        { name: 'secure', port: 443, protocol: 'HTTPS', tls: { mode: 'Terminate', certificateRefs: [{ name: 'edge-cert' }] } },
+      ],
+    },
+    status: {
+      addresses: [
+        { type: 'IPAddress', value: '203.0.113.10' },
+        { type: 'Hostname', value: 'edge.example.net' },
+      ],
+      conditions: [{ type: 'Programmed', status: 'True', reason: 'Programmed' }],
+    },
+  };
+
+  expect(trimGateway(edge)).toStrictEqual({
+    namespace: 'edge',
+    name: 'public',
+    labels: {},
+    className: 'istio',
+    listeners: [
+      { name: 'web', port: 80, protocol: 'HTTP', hostname: '*.example.com', from: 'All', kinds: ['HTTPRoute', 'GRPCRoute'] },
+      { name: 'secure', port: 443, protocol: 'HTTPS', from: 'Same' },
+    ],
+    addresses: ['203.0.113.10', 'edge.example.net'],
+  });
+});
+
 it("keeps a listener's namespace selector when it admits namespaces by selector", () =>
   expect(trimGateway(waypointGateway({ namespaces: { from: 'Selector', selector: { matchLabels: { 'kubernetes.io/metadata.name': 'payments' } } } })).listeners).toStrictEqual([
-    { port: 15008, protocol: 'HBONE', from: 'Selector', selector: { matchLabels: { 'kubernetes.io/metadata.name': 'payments' } } },
+    { name: 'mesh', port: 15008, protocol: 'HBONE', from: 'Selector', selector: { matchLabels: { 'kubernetes.io/metadata.name': 'payments' } } },
   ]));
 
 /** Istio's waypoint class as the API returns it, here with no labels, with its status and what netatlas does not keep. */
@@ -681,13 +922,13 @@ const legacySlice = (): V1EndpointSlice => ({
 // one that is not ready unhealthy (workloads.go:1114-1117), and where its Service publishes addresses that are not
 // ready, a field netatlas does not read, Istio lets ztunnel use it all the same (services.go:668-673;
 // src/state/service.rs:321-328 at ztunnel 1.32.0). The slice reaches the browser, so nothing else is kept.
-it("a slice keeps its Service's name, its address type, each pod its endpoints name with that endpoint's addresses, and the addresses of the endpoints that name none", () =>
+it("a slice keeps its Service's name, its address type, each pod its endpoints name with that endpoint's addresses and readiness, and the addresses of the endpoints that name none", () =>
   expect(trimEndpointSlice(legacySlice())).toStrictEqual({
     namespace: 'payments',
     name: 'legacy-x7k2p',
     service: 'legacy',
     addressType: 'IPv4',
-    pods: [{ namespace: 'shop', name: 'recommender-8f6b5d4c7-z5p9k', addresses: ['10.244.1.7'] }],
+    pods: [{ namespace: 'shop', name: 'recommender-8f6b5d4c7-z5p9k', addresses: ['10.244.1.7'], ready: false }],
     addresses: ['10.244.2.9', '10.244.2.10', '10.244.2.11'],
   }));
 
@@ -703,7 +944,7 @@ const endpointsOf = (s: V1EndpointSlice) => {
 // A targetRef may leave out the namespace, and then names an object of the slice's own namespace.
 it("a Pod targetRef with no namespace names a pod of the slice's own namespace", () =>
   expect(endpointsOf(sliceOf([{ addresses: ['10.244.3.4'], targetRef: { kind: 'Pod', name: 'legacy-0' } }]))).toStrictEqual({
-    pods: [{ namespace: 'payments', name: 'legacy-0', addresses: ['10.244.3.4'] }],
+    pods: [{ namespace: 'payments', name: 'legacy-0', addresses: ['10.244.3.4'], ready: true }],
     addresses: [],
   }));
 
@@ -711,7 +952,7 @@ it("a Pod targetRef with no namespace names a pod of the slice's own namespace",
 // read as one left out.
 it("a Pod targetRef with an empty namespace names a pod of the slice's own namespace too", () =>
   expect(endpointsOf(sliceOf([{ addresses: ['10.244.3.4'], targetRef: { kind: 'Pod', namespace: '', name: 'legacy-0' } }]))).toStrictEqual({
-    pods: [{ namespace: 'payments', name: 'legacy-0', addresses: ['10.244.3.4'] }],
+    pods: [{ namespace: 'payments', name: 'legacy-0', addresses: ['10.244.3.4'], ready: true }],
     addresses: [],
   }));
 
@@ -729,7 +970,7 @@ it.each<[string, V1EndpointSlice, Pick<ReturnType<typeof trimEndpointSlice>, 'po
       ]),
       addressType: 'IPv6',
     },
-    { pods: [{ namespace: 'shop', name: 'recommender-8f6b5d4c7-z5p9k', addresses: ['fd00:10:244::9'] }], addresses: ['fd00:10:244::7'] },
+    { pods: [{ namespace: 'shop', name: 'recommender-8f6b5d4c7-z5p9k', addresses: ['fd00:10:244::9'], ready: true }], addresses: ['fd00:10:244::7'] },
   ],
   ['an IPv4 address written as IPv4-mapped IPv6, as the IPv4 address', sliceOf([{ addresses: ['::ffff:10.244.1.7'] }]), { pods: [], addresses: ['10.244.1.7'] }],
 ])('a slice keeps its addresses in one form: %s', (_name, slice, expected) => expect(endpointsOf(slice)).toStrictEqual(expected));
@@ -746,6 +987,23 @@ it('a slice with no service-name label belongs to no Service', () => {
 
   expect(trimEndpointSlice({ ...s, metadata: { ...s.metadata, labels: {} } }).service).toBe('');
 });
+
+// Whether a pod behind a way in answers rests on its endpoint's readiness, which Kubernetes reads as ready when the
+// condition is left out.
+it('a pod an endpoint names keeps its readiness, ready when the endpoint does not say', () =>
+  expect(
+    endpointsOf(
+      sliceOf([
+        { addresses: ['10.244.3.4'], targetRef: { kind: 'Pod', name: 'legacy-0' }, conditions: { ready: true } },
+        { addresses: ['10.244.3.5'], targetRef: { kind: 'Pod', name: 'legacy-1' }, conditions: { ready: false } },
+        { addresses: ['10.244.3.6'], targetRef: { kind: 'Pod', name: 'legacy-2' } },
+      ]),
+    ).pods,
+  ).toStrictEqual([
+    { namespace: 'payments', name: 'legacy-0', addresses: ['10.244.3.4'], ready: true },
+    { namespace: 'payments', name: 'legacy-1', addresses: ['10.244.3.5'], ready: false },
+    { namespace: 'payments', name: 'legacy-2', addresses: ['10.244.3.6'], ready: true },
+  ]));
 
 // A ServiceEntry is kept as written, for the views that read its hosts, ports and endpoints, with its addresses and its
 // endpoints' addresses in the one form the pods' addresses are kept in: an entry whose addresses cover a pod's address
@@ -960,3 +1218,551 @@ describe('refusals that stay certain', () => {
     ],
   ])('into recommender, %s: each caller refused every way is refused for certain', (_name, r, expected) => expect(intoRecommender(r)).toStrictEqual(expected));
 });
+
+/**
+ * An object as a list or a watch of the API gives it: its creationTimestamp is the text the API sends, which
+ * client-node's type calls a Date, so the object is handed over as the trim receives it.
+ */
+const asListed = (o: object): KubernetesObject => o as KubernetesObject;
+
+/**
+ * The Ingress shop/storefront as the API returns it, its class named by the older annotation alone: a rule for
+ * shop.example.com with a path to a Service by port number, one by port name and one to a bucket, a rule with no http,
+ * a default backend, two TLS entries and two addresses in its status.
+ */
+const storefrontIngress = (): V1Ingress => ({
+  apiVersion: 'networking.k8s.io/v1',
+  kind: 'Ingress',
+  metadata: {
+    name: 'storefront',
+    namespace: 'shop',
+    uid: '8e2b4d71-6a3c-4f95-b0d8-1c7e5a9f3b26',
+    resourceVersion: '50633',
+    labels: { app: 'storefront' },
+    annotations: { 'kubernetes.io/ingress.class': 'nginx', 'nginx.ingress.kubernetes.io/rewrite-target': '/' },
+    managedFields: [{ manager: 'kubectl-client-side-apply', operation: 'Update', apiVersion: 'networking.k8s.io/v1' }],
+  },
+  spec: {
+    defaultBackend: { service: { name: 'fallback', port: { number: 8080 } } },
+    tls: [{ hosts: ['shop.example.com'], secretName: 'shop-tls' }, { hosts: ['static.example.com'], secretName: 'static-tls' }],
+    rules: [
+      {
+        host: 'shop.example.com',
+        http: {
+          paths: [
+            { path: '/', pathType: 'Prefix', backend: { service: { name: 'storefront', port: { number: 80 } } } },
+            { path: '/api', pathType: 'Exact', backend: { service: { name: 'api', port: { name: 'http' } } } },
+            { path: '/assets', pathType: 'ImplementationSpecific', backend: { resource: { apiGroup: 'storage.example.com', kind: 'StorageBucket', name: 'static-assets' } } },
+          ],
+        },
+      },
+      { host: 'static.example.com' },
+    ],
+  },
+  status: { loadBalancer: { ingress: [{ ip: '198.51.100.7', ports: [{ port: 443, protocol: 'TCP' }] }, { hostname: 'ingress.example.net' }] } },
+});
+
+// An Ingress is a way in from outside the cluster: its class, each host and path with where it sends requests, its
+// default backend, whether it serves TLS and the addresses its controller gives are kept. Kubernetes still honours the
+// older class annotation where the field is absent; a rule with no http is kept with no paths, which differs from an
+// empty list of them.
+it('keeps what a way in reads of an Ingress, its class from the older annotation', () =>
+  expect(trimIngress(storefrontIngress())).toStrictEqual({
+    namespace: 'shop',
+    name: 'storefront',
+    className: 'nginx',
+    rules: [
+      {
+        host: 'shop.example.com',
+        paths: [
+          { path: '/', pathType: 'Prefix', backend: { service: 'storefront', port: 80 } },
+          { path: '/api', pathType: 'Exact', backend: { service: 'api', port: 'http' } },
+          { path: '/assets', pathType: 'ImplementationSpecific', backend: { resource: 'StorageBucket static-assets' } },
+        ],
+      },
+      { host: 'static.example.com', paths: null },
+    ],
+    defaultBackend: { service: 'fallback', port: 8080 },
+    tls: true,
+    addresses: ['198.51.100.7', 'ingress.example.net'],
+  }));
+
+it("takes an Ingress's class from its ingressClassName over the older annotation", () => {
+  const ingress = storefrontIngress();
+
+  expect(trimIngress({ ...ingress, spec: { ...ingress.spec, ingressClassName: 'internal' } }).className).toBe('internal');
+});
+
+/** The IngressClass nginx as the API returns it, with these annotations. */
+const nginxClass = (annotations: Record<string, string>): V1IngressClass => ({
+  apiVersion: 'networking.k8s.io/v1',
+  kind: 'IngressClass',
+  metadata: { name: 'nginx', uid: '1f7c9e24-5b3a-4d86-9e02-7a4c6b8d0f53', resourceVersion: '1204', annotations, managedFields: [{ manager: 'helm', operation: 'Update' }] },
+  spec: { controller: 'k8s.io/ingress-nginx' },
+});
+
+// An Ingress that names no class is taken by the class marked as the cluster's default.
+it.each<[string, Record<string, string>, { name: string; controller: string; isDefault: boolean }]>([
+  ['marked as the default', { 'ingressclass.kubernetes.io/is-default-class': 'true' }, { name: 'nginx', controller: 'k8s.io/ingress-nginx', isDefault: true }],
+  ['not marked', {}, { name: 'nginx', controller: 'k8s.io/ingress-nginx', isDefault: false }],
+])('keeps an IngressClass and whether it is %s', (_case, annotations, expected) => expect(trimIngressClass(nginxClass(annotations))).toStrictEqual(expected));
+
+/** The parent every route of these rows names: the Gateway public of the route's namespace, its group and kind filled. */
+const PUBLIC_OF_SHOP = { group: 'gateway.networking.k8s.io', kind: 'Gateway', namespace: 'shop', name: 'public' };
+
+/**
+ * The HTTPRoute shop/storefront as the API returns it, its parent named by name alone: a rule with no matches and a
+ * backend named by name and port alone, a rule that redirects, and the status its controller wrote, with messages.
+ */
+const STOREFRONT_ROUTE = {
+  apiVersion: 'gateway.networking.k8s.io/v1',
+  kind: 'HTTPRoute',
+  metadata: {
+    name: 'storefront',
+    namespace: 'shop',
+    uid: '5c8e1a93-7d2f-4b46-a1e9-3f6b0d8c2a57',
+    resourceVersion: '50740',
+    generation: 1,
+    creationTimestamp: '2026-12-01T09:30:00Z',
+    labels: { app: 'storefront' },
+    managedFields: [{ manager: 'kubectl', operation: 'Update' }],
+  },
+  spec: {
+    parentRefs: [{ name: 'public' }],
+    hostnames: ['shop.example.com'],
+    rules: [
+      { backendRefs: [{ name: 'web', port: 80 }] },
+      { matches: [{ path: { type: 'PathPrefix', value: '/old' } }], filters: [{ type: 'RequestRedirect', requestRedirect: { hostname: 'new.example.com', statusCode: 301 } }] },
+    ],
+  },
+  status: {
+    parents: [
+      {
+        parentRef: { group: 'gateway.networking.k8s.io', kind: 'Gateway', name: 'public' },
+        controllerName: 'istio.io/gateway-controller',
+        conditions: [
+          { type: 'Accepted', status: 'True', reason: 'Accepted', message: 'Route was valid', lastTransitionTime: '2026-12-01T09:30:02Z', observedGeneration: 1 },
+          { type: 'ResolvedRefs', status: 'True', reason: 'ResolvedRefs', message: 'All references resolved', lastTransitionTime: '2026-12-01T09:30:02Z', observedGeneration: 1 },
+        ],
+      },
+    ],
+  },
+};
+
+// A route that leaves out its parent's group, kind or namespace, a backend's group, kind, namespace or weight, or its
+// matches, means what the Gateway API's defaults give, so those are filled in. Of its status only whether each parent
+// accepted it and resolved its backends is kept, without the messages.
+it("keeps what a way in reads of an HTTPRoute, with the Gateway API's defaults filled in", () =>
+  expect(trimRoute('HTTPRoute', asListed(STOREFRONT_ROUTE))).toStrictEqual({
+    kind: 'HTTPRoute',
+    namespace: 'shop',
+    name: 'storefront',
+    createdAt: '2026-12-01T09:30:00Z',
+    parentRefs: [PUBLIC_OF_SHOP],
+    hostnames: ['shop.example.com'],
+    rules: [
+      {
+        matches: [{ path: { type: 'PathPrefix', value: '/' }, headers: [], queryParams: [] }],
+        backendRefs: [{ group: '', kind: 'Service', namespace: 'shop', name: 'web', port: 80, weight: 1 }],
+        redirect: false,
+      },
+      { matches: [{ path: { type: 'PathPrefix', value: '/old' }, headers: [], queryParams: [] }], backendRefs: [], redirect: true },
+    ],
+    parents: [{ parentRef: PUBLIC_OF_SHOP, accepted: { status: 'True', reason: 'Accepted' }, resolvedRefs: { status: 'True', reason: 'ResolvedRefs' } }],
+    defaultGateways: false,
+  }));
+
+// A path with no type is a prefix, and a header or query match with no type an exact one, as the Gateway API defaults
+// them; the method is kept as written. The value a header or query parameter must have may be a shared key, and no
+// page shows it, so only its digest is kept: enough to tell two matches apart.
+it("keeps an HTTPRoute match's path and method, and a digest of each header and query parameter value, with their default types", () =>
+  expect(
+    trimRoute(
+      'HTTPRoute',
+      asListed({
+        ...STOREFRONT_ROUTE,
+        spec: {
+          ...STOREFRONT_ROUTE.spec,
+          rules: [
+            {
+              matches: [
+                {
+                  path: { value: '/cart' },
+                  headers: [
+                    { name: 'x-canary', value: '1' },
+                    { type: 'RegularExpression', name: 'x-user', value: 'a.*' },
+                  ],
+                  queryParams: [{ name: 'debug', value: 'on' }],
+                  method: 'POST',
+                },
+              ],
+              backendRefs: [{ name: 'cart', port: 8080 }],
+            },
+          ],
+        },
+      }),
+    ).rules,
+  ).toStrictEqual([
+    {
+      matches: [
+        {
+          path: { type: 'PathPrefix', value: '/cart' },
+          headers: ['Exact x-canary sha256:6b86b273ff34fce1', 'RegularExpression x-user sha256:9919aa164e8d3371'],
+          queryParams: ['Exact debug sha256:b8d31e852725afb1'],
+          method: 'POST',
+        },
+      ],
+      backendRefs: [{ group: '', kind: 'Service', namespace: 'shop', name: 'cart', port: 8080, weight: 1 }],
+      redirect: false,
+    },
+  ]));
+
+// A route that asks for the cluster's default Gateways attaches to them without naming a parent.
+it('keeps whether a route attaches to the default Gateways', () =>
+  expect(trimRoute('HTTPRoute', asListed({ ...STOREFRONT_ROUTE, spec: { ...STOREFRONT_ROUTE.spec, useDefaultGateways: 'All' } })).defaultGateways).toBe(true));
+
+// A GRPCRoute matches a service and a method, an exact match when no type is given.
+it("keeps a GRPCRoute match's service and method as an exact gRPC match", () =>
+  expect(
+    trimRoute(
+      'GRPCRoute',
+      asListed({
+        apiVersion: 'gateway.networking.k8s.io/v1',
+        kind: 'GRPCRoute',
+        metadata: { name: 'cart', namespace: 'shop', resourceVersion: '50811', creationTimestamp: '2026-12-01T10:00:00Z' },
+        spec: { parentRefs: [{ name: 'public' }], rules: [{ matches: [{ method: { service: 'shop.Cart', method: 'Get' } }], backendRefs: [{ name: 'cart', port: 9090 }] }] },
+      }),
+    ).rules,
+  ).toStrictEqual([
+    {
+      matches: [{ grpc: { type: 'Exact', service: 'shop.Cart', method: 'Get' }, headers: [], queryParams: [] }],
+      backendRefs: [{ group: '', kind: 'Service', namespace: 'shop', name: 'cart', port: 9090, weight: 1 }],
+      redirect: false,
+    },
+  ]));
+
+// The digest is `sha256:` and the first 16 hex characters of the SHA-256 of the text, worked out apart from the code.
+it.each([
+  ['a header value', 'VALUE-OF-A-KEY', 'sha256:f4be5e37695fae84'],
+  ['a regular expression', '/old/.*', 'sha256:e2bfbd67b608688b'],
+])('the digest of %s is sha256 and 16 hex characters of its SHA-256', (_case, text, expected) => expect(digestOf(text)).toBe(expected));
+
+/** shop/storefront with these rules in place of its own, as the API returns it. */
+const storefrontWithRules = (rules: readonly object[]): KubernetesObject => asListed({ ...STOREFRONT_ROUTE, spec: { ...STOREFRONT_ROUTE.spec, rules } });
+
+// A regular expression the path must match is kept only as its digest, like a header's value; a prefix or an exact path
+// is kept as written, since the pages show it.
+it.each([
+  ['a regular expression, as its digest', 'RegularExpression', '^/api/v[0-9]+/.*', 'sha256:dbf6192f2b357312'],
+  ['a prefix, as written', 'PathPrefix', '/api', '/api'],
+  ['an exact path, as written', 'Exact', '/api/health', '/api/health'],
+])('keeps an HTTPRoute path that is %s', (_case, type, value, kept) =>
+  expect(trimRoute('HTTPRoute', storefrontWithRules([{ matches: [{ path: { type, value } }], backendRefs: [{ name: 'api', port: 8080 }] }])).rules).toStrictEqual([
+    { matches: [{ path: { type, value: kept }, headers: [], queryParams: [] }], backendRefs: [{ group: '', kind: 'Service', namespace: 'shop', name: 'api', port: 8080, weight: 1 }], redirect: false },
+  ]));
+
+// A GRPCRoute that matches its service and method by regular expression keeps the digest of each in place of the
+// expression, and of its header values.
+it("keeps a GRPCRoute match of type RegularExpression as the digests of its service, its method and its header's value", () =>
+  expect(
+    trimRoute(
+      'GRPCRoute',
+      asListed({
+        apiVersion: 'gateway.networking.k8s.io/v1',
+        kind: 'GRPCRoute',
+        metadata: { name: 'orders', namespace: 'shop', resourceVersion: '50822', creationTimestamp: '2026-12-01T10:05:00Z' },
+        spec: {
+          parentRefs: [{ name: 'public' }],
+          rules: [
+            {
+              matches: [{ method: { type: 'RegularExpression', service: 'shop[.](Cart|Order)', method: 'Get.*' }, headers: [{ name: 'x-api-key', value: 'VALUE-OF-A-KEY' }] }],
+              backendRefs: [{ name: 'orders', port: 9090 }],
+            },
+          ],
+        },
+      }),
+    ).rules,
+  ).toStrictEqual([
+    {
+      matches: [{ grpc: { type: 'RegularExpression', service: 'sha256:c24e54a452b0e369', method: 'sha256:1779c4978b724345' }, headers: ['Exact x-api-key sha256:f4be5e37695fae84'], queryParams: [] }],
+      backendRefs: [{ group: '', kind: 'Service', namespace: 'shop', name: 'orders', port: 9090, weight: 1 }],
+      redirect: false,
+    },
+  ]));
+
+// A RequestMirror filter sends a copy of each request to its backend, whose answer is dropped: that workload still gets
+// requests from outside. Its backend gets the defaults a backendRef gets, the weight among them.
+it("keeps the backend of each RequestMirror filter of an HTTPRoute rule as a mirror, with the Gateway API's defaults filled in", () =>
+  expect(
+    trimRoute(
+      'HTTPRoute',
+      storefrontWithRules([
+        {
+          backendRefs: [{ name: 'web', port: 80 }],
+          filters: [
+            { type: 'RequestMirror', requestMirror: { backendRef: { name: 'shadow', port: 8080 } } },
+            { type: 'RequestMirror', requestMirror: { backendRef: { group: '', kind: 'Service', namespace: 'audit', name: 'recorder', port: 9000 }, percent: 10 } },
+          ],
+        },
+        { matches: [{ path: { type: 'PathPrefix', value: '/cart' } }], backendRefs: [{ name: 'cart', port: 8080 }] },
+      ]),
+    ).rules,
+  ).toStrictEqual([
+    {
+      matches: [{ path: { type: 'PathPrefix', value: '/' }, headers: [], queryParams: [] }],
+      backendRefs: [{ group: '', kind: 'Service', namespace: 'shop', name: 'web', port: 80, weight: 1 }],
+      redirect: false,
+      mirrors: [
+        { group: '', kind: 'Service', namespace: 'shop', name: 'shadow', port: 8080, weight: 1 },
+        { group: '', kind: 'Service', namespace: 'audit', name: 'recorder', port: 9000, weight: 1 },
+      ],
+    },
+    { matches: [{ path: { type: 'PathPrefix', value: '/cart' }, headers: [], queryParams: [] }], backendRefs: [{ group: '', kind: 'Service', namespace: 'shop', name: 'cart', port: 8080, weight: 1 }], redirect: false },
+  ]));
+
+// Only a RequestRedirect filter answers in place of the backends: a rule that changes headers or rewrites the path still
+// sends its requests on.
+it('reads a rule whose filters change headers and rewrite the path as one that does not redirect', () =>
+  expect(
+    trimRoute(
+      'HTTPRoute',
+      storefrontWithRules([
+        {
+          backendRefs: [{ name: 'web', port: 80 }],
+          filters: [
+            { type: 'RequestHeaderModifier', requestHeaderModifier: { set: [{ name: 'x-from', value: 'edge' }] } },
+            { type: 'URLRewrite', urlRewrite: { path: { type: 'ReplacePrefixMatch', replacePrefixMatch: '/' } } },
+          ],
+        },
+      ]),
+    ).rules,
+  ).toStrictEqual([
+    { matches: [{ path: { type: 'PathPrefix', value: '/' }, headers: [], queryParams: [] }], backendRefs: [{ group: '', kind: 'Service', namespace: 'shop', name: 'web', port: 80, weight: 1 }], redirect: false },
+  ]));
+
+// A route that admits only requests carrying a shared key: the key's value reaches no page and no browser, while the
+// header's name still does.
+it("keeps nothing of an HTTPRoute's header or query parameter value as written, and keeps the header's name", () => {
+  const text = JSON.stringify(
+    trimRoute(
+      'HTTPRoute',
+      storefrontWithRules([
+        {
+          matches: [{ path: { type: 'PathPrefix', value: '/admin' }, headers: [{ name: 'x-api-key', value: 'VALUE-OF-A-KEY' }], queryParams: [{ name: 'access', value: 'VALUE-OF-A-QUERY' }] }],
+          backendRefs: [{ name: 'admin', port: 8080 }],
+        },
+      ]),
+    ),
+  );
+
+  expect([text.includes('VALUE-OF-A-KEY'), text.includes('VALUE-OF-A-QUERY'), text.includes('x-api-key')]).toStrictEqual([false, false, true]);
+});
+
+/**
+ * Istio's Gateway istio-ingress/public as the API returns it: a server on port 80 that sends every request to HTTPS, and
+ * one on port 443 that passes TLS through by its server name, bound to one address.
+ */
+const ISTIO_PUBLIC = {
+  apiVersion: 'networking.istio.io/v1',
+  kind: 'Gateway',
+  metadata: { name: 'public', namespace: 'istio-ingress', uid: '9d3f7b20-4e1a-4c58-8b6d-2a0e5c7f9d14', resourceVersion: '50902', managedFields: [{ manager: 'kubectl', operation: 'Update' }] },
+  spec: {
+    selector: { istio: 'ingressgateway' },
+    servers: [
+      { port: { number: 80, name: 'http', protocol: 'HTTP' }, hosts: ['shop/*.example.com'], tls: { httpsRedirect: true } },
+      { port: { number: 443, name: 'tls', protocol: 'TLS' }, hosts: ['*.mesh.example.com'], tls: { mode: 'AUTO_PASSTHROUGH' }, bind: '10.0.0.9' },
+    ],
+  },
+};
+
+it("keeps what a way in reads of Istio's Gateway: its selector and each server's port, protocol, hosts, bind and TLS", () =>
+  expect(trimIstioGateway(asListed(ISTIO_PUBLIC))).toStrictEqual({
+    namespace: 'istio-ingress',
+    name: 'public',
+    selector: { istio: 'ingressgateway' },
+    servers: [
+      { port: 80, protocol: 'HTTP', hosts: ['shop/*.example.com'], httpsRedirect: true },
+      { port: 443, protocol: 'TLS', hosts: ['*.mesh.example.com'], bind: '10.0.0.9', tlsMode: 'AUTO_PASSTHROUGH', httpsRedirect: false },
+    ],
+  }));
+
+// With no selector Istio's Gateway selects no pod by labels, which differs from an empty selector.
+it("keeps no selector of Istio's Gateway that names none", () => {
+  const { selector: _selector, ...spec } = ISTIO_PUBLIC.spec;
+
+  expect(trimIstioGateway(asListed({ ...ISTIO_PUBLIC, spec: { servers: [spec.servers[0]] } }))).toStrictEqual({
+    namespace: 'istio-ingress',
+    name: 'public',
+    servers: [{ port: 80, protocol: 'HTTP', hosts: ['shop/*.example.com'], httpsRedirect: true }],
+  });
+});
+
+/**
+ * The VirtualService shop/storefront as the API returns it, with no gateways and exported to its own namespace: HTTP
+ * routes with a match on headers, method and letter case, one with a match on the caller's labels, a redirect, a fixed
+ * answer and a delegate that names no namespace; a TLS route by server name and a TCP route through one gateway.
+ */
+const STOREFRONT_VS = {
+  apiVersion: 'networking.istio.io/v1',
+  kind: 'VirtualService',
+  metadata: { name: 'storefront', namespace: 'shop', uid: '2e6a8c41-9f3b-4d07-a5c2-8b1d4f6e0a39', resourceVersion: '51015', managedFields: [{ manager: 'kubectl', operation: 'Update' }] },
+  spec: {
+    hosts: ['shop.example.com'],
+    exportTo: ['.'],
+    http: [
+      {
+        match: [{ uri: { prefix: '/api' }, headers: { 'x-canary': { exact: '1' } }, method: { exact: 'GET' }, ignoreUriCase: true, port: 80 }],
+        route: [
+          { destination: { host: 'api.shop.svc.cluster.local', subset: 'v2', port: { number: 8080 } }, weight: 90 },
+          { destination: { host: 'api' }, weight: 10 },
+        ],
+        timeout: '5s',
+      },
+      { match: [{ sourceLabels: { app: 'frontend' }, uri: { exact: '/cart' } }], route: [{ destination: { host: 'cart' } }] },
+      { match: [{ uri: { regex: '/old/.*' } }], redirect: { uri: '/new' } },
+      { match: [{ uri: { prefix: '/down' } }], directResponse: { status: 503 } },
+      { delegate: { name: 'shop-routes' } },
+    ],
+    tls: [{ match: [{ port: 443, sniHosts: ['secure.example.com'] }], route: [{ destination: { host: 'secure', port: { number: 8443 } } }] }],
+    tcp: [{ match: [{ port: 5432, gateways: ['istio-ingress/public'] }], route: [{ destination: { host: 'postgres.payments.svc.cluster.local', port: { number: 5432 } } }] }],
+  },
+};
+
+// A VirtualService that names no gateway serves the mesh alone. Each match keeps what decides which requests it takes:
+// the conditions a way in shows by name, in one order, each with the digest of what it asks, and apart from them the
+// ones about the caller, which netatlas does not read. A regular expression the path must match is kept as its digest.
+// A delegate with no namespace names one of the VirtualService's own.
+it('keeps what a way in reads of a VirtualService: its gateways, exports, matches, destinations and actions', () =>
+  expect(trimVirtualService(asListed(STOREFRONT_VS))).toStrictEqual({
+    namespace: 'shop',
+    name: 'storefront',
+    hosts: ['shop.example.com'],
+    gateways: ['mesh'],
+    exportTo: ['.'],
+    http: [
+      {
+        matches: [
+          {
+            uri: { kind: 'prefix', value: '/api' },
+            port: 80,
+            gateways: [],
+            sniHosts: [],
+            others: ['headers sha256:572f292747215400', 'method sha256:44b82c7fdcca8550', 'letter case sha256:b5bea41b6c623f7c'],
+            unread: [],
+          },
+        ],
+        destinations: [
+          { host: 'api.shop.svc.cluster.local', subset: 'v2', port: 8080, weight: 90 },
+          { host: 'api', weight: 10 },
+        ],
+        action: 'route',
+      },
+      { matches: [{ uri: { kind: 'exact', value: '/cart' }, gateways: [], sniHosts: [], others: [], unread: ['source labels'] }], destinations: [{ host: 'cart' }], action: 'route' },
+      { matches: [{ uri: { kind: 'regex', value: 'sha256:e2bfbd67b608688b' }, gateways: [], sniHosts: [], others: [], unread: [] }], destinations: [], action: 'redirect' },
+      { matches: [{ uri: { kind: 'prefix', value: '/down' }, gateways: [], sniHosts: [], others: [], unread: [] }], destinations: [], action: 'direct-response' },
+      { matches: [], destinations: [], action: 'delegate', delegate: { namespace: 'shop', name: 'shop-routes' } },
+    ],
+    tls: [{ matches: [{ port: 443, gateways: [], sniHosts: ['secure.example.com'], others: [], unread: [] }], destinations: [{ host: 'secure', port: 8443 }], action: 'route' }],
+    tcp: [
+      {
+        matches: [{ port: 5432, gateways: ['istio-ingress/public'], sniHosts: [], others: [], unread: [] }],
+        destinations: [{ host: 'postgres.payments.svc.cluster.local', port: 5432 }],
+        action: 'route',
+      },
+    ],
+  }));
+
+/** shop/storefront bound to istio-ingress/public with these HTTP routes and nothing else, as the API returns it. */
+const storefrontVsWithHttp = (http: readonly object[]): KubernetesObject =>
+  asListed({ ...STOREFRONT_VS, spec: { hosts: ['shop.example.com'], gateways: ['istio-ingress/public'], http } });
+
+/** The `others` of each match of each HTTP route of the VirtualService as kept. */
+const othersOf = (o: KubernetesObject): readonly (readonly string[])[][] => trimVirtualService(o).http.map((r) => r.matches.map((m) => m.others));
+
+// A regular expression the path must match is kept as its digest; a prefix or an exact path as written, since the
+// pages show it.
+it.each([
+  ['a regular expression, as its digest', { regex: '/old/.*' }, { kind: 'regex', value: 'sha256:e2bfbd67b608688b' }],
+  ['a prefix, as written', { prefix: '/api' }, { kind: 'prefix', value: '/api' }],
+  ['an exact path, as written', { exact: '/api/health' }, { kind: 'exact', value: '/api/health' }],
+])('keeps a VirtualService uri that is %s', (_case, uri, kept) =>
+  expect(trimVirtualService(storefrontVsWithHttp([{ match: [{ uri }], route: [{ destination: { host: 'api' } }] }])).http[0]?.matches).toStrictEqual([
+    { uri: kept, gateways: [], sniHosts: [], others: [], unread: [] },
+  ]));
+
+// Two rules that differ only in what a condition asks take different requests, so what each keeps must differ: a later
+// rule is then not read as one an earlier rule always takes first.
+it.each([
+  ["a header's value", { headers: { 'x-tenant': { exact: 'a' } } }, { headers: { 'x-tenant': { exact: 'b' } } }, 'headers sha256:6e8a2d935a11a94e', 'headers sha256:e29f7a6854982711'],
+  ["the method's value", { method: { exact: 'GET' } }, { method: { exact: 'POST' } }, 'method sha256:44b82c7fdcca8550', 'method sha256:c33b5c4c76766f80'],
+  ["the authority's value", { authority: { exact: 'shop.example.com' } }, { authority: { exact: 'admin.example.com' } }, 'authority sha256:f2ba97c2eca3acaf', 'authority sha256:90e3e9251d77118e'],
+  ["a query parameter's value", { queryParams: { debug: { exact: 'on' } } }, { queryParams: { debug: { exact: 'off' } } }, 'query parameters sha256:aa4a8b36842c3297', 'query parameters sha256:eb884f2e4d7c6eb3'],
+  ["the scheme's value", { scheme: { exact: 'https' } }, { scheme: { exact: 'http' } }, 'scheme sha256:b5f1dfc147747c63', 'scheme sha256:d17f0bbba73ea977'],
+])('keeps different conditions for two VirtualService matches that differ only in %s', (_case, first, second, keptFirst, keptSecond) =>
+  expect(
+    othersOf(
+      storefrontVsWithHttp([
+        { match: [{ uri: { prefix: '/api' }, ...first }], route: [{ destination: { host: 'frontend' } }] },
+        { match: [{ uri: { prefix: '/api' }, ...second }], route: [{ destination: { host: 'cart' } }] },
+      ]),
+    ),
+  ).toStrictEqual([[[keptFirst]], [[keptSecond]]]));
+
+// Two matches that ask the same keep the same conditions, whatever order the object as written gives its keys in.
+it.each([
+  ['headers in another order', { headers: { 'x-tenant': { exact: 'a' }, 'x-region': { prefix: 'eu' } } }, { headers: { 'x-region': { prefix: 'eu' }, 'x-tenant': { exact: 'a' } } }, 'headers sha256:90e9a06da5c46f94'],
+  ['query parameters in another order', { queryParams: { lang: { prefix: 'en' }, debug: { exact: 'on' } } }, { queryParams: { debug: { exact: 'on' }, lang: { prefix: 'en' } } }, 'query parameters sha256:951ebe0912332971'],
+  ['the same method', { method: { exact: 'GET' } }, { method: { exact: 'GET' } }, 'method sha256:44b82c7fdcca8550'],
+  ['the same authority', { authority: { exact: 'shop.example.com' } }, { authority: { exact: 'shop.example.com' } }, 'authority sha256:f2ba97c2eca3acaf'],
+  ['the same scheme', { scheme: { exact: 'https' } }, { scheme: { exact: 'https' } }, 'scheme sha256:b5f1dfc147747c63'],
+])('keeps equal conditions for two VirtualService matches that ask for %s', (_case, first, second, kept) =>
+  expect(
+    othersOf(
+      storefrontVsWithHttp([
+        { match: [{ uri: { prefix: '/api' }, ...first }], route: [{ destination: { host: 'frontend' } }] },
+        { match: [{ uri: { prefix: '/api' }, ...second }], route: [{ destination: { host: 'cart' } }] },
+      ]),
+    ),
+  ).toStrictEqual([[[kept]], [[kept]]]));
+
+// A VirtualService that admits only requests carrying a shared key: the key's value reaches no page and no browser,
+// while the header condition itself is still kept.
+it("keeps nothing of a VirtualService's header value as written, and keeps its header condition", () => {
+  const text = JSON.stringify(trimVirtualService(storefrontVsWithHttp([{ match: [{ uri: { prefix: '/admin' }, headers: { 'x-api-key': { exact: 'VALUE-OF-A-KEY' } } }], route: [{ destination: { host: 'admin' } }] }])));
+
+  expect([text.includes('VALUE-OF-A-KEY'), text.includes('"headers sha256:')]).toStrictEqual([false, true]);
+});
+
+// Istio sends a copy of each request to `mirror` and to the destination of each entry of `mirrors`, and drops their
+// answers: those workloads still get requests from outside. Both are kept, in that order.
+it.each([
+  [
+    'mirror',
+    { mirror: { host: 'shadow', subset: 'v1', port: { number: 8080 } }, mirrorPercentage: { value: 50 } },
+    { mirrors: [{ host: 'shadow', subset: 'v1', port: 8080 }] },
+  ],
+  ['mirrors', { mirrors: [{ destination: { host: 'shadow-2' }, percentage: { value: 10 } }, { destination: { host: 'recorder.audit.svc.cluster.local', port: { number: 9000 } } }] }, { mirrors: [{ host: 'shadow-2' }, { host: 'recorder.audit.svc.cluster.local', port: 9000 }] }],
+  ['both mirror and mirrors', { mirror: { host: 'shadow' }, mirrors: [{ destination: { host: 'shadow-2' } }] }, { mirrors: [{ host: 'shadow' }, { host: 'shadow-2' }] }],
+  ['neither', {}, {}],
+])('keeps the mirrors of a VirtualService route with %s', (_case, written, kept) =>
+  expect(trimVirtualService(storefrontVsWithHttp([{ route: [{ destination: { host: 'frontend' } }], ...written }])).http).toStrictEqual([
+    { matches: [], destinations: [{ host: 'frontend' }], action: 'route', ...kept },
+  ]));
+
+// A weight of 0 sends that destination no request, which differs from a destination that names no weight.
+it('keeps a VirtualService destination of weight 0 with its weight', () =>
+  expect(
+    trimVirtualService(
+      storefrontVsWithHttp([
+        {
+          route: [
+            { destination: { host: 'frontend' }, weight: 100 },
+            { destination: { host: 'frontend-canary' }, weight: 0 },
+          ],
+        },
+      ]),
+    ).http[0]?.destinations,
+  ).toStrictEqual([
+    { host: 'frontend', weight: 100 },
+    { host: 'frontend-canary', weight: 0 },
+  ]));

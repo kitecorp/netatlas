@@ -1,4 +1,16 @@
 import { expect, it } from 'vitest';
+import {
+  httpRoute,
+  ingressClassOf,
+  ingressOf,
+  ingressPath,
+  ingressRule,
+  ingressService,
+  istioGatewayOf,
+  istioServer,
+  parentRef,
+  ROUTES_NOT_INSTALLED,
+} from './fixtures/exposure';
 import { SHOP, SHOP_LISTED } from './fixtures/shop';
 import { buildResources, ciliumSettingsOf } from './snapshot';
 import type { CiliumSettings, PodInfo } from './types';
@@ -49,6 +61,11 @@ it("names each pod by its workload and finds the enforcer, Istio and Kubescape's
       endpointSlices: [],
       ciliumPolicies: SHOP.ciliumPolicies,
       ciliumSettings: SHOP.ciliumSettings,
+      ingresses: SHOP.ingresses,
+      ingressClasses: SHOP.ingressClasses,
+      routes: SHOP.routes,
+      istioGateways: SHOP.istioGateways,
+      virtualServices: SHOP.virtualServices,
     }),
   ).toEqual({ ...SHOP, pods: [...SHOP.pods, { ...istiodPod, workload: { kind: 'Deployment', name: 'istiod' } }], nodeAgent: { desired: 3, ready: 2 } }));
 
@@ -74,6 +91,11 @@ it('leaves out pods that finished', () => {
     endpointSlices: [],
     ciliumPolicies: 'not-installed',
     ciliumSettings: { state: 'not-installed' },
+    ingresses: [],
+    ingressClasses: [],
+    routes: ROUTES_NOT_INSTALLED,
+    istioGateways: 'not-installed',
+    virtualServices: 'not-installed',
   });
   expect(r.pods.filter((p) => p.labels.app === 'report').map((p) => p.name)).toStrictEqual(['report-running']);
 });
@@ -103,12 +125,17 @@ it("the snapshot carries the EndpointSlices and each pod's addresses as read", (
         name: 'legacy-x7k2p',
         service: 'legacy',
         addressType: 'IPv4',
-        pods: [{ namespace: 'istio-system', name: 'istiod-7d4b9c6f5-x2k9m', addresses: ['10.244.1.7'] }],
+        pods: [{ namespace: 'istio-system', name: 'istiod-7d4b9c6f5-x2k9m', addresses: ['10.244.1.7'], ready: true }],
         addresses: ['10.244.2.9'],
       },
     ],
     ciliumPolicies: 'not-installed',
     ciliumSettings: { state: 'not-installed' },
+    ingresses: [],
+    ingressClasses: [],
+    routes: ROUTES_NOT_INSTALLED,
+    istioGateways: 'not-installed',
+    virtualServices: 'not-installed',
   });
 
   expect({ endpointSlices: r.endpointSlices, ips: r.pods.map((p) => [p.name, p.ips]) }).toStrictEqual({
@@ -118,7 +145,7 @@ it("the snapshot carries the EndpointSlices and each pod's addresses as read", (
         name: 'legacy-x7k2p',
         service: 'legacy',
         addressType: 'IPv4',
-        pods: [{ namespace: 'istio-system', name: 'istiod-7d4b9c6f5-x2k9m', addresses: ['10.244.1.7'] }],
+        pods: [{ namespace: 'istio-system', name: 'istiod-7d4b9c6f5-x2k9m', addresses: ['10.244.1.7'], ready: true }],
         addresses: ['10.244.2.9'],
       },
     ],
@@ -148,9 +175,79 @@ it("the snapshot carries Cilium's policies and the state of its settings as read
     endpointSlices: [],
     ciliumPolicies: [],
     ciliumSettings: { state: 'missing' },
+    ingresses: [],
+    ingressClasses: [],
+    routes: ROUTES_NOT_INSTALLED,
+    istioGateways: 'not-installed',
+    virtualServices: 'not-installed',
   });
 
   expect({ ciliumPolicies: r.ciliumPolicies, ciliumSettings: r.ciliumSettings }).toStrictEqual({ ciliumPolicies: [], ciliumSettings: { state: 'missing' } });
+});
+
+// The ways in rest on these kinds as the source read them: a route kind served without v1 differs from one not
+// installed, and both from one with no route.
+it('the snapshot carries the Ingresses, IngressClasses, routes, Istio Gateways and VirtualServices as read', () => {
+  const r = buildResources({
+    namespaces: SHOP.namespaces,
+    pods: [],
+    replicaSets: [],
+    jobs: [],
+    daemonSets: [],
+    networkPolicies: [],
+    authorizationPolicies: [],
+    readErrors: [],
+    istioSettings: { rootNamespace: 'istio-system', trustDomain: 'cluster.local' },
+    serviceEntries: [],
+    sidecars: [],
+    meshConfig: { state: 'found', outbound: 'unset' },
+    services: [],
+    gateways: [],
+    gatewayClasses: [],
+    endpointSlices: [],
+    ciliumPolicies: 'not-installed',
+    ciliumSettings: { state: 'not-installed' },
+    ingresses: [ingressOf('shop', 'storefront', [ingressRule('shop.example.com', [ingressPath('/', ingressService('storefront', 80))])], { className: 'nginx' })],
+    ingressClasses: [ingressClassOf('nginx', 'k8s.io/ingress-nginx', true)],
+    routes: { HTTPRoute: [httpRoute('shop', 'storefront', { parentRefs: [parentRef('edge', 'public')] })], GRPCRoute: [], TLSRoute: 'no-v1', TCPRoute: 'not-installed', UDPRoute: [] },
+    istioGateways: [istioGatewayOf('istio-ingress', 'public', [istioServer(80, 'HTTP', ['shop/shop.example.com'])])],
+    virtualServices: 'no-v1',
+  });
+
+  expect({ ingresses: r.ingresses, ingressClasses: r.ingressClasses, routes: r.routes, istioGateways: r.istioGateways, virtualServices: r.virtualServices }).toStrictEqual({
+    ingresses: [
+      {
+        namespace: 'shop',
+        name: 'storefront',
+        className: 'nginx',
+        rules: [{ host: 'shop.example.com', paths: [{ path: '/', pathType: 'Prefix', backend: { service: 'storefront', port: 80 } }] }],
+        tls: false,
+        addresses: [],
+      },
+    ],
+    ingressClasses: [{ name: 'nginx', controller: 'k8s.io/ingress-nginx', isDefault: true }],
+    routes: {
+      HTTPRoute: [
+        {
+          kind: 'HTTPRoute',
+          namespace: 'shop',
+          name: 'storefront',
+          createdAt: '2026-12-01T12:00:00Z',
+          parentRefs: [{ group: 'gateway.networking.k8s.io', kind: 'Gateway', namespace: 'edge', name: 'public' }],
+          hostnames: [],
+          rules: [],
+          parents: [],
+          defaultGateways: false,
+        },
+      ],
+      GRPCRoute: [],
+      TLSRoute: 'no-v1',
+      TCPRoute: 'not-installed',
+      UDPRoute: [],
+    },
+    istioGateways: [{ namespace: 'istio-ingress', name: 'public', selector: { istio: 'ingressgateway' }, servers: [{ port: 80, protocol: 'HTTP', hosts: ['shop/shop.example.com'], httpsRedirect: false }] }],
+    virtualServices: 'no-v1',
+  });
 });
 
 /** Cilium's agent as its chart deploys it, in `namespace`, its container started with these args. */

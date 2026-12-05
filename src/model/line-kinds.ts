@@ -1,5 +1,5 @@
-/** A kind of line the map draws: one per kind of policy, and what Kubescape saw. */
-export type LineKind = 'networkpolicy' | 'cilium' | 'istio' | 'observed';
+/** A kind of line the map draws: one per kind of policy, what Kubescape saw, and the ways in from outside. */
+export type LineKind = 'networkpolicy' | 'cilium' | 'istio' | 'observed' | 'ways-in';
 
 /** Every kind of line with its name, in the order the menu lists them and the address names them. */
 export const LINE_KINDS: readonly { readonly kind: LineKind; readonly label: string }[] = [
@@ -7,7 +7,11 @@ export const LINE_KINDS: readonly { readonly kind: LineKind; readonly label: str
   { kind: 'cilium', label: 'Cilium' },
   { kind: 'istio', label: 'Istio' },
   { kind: 'observed', label: 'Kubescape saw' },
+  { kind: 'ways-in', label: 'Ways in' },
 ];
+
+/** Whether a policy draws lines of this kind: what Kubescape saw and the ways in from outside come from elsewhere. */
+export const isPolicyKind = (kind: LineKind): boolean => kind !== 'observed' && kind !== 'ways-in';
 
 /**
  * The kinds the menu lists for a cluster. A cluster that does not serve Cilium's kinds shows no Cilium word, so its

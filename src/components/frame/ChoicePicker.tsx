@@ -1,8 +1,11 @@
 import type { ReactNode } from 'react';
 
 export interface ChoicePickerProps {
-  /** What the closed control shows, such as `Lines: 3 of 4`; its words start the summary, so they are its name. */
-  readonly summary: ReactNode;
+  /**
+   * What the closed control shows, such as `Lines: 3 of 4`; its words start the summary, so they are its name. A long
+   * one is cut where the bar is narrower than it, so it is also the summary's title, where the whole of it stays.
+   */
+  readonly summary: string;
   /** The name of the group of inputs. */
   readonly legend: string;
   /**
@@ -22,8 +25,9 @@ export interface ChoicePickerProps {
 export function ChoicePicker({ summary, legend, legendHidden = false, children }: ChoicePickerProps) {
   return (
     <details className="picker picker-plain">
-      <summary>
-        {summary}
+      <summary title={summary}>
+        {/* Its own box, so the words can be cut with an ellipsis while the chevron stays whole beside them. */}
+        <span className="picker-summary">{summary}</span>
         <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" className="chevron">
           <path d="M2.5 4.5 L6 8 L9.5 4.5" />
         </svg>

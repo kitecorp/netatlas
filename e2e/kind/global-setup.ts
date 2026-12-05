@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { chromium, type FullConfig } from '@playwright/test';
 import { signIn } from '../sign-in';
 import { restoreCartAllow } from './editor';
+import { deleteExposureObjects } from './exposure-objects';
 import { ATLAS_A, ATLAS_B, kubectl } from './kube';
 import { adminKubeconfig, atlasBServer, STEP_LINE } from './paste';
 import { deleteUnreadable } from './unreadable';
@@ -84,7 +85,12 @@ export function atlasBRecordTimes(): RecordTimes | undefined {
  * scripts/e2e/kubescape.sh made, as it is, and deleting it would take that release with it.
  */
 export function forgetAddedClusters(): void {
-  const records = { data: Object.fromEntries(ADDED_CLUSTERS.map((name) => [name, null])) };
+  forgetClusters(ADDED_CLUSTERS);
+}
+
+/** Removes the records of `names` from netatlas-clusters, and in atlas-b what forgetAddedClusters says a setup could leave. */
+function forgetClusters(names: readonly string[]): void {
+  const records = { data: Object.fromEntries(names.map((name) => [name, null])) };
   kubectl(ATLAS_A, '--namespace', 'netatlas', 'patch', 'secret', 'netatlas-clusters', '--type', 'merge', '--patch', JSON.stringify(records));
   kubectl(ATLAS_B, '--namespace', 'netatlas-access', 'delete', 'serviceaccount,role,rolebinding,secret', '--selector', SETUP_LABEL, '--ignore-not-found');
   kubectl(ATLAS_B, 'delete', 'clusterrolebinding,clusterrole', '--selector', SETUP_LABEL, '--ignore-not-found');
@@ -158,15 +164,19 @@ function shownText(line: string): string {
   return typeof v.step === 'string' && typeof outcome === 'string' ? `${v.step}: ${outcome}` : 'a line global setup cannot read';
 }
 
+/** The web server's address, where restartNetatlas waits for netatlas's probe. */
+function healthUrlOf(config: FullConfig): string {
+  const healthUrl = config.webServer?.url;
+  if (healthUrl === undefined) throw new Error('this Playwright config starts no web server whose probe the restart could wait for');
+  return healthUrl;
+}
+
 /**
- * Adds atlas-b on the page from kind's admin kubeconfig of atlas-b, as a person signed in would, and writes the step lines
- * of the answer to ATLAS_B_SETUP_LINES. atlas-b's values entry has login type added, so netatlas reads atlas-b only once
- * this setup has kept its record; a record already there is set up again on the same server, so each run starts with a
- * fresh record and a token netatlas renews within the run. The paste is built in memory and sent once, in the request's
- * body, by a browser that records nothing. A step line names an object and an HTTP status, so the file holds no
- * credential; notes and the result are not step lines.
+ * Signs in and pastes kind's admin kubeconfig of atlas-b, with `server` as its server, on the page as a person would, and
+ * gives each line of the answer as the page shows it. The paste is built in memory and sent once, in the request's body,
+ * by a browser that records nothing; a fresh browser each time, since a restart of netatlas ends every session.
  */
-async function addAtlasB(config: FullConfig): Promise<void> {
+async function pasteAtlasB(config: FullConfig, server: string): Promise<string[]> {
   // Global setup runs outside any test, so the sign-in project's own settings are read from the config.
   const project = config.projects.find((p) => p.name === 'sign-in');
   const passwordFile: unknown = project?.metadata.passwordFile;
@@ -177,7 +187,7 @@ async function addAtlasB(config: FullConfig): Promise<void> {
     const page = await browser.newPage({ baseURL });
     await signIn(page, passwordFile);
     await page.getByRole('heading', { name: 'Overview', level: 1, exact: true }).waitFor({ timeout: SIGN_IN_MS });
-    const answer = await page.request.post('/api/clusters', { data: { name: 'atlas-b', kubeconfig: adminKubeconfig(atlasBServer()) }, timeout: ADD_MS }).catch((err: unknown) => {
+    const answer = await page.request.post('/api/clusters', { data: { name: 'atlas-b', kubeconfig: adminKubeconfig(server) }, timeout: ADD_MS }).catch((err: unknown) => {
       // Only the first line: the rest of Playwright's message lists the request's headers, the session's cookie among them.
       throw new Error(`global setup could not add atlas-b on the page: ${(err instanceof Error ? err.message : String(err)).split('\n')[0]}`);
     });
@@ -185,19 +195,53 @@ async function addAtlasB(config: FullConfig): Promise<void> {
       .split('\n')
       .filter((line) => line !== '')
       .map(shownText);
-    const last = shown.at(-1) ?? `an empty answer with HTTP status ${answer.status()}`;
-    if (last !== 'set up') throw new Error(`global setup could not add atlas-b on the page: ${last}`);
-    mkdirSync(dirname(ATLAS_B_SETUP_LINES), { recursive: true });
-    writeFileSync(ATLAS_B_SETUP_LINES, `${JSON.stringify(shown.filter((line) => STEP_LINE.test(line)), null, 2)}\n`);
+    return shown.length ? shown : [`an empty answer with HTTP status ${answer.status()}`];
   } finally {
     await browser.close();
   }
 }
 
+/** The page's refusal of a paste for a cluster whose record names another server, with the host that record names. */
+const SET_UP_ELSEWHERE = /^atlas-b is set up for (.+)\. Remove it first to set it up with another server\.$/;
+
+/**
+ * Whether the page refused the paste because atlas-b's record names a host other than atlas-b's address today. A kind
+ * node's address on the kind network can change when Docker starts again (the two nodes have swapped addresses), and the
+ * record keeps the address it was made for; a cluster made new for a CI run never has an old record. The host comes from
+ * the page's own line and the address from Docker, so the record, and the token it holds, is never read.
+ */
+function setUpForAnotherServer(last: string, server: string): boolean {
+  const host = SET_UP_ELSEWHERE.exec(last)?.[1];
+  return host !== undefined && host !== new URL(server).hostname;
+}
+
+/**
+ * Adds atlas-b on the page from kind's admin kubeconfig of atlas-b and writes the step lines of the answer to
+ * ATLAS_B_SETUP_LINES. atlas-b's values entry has login type added, so netatlas reads atlas-b only once this setup has kept
+ * its record; a record already there is set up again on the same server, so each run starts with a fresh record and a
+ * token netatlas renews within the run. A record for another server (setUpForAnotherServer) is forgotten as journey 25's
+ * are, netatlas is restarted so the running server forgets it too, and the paste is sent once more; a second refusal
+ * stops the run with the page's line. A step line names an object and an HTTP status, so the file holds no credential;
+ * notes and the result are not step lines.
+ */
+async function addAtlasB(config: FullConfig): Promise<void> {
+  const server = atlasBServer();
+  let shown = await pasteAtlasB(config, server);
+  if (setUpForAnotherServer(shown.at(-1) ?? '', server)) {
+    forgetClusters(['atlas-b']);
+    await restartNetatlas(healthUrlOf(config));
+    shown = await pasteAtlasB(config, server);
+  }
+  const last = shown.at(-1) ?? '';
+  if (last !== 'set up') throw new Error(`global setup could not add atlas-b on the page: ${last}`);
+  mkdirSync(dirname(ATLAS_B_SETUP_LINES), { recursive: true });
+  writeFileSync(ATLAS_B_SETUP_LINES, `${JSON.stringify(shown.filter((line) => STEP_LINE.test(line)), null, 2)}\n`);
+}
+
 /**
  * Puts back, before the first journey, what a run stopped inside a journey leaves behind, so that a rerun
- * starts from the clusters as scripts/e2e/up.sh leaves them: the namespaces journeys 07, 08 and 16 make in
- * atlas-b, which journey 01 would count, journeys 05's and 23's change to cart-allow in atlas-a and 23's in atlas-b,
+ * starts from the clusters as scripts/e2e/up.sh leaves them: the namespaces journeys 07, 08, 16 and 34 make in
+ * atlas-b, which journey 01 would count, with journey 34's IngressClass, journeys 05's and 23's change to cart-allow in atlas-a and 23's in atlas-b,
  * journey 09's Prometheus at zero replicas, journey 10's DENY policy in atlas-b's shop, which journey 01 would count
  * too, journey 15's Kubescape record netatlas cannot read, which journey 11 would see as recommender's
  * vulnerabilities, the NetworkPolicy journey 19 creates in atlas-b's traffic, which would refuse that
@@ -223,6 +267,8 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
     throw new Error(`Kubescape's profiles are missing in atlas-b, ${profiles} found of the ${KUBESCAPE_PROFILES} expected: run bash scripts/e2e/kubescape.sh`);
   }
   for (const ns of JOURNEY_NAMESPACES) kubectl(ATLAS_B, 'delete', 'namespace', ns, '--ignore-not-found', '--wait=true', '--timeout=120s');
+  // Journey 34's namespace, and its IngressClass, which is cluster-wide and so outlives the namespace.
+  deleteExposureObjects();
   kubectl(ATLAS_B, '--namespace', 'shop', 'delete', 'authorizationpolicy', 'recommender-deny', '--ignore-not-found');
   kubectl(ATLAS_B, '--namespace', 'traffic', 'delete', 'networkpolicy', 'deployment-client', '--ignore-not-found');
   deleteUnreadable();
@@ -233,11 +279,7 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   restoreCartAllow(ATLAS_B);
   kubectl(ATLAS_B, '--namespace', 'istio-system', 'scale', 'deployment/prometheus', '--replicas=1');
   kubectl(ATLAS_B, '--namespace', 'istio-system', 'rollout', 'status', 'deployment/prometheus', '--timeout=120s');
-  if (leftByJourney25) {
-    const healthUrl = config.webServer?.url;
-    if (healthUrl === undefined) throw new Error('this Playwright config starts no web server whose probe the restart could wait for');
-    await restartNetatlas(healthUrl);
-  }
+  if (leftByJourney25) await restartNetatlas(healthUrlOf(config));
   // Last, after any restart, so the server that keeps the record is the one the journeys reach. The setup uses every
   // object atlas-b's access release made and makes none, so its step lines are the same on every run.
   await addAtlasB(config);

@@ -32,8 +32,8 @@ const nodeTypes: NodeTypes = { workload: WorkloadNode, outside: WorkloadNode, na
 const edgeTypes: EdgeTypes = { map: MapEdge };
 
 // Each arrowhead's colour is written out, because React Flow builds the arrowhead's id from it; the stylesheet
-// draws the lines in the same colours.
-const COLOURS = { networkpolicy: '#6cb6ff', cilium: '#b69cff', istio: '#ffb454' } as const;
+// draws the lines in the same colours. A way in's is the value of map.css's `--way-in-line`, as Cilium's is `--cilium`.
+const COLOURS = { networkpolicy: '#6cb6ff', cilium: '#b69cff', istio: '#ffb454', 'ways-in': '#e8edf5' } as const;
 /** The muted text colour, which a line netatlas cannot tell takes whatever its kind. */
 const CANNOT_TELL_COLOUR = '#c3cfe0';
 const OBSERVED_COLOURS: Readonly<Record<ObservedMark, string>> = { allowed: '#7bd88f', uncovered: '#ffb3bd', refused: '#ff7b72', 'not-evaluated': '#7f93b2' };
@@ -78,7 +78,7 @@ const LINE_PIXELS = 20;
 /**
  * A policy edge's look is its kind's, in the stylesheet, and a call Kubescape saw has its mark's there; a traffic
  * edge's is its mark's, or `seen` without one. A policy edge netatlas cannot tell keeps its kind's pattern, thinner and
- * muted, so it never reads as a sure line of that kind.
+ * muted, so it never reads as a sure line of that kind; a line from the Internet to what a way in reaches does the same.
  */
 function edgeLook(e: FlowEdge): Pick<Edge, 'className' | 'markerEnd' | 'style' | 'labelStyle'> {
   if (e.kind === 'observed') return { className: `map-edge map-edge-observed map-edge-observed-${e.mark}`, markerEnd: { type: MarkerType.ArrowClosed, color: OBSERVED_COLOURS[e.mark] } };

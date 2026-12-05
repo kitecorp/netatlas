@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { countRefreshes, nextFrames, openSettled, pageWidths, settled, THREE_REFRESHES, underDrawer, WIDE } from './map';
+import { countRefreshes, drawer, nextFrames, openSettled, pageWidths, settled, THREE_REFRESHES, underDrawer, WIDE } from './map';
 
 // A workload's panel is a drawer over the right of the page: the map keeps its width under it and stays usable beside
 // it. It is not a dialog, so nothing is inert and the focus is not held in it; a box it would cover moves out from under it.
@@ -14,8 +14,6 @@ const CART = 'shop/Deployment/cart';
 const SERVER = 'traffic/Deployment/server';
 const HINT = 'Choose a workload to see what may call it and what it may call.';
 
-/** The page's drawer, which says by `data-drawer` whether it is open. */
-const drawer = (page: Page) => page.locator('[data-drawer]');
 /** A workload's box link as drawn: the Map and the Grid each hold one, and only the shown view's is visible. */
 const boxLink = (page: Page, id: string) => page.locator(`a[data-workload="${id}"]`).filter({ visible: true });
 const heading = (page: Page, name: string) => page.getByRole('heading', { level: 2, name, exact: true });
@@ -93,6 +91,46 @@ test("Escape closes the drawer, gives the focus back to cart's box and names car
   await boxLink(page, CART).click();
   await expect(drawer(page)).toHaveAttribute('data-drawer', 'open');
   await expect(page.getByRole('complementary', { name: 'cart', exact: true })).toBeVisible();
+});
+
+/** The tag and the workload of the element that holds the focus: `['BODY', null]` once the focus is lost. */
+const focused = (page: Page) => page.evaluate(() => [document.activeElement?.tagName ?? null, document.activeElement?.getAttribute('data-workload') ?? null]);
+
+// The panel of a box pressed with nothing chosen comes with the navigation to ?w=, and its heading takes the focus as it
+// appears. An Escape pressed before it comes must not be undone by it: the heading would take the focus inside the
+// closed drawer, and lose it to the page once the drawer is hidden. Unheld, the panel mostly comes before the Escape and
+// the row would pass whatever the heading does, so the journey holds every request for cart's page, a prefetch too,
+// until after the Escape.
+test("an Escape pressed before cart's panel comes leaves the focus on cart's box when the panel comes", async ({ page }) => {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = 0;
+  await page.route((url) => url.pathname === '/map/atlas-b' && url.searchParams.get('w') === CART, async (route) => {
+    held += 1;
+    await released;
+    await route.continue();
+  });
+  await openSettled(page, '/map/atlas-b', WIDE);
+  const title = drawer(page).getByRole('heading', { level: 2, name: 'cart', exact: true, includeHidden: true });
+
+  await page.getByRole('link', { name: /^cart\b/ }).click();
+  await expect(drawer(page)).toHaveAttribute('data-drawer', 'open');
+  await expect(boxLink(page, CART)).toBeFocused();
+  await expect.poll(() => held).toBeGreaterThan(0);
+  await expect(title).toHaveCount(0);
+
+  await page.keyboard.press('Escape');
+  await expect(drawer(page)).not.toHaveAttribute('data-drawer', 'open');
+
+  release();
+  await expect(title).toHaveCount(1);
+  await expect.poll(() => new URL(page.url()).searchParams.get('w')).toBe(CART);
+  await expect.poll(() => focused(page)).toStrictEqual(['A', CART]);
+  // The closed drawer is hidden once its slide ends; a heading focused in it loses the focus to the page then.
+  await expect(drawer(page)).toBeHidden();
+  await expect.poll(() => focused(page)).toStrictEqual(['A', CART]);
 });
 
 // One thing per press, from the top down: the open dropdown, then the drawer, then full screen.

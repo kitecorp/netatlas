@@ -9,7 +9,8 @@ import { count, forbidden, joinNames, unreadNetworkPolicyKinds, workloadText } f
 import { HIDDEN, type ClusterGraph, type DetailLine, type GraphEdge, type WorkloadNode } from './graph';
 import { ANY_REQUEST, enforcedPolicies, evaluateAuthorizationPolicies, type IstioResult } from './istio';
 import { isAbout, ISTIO_CONTAINERS, type Unreadable } from './kubescape';
-import { isKubeDns, ISTIOD_XDS, KUBE_DNS_TEXT, servesIstiod } from './mesh-egress';
+import { servesIstiod } from './istio-proxies';
+import { isKubeDns, ISTIOD_XDS, KUBE_DNS_TEXT } from './mesh-egress';
 import { NAMESPACE_NAME } from './netpol';
 import { networkEvaluator, type NetworkEvaluator } from './network';
 import { addressText, nameKey, OBSERVED_WORDS, oneOfWorkloads, sawTheNameText, STILL_LEARNING, UNTIL, type ObservedLine, type ObservedMark, type OutsideDestination } from './observed-common';

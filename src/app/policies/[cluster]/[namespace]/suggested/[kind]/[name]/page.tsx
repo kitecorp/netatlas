@@ -5,6 +5,7 @@ import { NoteText, Timed } from '@/components/map/KubescapeSection';
 import { PolicyFrame } from '@/components/policies/PolicyFrame';
 import { SuggestedYaml } from '@/components/suggestion/SuggestedYaml';
 import { connectionsNote, shownRecords } from '@/model/connections-note';
+import { resourcesForEditor } from '@/model/editor-resources';
 import { notReadYet, workloadText } from '@/model/format';
 import { clusterGraph } from '@/model/graph';
 import { offersNetatlasAccount } from '@/model/netatlas-account';
@@ -130,7 +131,7 @@ export default async function SuggestionPage({ params }: { params: Promise<Route
         offersNetatlas={offersNetatlasAccount(serverSettings().mode, signedIn.writes)}
         create={{
           workload: { id: node.id, namespace, name: node.name },
-          resources: r,
+          resources: resourcesForEditor(r),
           observed,
           measured: c.traffic ? measuredPairs(r, c.traffic) : null,
           suggestion: { names: suggestion.names, earlierOnly: suggestion.earlierOnly },

@@ -6,7 +6,8 @@ import { curvePath, edgeCurve, routePath } from './edge-labels';
 
 /**
  * An edge of either map, with the point its label is centred at (the middle of the rectangle `edgeLabelBoxes` gives
- * it), the route the layout gave it, on the whole map, when it gave one, and its label's tooltip, when it has one.
+ * it), the route the layout gave it, on the whole map, when it gave one, and its label's tooltip, when it has one: the
+ * names a bundled line stands for, or every way in from outside of the workload a line from the Internet reaches.
  */
 export type MapFlowEdge = Edge<{ labelAt?: Point; route?: readonly Point[]; title?: string }, 'map'>;
 

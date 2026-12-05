@@ -22,6 +22,7 @@ import type {
   ServiceInfo,
 } from '../types';
 import type { DaemonSetInfo, OwnedObject, RawPod } from '../workloads';
+import { ROUTES_NOT_INSTALLED, serviceOf } from './exposure';
 
 export const networkPolicy = (namespace: string, name: string, spec: NetworkPolicySpec): NetworkPolicyObject => ({
   apiVersion: 'networking.k8s.io/v1',
@@ -158,6 +159,12 @@ export const SHOP: ClusterResources = {
   endpointSlices: [],
   ciliumPolicies: 'not-installed',
   ciliumSettings: { state: 'not-installed' },
+  // Every cluster serves Ingresses; Istio's own kinds are served here, as its sidecars are, and hold nothing.
+  ingresses: [],
+  ingressClasses: [],
+  routes: ROUTES_NOT_INSTALLED,
+  istioGateways: [],
+  virtualServices: [],
 };
 
 /**
@@ -266,16 +273,17 @@ export const disagreeInto = (r: ClusterResources, to: string): string[] =>
 // Istio 1.32 (https://istio.io/latest/docs/ambient/usage/waypoint/, read on 2 December 2026).
 
 /** A Service as the reader keeps it: the pods its selector names, its labels, and whether it has no cluster IP. */
-export const service = (namespace: string, name: string, selector: Labels, labels: Labels = {}, headless = false): ServiceInfo => ({ namespace, name, labels, selector, headless });
+export const service = (namespace: string, name: string, selector: Labels, labels: Labels = {}, headless = false): ServiceInfo => serviceOf(namespace, name, selector, { labels, headless });
 
 /** The listener `istioctl waypoint generate` writes: HBONE on 15008, with no allowedRoutes, which reads as Same. */
-const HBONE_SAME: GatewayListener = { port: 15008, protocol: 'HBONE', from: 'Same' };
+const HBONE_SAME: GatewayListener = { name: 'mesh', port: 15008, protocol: 'HBONE', from: 'Same' };
 
 export interface GatewayOptions {
   readonly className?: string;
   readonly labels?: Labels;
   readonly listeners?: readonly GatewayListener[];
-  readonly addressed?: boolean;
+  /** The addresses in its status; a waypoint with none takes no calls. */
+  readonly addresses?: readonly string[];
   readonly inboundBinding?: string;
 }
 
@@ -283,8 +291,8 @@ export interface GatewayOptions {
 export const gateway = (
   namespace: string,
   name: string,
-  { className = 'istio-waypoint', labels = { 'istio.io/waypoint-for': 'service' }, listeners = [HBONE_SAME], addressed = true, inboundBinding }: GatewayOptions = {},
-): GatewayInfo => ({ namespace, name, labels, className, listeners, addressed, ...(inboundBinding === undefined ? {} : { inboundBinding }) });
+  { className = 'istio-waypoint', labels = { 'istio.io/waypoint-for': 'service' }, listeners = [HBONE_SAME], addresses = ['10.96.0.20'], inboundBinding }: GatewayOptions = {},
+): GatewayInfo => ({ namespace, name, labels, className, listeners, addresses, ...(inboundBinding === undefined ? {} : { inboundBinding }) });
 
 /** The class istiod makes for waypoints. */
 export const ISTIO_WAYPOINT_CLASS: GatewayClassInfo = { name: 'istio-waypoint', controllerName: 'istio.io/mesh-controller', labels: {} };
@@ -317,7 +325,7 @@ export const endpointSlice = (
   name,
   service,
   addressType,
-  pods: pods.map(([podNamespace, podName]) => ({ namespace: podNamespace, name: podName, addresses: [] })),
+  pods: pods.map(([podNamespace, podName]) => ({ namespace: podNamespace, name: podName, addresses: [], ready: true })),
   addresses,
 });
 
@@ -443,7 +451,7 @@ export const WAYPOINT_UNSEEN: ClusterResources = { ...WAYPOINT_SHOP, pods: WAYPO
 
 /** WAYPOINT_SHOP with payments/postgres's Service naming the waypoint of shop, whose HBONE listener admits every namespace. */
 export const POSTGRES_THROUGH_SHOP: ClusterResources = withServices(
-  withGateways(WAYPOINT_SHOP, gateway('shop', 'waypoint', { listeners: [{ port: 15008, protocol: 'HBONE', from: 'All' }] })),
+  withGateways(WAYPOINT_SHOP, gateway('shop', 'waypoint', { listeners: [{ name: 'mesh', port: 15008, protocol: 'HBONE', from: 'All' }] })),
   service('payments', 'postgres', { app: 'postgres' }, { 'istio.io/use-waypoint': 'waypoint', 'istio.io/use-waypoint-namespace': 'shop' }),
 );
 
@@ -521,7 +529,7 @@ export const legacyVmOnPaymentsWaypoint = (r: ClusterResources, meshConfig: Mesh
   withMeshConfig(
     withGateways(
       withServiceEntries(r, legacyVm({}, { 'istio.io/use-waypoint': 'waypoint-b', 'istio.io/use-waypoint-namespace': 'payments' })),
-      gateway('payments', 'waypoint-b', { listeners: [{ port: 15008, protocol: 'HBONE', from: 'All' }] }),
+      gateway('payments', 'waypoint-b', { listeners: [{ name: 'mesh', port: 15008, protocol: 'HBONE', from: 'All' }] }),
     ),
     meshConfig,
   );

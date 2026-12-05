@@ -1,12 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
-import { bareSpot, boxOf, clusterPicker, clusterSummary, near, steadyPlace } from './frame';
+import { bareSpot, boxOf, clusterPicker, clusterSummary, dropdownSummary, near, steadyPlace } from './frame';
 import { lineCheckbox, linesDropdown, linesGroup, linesSummary, openLines, WIDE } from './map';
 
 // A press outside an open dropdown closes it: on the header it only closes it, on the map's empty ground it closes it
 // and nothing else, on a box or another control it closes it and the box or control still acts. Escape closes it too.
 
 /** The Namespaces picker's summary, whose words say how many namespaces the map shows. */
-const namespacesSummary = (page: Page) => page.locator('summary').filter({ hasText: /^Namespaces: / });
+const namespacesSummary = (page: Page) => dropdownSummary(page, /^Namespaces: /);
 
 /** The Namespaces picker, the disclosure around that summary. */
 const namespacesPicker = (page: Page) => namespacesSummary(page).locator('xpath=ancestor::details[1]');
@@ -135,19 +135,19 @@ for (const end of ['pointerup', 'pointercancel'] as const) {
 }
 
 // The toolbar's one dropdown for the kinds of line. A cluster lists the kinds it can have, and what Kubescape saw
-// starts off, as its switch did.
+// starts off, as its switch did; the ways in from outside start on.
 test.describe('the Lines dropdown', () => {
   test('its summary counts the kinds the map draws, and opened it lists each kind as a checkbox', async ({ page }) => {
     await page.setViewportSize(WIDE);
     await page.goto('/map/atlas-b');
-    await expect(linesSummary(page)).toHaveText('Lines: 2 of 3');
+    await expect(linesSummary(page)).toHaveText('Lines: 3 of 4');
 
     await openLines(page);
 
     const boxes = linesGroup(page).getByRole('checkbox');
-    await expect(boxes).toHaveCount(3);
-    for (const [i, name] of ['NetworkPolicy', 'Istio', 'Kubescape saw'].entries()) await expect(boxes.nth(i)).toHaveAccessibleName(name);
-    expect(await Promise.all((await boxes.all()).map((box) => box.isChecked()))).toStrictEqual([true, true, false]);
+    await expect(boxes).toHaveCount(4);
+    for (const [i, name] of ['NetworkPolicy', 'Istio', 'Kubescape saw', 'Ways in'].entries()) await expect(boxes.nth(i)).toHaveAccessibleName(name);
+    expect(await Promise.all((await boxes.all()).map((box) => box.isChecked()))).toStrictEqual([true, true, false, true]);
   });
 
   // A choice redraws the map from the address, and the dropdown stays open with the focus where the person left it,
@@ -158,8 +158,8 @@ test.describe('the Lines dropdown', () => {
 
     await kubescape.click();
 
-    await expect(linesSummary(page)).toHaveText('Lines: 3 of 3');
-    await expect.poll(() => new URL(page.url()).searchParams.get('show')).toBe('networkpolicy,istio,observed');
+    await expect(linesSummary(page)).toHaveText('Lines: 4 of 4');
+    await expect.poll(() => new URL(page.url()).searchParams.get('show')).toBe('networkpolicy,istio,observed,ways-in');
     await expect(linesDropdown(page)).toHaveAttribute('open', '');
     await expect(kubescape).toBeFocused();
   });

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type ViewportSize } from '@playwright/test';
-import { countRefreshes, emptyGround, enterFullScreen, openSettled, pageWidths, placeOnCanvas, settled, THREE_REFRESHES, WIDE } from './map';
+import { countRefreshes, drawer, emptyGround, enterFullScreen, openSettled, pageWidths, placeOnCanvas, settled, THREE_REFRESHES, WIDE } from './map';
 import { near, PHONE, SHORT } from './frame';
 import { FIGURES_WAIT, IDLE_EDGE } from './traffic';
 
@@ -235,12 +235,12 @@ test('choosing client and clearing with Escape are two steps of history: Back sh
 test('Escape closes What stands out before it clears the choice', async ({ page }) => {
   await openWithFigures(page);
   await chooseClient(page);
-  const drawer = page.locator('[data-drawer]');
+  const panel = drawer(page);
   await page.getByRole('button', { name: 'What stands out', exact: true }).click();
-  await expect(drawer).toHaveAttribute('data-drawer', 'open');
+  await expect(panel).toHaveAttribute('data-drawer', 'open');
 
   await page.keyboard.press('Escape');
-  await expect(drawer).not.toHaveAttribute('data-drawer', 'open');
+  await expect(panel).not.toHaveAttribute('data-drawer', 'open');
   await expect(page).toHaveURL(CHOSEN);
 
   await page.keyboard.press('Escape');

@@ -39,6 +39,20 @@ export async function drawnLinesOf(texts: Locator): Promise<(readonly [string, r
   return drawn.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
+/**
+ * The box an element's content is drawn in, its text where the browser set it: a word too long for its box runs past
+ * the element's own box, so a check that the words stay inside something reads this, not the element's box.
+ */
+export async function drawnContentBox(target: Locator): Promise<{ readonly x: number; readonly width: number }> {
+  return target.evaluate(async (e) => {
+    await document.fonts.ready;
+    const range = document.createRange();
+    range.selectNodeContents(e);
+    const box = range.getBoundingClientRect();
+    return { x: box.x, width: box.width };
+  });
+}
+
 /** How many lines each element's text is drawn on, as `[text, lines]` sorted by text (`drawnLinesOf`). */
 export async function linesOf(texts: Locator): Promise<(readonly [string, number])[]> {
   return (await drawnLinesOf(texts)).map(([text, lines]) => [text, lines.length] as const);

@@ -3,6 +3,10 @@
 # watch of them carries emptied bodies. Nothing else: no Secrets, and no verb that changes anything.
 # A test compares this file with the list the source watches, so the two change together.
 #
+# Ingresses, IngressClasses, the Gateway API's routes, Istio's Gateways and VirtualServices are the
+# ways into a cluster from outside it: netatlas reads them to show which hosts and paths reach which
+# workloads. Each kind is read once, for every page that needs it.
+#
 # The ConfigMaps netatlas reads are Istio's mesh config, named istio, and Cilium's settings, named
 # cilium-config. RBAC lets a list or watch read a ConfigMap named in resourceNames only when it
 # selects that name with metadata.name, so no other ConfigMap is readable. Of cilium-config,
@@ -27,13 +31,13 @@
   resources: [endpointslices]
   verbs: [get, list, watch]
 - apiGroups: [gateway.networking.k8s.io]
-  resources: [gatewayclasses, gateways]
+  resources: [gatewayclasses, gateways, grpcroutes, httproutes, tcproutes, tlsroutes, udproutes]
   verbs: [get, list, watch]
 - apiGroups: [networking.istio.io]
-  resources: [serviceentries, sidecars]
+  resources: [gateways, serviceentries, sidecars, virtualservices]
   verbs: [get, list, watch]
 - apiGroups: [networking.k8s.io]
-  resources: [networkpolicies]
+  resources: [ingressclasses, ingresses, networkpolicies]
   verbs: [get, list, watch]
 - apiGroups: [security.istio.io]
   resources: [authorizationpolicies]

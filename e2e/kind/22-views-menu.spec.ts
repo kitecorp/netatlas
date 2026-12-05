@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { boxOf, SHORT } from './frame';
+import { PHONE, SHORT } from './frame';
 import { pageWidths, WIDE } from './map';
 import {
   columnPlace,
@@ -11,6 +11,7 @@ import {
   expectLogo,
   expectViewIcons,
   openDataSources,
+  sidesInWindow,
   signOut,
   sourceDownMark,
   VIEWS,
@@ -22,7 +23,7 @@ import {
 // not as views, and the keyboard still goes through the views in the order the column shows them. The icons are hidden
 // from assistive technology, so a link is still named by its words alone.
 
-test('the views menu lists seven views, each with one icon hidden from assistive technology', async ({ page }) => {
+test('the views menu lists eight views, each with one icon hidden from assistive technology', async ({ page }) => {
   await page.goto('/');
   await expectViewIcons(page);
 });
@@ -38,7 +39,7 @@ test('the group labels are not links', async ({ page }) => {
   await expect(nav.getByRole('link', { name: /^(Network|Security)$/ })).toHaveCount(0);
 });
 
-test('the keyboard reaches the seven views in order', async ({ page }) => {
+test('the keyboard reaches the eight views in order', async ({ page }) => {
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Views' });
 
@@ -49,6 +50,17 @@ test('the keyboard reaches the seven views in order', async ({ page }) => {
     await page.keyboard.press('Tab');
     await expect(nav.getByRole('link', { name, exact: true })).toBeFocused();
   }
+});
+
+// Exposure, the ways into a cluster from outside it, is a view of one cluster as Outbound is, so its link opens the
+// Exposure page of the cluster the page shows.
+test("the Exposure link opens the cluster's Exposure page, marked as the current page there", async ({ page }) => {
+  await page.setViewportSize(WIDE);
+  await page.goto('/map/atlas-b');
+
+  await viewsColumn(page).getByRole('link', { name: 'Exposure', exact: true }).click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe('/exposure/atlas-b');
+  await expect(viewsColumn(page).getByRole('link', { name: 'Exposure', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
 // kitecorp/netatlas#38: the column's head is netatlas's logo.
@@ -76,9 +88,6 @@ test("the browser tab shows netatlas's mark", async ({ page }) => {
 // away with the page, as before. atlas-b's Traffic page is longer than a 1440 by 900 window: the Traffic map's box alone
 // is taller than the window (e2e/kind/map.ts).
 
-/** A phone's window, too narrow for the column to stand beside the page. */
-const PHONE = { width: 390, height: 844 };
-
 /** How far the page itself is scrolled. */
 const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
 
@@ -98,7 +107,7 @@ test("at the end of atlas-b's Traffic page, the column's first view and Sign out
   });
 });
 
-// A short laptop window, shorter than the column's content with the seven views and Sign out.
+// A short laptop window, shorter than the column's content with the eight views and Sign out.
 test('on a window shorter than the column, the wheel over the column brings Sign out into view and the page stays put', async ({ page }) => {
   await page.setViewportSize(SHORT);
   await page.goto('/traffic/atlas-b');
@@ -205,11 +214,6 @@ test('on a phone the open Data sources list lies inside the window, and the page
   await page.goto('/');
   await openDataSources(page);
 
-  // A side outside the window prints where it is.
-  const sides = async () => {
-    const box = await boxOf(dataSourcesList(page));
-    return { left: box.x >= 0 ? 'inside' : box.x, right: box.x + box.width <= PHONE.width ? 'inside' : box.x + box.width };
-  };
-  await expect.poll(sides).toStrictEqual({ left: 'inside', right: 'inside' });
+  await expect.poll(() => sidesInWindow(dataSourcesList(page))).toStrictEqual({ left: 'inside', right: 'inside' });
   await expect.poll(() => pageWidths(page)).toStrictEqual([PHONE.width, PHONE.width]);
 });

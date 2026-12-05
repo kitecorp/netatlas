@@ -200,6 +200,8 @@ describe('the Istio layer of each workload', () => {
     ['istiod reads a second mesh config, recommender', withPods(OUTBOUND, SHARED_ISTIOD), recommender, 'depends', 'depends: istiod also reads the ConfigMap istio-shared, which netatlas does not read'],
     // Only istiod's own pods load a mesh config.
     ['SHARED_MESH_CONFIG on a pod that is not istiod, recommender', withRecommender({ sharedMeshConfig: 'istio-shared' }), recommender, 'any-domain', "any domain (ALLOW_ANY, Istio's default)"],
+    // istiod runs in the root namespace; the label copied onto a pod elsewhere makes no istiod.
+    ['SHARED_MESH_CONFIG on a pod labelled istiod outside the root namespace, recommender', withPods(OUTBOUND, { ...SHARED_ISTIOD, namespace: 'other-team' }), recommender, 'any-domain', "any domain (ALLOW_ANY, Istio's default)"],
     // The Sidecar without a spec governs shop as one without a selector does: no outbound policy, egress */*.
     ['a Sidecar with no spec, REGISTRY_ONLY mesh, recommender', withSidecars(withMesh({ state: 'found', outbound: 'REGISTRY_ONLY' }), NO_SPEC), recommender, 'registry-only', 'only the hosts listed (REGISTRY_ONLY, the mesh config)'],
     ['root Sidecar, recommender', withSidecars(OUTBOUND, rootRegistryOnly), recommender, 'registry-only', 'only the hosts listed (REGISTRY_ONLY, Sidecar istio-system/default)'],

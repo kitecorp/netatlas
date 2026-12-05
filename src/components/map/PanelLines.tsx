@@ -9,6 +9,18 @@ const KIND_NAME: Readonly<Record<DetailLine['kind'], string>> = {
 };
 
 /**
+ * The short line drawn beside a row of the panel, in the look the map gives that kind of line. It is a picture with a
+ * name of its own, since its look alone tells a screen reader nothing.
+ */
+export function ShortLine({ name, className }: { name: string; className: string }) {
+  return (
+    <svg role="img" aria-label={name} width="24" height="8" viewBox="0 0 24 8" className={className}>
+      <path d="M1 4 L23 4" />
+    </svg>
+  );
+}
+
+/**
  * A panel's lines, one row each: the peer, with what it says about the call under it, then a short line drawn as the
  * map draws its kind and the ports or the request in its kind's colour. A row's text stays the peer, the note and the
  * rule, since the drawn line is a picture named by its kind. A line netatlas cannot tell is drawn and named as the map
@@ -26,16 +38,7 @@ export function LineList({ lines }: { lines: readonly DetailLine[] }) {
               {l.note ? <span className="panel-note"> ({l.note})</span> : null}
             </span>
             <span className="line-rule">
-              <svg
-                role="img"
-                aria-label={unsure ? `${KIND_NAME[l.kind]}, cannot tell` : KIND_NAME[l.kind]}
-                width="24"
-                height="8"
-                viewBox="0 0 24 8"
-                className={unsure ? `line-${l.kind} line-cannot-tell` : `line-${l.kind}`}
-              >
-                <path d="M1 4 L23 4" />
-              </svg>
+              <ShortLine name={unsure ? `${KIND_NAME[l.kind]}, cannot tell` : KIND_NAME[l.kind]} className={unsure ? `line-${l.kind} line-cannot-tell` : `line-${l.kind}`} />
               <span className={`mono ${unsure ? 'line-text-cannot-tell' : `line-text-${l.kind}`}`}>{l.label}</span>
             </span>
           </li>

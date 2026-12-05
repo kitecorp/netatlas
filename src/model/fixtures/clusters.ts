@@ -1,6 +1,7 @@
 // Clusters as the overview reads them: prod-eu-1 is SHOP, dev-eu has policies but no enforcer and
 // many open workloads, and edge-ap stopped answering 12 minutes before NOW and keeps its last data.
 import type { ClusterResources, ClusterSnapshot, PodInfo } from '../types';
+import { ROUTES_NOT_INSTALLED } from './exposure';
 import { networkPolicy, SHOP } from './shop';
 
 export const NOW = new Date('2026-11-27T10:00:00Z');
@@ -46,6 +47,11 @@ function cluster(namespace: string, open: number, policies: number, enforcer: Cl
     endpointSlices: [],
     ciliumPolicies: 'not-installed',
     ciliumSettings: { state: 'not-installed' },
+    ingresses: [],
+    ingressClasses: [],
+    routes: ROUTES_NOT_INSTALLED,
+    istioGateways: 'not-installed',
+    virtualServices: 'not-installed',
   };
 }
 

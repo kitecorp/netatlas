@@ -1,6 +1,21 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { KubeConfig } from '@kubernetes/client-node';
 import { afterEach, expect, it } from 'vitest';
+import {
+  backendRef,
+  httpRoute,
+  ingressClassOf,
+  ingressOf,
+  ingressPath,
+  ingressRule,
+  ingressService,
+  istioGatewayOf,
+  istioServer,
+  parentRef,
+  parentStatus,
+  pathMatch,
+  routeRule,
+} from '@/model/fixtures/exposure';
 import { SHOP, SHOP_LISTED } from '@/model/fixtures/shop';
 import type { CiliumSettings, ClusterResources, MeshSettings } from '@/model/types';
 import type { RawPod } from '@/model/workloads';
@@ -60,18 +75,42 @@ const LISTS: Record<string, unknown[]> = {
       ports: [{ name: 'http', port: 8080, protocol: 'TCP' }],
     },
   ],
+  // Every cluster serves networking.k8s.io, so the fake lists an Ingress and the class that takes it, of its own.
+  '/apis/networking.k8s.io/v1/ingresses': [
+    {
+      metadata: { name: 'storefront', namespace: 'shop', resourceVersion: '1', annotations: { 'kubernetes.io/ingress.class': 'nginx' } },
+      spec: { rules: [{ host: 'shop.example.com', http: { paths: [{ path: '/', pathType: 'Prefix', backend: { service: { name: 'storefront', port: { number: 80 } } } }] } }] },
+      status: { loadBalancer: { ingress: [{ ip: '198.51.100.7' }] } },
+    },
+  ],
+  '/apis/networking.k8s.io/v1/ingressclasses': [
+    { metadata: { name: 'nginx', resourceVersion: '1', annotations: { 'ingressclass.kubernetes.io/is-default-class': 'true' } }, spec: { controller: 'k8s.io/ingress-nginx' } },
+  ],
 };
 
 const json = (res: ServerResponse, status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 
 const NP_PATH = '/apis/networking.k8s.io/v1/networkpolicies';
+const AUTHORIZATION_POLICIES_PATH = '/apis/security.istio.io/v1/authorizationpolicies';
 const SIDECARS_PATH = '/apis/networking.istio.io/v1/sidecars';
+const VIRTUAL_SERVICES_PATH = '/apis/networking.istio.io/v1/virtualservices';
 const MESH_CONFIG_PATH = '/api/v1/namespaces/istio-system/configmaps';
 /** The one ConfigMap the reader role names, which RBAC lets a list or watch read with this selector alone. */
 const MESH_CONFIG_SELECTOR = 'metadata.name=istio';
 
-/** What the networking.istio.io group adds: a ServiceEntry with a field client-node's typed serializer would drop, and the mesh config. */
+/**
+ * What the networking.istio.io group adds: a ServiceEntry with a field client-node's typed serializer would drop, Istio's
+ * Gateway istio-ingress/public, which shares its resource name with the Gateway API's Gateways, no VirtualService, and
+ * the mesh config.
+ */
 const NETWORKING_LISTS: Record<string, unknown[]> = {
+  '/apis/networking.istio.io/v1/gateways': [
+    {
+      metadata: { name: 'public', namespace: 'istio-ingress', resourceVersion: '1' },
+      spec: { selector: { istio: 'ingressgateway' }, servers: [{ port: { number: 80, name: 'http', protocol: 'HTTP' }, hosts: ['shop/shop.example.com'] }] },
+    },
+  ],
+  [VIRTUAL_SERVICES_PATH]: [],
   '/apis/networking.istio.io/v1/serviceentries': [
     {
       metadata: { name: 'partner-api', namespace: 'shop', resourceVersion: '1' },
@@ -91,6 +130,29 @@ const GATEWAY_LISTS: Record<string, unknown[]> = {
     },
   ],
   '/apis/gateway.networking.k8s.io/v1/gatewayclasses': [{ metadata: { name: 'istio-waypoint', resourceVersion: '1' }, spec: { controllerName: 'istio.io/mesh-controller' } }],
+};
+
+/**
+ * What a Gateway API release before 1.5 adds beside them: HTTPRoutes at v1, here the route shop/storefront to the Gateway
+ * public, and TLSRoutes only at v1alpha2, where the fake lists none.
+ */
+const ROUTE_LISTS: Record<string, unknown[]> = {
+  '/apis/gateway.networking.k8s.io/v1/httproutes': [
+    {
+      metadata: { name: 'storefront', namespace: 'shop', resourceVersion: '1', creationTimestamp: '2026-12-01T09:30:00Z' },
+      spec: { parentRefs: [{ name: 'public' }], hostnames: ['shop.example.com'], rules: [{ matches: [{ path: { type: 'PathPrefix', value: '/' } }], backendRefs: [{ name: 'storefront', port: 80 }] }] },
+      status: {
+        parents: [
+          {
+            parentRef: { group: 'gateway.networking.k8s.io', kind: 'Gateway', namespace: 'shop', name: 'public' },
+            controllerName: 'istio.io/gateway-controller',
+            conditions: [{ type: 'Accepted', status: 'True', reason: 'Accepted', message: 'Route was valid' }],
+          },
+        ],
+      },
+    },
+  ],
+  '/apis/gateway.networking.k8s.io/v1alpha2/tlsroutes': [],
 };
 
 const CILIUM_PATH = '/apis/cilium.io/v2/';
@@ -125,7 +187,28 @@ const CILIUM_LISTS: Record<string, unknown[]> = {
   ],
 };
 
-const group = (name: string, version = 'v1') => ({ name, versions: [{ groupVersion: `${name}/${version}`, version }], preferredVersion: { groupVersion: `${name}/${version}`, version } });
+/** An API group as `/apis` lists it, served at these versions (v1 when none is given), the first one preferred. */
+const group = (name: string, ...served: string[]) => {
+  const [preferred = 'v1', ...others] = served;
+  return {
+    name,
+    versions: [preferred, ...others].map((version) => ({ groupVersion: `${name}/${version}`, version })),
+    preferredVersion: { groupVersion: `${name}/${preferred}`, version: preferred },
+  };
+};
+
+/** A group's list of kinds at one version, as the API server answers `/apis/<group>/<version>`, each kind with its status. */
+const kindList = (groupVersion: string, kinds: readonly string[]) => ({
+  kind: 'APIResourceList',
+  apiVersion: 'v1',
+  groupVersion,
+  resources: kinds.flatMap((name) => [
+    { name, singularName: '', namespaced: true, kind: '', verbs: ['get', 'list', 'watch'] },
+    { name: `${name}/status`, singularName: '', namespaced: true, kind: '', verbs: ['get'] },
+  ]),
+});
+
+const CILIUM_KINDS = ['ciliumnetworkpolicies', 'ciliumclusterwidenetworkpolicies'] as const;
 
 const forbidden = (res: ServerResponse, path: string) =>
   json(res, 403, { kind: 'Status', apiVersion: 'v1', status: 'Failure', reason: 'Forbidden', code: 403, message: `${path} is forbidden` });
@@ -146,13 +229,21 @@ const forbidden = (res: ServerResponse, path: string) =>
  * cluster where that kind's CRD is not installed while the group serves other kinds at v2.
  * `ciliumConfig` is what a read of `cilium-config` by name lists across all namespaces (none unless given), or
  * 'forbidden' refuses it. `daemonSets` replaces the DaemonSets it lists, or 'forbidden' refuses every DaemonSets request.
+ * `gatewayRoutes`, beside `gatewayApi: 'v1'`, serves the group at v1alpha2 too, as a Gateway API release before 1.5
+ * does: HTTPRoutes at v1, listing one, and TLSRoutes at v1alpha2 alone. `virtualServices: 'forbidden'` refuses every
+ * VirtualServices request. `istioDiscovery` answers the list of kinds of networking.istio.io/v1 with that status.
+ * For each group it serves, the fake answers `/apis/<group>/<version>` with the kinds it lists or refuses there, and the
+ * Cilium kind `ciliumMissing` names, which is gone by the time the source lists it.
  */
 async function fakeApiServer({
   networking = false,
   configMaps,
   gatewayApi,
+  gatewayRoutes,
   services,
   endpointSlices,
+  virtualServices,
+  istioDiscovery,
   cilium,
   ciliumMissing,
   ciliumConfig,
@@ -161,8 +252,11 @@ async function fakeApiServer({
   networking?: boolean;
   configMaps?: 'forbidden' | unknown[];
   gatewayApi?: 'v1' | 'v1beta1';
+  gatewayRoutes?: true;
   services?: 'forbidden';
   endpointSlices?: 'forbidden';
+  virtualServices?: 'forbidden';
+  istioDiscovery?: number;
   cilium?: 'v2' | 'v2alpha1' | 'forbidden';
   ciliumMissing?: 'ciliumnetworkpolicies' | 'ciliumclusterwidenetworkpolicies';
   ciliumConfig?: 'forbidden' | unknown[];
@@ -176,33 +270,46 @@ async function fakeApiServer({
     ...LISTS,
     ...(networking && NETWORKING_LISTS),
     ...(gatewayApi === 'v1' && GATEWAY_LISTS),
+    ...(gatewayApi === 'v1' && gatewayRoutes && ROUTE_LISTS),
     ...(cilium === 'v2' && Object.fromEntries(Object.entries(CILIUM_LISTS).filter(([path]) => path !== `${CILIUM_PATH}${ciliumMissing}`))),
     ...(Array.isArray(configMaps) && { [MESH_CONFIG_PATH]: configMaps }),
     [CILIUM_CONFIG_PATH]: Array.isArray(ciliumConfig) ? ciliumConfig : [],
     ...(Array.isArray(daemonSets) && { '/apis/apps/v1/daemonsets': daemonSets }),
   };
+  /** The kinds a role refuses: the cluster serves them, so its lists of kinds name them. */
+  const refused = [
+    AUTHORIZATION_POLICIES_PATH,
+    ...(networking ? [SIDECARS_PATH] : []),
+    ...(virtualServices === 'forbidden' ? [VIRTUAL_SERVICES_PATH] : []),
+    ...(cilium === 'forbidden' ? CILIUM_KINDS.map((k) => `${CILIUM_PATH}${k}`) : []),
+  ];
+  const groups = [
+    group('security.istio.io'),
+    ...(networking ? [group('networking.istio.io')] : []),
+    ...(gatewayApi ? [group('gateway.networking.k8s.io', gatewayApi, ...(gatewayRoutes ? ['v1alpha2'] : []))] : []),
+    ...(cilium ? [group('cilium.io', cilium === 'v2alpha1' ? 'v2alpha1' : 'v2')] : []),
+  ];
+  const servesAt = (groupVersion: string) => groups.some((g) => g.versions.some((v) => v.groupVersion === groupVersion));
+  /** The kinds the group lists at that version: every kind under its path that the fake lists, refuses, or took away meanwhile. */
+  const kindsAt = (groupVersion: string) => {
+    const prefix = `/apis/${groupVersion}/`;
+    return [...Object.keys(lists), ...refused, ...(ciliumMissing ? [`${CILIUM_PATH}${ciliumMissing}`] : [])].filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length));
+  };
   let revoked = false;
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    if (url.pathname === '/apis')
-      return json(res, 200, {
-        kind: 'APIGroupList',
-        apiVersion: 'v1',
-        groups: [
-          group('security.istio.io'),
-          ...(networking ? [group('networking.istio.io')] : []),
-          ...(gatewayApi ? [group('gateway.networking.k8s.io', gatewayApi)] : []),
-          ...(cilium ? [group('cilium.io', cilium === 'v2alpha1' ? 'v2alpha1' : 'v2')] : []),
-        ],
-      });
+    if (url.pathname === '/apis') return json(res, 200, { kind: 'APIGroupList', apiVersion: 'v1', groups });
+    const groupVersion = /^\/apis\/([^/]+\/[^/]+)$/.exec(url.pathname)?.[1];
+    if (groupVersion && servesAt(groupVersion)) {
+      if (istioDiscovery !== undefined && groupVersion === 'networking.istio.io/v1') return json(res, istioDiscovery, { kind: 'Status', apiVersion: 'v1', status: 'Failure', code: istioDiscovery });
+      return json(res, 200, kindList(groupVersion, kindsAt(groupVersion)));
+    }
     const selector = url.searchParams.get('fieldSelector');
     const byName = (url.pathname === MESH_CONFIG_PATH && selector === MESH_CONFIG_SELECTOR) || (url.pathname === CILIUM_CONFIG_PATH && selector === CILIUM_CONFIG_SELECTOR);
     if (
-      url.pathname === '/apis/security.istio.io/v1/authorizationpolicies' ||
-      (networking && url.pathname === SIDECARS_PATH) ||
+      refused.includes(url.pathname) ||
       (services === 'forbidden' && url.pathname === SERVICES_PATH) ||
       (endpointSlices === 'forbidden' && url.pathname === ENDPOINT_SLICES_PATH) ||
-      (cilium === 'forbidden' && url.pathname.startsWith(CILIUM_PATH)) ||
       (ciliumConfig === 'forbidden' && url.pathname === CILIUM_CONFIG_PATH) ||
       (daemonSets === 'forbidden' && url.pathname === '/apis/apps/v1/daemonsets') ||
       (url.pathname.endsWith('/configmaps') && (!byName || configMaps === 'forbidden')) ||
@@ -409,7 +516,7 @@ it.each<[string, 'forbidden' | undefined, Pick<ClusterResources, 'endpointSlices
     undefined,
     {
       endpointSlices: [
-        { namespace: 'shop', name: 'cart-4kq8d', service: 'cart', addressType: 'IPv4', pods: [{ namespace: 'shop', name: 'cart-6d5f7c9b8-4xkqz', addresses: ['10.244.1.17'] }], addresses: [] },
+        { namespace: 'shop', name: 'cart-4kq8d', service: 'cart', addressType: 'IPv4', pods: [{ namespace: 'shop', name: 'cart-6d5f7c9b8-4xkqz', addresses: ['10.244.1.17'], ready: true }], addresses: [] },
       ],
       readErrors: [{ kind: 'authorizationpolicies', reason: 'forbidden' }],
     },
@@ -542,4 +649,69 @@ it.each<[string, Parameters<typeof fakeApiServer>[0], { ciliumSettings: CiliumSe
   const first = await firstResources(api);
 
   expect({ ciliumSettings: first.ciliumSettings, readErrors: first.readErrors.map((e) => e.kind) }).toStrictEqual(expected);
+});
+
+// A Gateway API release before 1.5 serves the group at v1 and TLSRoutes only at v1alpha2. netatlas reads v1 alone, so it
+// cannot read those TLSRoutes, which is not the same as their kind not being installed; a kind the cluster serves at no
+// version is not installed.
+it('reads each route kind only where the cluster serves it at v1, and says why it reads one not', async () => {
+  const first = await firstResources({ gatewayApi: 'v1', gatewayRoutes: true });
+
+  expect(first.routes).toStrictEqual({
+    HTTPRoute: [
+      httpRoute('shop', 'storefront', {
+        createdAt: '2026-12-01T09:30:00Z',
+        parentRefs: [parentRef('shop', 'public')],
+        hostnames: ['shop.example.com'],
+        rules: [routeRule([backendRef('shop', 'storefront', 80)], [pathMatch('PathPrefix', '/')])],
+        parents: [parentStatus(parentRef('shop', 'public'))],
+      }),
+    ],
+    GRPCRoute: 'not-installed',
+    TLSRoute: 'no-v1',
+    TCPRoute: 'not-installed',
+    UDPRoute: 'not-installed',
+  });
+});
+
+// Istio's Gateways and the Gateway API's share the resource name gateways, each in its own group: each is read as its own
+// kind.
+it("reads Istio's Gateways and the Gateway API's Gateways each as its own kind", async () => {
+  const first = await firstResources({ networking: true, gatewayApi: 'v1' });
+
+  expect({ istioGateways: first.istioGateways, gateways: namesOf(first.gateways) }).toStrictEqual({
+    istioGateways: [istioGatewayOf('istio-ingress', 'public', [istioServer(80, 'HTTP', ['shop/shop.example.com'])])],
+    gateways: ['shop/waypoint'],
+  });
+});
+
+// A role from before netatlas read VirtualServices refuses them in a cluster that serves them: a read error, in the order
+// the source reads its kinds, and an empty list beside it, never not installed.
+it('reports VirtualServices when the role refuses them, and reads them as none beside the read error', async () => {
+  const first = await firstResources({ networking: true, virtualServices: 'forbidden' });
+
+  expect({ virtualServices: first.virtualServices, readErrors: first.readErrors }).toStrictEqual({
+    virtualServices: [],
+    readErrors: [
+      { kind: 'sidecars', reason: 'forbidden' },
+      { kind: 'virtualservices', reason: 'forbidden' },
+      { kind: 'authorizationpolicies', reason: 'forbidden' },
+    ],
+  });
+});
+
+// Without the list of kinds of a served group, netatlas cannot tell which of them it can read, so it does not start, as
+// when the list of groups fails.
+it('does not start when the list of kinds of a served group fails', async () =>
+  expect(firstResources({ networking: true, istioDiscovery: 500 })).rejects.toThrow(new Error('cannot read the list of kinds of networking.istio.io/v1: 500')));
+
+it('reads Ingresses and IngressClasses, which every cluster serves', async () => {
+  const first = await firstResources({});
+
+  expect({ ingresses: first.ingresses, ingressClasses: first.ingressClasses }).toStrictEqual({
+    ingresses: [
+      ingressOf('shop', 'storefront', [ingressRule('shop.example.com', [ingressPath('/', ingressService('storefront', 80))])], { className: 'nginx', addresses: ['198.51.100.7'] }),
+    ],
+    ingressClasses: [ingressClassOf('nginx', 'k8s.io/ingress-nginx', true)],
+  });
 });
