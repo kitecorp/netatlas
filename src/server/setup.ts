@@ -82,11 +82,12 @@ export interface OldRecord {
   expiresAt?: undefined;
 }
 
-/** The chart's three rules files, as parsed: what the reader and writer roles grant, and the renew Role. */
+/** The chart's four rules files, as parsed: what the reader and writer roles grant, the renew Role and the log Role. */
 export interface ReleaseRules {
   reader: unknown[];
   writer: unknown[];
   renew: unknown[];
+  logs: unknown[];
 }
 
 export interface SetupDeps {
@@ -121,6 +122,8 @@ const TOKEN_SECRET = 'netatlas-token';
 const RENEW = 'netatlas-renew';
 const READER_ROLE = 'netatlas-reader';
 const WRITER = 'netatlas-writer';
+/** The Role in Kubescape's namespace that lets netatlas's account read the node agent's log, and its binding. */
+const LOGS = 'netatlas-logs';
 /** The user netatlas's token must be in Kubernetes: a token of anyone else is never kept. */
 const ACCOUNT_USER = `system:serviceaccount:${NAMESPACE}:${ACCOUNT}`;
 
@@ -187,6 +190,9 @@ const mayMakeOthers = (cluster: string) =>
 /** A note, not a reason: beside an access release a writer setup goes on where netatlas's account may not apply. */
 const upgradeWithWriter = (cluster: string) =>
   `upgrade the access release in ${cluster} with --set access.writer=true, so that netatlas may apply NetworkPolicies there with its own account`;
+/** A note, not a reason: the cluster is set up and read without the node agent's log. */
+const noKubescapeNamespace = (cluster: string, kubescapeNamespace: string) =>
+  `${cluster} has no namespace ${kubescapeNamespace}, so netatlas may not read the logs of Kubescape's node agent there. Once Kubescape runs in ${kubescapeNamespace}, set ${cluster} up again.`;
 /** A token's life as a note gives it: in hours when whole, else in minutes. */
 const lifetime = (minutes: number): string => (minutes % 60 === 0 ? count(minutes / 60, 'hour', 'hours') : count(minutes, 'minute', 'minutes'));
 const shorterToken = (cluster: string, granted: number, asked: number) =>
@@ -207,11 +213,14 @@ const OLD_TOKEN: SetupObject = { kind: 'Secret', name: TOKEN_SECRET, namespace: 
 /**
  * What a setup makes where it owns netatlas's objects, in the order it makes them, and reads in that order beside an
  * access release: the Namespace, the ServiceAccount, the Role that lets that account make tokens of itself and its
- * binding, the reader role and its binding, and in writer the writer role and its binding. No token Secret: netatlas
- * asks the cluster for a token that expires. Each binding's one subject is the ServiceAccount: netatlas reads the
- * cluster with that account's token, so the group an access release also binds is never bound here.
+ * binding, the reader role and its binding, the Role in Kubescape's namespace (`kubescapeNamespace`) that lets it read
+ * the node agent's log and its binding, and in writer the writer role and its binding. The log Role is a Role, never a
+ * ClusterRole, because the log of every other application may hold anything; whether the setup makes it depends on
+ * whether that namespace is there, which steps() asks. No token Secret: netatlas asks the cluster for a token that
+ * expires. Each binding's one subject is the ServiceAccount: netatlas reads the cluster with that account's token, so the
+ * group an access release also binds is never bound here.
  */
-export function plannedObjects(mode: SetupMode, rules: ReleaseRules, setUpBy: string): SetupObject[] {
+export function plannedObjects(mode: SetupMode, rules: ReleaseRules, setUpBy: string, kubescapeNamespace: string): SetupObject[] {
   const metadata = (name: string, namespace?: string) => ({
     name,
     ...(namespace === undefined ? {} : { namespace }),
@@ -219,9 +228,9 @@ export function plannedObjects(mode: SetupMode, rules: ReleaseRules, setUpBy: st
     annotations: { [SET_UP_BY]: setUpBy },
   });
   const rbac = { apiVersion: `${RBAC_GROUP}/v1` };
-  /** A role and its binding: a Role in netatlas-access, or a ClusterRole for the whole cluster. */
-  const granted = (scope: 'Role' | 'ClusterRole', name: string, rules: unknown[]): SetupObject[] => {
-    const namespace = scope === 'Role' ? NAMESPACE : undefined;
+  /** A role and its binding: a Role in `roleNamespace`, netatlas-access unless named, or a ClusterRole for the whole cluster. */
+  const granted = (scope: 'Role' | 'ClusterRole', name: string, rules: unknown[], roleNamespace = NAMESPACE): SetupObject[] => {
+    const namespace = scope === 'Role' ? roleNamespace : undefined;
     const placed = namespace === undefined ? {} : { namespace };
     const bindingKind = scope === 'Role' ? 'RoleBinding' : 'ClusterRoleBinding';
     return [
@@ -245,6 +254,7 @@ export function plannedObjects(mode: SetupMode, rules: ReleaseRules, setUpBy: st
     { kind: 'ServiceAccount', name: ACCOUNT, namespace: NAMESPACE, body: { apiVersion: 'v1', kind: 'ServiceAccount', metadata: metadata(ACCOUNT, NAMESPACE) } },
     ...granted('Role', RENEW, rules.renew),
     ...granted('ClusterRole', READER_ROLE, rules.reader),
+    ...granted('Role', LOGS, rules.logs, kubescapeNamespace),
   ];
   return mode === 'writer' ? [...read, ...granted('ClusterRole', WRITER, rules.writer)] : read;
 }
@@ -331,9 +341,9 @@ function updated(obj: SetupObject, current: unknown): unknown {
   };
 }
 
-/** The SHA-256, in hex, of the three rule lists as JSON: what a record keeps to tell whether a later release needs other rules. */
-export function rulesHash(reader: unknown[], writer: unknown[], renew: unknown[]): string {
-  return createHash('sha256').update(JSON.stringify([reader, writer, renew])).digest('hex');
+/** The SHA-256, in hex, of the four rule lists as JSON: what a record keeps to tell whether a later release needs other rules. */
+export function rulesHash(reader: unknown[], writer: unknown[], renew: unknown[], logs: unknown[]): string {
+  return createHash('sha256').update(JSON.stringify([reader, writer, renew, logs])).digest('hex');
 }
 
 /** Whether a record's time is one netatlas can count from. */
@@ -459,7 +469,7 @@ const isForbidden = (answer: KubeAnswer): boolean => answer.type === 'status' &&
 /** The steps of a setup after its checks, in order, ending with the record it keeps; a Stop ends it before the record. */
 async function steps(c: Setup): Promise<AddedRecord> {
   const { name, paste, deps } = c;
-  const { mode, release, namespace, clustersSecret, tokenMinutes } = deps.settings;
+  const { mode, release, namespace, clustersSecret, tokenMinutes, kubescapeNamespace } = deps.settings;
   const startedAt = deps.now().getTime();
   // Each request has its own time limit (kubeRequester), and a series of slow ones could still pass the setup's: the
   // requests are aborted at the setup's end too.
@@ -560,11 +570,31 @@ async function steps(c: Setup): Promise<AddedRecord> {
     return { step, read };
   };
 
+  /**
+   * Whether Kubescape's namespace is there, asked once before the log Role where the setup owns netatlas's objects: a
+   * Role in a namespace that is not there cannot be made, and netatlas never makes Kubescape's namespace. Without it the
+   * setup goes on with a note, since nothing else netatlas reads needs the log. Beside an access release the release
+   * made the log Role or did not, and the setup reads it as it reads the release's other objects.
+   */
+  const kubescapeNamespaceThere = async (): Promise<boolean> => {
+    const found = await askPasted('GET', `/api/v1/namespaces/${kubescapeNamespace}`);
+    const absent = found.type === 'status' && found.status === 404;
+    if (found.type !== 'ok' && !absent) throw new Stop(refusedTo(found, 'get', 'Namespace', kubescapeNamespace, name));
+    c.send(stepLine(`get Namespace ${kubescapeNamespace}`, found));
+    if (absent) c.send(noteLine(noKubescapeNamespace(name, kubescapeNamespace)));
+    return !absent;
+  };
+
   if (!ownToken) {
     // An earlier setup's objects beside an access release are deleted once every object is read, so a setup that stops
     // at a later object deletes none, and in the planned order reversed, so each binding goes before its role.
     const leftovers: { obj: SetupObject; read: unknown }[] = [];
-    for (const obj of plannedObjects(mode, c.rules, setUpBy)) {
+    let kubescapeThere: boolean | undefined;
+    for (const obj of plannedObjects(mode, c.rules, setUpBy, kubescapeNamespace)) {
+      if (obj.name === LOGS && owner === 'setup') {
+        kubescapeThere ??= await kubescapeNamespaceThere();
+        if (!kubescapeThere) continue;
+      }
       const { step, read } = await setUpObject(obj);
       if (step.action === 'use' && step.lacking === true) noteUpgrade();
       if (step.action === 'delete') leftovers.unshift({ obj, read });
@@ -573,7 +603,7 @@ async function steps(c: Setup): Promise<AddedRecord> {
     // viewer takes back the write access an earlier writer setup gave, binding first, so the account never holds a
     // binding to a role that is gone. One the setup did not make stays: the access review below says what it grants.
     if (mode === 'viewer') {
-      for (const obj of plannedObjects('writer', c.rules, setUpBy).filter((o) => o.name === WRITER).reverse()) {
+      for (const obj of plannedObjects('writer', c.rules, setUpBy, kubescapeNamespace).filter((o) => o.name === WRITER).reverse()) {
         const found = await askPasted('GET', pathOf(obj));
         if (found.type === 'status' && found.status === 404) continue;
         if (found.type !== 'ok') throw new Stop(refusedTo(found, 'get', obj.kind, obj.name, name));
@@ -675,7 +705,7 @@ async function steps(c: Setup): Promise<AddedRecord> {
     caData: paste.caData,
     token,
     mode,
-    rules: rulesHash(c.rules.reader, c.rules.writer, c.rules.renew),
+    rules: rulesHash(c.rules.reader, c.rules.writer, c.rules.renew, c.rules.logs),
     version: RELEASE_VERSIONS.netatlas,
     at: deps.now().toISOString(),
     issuedAt: receivedAt.toISOString(),

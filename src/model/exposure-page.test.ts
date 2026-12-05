@@ -18,7 +18,7 @@ import {
 } from './exposure-page';
 import type { WayIn, WaysIn } from './exposure-types';
 import { NOW } from './fixtures/clusters';
-import { behindOf, wayIn, waysIn } from './fixtures/exposure';
+import { behindOf, wayIn, wayInLine, waysIn } from './fixtures/exposure';
 import { INGRESSES_REFUSED_LINE, INVOICES_ROUTE, NO_WAYS, NO_WAYS_INGRESSES_REFUSED, snapshotOf, STOREFRONT_INGRESS, STOREFRONT_RESOURCES } from './fixtures/exposure-pages';
 import { DATA } from './fixtures/findings';
 import { SHOP } from './fixtures/shop';
@@ -190,7 +190,7 @@ describe("a workload's Ways in tab", () => {
       },
     ],
     ['no way in found, Ingresses refused', NO_WAYS_INGRESSES_REFUSED, { lines: [], empty: 'netatlas found no way in to cart in what it could read.', notes: [INGRESSES_REFUSED_LINE] }],
-    ['an Ingress to it', waysIn([STOREFRONT_INGRESS, INVOICES_ROUTE]), { lines: [{ host: 'shop.example.com/cart', way: STOREFRONT_INGRESS, sure: true }], empty: null, notes: [] }],
+    ['an Ingress to it', waysIn([STOREFRONT_INGRESS, INVOICES_ROUTE]), { lines: [wayInLine('shop.example.com/cart', STOREFRONT_INGRESS, true)], empty: null, notes: [] }],
   ])('%s', (_case, ways, expected) => {
     expect(waysInTab(ways, CART, 'cart')).toStrictEqual(expected);
   });
@@ -198,7 +198,7 @@ describe("a workload's Ways in tab", () => {
   // The invoices route names no host, so its line to invoicer is the way's address alone, and netatlas is not sure of it.
   it('a route with no host to it, not sure', () => {
     expect(waysInTab(waysIn([STOREFRONT_INGRESS, INVOICES_ROUTE]), 'billing/Deployment/invoicer', 'invoicer')).toStrictEqual<ReturnType<typeof waysInTab>>({
-      lines: [{ host: null, way: INVOICES_ROUTE, sure: false }],
+      lines: [wayInLine(null, INVOICES_ROUTE, false)],
       empty: null,
       notes: [],
     });

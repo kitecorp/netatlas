@@ -20,3 +20,23 @@ export function rowCells(within: Page | Locator, name: string | RegExp): Locator
  * row under a header that spans several rows holds no header of its own, so it is found by its place, not its name.
  */
 export const cellsOf = (row: Locator): Locator => row.getByRole('rowheader').or(row.getByRole('cell'));
+
+/**
+ * A cell of several lines, the lines in their order with nothing else around them. Lines drawn one under the other may
+ * come with white space between them or none, so only white space is let in between.
+ */
+export const linesOf = (...lines: readonly string[]): RegExp => new RegExp(`^\\s*${lines.map(escaped).join('\\s*')}\\s*$`);
+
+/**
+ * The words of one column of the table inside `box` (a scrolling region), row by row from the top, the column found by
+ * its header's words. A row with fewer cells than the header, such as the one cell of an empty table's line, is no row
+ * of the column. Read in one go, so a table drawn again between two reads cannot mix two versions.
+ */
+export const columnTexts = (box: Locator, header: string): Promise<string[]> =>
+  box.evaluate((element, name) => {
+    const table = element.querySelector('table');
+    const heads = [...(table?.tHead?.rows[0]?.cells ?? [])].map((cell) => cell.textContent?.trim() ?? '');
+    const at = heads.indexOf(name);
+    if (table === null || at === -1) return [`no column ${name}: the header reads ${heads.join(' | ')}`];
+    return [...table.tBodies].flatMap((body) => [...body.rows]).filter((row) => row.cells.length === heads.length).map((row) => row.cells[at]?.textContent?.trim() ?? '');
+  }, header);

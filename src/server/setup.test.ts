@@ -29,7 +29,7 @@ import {
 import { requireSession, type SignedIn } from './signed-in';
 
 // Before any module loads: the session routes read the settings NETATLAS_SETTINGS_FILE names, and setupDepsFor reads
-// the three rules files beside them, as the chart mounts all four from netatlas's ConfigMap into /etc/netatlas.
+// the four rules files beside them, as the chart mounts all five from netatlas's ConfigMap into /etc/netatlas.
 const server = await vi.hoisted(async () => {
   const { serverSettingsFile } = await import('./session.fixture');
   const { writeRulesFiles } = await import('./setup.fixture');
@@ -246,6 +246,31 @@ const PLANNED: SetupObject[] = [
       subjects: ACCOUNT,
     },
   },
+  // The log of the node agent, in Kubescape's namespace only: a Role there, never a ClusterRole, because the log of every
+  // other application may hold anything.
+  {
+    kind: 'Role',
+    name: 'netatlas-logs',
+    namespace: 'kubescape',
+    body: {
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      kind: 'Role',
+      metadata: { name: 'netatlas-logs', namespace: 'kubescape', labels: SETUP_LABELS, annotations: SET_UP_BY },
+      rules: [{ apiGroups: [''], resources: ['pods/log'], verbs: ['get'] }],
+    },
+  },
+  {
+    kind: 'RoleBinding',
+    name: 'netatlas-logs',
+    namespace: 'kubescape',
+    body: {
+      apiVersion: 'rbac.authorization.k8s.io/v1',
+      kind: 'RoleBinding',
+      metadata: { name: 'netatlas-logs', namespace: 'kubescape', labels: SETUP_LABELS, annotations: SET_UP_BY },
+      roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'netatlas-logs' },
+      subjects: ACCOUNT,
+    },
+  },
   {
     kind: 'ClusterRole',
     name: 'netatlas-writer',
@@ -263,9 +288,30 @@ const PLANNED: SetupObject[] = [
     },
   },
 ];
-const [NAMESPACE, SERVICE_ACCOUNT, , , READER_ROLE, , WRITER_ROLE] = PLANNED as [SetupObject, SetupObject, SetupObject, SetupObject, SetupObject, SetupObject, SetupObject];
+const [NAMESPACE, SERVICE_ACCOUNT, , , READER_ROLE, , LOGS_ROLE, LOGS_BINDING, WRITER_ROLE] = PLANNED as [
+  SetupObject,
+  SetupObject,
+  SetupObject,
+  SetupObject,
+  SetupObject,
+  SetupObject,
+  SetupObject,
+  SetupObject,
+  SetupObject,
+];
 /** Where each object of PLANNED is, in its order. */
-const PLANNED_PATHS = [PATHS.namespace, PATHS.serviceAccount, PATHS.renewRole, PATHS.renewBinding, PATHS.readerRole, PATHS.readerBinding, PATHS.writerRole, PATHS.writerBinding];
+const PLANNED_PATHS = [
+  PATHS.namespace,
+  PATHS.serviceAccount,
+  PATHS.renewRole,
+  PATHS.renewBinding,
+  PATHS.readerRole,
+  PATHS.readerBinding,
+  PATHS.logsRole,
+  PATHS.logsBinding,
+  PATHS.writerRole,
+  PATHS.writerBinding,
+];
 /** What an earlier writer setup left in a cluster with no access release: every object of PLANNED, by its path. */
 const EARLIER_SETUP: Record<string, unknown> = Object.fromEntries(PLANNED_PATHS.map((path, i) => [path, PLANNED[i]?.body]));
 /** `obj` with the labels `labels` in place of its own. */
@@ -274,21 +320,22 @@ const relabelled = (obj: unknown, labels: Record<string, string>): unknown => {
   return { ...o, metadata: { ...o.metadata, labels } };
 };
 /** The label an access release of the chart gives its objects, as Helm writes it. */
-const CHART_LABEL = { 'helm.sh/chart': 'netatlas-0.11.0' };
+const CHART_LABEL = { 'helm.sh/chart': 'netatlas-0.12.0' };
 
 // The account is bound by name only: netatlas reads an added cluster with that ServiceAccount's token, so the group of
 // an access release is never bound here. No token Secret: netatlas asks the cluster for a token that expires. viewer
-// gets no writer role or binding.
+// gets no writer role or binding. The log Role and its binding sit in Kubescape's namespace, the one the settings name.
 it.each<[string, 'writer' | 'viewer', SetupObject[]]>([
   ['writer', 'writer', PLANNED],
-  ['viewer', 'viewer', PLANNED.slice(0, 6)],
+  ['viewer', 'viewer', PLANNED.slice(0, 8)],
 ])('the objects a setup in %s plans, in their order', (_name, mode, expected) => {
-  expect(plannedObjects(mode, RULES, 't.default')).toStrictEqual(expected);
+  expect(plannedObjects(mode, RULES, 't.default', 'kubescape')).toStrictEqual(expected);
 });
 
-// A later change of the renew rule asks for a new setup, as a change of the other two does.
-it('the rules hash is the SHA-256 of the three rule lists as JSON', () => {
-  expect(rulesHash(RULES.reader, RULES.writer, RULES.renew)).toBe(RULES_HASH);
+// A later change of the renew or the log rule asks for a new setup, as a change of the other two does. The hash of the
+// first three lists alone, which a record of a release without the log rules keeps, is another (setup.fixture.ts).
+it('the rules hash is the SHA-256 of the four rule lists as JSON', () => {
+  expect(rulesHash(RULES.reader, RULES.writer, RULES.renew, RULES.logs)).toBe(RULES_HASH);
 });
 
 const madeByChart = (rules: unknown[]): KubeAnswer => ({
@@ -363,7 +410,7 @@ it.each<[string, SetupObject, KubeAnswer, 'setup' | 'release', ReturnType<typeof
     {
       type: 'ok',
       status: 200,
-      body: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRole', metadata: { name: 'netatlas-writer', labels: { 'helm.sh/chart': 'netatlas-0.11.0' } }, rules: RULES.writer },
+      body: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'ClusterRole', metadata: { name: 'netatlas-writer', labels: { 'helm.sh/chart': 'netatlas-0.12.0' } }, rules: RULES.writer },
     },
     'release',
     { action: 'use' },
@@ -442,7 +489,8 @@ it.each<[string, Request, DepsOptions, number, unknown]>([
 
 const KUBE_SYSTEM = '{"step":"get Namespace kube-system","status":200}';
 const PASTE_REVIEW = '{"step":"create SelfSubjectReview for the pasted login","status":201}';
-const CREATED = [
+/** The objects a setup makes up to the reader role's binding, where the cluster has none of them. */
+const READ_CREATED = [
   '{"step":"create Namespace netatlas-access","status":201}',
   '{"step":"create ServiceAccount netatlas in netatlas-access","status":201}',
   '{"step":"create Role netatlas-renew in netatlas-access","status":201}',
@@ -450,6 +498,11 @@ const CREATED = [
   '{"step":"create ClusterRole netatlas-reader","status":201}',
   '{"step":"create ClusterRoleBinding netatlas-reader","status":201}',
 ];
+/** The read of Kubescape's namespace that comes before the log Role: a Role in a namespace that is not there would fail. */
+const KUBESCAPE_FOUND = '{"step":"get Namespace kubescape","status":200}';
+const LOGS_CREATED = ['{"step":"create Role netatlas-logs in kubescape","status":201}', '{"step":"create RoleBinding netatlas-logs in kubescape","status":201}'];
+const LOGS_UPDATED = ['{"step":"update Role netatlas-logs in kubescape","status":200}', '{"step":"update RoleBinding netatlas-logs in kubescape","status":200}'];
+const CREATED = [...READ_CREATED, KUBESCAPE_FOUND, ...LOGS_CREATED];
 const WRITER_CREATED = ['{"step":"create ClusterRole netatlas-writer","status":201}', '{"step":"create ClusterRoleBinding netatlas-writer","status":201}'];
 /** The metadata-only read of an earlier release's token Secret, when there is none. */
 const NO_OLD_SECRET = '{"step":"get Secret netatlas-token in netatlas-access","status":404}';
@@ -508,6 +561,63 @@ it("sets a cluster up in writer, one line per step, keeping only netatlas's own 
     starts: [['atlas-b-added', RECORD]],
     logs: [`cluster {"event":"set-up","cluster":"atlas-b-added","server":"h","session":"${tag}"}`],
     reviews: REVIEWS,
+    leaks: [],
+  });
+});
+
+// netatlas reads the node agent's log with a Role in Kubescape's namespace, the one the settings name, never a
+// ClusterRole: the log of every other application may hold anything. The setup reads that the namespace is there, then
+// makes the Role and its binding right after the reader role, before the writer role.
+it("a writer setup makes the log Role and its binding in Kubescape's namespace, after the reader role and before the writer role", async () => {
+  const cluster = fakeCluster();
+
+  const ran = await run(fakeSetupDeps({ cluster }));
+
+  expect({ results: ran.results, writes: writesIn(cluster.calls), made: [cluster.objects.get(PATHS.logsRole), cluster.objects.get(PATHS.logsBinding)], leaks: ran.leaks }).toStrictEqual({
+    results: [SET_UP],
+    writes: [
+      'POST /api/v1/namespaces',
+      'POST /api/v1/namespaces/netatlas-access/serviceaccounts',
+      'POST /apis/rbac.authorization.k8s.io/v1/namespaces/netatlas-access/roles',
+      'POST /apis/rbac.authorization.k8s.io/v1/namespaces/netatlas-access/rolebindings',
+      'POST /apis/rbac.authorization.k8s.io/v1/clusterroles',
+      'POST /apis/rbac.authorization.k8s.io/v1/clusterrolebindings',
+      'POST /apis/rbac.authorization.k8s.io/v1/namespaces/kubescape/roles',
+      'POST /apis/rbac.authorization.k8s.io/v1/namespaces/kubescape/rolebindings',
+      'POST /apis/rbac.authorization.k8s.io/v1/clusterroles',
+      'POST /apis/rbac.authorization.k8s.io/v1/clusterrolebindings',
+      'POST /api/v1/namespaces/netatlas-access/serviceaccounts/netatlas/token',
+    ],
+    made: [LOGS_ROLE.body, LOGS_BINDING.body],
+    leaks: [],
+  });
+});
+
+// A Role in a namespace that is not there cannot be made, and netatlas never makes Kubescape's namespace. So in a
+// cluster without it the setup makes neither the log Role nor its binding, says once what to do when Kubescape runs
+// there, and sets the cluster up all the same: everything else netatlas reads does not need the log.
+it("a writer setup of a cluster without Kubescape's namespace makes no log Role, notes how to get one later, and sets the cluster up", async () => {
+  const cluster = fakeCluster({ kubescape: false });
+  const f = fakeSetupDeps({ cluster });
+
+  const ran = await run(f, setupRequest({ ...BODY, name: 'atlas-b' }));
+
+  expect({ text: ran.text, writes: writesIn(cluster.calls).filter((w) => w.includes('/namespaces/kubescape')), records: f.records, leaks: ran.leaks }).toStrictEqual({
+    text: text([
+      KUBE_SYSTEM,
+      PASTE_REVIEW,
+      ...READ_CREATED,
+      '{"step":"get Namespace kubescape","status":404}',
+      '{"note":"atlas-b has no namespace kubescape, so netatlas may not read the logs of Kubescape\'s node agent there. Once Kubescape runs in kubescape, set atlas-b up again."}',
+      ...WRITER_CREATED,
+      NO_OLD_SECRET,
+      TOKEN_MADE,
+      ...CHECKED,
+      RECORDED,
+      SET_UP,
+    ]),
+    writes: [],
+    records: [['atlas-b', RECORD]],
     leaks: [],
   });
 });
@@ -1546,6 +1656,48 @@ it('a writer setup beside an access release with the writer role uses it, with n
   });
 });
 
+// An access release makes the log Role in Kubescape's namespace where that namespace is there, bound to the release's
+// two subjects. Beside it the setup reads that Role and its binding as it reads the release's other objects, and uses
+// them as they are; it makes nothing, so it does not ask whether the namespace is there.
+it("a writer setup beside an access release that made the log Role uses it and its binding, with no read of Kubescape's namespace", async () => {
+  const labels = { 'helm.sh/chart': 'netatlas-0.12.0' };
+  const cluster = fakeCluster({
+    objects: {
+      ...accessRelease({ reader: RULES.reader, writer: RULES.writer }),
+      [PATHS.logsRole]: { apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'Role', metadata: { name: 'netatlas-logs', namespace: 'kubescape', labels }, rules: RULES.logs },
+      [PATHS.logsBinding]: {
+        apiVersion: 'rbac.authorization.k8s.io/v1',
+        kind: 'RoleBinding',
+        metadata: { name: 'netatlas-logs', namespace: 'kubescape', labels },
+        roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'netatlas-logs' },
+        subjects: [...ACCOUNT, { kind: 'Group', apiGroup: 'rbac.authorization.k8s.io', name: 'netatlas.dev:netatlas' }],
+      },
+    },
+  });
+  const f = fakeSetupDeps({ cluster });
+
+  const ran = await run(f);
+
+  expect({ text: ran.text, writes: writesIn(cluster.calls), records: f.records, leaks: ran.leaks }).toStrictEqual({
+    text: text([
+      ...USED,
+      USED_READER_BINDING,
+      '{"step":"use Role netatlas-logs in kubescape","status":200}',
+      '{"step":"use RoleBinding netatlas-logs in kubescape","status":200}',
+      USED_WRITER_ROLE,
+      USED_WRITER_BINDING,
+      NO_OLD_SECRET,
+      TOKEN_MADE,
+      ...CHECKED,
+      RECORDED,
+      SET_UP,
+    ]),
+    writes: [`POST ${PATHS.namespaces}`, `POST ${PATHS.tokenRequest}`],
+    records: [['atlas-b-added', RECORD]],
+    leaks: [],
+  });
+});
+
 // The two halves of a ServiceAccount that carries both labels, which stops the setup: with the setup's label alone the
 // cluster is the setup's, and the setup updates what it made; with the chart's label alone it is the release's, and the
 // setup uses what the release made. Neither deletes anything.
@@ -1562,6 +1714,8 @@ it.each<[string, Record<string, unknown>, readonly string[], readonly string[]]>
       '{"step":"update RoleBinding netatlas-renew in netatlas-access","status":200}',
       '{"step":"update ClusterRole netatlas-reader","status":200}',
       '{"step":"update ClusterRoleBinding netatlas-reader","status":200}',
+      KUBESCAPE_FOUND,
+      ...LOGS_UPDATED,
       '{"step":"update ClusterRole netatlas-writer","status":200}',
       '{"step":"update ClusterRoleBinding netatlas-writer","status":200}',
       NO_OLD_SECRET,
@@ -1577,6 +1731,8 @@ it.each<[string, Record<string, unknown>, readonly string[], readonly string[]]>
       `PUT ${PATHS.renewBinding}`,
       `PUT ${PATHS.readerRole}`,
       `PUT ${PATHS.readerBinding}`,
+      `PUT ${PATHS.logsRole}`,
+      `PUT ${PATHS.logsBinding}`,
       `PUT ${PATHS.writerRole}`,
       `PUT ${PATHS.writerBinding}`,
       `POST ${PATHS.tokenRequest}`,
@@ -1768,6 +1924,8 @@ it('a setup aborted while its TokenRequest is unanswered gives its name back at 
         '{"step":"update RoleBinding netatlas-renew in netatlas-access","status":200}',
         '{"step":"update ClusterRole netatlas-reader","status":200}',
         '{"step":"update ClusterRoleBinding netatlas-reader","status":200}',
+        KUBESCAPE_FOUND,
+        ...LOGS_UPDATED,
         '{"step":"update ClusterRole netatlas-writer","status":200}',
         '{"step":"update ClusterRoleBinding netatlas-writer","status":200}',
         NO_OLD_SECRET,
@@ -1939,9 +2097,9 @@ it('a setup before start() has made the store answers 503 starting with a messag
   });
 });
 
-// The server's deps, as the route builds them: the rules come from the three files beside settings.json, parsed, so a
+// The server's deps, as the route builds them: the rules come from the four files beside settings.json, parsed, so a
 // comment in them changes nothing.
-it('the server reads the rules from reader-rules.yaml, writer-rules.yaml and renew-rules.yaml beside its settings', () => {
+it('the server reads the rules from reader-rules.yaml, writer-rules.yaml, renew-rules.yaml and log-rules.yaml beside its settings', () => {
   expect(setupDepsFor(signedIn).rules).toStrictEqual(RULES);
 });
 

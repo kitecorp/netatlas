@@ -5,7 +5,7 @@ import type { ConnectionsPoll } from '@/model/connections-status';
 import { field, isRecord, text } from '@/model/is-record';
 import { KUBESCAPE_API } from '@/model/kubescape';
 import type { ClusterConfig } from '@/server/registry';
-import { kubeGetter, type KubeGet } from '@/server/sources/kube-get';
+import { kubeGetter, kubeTextGetter, type KubeGet, type KubeTextGet } from '@/server/sources/kube-get';
 import { kubescapeSource } from '@/server/sources/kubescape';
 import { createToken } from '../../e2e/kind/kube';
 
@@ -46,6 +46,11 @@ export function readerGet(): KubeGet {
   return kubeGetter(readerConfig());
 }
 
+/** netatlas's own text GET, the one it reads the node agent's log with, logged in as the reader. */
+export function readerText(): KubeTextGet {
+  return kubeTextGetter(readerConfig());
+}
+
 /** The body of one GET; any other answer stops the test with what it was. kubeGetter builds no reason from the login. */
 export async function read(get: KubeGet, path: string): Promise<unknown> {
   const answer = await get.get(path);
@@ -83,19 +88,20 @@ export const isSeriesCopy = (profile: unknown) => {
 };
 
 /**
- * Whether the API server lets the reader do `verb` on `resource` in `namespace`. Asked with kind's admin login
+ * Whether the API server lets the reader do `verb` on `resource` in `namespace`, or on its `subresource` (a pod's log is
+ * `pods` with the subresource `log`: kubectl reads `pods/log` as the pod named log). Asked with kind's admin login
  * impersonating the reader, so no token is involved. kubectl exits 1 for a "no" as it does for an error, so the answer
  * is read from what it prints, and anything else stops the test with kubectl's own error.
  */
-export function asReader(verb: string, resource: string, namespace: string): 'yes' | 'no' {
-  const run = spawnSync(
-    'kubectl',
-    ['--context', CONTEXT, 'auth', 'can-i', verb, resource, '--namespace', namespace, `--as=system:serviceaccount:${READER_NAMESPACE}:${READER}`],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-  );
+export function asReader(verb: string, resource: string, namespace: string, subresource?: string): 'yes' | 'no' {
+  const asked = [verb, resource, '--namespace', namespace, ...(subresource === undefined ? [] : [`--subresource=${subresource}`])];
+  const run = spawnSync('kubectl', ['--context', CONTEXT, 'auth', 'can-i', ...asked, `--as=system:serviceaccount:${READER_NAMESPACE}:${READER}`], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   const answer = (run.stdout ?? '').trim();
   if (answer === 'yes' || answer === 'no') return answer;
-  throw new Error(`kubectl auth can-i ${verb} ${resource} --namespace ${namespace} answered neither yes nor no: ${(run.stderr ?? '').trim() || run.error?.message}`);
+  throw new Error(`kubectl auth can-i ${asked.join(' ')} answered neither yes nor no: ${(run.stderr ?? '').trim() || run.error?.message}`);
 }
 
 /** A value scripts/e2e/node-agent.sh hands the tests, which a run without the script lacks. */

@@ -6,7 +6,7 @@ where people sign in and what a port-forward to the pod still allows, in place o
 and who may change things with netatlas's account. helm uninstall leaves what netatlas made in each cluster added on
 the page, where a copy of its token can make new ones until netatlas's account there is deleted, so the notes end with
 the commands that remove it: the account with its renew Role and binding, and the token Secret an earlier release's
-setup made there. The cluster list command's braces are kubectl's go-template, so they are written as a Helm string.
+setup made there, then the log Role and its binding in Kubescape's namespace. The cluster list command's braces are kubectl's go-template, so they are written as a Helm string.
 */ -}}
 {{- $writers := and (include "netatlas.proxyLogin" .) .Values.login.proxy.writers -}}
 {{ if include "netatlas.proxyLogin" . -}}
@@ -45,6 +45,7 @@ Serve it over TLS: signing in needs https.
 Before helm uninstall, list the clusters added on the page: kubectl -n {{ .Release.Namespace }} get secret {{ include "netatlas.clustersSecret" . }} -o go-template='{{ `{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}` }}'
 helm uninstall removes nothing in the other clusters. Per cluster added on the page, someone with admin there runs:
 kubectl --context <cluster> -n netatlas-access delete serviceaccount,role,rolebinding,secret -l app.kubernetes.io/managed-by=netatlas-setup
+kubectl --context <cluster> -n {{ (index .Values "kubescape-operator").ksNamespace }} delete role,rolebinding -l app.kubernetes.io/managed-by=netatlas-setup
 kubectl --context <cluster> delete clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup
 # Last, and only when no Helm release is left there (helm --kube-context <cluster> -n netatlas-access list prints none):
 kubectl --context <cluster> delete namespace -l app.kubernetes.io/managed-by=netatlas-setup

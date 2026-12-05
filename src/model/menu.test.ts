@@ -41,12 +41,12 @@ describe('a press of the Menu button', () => {
 });
 
 // Workloads sits under Overview in the first group, which has no label; Outbound is a view of its own under Network,
-// after Traffic, and Exposure follows it.
-it('lists Overview and Workloads, then Network with Policy map, Policies, Traffic, Outbound and Exposure, then Security with Findings', () => {
+// after Traffic, and Exposure follows it. Alerts follows Findings under Security.
+it('lists Overview and Workloads, then Network with Policy map, Policies, Traffic, Outbound and Exposure, then Security with Findings and Alerts', () => {
   expect(MENU.map((g) => [g.group, g.items.map((item) => item.label)])).toStrictEqual([
     [undefined, ['Overview', 'Workloads']],
     ['Network', ['Policy map', 'Policies', 'Traffic', 'Outbound', 'Exposure']],
-    ['Security', ['Findings']],
+    ['Security', ['Findings', 'Alerts']],
   ]);
 });
 
@@ -68,6 +68,8 @@ describe('the address of a view', () => {
     ['Outbound of a cluster whose name is an address with a scheme', () => viewHref('outbound', 'https://evil.example/x'), '/outbound/https%3A%2F%2Fevil.example%2Fx'],
     ['Exposure of one cluster', () => viewHref('exposure', 'atlas-b'), '/exposure/atlas-b'],
     ['Exposure of every cluster', () => viewHref('exposure'), '/exposure'],
+    ['Alerts of one cluster', () => viewHref('alerts', 'atlas-b'), '/alerts/atlas-b'],
+    ['Alerts of every cluster', () => viewHref('alerts'), '/alerts'],
   ])('%s', (_case, actual, expected) => {
     expect(actual()).toBe(expected);
   });
@@ -119,6 +121,10 @@ describe("the cluster dropdown's choices", () => {
       { label: 'atlas-a', href: '/workloads/atlas-a', current: false },
       { label: 'atlas-b', href: '/workloads/atlas-b', current: true },
     ]);
+  });
+
+  it('the cluster dropdown on Alerts starts at All clusters', () => {
+    expect(clusterChoices('alerts', ['atlas-a'])[0]).toStrictEqual({ label: 'All clusters', href: '/alerts', current: true });
   });
 
   // The Overview shows every cluster, so a cluster chosen from it opens that cluster's Policy map.

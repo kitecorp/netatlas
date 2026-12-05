@@ -1,8 +1,8 @@
 # Workloads: every workload of a cluster, and a page for each
 
-Workloads lists every workload of one cluster in one table: its pods, what its policies do to it, how many ways into the cluster from outside it lead to it, what Kubescape found in it and the calls Kubescape saw. The name of a workload opens its own page, with the tabs Summary, Findings, Behaviour and Ways in. The list reads what the other pages read. It changes nothing in a cluster and starts no scan.
+Workloads lists every workload of one cluster in one table: its pods, what its policies do to it, how many ways into the cluster from outside it lead to it, what Kubescape found in it, the calls Kubescape saw and what Kubescape's node agent detected. The name of a workload opens its own page, with the tabs Summary, Findings, Behaviour, Alerts and Ways in. The list reads what the other pages read. It changes nothing in a cluster and starts no scan.
 
-![The Workloads page of atlas-b: a row per workload grouped by namespace, with its kind, its pods, what its policies do to it, its critical and high vulnerabilities and failed controls, and the calls Kubescape saw](screenshots/workloads.png)
+![The Workloads page of atlas-b: a row per workload grouped by namespace, with its kind, its pods, what its policies do to it, how many ways into the cluster from outside it lead to it, its critical and high vulnerabilities and failed controls, how many alerts it raised in the last 24 hours, and the calls Kubescape saw](screenshots/workloads.png)
 
 ## The Workloads list
 
@@ -21,6 +21,7 @@ The page is headed `Workloads`. Under it a line says `Every workload of <cluster
 | Ways in | How many ways into the cluster from outside it lead to it, one for each host and path, and where the first of them is. [The Ways in cell](#the-ways-in-cell) lists the words. |
 | Vulnerabilities | The critical and high vulnerabilities in the images of its own containers, headed `critical · high`. |
 | Failed controls | The critical and high controls its configuration fails, headed `critical · high`. |
+| Alerts | How many alerts Kubescape's node agent raised about it in the 24 hours before netatlas's last read, under the words `last 24 h`. [The Alerts cell](#the-alerts-cell) lists the words. |
 | Calls Kubescape saw | How many calls Kubescape's node agent saw it make or take, and the state of its record. |
 
 A column of what netatlas does not read yet is not in the table. [What is not here yet](#what-is-not-here-yet) lists them.
@@ -56,6 +57,21 @@ The cell never says `0` for something netatlas could not read. The count says no
 A cell with counts reads `<critical> · <high>`, for example `0 · 9`. Where a side has no counts, the cell says `not scanned`, or `cannot read` when Kubescape holds a result that netatlas could not read ([Why a side has no results](findings.md#why-a-side-has-no-results)). The medium and low counts are on the [Findings](findings.md) page.
 
 When netatlas cannot read Kubescape at all, each cell says why in the words the Overview uses: `reading Kubescape`, `Kubescape is not installed`, `may not read Kubescape's results` or `Kubescape is not answering` ([When Kubescape cannot be read](findings.md#when-kubescape-cannot-be-read)). While Kubescape is not answering, the cells show the counts read last, and the page says when they were read ([While Kubescape is not answering](#while-kubescape-is-not-answering)). A cell never shows 0 for something netatlas could not read. Where a cell says netatlas may not read Kubescape's results, the page gives the commands that grant the access again, as the Findings page does.
+
+### The Alerts cell
+
+The cell counts the alerts of the workload that netatlas keeps and that are at or after the time of its last read less 24 hours. A count reads `or more` while the 24 hours start before the first line netatlas read of a node agent's log after netatlas started or the pod was replaced, because that read takes the last 1,000 lines, and after netatlas skipped part of a log. [Alerts](alerts.md) says where they come from and what netatlas cannot know. The cell never says `0` for something netatlas did not read.
+
+| The cell says | What it means |
+|---|---|
+| `0`, `3` | netatlas read every node agent's log, and that many alerts of the last 24 hours are about the workload. |
+| `3 or more` | That many are, and more may be: a node agent's log was not read, a line of it could not be read, netatlas could not list the node agents, or netatlas dropped alerts for its limit of 2,000 per cluster and the 24 hours reach back to the oldest alert it kept or before it ([Alerts](alerts.md#where-the-alerts-come-from)). |
+| `reading the node agents` | netatlas has not finished its first read of the cluster's node agents. |
+| `cannot list the node agents` | The API server did not answer the list of the node agent pods, and nothing was read before. |
+| `Kubescape is not installed` | The cluster has no node agent and does not serve Kubescape's rules kind. |
+| `no node agent runs` | The cluster has no node agent pod. |
+| `may not read the node agent's log` | netatlas's role refuses the log of every node agent. [The refused log](alerts.md#the-refused-log) says what to do. |
+| `no rule binding` | Kubescape has no rule binding in the cluster, and the workload has no alert in the last 24 hours. |
 
 ### The Calls Kubescape saw cell
 
@@ -99,17 +115,18 @@ The filters are in the address, so a link keeps them, and they work without scri
 - Open only: keeps the open workloads.
 - Exposed only: keeps the workloads whose Ways in cell is not `0`, so a workload that reads `cannot tell` stays, because netatlas cannot rule out that a way leads to it.
 - Critical or high only: keeps a workload with a critical or high vulnerability or failed control. A workload with no counts is left out. When netatlas has not read Kubescape's findings at all, no workload has counts, so the table says `netatlas cannot tell which workloads have a critical or high finding: <state>.` with the state the cells would say: `reading Kubescape`, `Kubescape is not installed`, `may not read Kubescape's results` or `Kubescape is not answering`.
+- With alerts: keeps the workloads whose Alerts cell is a number of 1 or more, with or without `or more`. A workload whose cell holds words is left out, so where the cells hold words and no count, the table says `netatlas cannot tell which workloads have an alert: <state>.` with the state the cells say, for example `may not read the node agent's log`, and never `No workload matches these filters.` The address takes it as `alerts=1`.
 - Search: a part of a workload's name, in any case. The empty field shows `workload name`.
 
 When the table has no row, it says why. `No workload matches these filters.` means the filters leave out every workload. `No pod runs in this cluster, so it has no workload to list.` means the cluster has none. `Cannot read Pods: netatlas's role does not allow it. Without them, no workload can be listed.` means netatlas may not read the cluster's Pods ([A kind netatlas may not read](clusters.md#a-kind-netatlas-may-not-read)).
 
 ## A workload's page
 
-The name of a workload opens its page, at `/workloads/<cluster>/<namespace>/<kind>/<name>`. The page starts with a link back, `All workloads in <cluster>`, then the namespace and the kind, the name, the `open` mark and, for an open workload, the reason it is open. Under it a bar of tabs, named `What <name> shows`, has four links: Summary, Findings, Behaviour and Ways in. The tab you are on is marked as the current page, and each tab has an address of its own, so a link keeps it.
+The name of a workload opens its page, at `/workloads/<cluster>/<namespace>/<kind>/<name>`. The page starts with a link back, `All workloads in <cluster>`, then the namespace and the kind, the name, the `open` mark and, for an open workload, the reason it is open. Under it a bar of tabs, named `What <name> shows`, has five links: Summary, Findings, Behaviour, Alerts and Ways in. The tab you are on is marked as the current page, and each tab has an address of its own, so a link keeps it.
 
 ### Summary
 
-The Summary tab has seven cards, each with its figure:
+The Summary tab has eight cards, each with its figure:
 
 | Card | What it shows |
 |---|---|
@@ -119,9 +136,10 @@ The Summary tab has seven cards, each with its figure:
 | Vulnerabilities | The counts of the Vulnerabilities cell, with `critical · high` under them. |
 | Loaded | The vulnerabilities in packages the containers loaded, or why Kubescape gave none ([Loaded packages](findings.md#loaded-packages)). |
 | Failed controls | The counts of the Failed controls cell, with `critical · high` under them. |
+| Alerts | The count of the Alerts cell, with `last 24 h` under it. |
 | Calls Kubescape saw | The Calls Kubescape saw cell. |
 
-A card shows what its cell in the list shows, and where a card says netatlas may not read Kubescape's results or records, the tab gives the commands that grant the access again. Under the cards, one sentence says what Loaded means.
+A card shows what its cell in the list shows, and where a card says netatlas may not read Kubescape's results or records, the tab gives the commands that grant the access again. Where the Alerts card says netatlas may not read the node agent's log, [The refused log](alerts.md#the-refused-log) says what to do. Under the cards, one sentence says what Loaded means.
 
 The Loaded card reads `<critical> · <high>` with counts, and when Kubescape still learns a container of the workload, `critical · high, so far: Kubescape is still learning a container of this workload` under it, because those counts can still grow. Without counts it says `not known yet` or `not known`, with the reason under it, or `not scanned` or `cannot read`. [Loaded packages](findings.md#loaded-packages) says what each means.
 
@@ -132,6 +150,10 @@ The Findings tab is the workload's page as it was before Workloads had tabs: its
 ### Behaviour
 
 The Behaviour tab lists what Kubescape saw each container of the workload do while it learned it: the programs it ran, the files it opened, its system calls and the Linux capabilities it used. [Behaviour](behaviour.md) describes it. Its address is the workload's address followed by `/behaviour`.
+
+### Alerts
+
+The Alerts tab lists what Kubescape's node agent detected about this workload, newest first, in the table of the [Alerts](alerts.md#the-columns) page without its Cluster column. Above it a line says `What Kubescape's node agent detected in <namespace> / <name>, newest first, read from its log.` The tab has no line about the read, no filters and no list of rules in force: they are on the Alerts page. Where the workload has no alert but its cluster's logs were read, the tab says `No alert of this workload in the node agents' logs read since <time>. Kubescape raises alerts only while runtime detection is on, which netatlas cannot see, and only after it ends learning a container.` Its address is the workload's address followed by `/alerts`. The Time column shows the day of an alert that is not of today, as the page does. The notes about what netatlas could not read, and the words that say why there is no alert, are the page's ([Every state](alerts.md#every-state)): a workload with no alert kept shows the state of its cluster, or the sentence that says what netatlas read and since when.
 
 ### Ways in
 
@@ -147,7 +169,7 @@ The table is named `Ways in to <name>`. Its columns are:
 | Through | The object that opens the way, for example `Ingress exposure / storefront`, and under it the notes about the way, which say why netatlas is not sure of a line. A way with several lines repeats its notes under each of them. |
 | Who may connect | Who the object itself lets in. |
 
-On a line, the address and the ports are those of the way the line goes through, not of that host alone, and the map's panel gives the same ones. The rows are in the order of the lines: the host and paths first, in the order of their text, and then the lines reached by an address only. A line netatlas is not sure of is listed too, with `, maybe` and the note that says why. A line is on the tab of each workload netatlas names behind its way. What a way may also lead to and netatlas cannot name is on no workload's tab: it is on the Exposure page, with a note.
+Each line shows the address and ports of the server, listener or TLS host it is on: an Istio route with an HTTP server on port 80 and a TCP route on 5432 gives its host line port 80 and its line with no host port 5432. The map's panel gives the same ones. A route on a server of an Istio Gateway whose port nothing outside carries is no way in, so it gives its workload no line, and the way's row on [Exposure](exposure.md) says which port nothing leads to. netatlas cannot tell this for a Gateway API listener or an Ingress, whose lines show as a way in. The rows are in the order of the lines: the host and paths first, in the order of their text, and then the lines reached by an address only. A line netatlas is not sure of is listed too, with `, maybe` and the note that says why. A line is on the tab of each workload netatlas names behind its way. What a way may also lead to and netatlas cannot name is on no workload's tab: it is on the Exposure page, with a note.
 
 What netatlas could not read is above the table, since it may hide a way in, in the lines [A kind netatlas may not read](exposure.md#a-kind-netatlas-may-not-read) lists. With no way to list, the tab says why: `Nothing opens <name> to outside the cluster: no load balancer, node port, external IP, Ingress, Gateway route, Istio route, host port or host networking leads to it.` where netatlas read everything and no open way may lead to a workload it cannot name. Otherwise the tab says `netatlas found no way in to <name> in what it could read.`: a kind was not read, or a way that is open somewhere in the cluster may lead to a workload netatlas cannot name, which the notes on the Exposure page say.
 
@@ -159,4 +181,4 @@ A workload's findings used to be at `/findings/<cluster>/<namespace>/<kind>/<nam
 
 ## What is not here yet
 
-The list has no column for the alerts Kubescape raises or for the account its pods run as, and no filter for workloads with alerts. [What netatlas does not do yet](todo.md#workloads) lists what is left out and why.
+The list has no column for the account its pods run as. [What netatlas does not do yet](todo.md#workloads) lists what is left out and why.

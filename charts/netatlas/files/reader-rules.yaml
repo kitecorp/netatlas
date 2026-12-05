@@ -1,6 +1,7 @@
 # The rules of netatlas's reader ClusterRole: get, list and watch on the kinds the direct source
 # watches, and get or list on Kubescape's results, which netatlas never watches, because a
-# watch of them carries emptied bodies. Nothing else: no Secrets, and no verb that changes anything.
+# watch of them carries emptied bodies, and list on Kubescape's runtime rules and their bindings. Nothing else: no
+# Secrets, no pod log, and no verb that changes anything.
 # A test compares this file with the list the source watches, so the two change together.
 #
 # Ingresses, IngressClasses, the Gateway API's routes, Istio's Gateways and VirtualServices are the
@@ -56,3 +57,9 @@
 - apiGroups: [spdx.softwarecomposition.kubescape.io]
   resources: [workloadconfigurationscans, generatednetworkpolicies]
   verbs: [get]
+# Kubescape's runtime rules and the bindings that turn them on, with list alone: netatlas reads them once a poll to say
+# whether runtime detection is set up at all, and to name each rule an alert comes from. The alerts themselves are in the
+# node agent's log, which these rules do not grant: files/log-rules.yaml does, in Kubescape's namespace only.
+- apiGroups: [kubescape.io]
+  resources: [rules, runtimerulealertbindings]
+  verbs: [list]

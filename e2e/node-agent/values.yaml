@@ -26,12 +26,18 @@ kubescape-operator:
     networkPolicyService: enable
     networkEventsStreaming: disable
     nodeProfileService: disable
-    runtimeDetection: disable
+    # The node agent evaluates its rules and writes each alert to its log, which netatlas reads (test/node-agent/alerts.test.ts).
+    runtimeDetection: enable
     malwareDetection: disable
     admissionController: disable
     httpDetection: disable
     seccompProfileService: disable
     kubescapeOffline: enable
+  # The chart's default Rules object and its rule binding all-rules-all-pods (templates/node-agent/default-rules.yaml and
+  # default-rule-binding.yaml in Kubescape's chart 1.42.0, the binding where scopeClustered, the chart's default, is
+  # true): without a binding the node agent raises no alert.
+  alertCRD:
+    installDefault: true
   # Turning the vulnerability scan on also makes kubevuln's daily scan, a CronJob that asks the operator to scan the
   # images of every workload. With the chart's default schedule the chart picks a random minute and hour at install
   # (templates/_cronjob.tpl, Kubescape's chart 1.42.0), so about one run in fifty would see it start and queue those

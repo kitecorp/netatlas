@@ -1,6 +1,7 @@
 // The objects netatlas reads from a cluster. Policy objects mirror networking.k8s.io/v1 and
 // security.istio.io/v1, and each carries `[k: string]: unknown` so that keys netatlas does not
 // know (newer API fields, vendor annotations) survive a round trip through the editor.
+import type { ClusterAlerts } from './alerts-status';
 import type { ConnectionsSnapshot } from './connections-status';
 import type { FindingsSnapshot } from './findings-status';
 import type { ClusterStatus } from './status';
@@ -581,7 +582,11 @@ export interface IngressInfo {
   readonly className?: string;
   readonly rules: readonly IngressRuleInfo[];
   readonly defaultBackend?: IngressBackendInfo;
-  readonly tls: boolean;
+  /**
+   * The hosts of every `tls` entry, `'*'` for an entry that names none (it covers every host of the Ingress). `null` where
+   * the Ingress has no `tls` entry, so a line's HTTPS port can be told per host.
+   */
+  readonly tlsHosts: readonly string[] | null;
   /** Each entry of `status.loadBalancer.ingress`: its ip, else its hostname. */
   readonly addresses: readonly string[];
 }
@@ -800,6 +805,8 @@ export interface ClusterSnapshot {
   readonly findings?: FindingsSnapshot;
   /** The connections Kubescape saw, from the same source. */
   readonly connections?: ConnectionsSnapshot;
+  /** What Kubescape's node agents detected, read from their logs; absent until the first poll. */
+  readonly alerts?: ClusterAlerts;
   /**
    * What a person should do about netatlas's access to a cluster added on the page, from its record and netatlas's
    * check of it at start: set it up again, or why netatlas never reads it. Absent when there is nothing to do.

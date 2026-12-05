@@ -1,6 +1,7 @@
 // The Workloads pages: every workload of a cluster in one table, with what restricts it, its ways in from outside, what
 // Kubescape found and the calls it saw, and a page per workload with its tabs. A cell whose source netatlas has not read says that source's
 // state, never 0, and the table shows only the columns whose data netatlas reads.
+import { alertsCell, alertsNotCounted } from './alerts-page';
 import { holdsRecords } from './connections-note';
 import { firstReachText, linesTo, waysInCount, waysInText } from './exposure';
 import type { WayInLine, WaysIn } from './exposure-types';
@@ -17,21 +18,15 @@ import { learningContainers, observedModel, type ObservedWorkload } from './obse
 import type { ConnectionsData } from './profiles';
 import { firstValue } from './span';
 import type { ClusterSnapshot } from './types';
+import { workloadHref, type WorkloadAddress, type WorkloadTab } from './workload-href';
 
-export type WorkloadTab = 'summary' | 'findings' | 'behaviour' | 'ways-in';
-
-export type WorkloadAddress = { readonly namespace: string; readonly kind: string; readonly name: string };
-
-/** A workload's page, or one of its tabs; each part is a path segment of its own, so no name is read as two. */
-export function workloadHref(cluster: string, w: WorkloadAddress, tab: WorkloadTab = 'summary'): string {
-  const path = `/workloads/${[cluster, w.namespace, w.kind, w.name].map(encodeURIComponent).join('/')}`;
-  return tab === 'summary' ? path : `${path}/${tab}`;
-}
+export { workloadHref, type WorkloadAddress, type WorkloadTab } from './workload-href';
 
 export const WORKLOAD_TABS: readonly { readonly tab: WorkloadTab; readonly label: string }[] = [
   { tab: 'summary', label: 'Summary' },
   { tab: 'findings', label: 'Findings' },
   { tab: 'behaviour', label: 'Behaviour' },
+  { tab: 'alerts', label: 'Alerts' },
   { tab: 'ways-in', label: 'Ways in' },
 ];
 
@@ -60,10 +55,12 @@ export interface WorkloadsFilter {
   readonly severe: boolean;
   /** Exposed only: a row whose Ways in cell is not a certain 0. */
   readonly exposed: boolean;
+  /** With alerts: a row whose Alerts cell counts 1 or more, sure or not. */
+  readonly alerts: boolean;
   readonly query: string;
 }
 
-/** The Workloads page's filters from its URL: `ns` (repeated), `open=1`, `severe=1`, `exposed=1`, `q`. */
+/** The Workloads page's filters from its URL: `ns` (repeated), `open=1`, `severe=1`, `exposed=1`, `alerts=1`, `q`. */
 export function workloadsFilter(params: Readonly<Record<string, string | string[] | undefined>>): WorkloadsFilter {
   const ns = params.ns === undefined ? [] : ([] as string[]).concat(params.ns);
   return {
@@ -71,6 +68,7 @@ export function workloadsFilter(params: Readonly<Record<string, string | string[
     open: firstValue(params.open) === '1',
     severe: firstValue(params.severe) === '1',
     exposed: firstValue(params.exposed) === '1',
+    alerts: firstValue(params.alerts) === '1',
     query: firstValue(params.q)?.trim() ?? '',
   };
 }
@@ -95,6 +93,8 @@ export interface WorkloadRow {
   readonly waysInLines: readonly string[];
   /** The line of `policies` that says the workload is open, `open` or the mark `open and vulnerable`; null when it is not open. */
   readonly openLine: string | null;
+  /** The Alerts cell: its alerts of the last 24 hours, with `or more` where more may be, or the state's words. */
+  readonly alerts: string;
 }
 
 export interface WorkloadGroup {
@@ -190,6 +190,8 @@ interface Sources {
   readonly connections: ConnectionsData | string;
   readonly observed: ReadonlyMap<string, ObservedWorkload> | null;
   readonly vulnerable: ReadonlySet<string>;
+  /** A workload's Alerts cell by its id. */
+  readonly alerts: (id: string) => string;
 }
 
 /** The findings of a cluster never read: its workloads, each with no result, which the cells then name by the source's state. */
@@ -204,7 +206,7 @@ function sourcesOf(s: ClusterSnapshot & { readonly resources: NonNullable<Cluste
   const connections = connectionsOf(s);
   const observed = typeof connections === 'string' ? null : observedModel(r, g, connections, new Set()).workloads;
   const f = last ?? clusterFindings(r, NO_FINDINGS);
-  return { g, f, findingsState, connections, observed, vulnerable: vulnerableIds(f) };
+  return { g, f, findingsState, connections, observed, vulnerable: vulnerableIds(f), alerts: (id) => alertsCell(s, id) };
 }
 
 const sideCell = (src: Sources, side: Side): string => src.findingsState ?? (side.kind === 'counts' ? countsCell(side.counts) : NO_COUNTS_TEXT[side.kind]);
@@ -227,6 +229,7 @@ function rowOf(src: Sources, w: WorkloadNode, row: FindingsRow, ways: WaysIn): W
     calls: typeof src.connections === 'string' ? src.connections : callsCell(src.observed?.get(w.id)),
     waysIn: waysInText(waysInCount(ways, w.id)),
     waysInLines: waysInLinesOf(linesTo(ways, w.id)),
+    alerts: src.alerts(w.id),
   };
 }
 
@@ -257,6 +260,8 @@ export function workloadRowsById(s: ClusterSnapshot, ways: WaysIn): ReadonlyMap<
   );
 }
 
+const WITH_ALERTS = /^[1-9]\d*( or more)?$/;
+
 /**
  * One cluster's workloads as the Workloads table lists them, in the Findings page's order: grouped by namespace, the
  * groups and the rows most severe first by both sides added, those without results last, by name. Its filters are the
@@ -269,8 +274,10 @@ export function workloadsView(s: ClusterSnapshot, filter: WorkloadsFilter, ways:
   const nodes = nodesOf(src);
   // A workload netatlas cannot tell about may be exposed, so Exposed only leaves out a certain 0 alone. The rows are
   // left out before grouping, so each namespace counts only the workloads it shows.
-  const exposed = filter.exposed ? { ...src.f, rows: src.f.rows.filter((row) => waysInText(waysInCount(ways, row.id)) !== '0') } : src.f;
-  const groups = findingsGroups(exposed, {
+  // With alerts keeps a count of 1 or more, sure or not: `0 or more` and a state's words count none.
+  const keeps = (id: string) => (!filter.exposed || waysInText(waysInCount(ways, id)) !== '0') && (!filter.alerts || WITH_ALERTS.test(src.alerts(id)));
+  const shown = filter.exposed || filter.alerts ? { ...src.f, rows: src.f.rows.filter((row) => keeps(row.id)) } : src.f;
+  const groups = findingsGroups(shown, {
     namespaces: filter.namespaces,
     severity: filter.severe ? 'high' : null,
     side: 'both',
@@ -290,8 +297,14 @@ export function workloadsView(s: ClusterSnapshot, filter: WorkloadsFilter, ways:
     }),
   );
   // Critical or high only leaves out every row whose findings were never read, which must not read as none having one.
+  // With alerts likewise leaves out every row where alerts were not counted, which must not read as none having one.
+  const uncounted = filter.alerts ? alertsNotCounted(s) : null;
   const empty =
-    filter.severe && src.findingsState !== null ? `netatlas cannot tell which workloads have a critical or high finding: ${src.findingsState}.` : noWorkloadText(r, src.f.rows.length);
+    filter.severe && src.findingsState !== null
+      ? `netatlas cannot tell which workloads have a critical or high finding: ${src.findingsState}.`
+      : uncounted !== null
+        ? `netatlas cannot tell which workloads have an alert: ${uncounted}.`
+        : noWorkloadText(r, src.f.rows.length);
   // The graph lists a namespace only for the workloads it holds, so each one offered has a workload to choose.
   return { groups, empty, namespaces: src.g.namespaces.map((n) => n.name) };
 }
@@ -338,6 +351,7 @@ export function summaryCards(s: ClusterSnapshot, id: string, ways: WaysIn): read
     { label: 'Vulnerabilities', value: cells.vulnerabilities, note: sideNote(row.vulnerabilities) },
     loadedCard(src, loaded),
     { label: 'Failed controls', value: cells.controls, note: sideNote(row.controls) },
+    { label: 'Alerts', value: cells.alerts, note: 'last 24 h' },
     { label: 'Calls Kubescape saw', value: cells.calls, note: null },
   ];
 }

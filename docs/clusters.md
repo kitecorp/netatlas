@@ -35,10 +35,10 @@ netatlas reads these fields of the current context and no others: its cluster's 
 
 Cluster-admin is the easy choice. At the least, the identity behind the kubeconfig needs:
 
-- every rule of the roles netatlas makes, because Kubernetes lets you create a role, and bind it, only when you hold what it grants, or hold `escalate` and `bind`: the reader's rules cluster-wide, which [The role](traffic.md#the-role) lists, get, list and watch on EndpointSlices among them; the writer's in writer mode, create and update on NetworkPolicies; and the renew Role's, `create` on `serviceaccounts/token` for the ServiceAccount `netatlas` in `netatlas-access`. That last one also makes netatlas's first token.
-- `get` on the Namespace `kube-system`, which netatlas reads first, and `create` on `selfsubjectreviews`, with which netatlas asks who the pasted login is.
+- every rule of the roles netatlas makes, because Kubernetes lets you create a role, and bind it, only when you hold what it grants, or hold `escalate` and `bind`: the reader's rules cluster-wide, which [The role](traffic.md#the-role) lists, get, list and watch on EndpointSlices among them; the writer's in writer mode, create and update on NetworkPolicies; the renew Role's, `create` on `serviceaccounts/token` for the ServiceAccount `netatlas` in `netatlas-access`, which also makes netatlas's first token; and the log Role's, `get` on `pods/log` in Kubescape's namespace.
+- `get` on the Namespace `kube-system`, which netatlas reads first, and on Kubescape's namespace, which it looks for before it makes the log Role, and `create` on `selfsubjectreviews`, with which netatlas asks who the pasted login is.
 - `create` on namespaces, serviceaccounts, roles, rolebindings, clusterroles and clusterrolebindings. Kubernetes cannot limit `create` by name, so this is cluster-wide.
-- `get` and `update` on the ServiceAccount `netatlas`, the Role and RoleBinding `netatlas-renew`, and the clusterroles and clusterrolebindings `netatlas-reader` and `netatlas-writer`.
+- `get` and `update` on the ServiceAccount `netatlas`, the Role and RoleBinding `netatlas-renew`, the Role and RoleBinding `netatlas-logs`, and the clusterroles and clusterrolebindings `netatlas-reader` and `netatlas-writer`.
 - `get` on the Secret `netatlas-token` in `netatlas-access`, and `delete` on it when an earlier setup made it ([What netatlas makes in the cluster](#what-netatlas-makes-in-the-cluster)).
 - `delete` on the clusterrole and the clusterrolebinding `netatlas-writer` in viewer mode. Beside an access release, `delete` on them and on the Role and RoleBinding `netatlas-renew` where an earlier setup made them.
 
@@ -51,7 +51,8 @@ Each object carries the label `app.kubernetes.io/managed-by=netatlas-setup` and 
 - The Namespace `netatlas-access`, only when it is missing. A Namespace that exists is used as it is and is never labelled.
 - The ServiceAccount `netatlas`, and no token Secret: netatlas asks the cluster for tokens of that ServiceAccount that expire.
 - The Role and RoleBinding `netatlas-renew` in `netatlas-access`: `create` on `serviceaccounts/token` for the ServiceAccount `netatlas` alone, so that account can make new tokens of itself and of no other account. netatlas renews its token with them.
-- The ClusterRole and ClusterRoleBinding `netatlas-reader`: get, list and watch on what netatlas shows and on the EndpointSlices that name the pods each Service sends calls to, and never Secrets.
+- The ClusterRole and ClusterRoleBinding `netatlas-reader`: get, list and watch on what netatlas shows and on the EndpointSlices that name the pods each Service sends calls to, list on Kubescape's rules and rule bindings, and never Secrets.
+- The Role and RoleBinding `netatlas-logs` in Kubescape's namespace (`kubescape-operator.ksNamespace`, `kubescape` unless you set another): `get` on `pods/log` there and nowhere else, so that netatlas reads the log of Kubescape's node agent ([Alerts](alerts.md#the-role)). netatlas makes them only when that namespace exists. Where it does not, the page says `<cluster> has no namespace <namespace>, so netatlas may not read the logs of Kubescape's node agent there. Once Kubescape runs in <namespace>, set <cluster> up again.`
 - In writer mode, the ClusterRole and ClusterRoleBinding `netatlas-writer`: create and update on NetworkPolicies, in every namespace, and no delete. In viewer mode netatlas deletes them when they carry its label, as an earlier writer setup left them.
 
 Every binding names the ServiceAccount only. netatlas reads the cluster with a token of that ServiceAccount. An access release of the chart binds the reader and writer roles to the group `netatlas.dev:netatlas` too, which a setup from the page does not.
@@ -154,12 +155,13 @@ Then, for each cluster, someone with admin there runs:
 
 ```sh
 kubectl --context <cluster> -n netatlas-access delete serviceaccount,role,rolebinding,secret -l app.kubernetes.io/managed-by=netatlas-setup
+kubectl --context <cluster> -n kubescape delete role,rolebinding -l app.kubernetes.io/managed-by=netatlas-setup
 kubectl --context <cluster> delete clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup
 # Last, and only when no Helm release is left there (helm --kube-context <cluster> -n netatlas-access list prints none):
 kubectl --context <cluster> delete namespace -l app.kubernetes.io/managed-by=netatlas-setup
 ```
 
-They remove only what carries the label, so an access release there, a Namespace that existed before, and its records stay. The first also deletes a token Secret `netatlas-token` that an earlier release's setup made. Two netatlas installs that added one cluster share its objects, and these commands remove the access of both. So does one netatlas that added one cluster under two names: removing one name and running these commands ends the other name's access too.
+The second names Kubescape's namespace, `kubescape` unless `kubescape-operator.ksNamespace` is another. They remove only what carries the label, so an access release there, a Namespace that existed before, and its records stay. The first also deletes a token Secret `netatlas-token` that an earlier release's setup made. Two netatlas installs that added one cluster share its objects, and these commands remove the access of both. So does one netatlas that added one cluster under two names: removing one name and running these commands ends the other name's access too.
 
 A cluster you added on the page and later listed in your values under the same name with a login other than `added` keeps its record in `<release>-clusters`, with its token. netatlas ignores the record and reads the cluster as the values say. It writes `cluster {"event":"record-ignored","cluster":"<name>"}` once at start, and the page cannot remove the cluster, because the values list it. To drop the record, delete its key from the Secret. If the values read the cluster with another login than netatlas's account there, also run the commands above in that cluster: the record's token is no longer renewed, but a working copy of it can make new ones until they remove the account:
 
@@ -183,7 +185,7 @@ When an access release made it:
 
 ```sh
 helm uninstall netatlas --kube-context <cluster-to-read> --namespace netatlas-access
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.11.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
 kubectl --context <cluster-to-read> -n netatlas-access create token netatlas --duration 10m
 ```
 
@@ -266,7 +268,7 @@ The token is one of the ServiceAccount `netatlas`, which netatlas's chart instal
 1. Install netatlas's chart in access mode in the cluster to read. The chart binds the role to the ServiceAccount and to the group `netatlas.dev:netatlas` ([What to know before you install it](access-mode.md#what-to-know-before-you-install-it)):
 
    ```sh
-   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.11.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
+   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
    ```
 
 2. Make a token of that ServiceAccount and keep it in a Secret beside netatlas, in the cluster where netatlas runs, under the key `token`. `--duration` says how long it lasts, and the cluster may give it less. The token goes through a file, which the last command deletes, and is never printed:
@@ -292,7 +294,7 @@ A token of netatlas's account reads its cluster from wherever that cluster's API
 
 2. Whoever may get, list or watch Secrets, create pods, or create `serviceaccounts/token` in `netatlas-access` can get the same access: give those rights there to no one. Kubernetes explains why in [Listing secrets](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#listing-secrets), [Workload creation](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation) and [Token request](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#token-request).
 
-3. A token of netatlas's account reads every Pod, ReplicaSet, DaemonSet and Job in every namespace, so a secret written as a literal value in a pod spec can be read with it: keep such values in Secrets. It also reads Kubescape's container profiles, which keep the commands a container ran with their arguments, so a secret passed as an argument can be read too: pass it in a file or a Secret.
+3. A token of netatlas's account reads every Pod, ReplicaSet, DaemonSet and Job in every namespace, so a secret written as a literal value in a pod spec can be read with it: keep such values in Secrets. It also reads Kubescape's container profiles, which keep the commands a container ran with their arguments, so a secret passed as an argument can be read too: pass it in a file or a Secret. And it reads the log of every pod in Kubescape's namespace, which holds each command line the node agent flagged in an alert, so the same holds there.
 
 4. netatlas's own namespace holds the working token of each cluster added on the page, in `<release>-clusters`, and the Secrets of the `token` clusters, so whoever may read Secrets there can read every cluster netatlas reads, and keep that access by renewing those tokens: give that right there only to those who run netatlas. A copy of `<release>-clusters` in a backup stops working within a day, unless someone renewed its tokens.
 
@@ -303,7 +305,7 @@ A token of netatlas's account reads its cluster from wherever that cluster's API
 7. The chart is not signed, so whoever can push to `oci://ghcr.io/kitecorp/charts` decides the access that access mode installs. `--version` names a tag, which keeps a later release out but not the same version pushed again, and `helm template` and `helm install` each download the chart, so the copy you read and the copy you install can differ. Download it once, into an empty folder, read the roles and bindings it renders, and install that copy:
 
    ```sh
-   helm pull oci://ghcr.io/kitecorp/charts/netatlas --version 0.11.0 --untar
+   helm pull oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --untar
    helm template netatlas ./netatlas --namespace netatlas-access --set mode=access
    helm install netatlas ./netatlas --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
    ```

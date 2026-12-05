@@ -1,8 +1,10 @@
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page, type PageScreenshotOptions } from '@playwright/test';
 import { deleteExposureObjects, EXPOSURE_OBJECTS_MS, makeExposureObjects } from '../kind/exposure-objects';
+import { INTERNET_LINES, istioNotesRow, istioRows, REGEX_NOTE, WAY_IN_LINES, waysTable } from '../kind/exposure-page';
 import { expectMapFits, WIDE } from '../kind/map';
-import { rowCells } from '../kind/tables';
+import { deleteStandIn, makeStandIn, makeStandInRules, pictureLines, picturePods, STAND_IN_MS } from '../kind/node-agent-stand-in';
+import { cellsOf, columnTexts, linesOf } from '../kind/tables';
 import { doCallCell, FIGURES_WAIT, IDLE_EDGE } from '../kind/traffic';
 import { dataSourcesList, dataSourcesPicker, expectLogo, expectViewIcons, openDataSources } from '../kind/views-menu';
 import { windowAsTallAsThePage } from './whole-page';
@@ -23,7 +25,7 @@ const picture = (name: string) => join(__dirname, '../../docs/screenshots', name
 
 /**
  * A picture of the first screen, of the whole page for a map, which is taller than a screen, or of the part a clip names,
- * taken once the views column shows its eight views with their icons and netatlas's logo (journey 22's checks), so no
+ * taken once the views column shows its nine views with their icons and netatlas's logo (journey 22's checks), so no
  * picture keeps a column of an older app. A picture of the whole page is taken in a window as tall as the page when the
  * column would end before the page does (windowAsTallAsThePage), so no picture shows the page's left side empty.
  */
@@ -33,9 +35,6 @@ async function take(page: Page, name: string, options: Pick<PageScreenshotOption
   if (options.fullPage) await windowAsTallAsThePage(page);
   await page.screenshot({ path: picture(name), ...options });
 }
-
-/** The note on the example Istio route's path by a regular expression, to web, in its own row (journey 34 reads it too). */
-const REGEX_NOTE = 'cannot tell which requests reach Service exposure / web: netatlas does not evaluate regular expressions.';
 
 /** The page from its top to the bottom of an element, in the page's own coordinates, as a whole-page picture's clip. */
 const toBottomOf = (element: Locator) =>
@@ -63,17 +62,6 @@ test('overview.png: the overview of both clusters', async ({ page }) => {
   await take(page, 'overview.png');
 });
 
-test("workloads.png: atlas-b's workloads with their policies, findings and the calls Kubescape saw", async ({ page }) => {
-  await page.goto('/workloads/atlas-b');
-  // recommender's row once both reads are in: its vulnerabilities from the findings, and its calls from the records,
-  // which netatlas reads apart (journey 31 reads the same cells). The name heads the row, so Ways in is its fourth cell.
-  const cells = page.getByRole('region', { name: 'Workloads of atlas-b', exact: true }).getByRole('row', { name: /^recommender\b/ }).getByRole('cell');
-  await expect(cells.nth(4)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
-  await expect(cells.nth(6)).toHaveText('1, started late', { timeout: KUBESCAPE_WAIT });
-  // The first screen of the Workloads page.
-  await take(page, 'workloads.png');
-});
-
 test.describe('with the example ways in of atlas-b', () => {
   // The example objects of journey 34, made for the pictures and deleted after them, so atlas-b shows one way in of each kind it can hold.
   test.beforeAll(async () => {
@@ -90,16 +78,13 @@ test.describe('with the example ways in of atlas-b', () => {
 
   test("exposure.png: atlas-b's ways in, from a load balancer to an Istio route", async ({ page }) => {
     await page.goto('/exposure/atlas-b');
-    // The Istio route's rows (journey 34 reads the same cells): one for each workload behind it, once it leads to both and
-    // once recommender's marks carry its vulnerabilities from the findings, then one for its note. The route's own cells
-    // head its first row, so each later row is found by its first cell.
-    const table = page.getByRole('region', { name: 'Ways in of atlas-b', exact: true });
-    const istioRoute = rowCells(table, 'VirtualService exposure / storefront on Gateway exposure / public');
-    await expect(istioRoute.nth(5)).toHaveText('exposure / web, maybe', { timeout: KUBESCAPE_WAIT });
-    await expect(istioRoute.nth(6)).toHaveText(/^\s*open\s*not scanned\s*$/, { timeout: KUBESCAPE_WAIT });
-    await expect(rowCells(table, 'shop / recommender')).toHaveText(['shop / recommender', /^\s*open\s*0 · 9\s*$/], { timeout: KUBESCAPE_WAIT });
-    const notes = rowCells(table, REGEX_NOTE);
-    await expect(notes).toHaveText([REGEX_NOTE]);
+    // The Istio route's rows, read by their place as journey 34 reads them: the route's own cells span its rows, so a
+    // later row has no name. web's row once the route leads to it, recommender's once its marks carry its vulnerabilities
+    // from the findings, then the route's note in its own row.
+    const table = waysTable(page, 'atlas-b');
+    await expect(cellsOf(istioRows(page).nth(2))).toHaveText(['exposure / web, maybe', linesOf('open', 'not scanned')], { timeout: KUBESCAPE_WAIT });
+    await expect(cellsOf(istioRows(page).nth(3))).toHaveText(['shop / recommender', linesOf('open', '0 · 9')], { timeout: KUBESCAPE_WAIT });
+    await expect(cellsOf(istioNotesRow(page))).toHaveText([REGEX_NOTE]);
     // The page down to the bottom of the whole table, so the picture holds every kind of way in, the groups after the
     // Istio route too, and the table's bottom edge, whatever the window's height.
     await take(page, 'exposure.png', { fullPage: true, clip: await toBottomOf(table) });
@@ -112,7 +97,10 @@ test.describe('with the example ways in of atlas-b', () => {
     // React Flow hides an edge's label until it has sized the label's background in the browser.
     await expect(page.getByText('TCP 5432', { exact: true }).first()).toBeVisible();
     await expect(map.getByText('203.0.113.10, public address', { exact: true })).toBeVisible({ timeout: KUBESCAPE_WAIT });
-    await expect(map.getByLabel(/^From Internet to .+, ways in from outside: /)).toHaveCount(4);
+    // The Internet's five lines, by their spoken labels as journey 34 lists them, so a line missing or one more fails.
+    await expect
+      .poll(() => map.getByLabel(WAY_IN_LINES).evaluateAll((lines) => lines.map((line) => line.getAttribute('aria-label')).toSorted()))
+      .toStrictEqual([...INTERNET_LINES].toSorted());
     await expect(page.getByRole('link', { name: /^recommender\b/ })).toContainText('open and vulnerable', { timeout: KUBESCAPE_WAIT });
     await take(page, 'map.png', { fullPage: true });
   });
@@ -175,4 +163,50 @@ test("findings.png: Findings: each workload's vulnerabilities and failed control
   // The workload's name heads its row, so the open mark is its second cell.
   await expect(page.getByRole('row', { name: /^recommender\b/ }).getByRole('cell').nth(1)).toHaveText('open');
   await take(page, 'findings.png');
+});
+
+// Last, so no picture before these shows the stand-in: while it runs, atlas-b has a node agent. The two pictures of the
+// alerts show what a user of an ordinary cluster sees, so the stand-in writes alerts of workloads atlas-b holds
+// (pictureLines), not journey 35's hard cases.
+test.describe('with a stand-in for the node agent in atlas-b', () => {
+  /** How long the page waits for netatlas's next poll of the node agents' logs, once a minute, as journey 35 waits. */
+  const POLL = 90_000;
+
+  // The stand-in with its rules and a binding, made for the pictures and deleted after them, also when one fails. It may
+  // first have to go: a run stopped before its afterAll.
+  test.beforeAll(() => {
+    test.setTimeout(2 * STAND_IN_MS + 30_000);
+    deleteStandIn();
+    makeStandInRules(true);
+    makeStandIn(pictureLines(new Date(), picturePods()));
+  });
+
+  test.afterAll(() => {
+    test.setTimeout(STAND_IN_MS + 30_000);
+    deleteStandIn();
+  });
+
+  test("workloads.png: atlas-b's workloads with their policies, findings, alerts and the calls Kubescape saw", async ({ page }) => {
+    await page.goto('/workloads/atlas-b');
+    // recommender's row once every read is in: its vulnerabilities from the findings, its two alerts from the node
+    // agent's log, and its calls from the records, which netatlas reads apart (journey 31 reads the same cells). The name
+    // heads the row, so Ways in is its fourth cell, then Vulnerabilities, Failed controls, Alerts and Calls Kubescape saw.
+    const cells = page.getByRole('region', { name: 'Workloads of atlas-b', exact: true }).getByRole('row', { name: /^recommender\b/ }).getByRole('cell');
+    await expect(cells.nth(4)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
+    await expect(cells.nth(6)).toHaveText('2', { timeout: POLL });
+    await expect(cells.nth(7)).toHaveText('1, started late', { timeout: KUBESCAPE_WAIT });
+    // The first screen of the Workloads page.
+    await take(page, 'workloads.png');
+  });
+
+  test("alerts.png: atlas-b's alerts, newest first, each with its workload, rule and what happened", async ({ page }) => {
+    await page.goto('/alerts/atlas-b');
+    // The five alerts, newest first, from postgres's to the provisioner's, which one read gives together; each Workload
+    // cell names its workload once netatlas has read atlas-b's workloads too.
+    await expect
+      .poll(() => columnTexts(page.getByRole('region', { name: 'Alerts', exact: true }), 'Workload'), { timeout: POLL })
+      .toStrictEqual(['payments / postgres', 'shop / recommender', 'shop / recommender', 'shop / cart', 'local-path-storage / local-path-provisioner']);
+    // The first screen of the Alerts page.
+    await take(page, 'alerts.png');
+  });
 });

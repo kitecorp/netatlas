@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { cache } from 'react';
+import { alertsChanged, type ClusterAlerts } from '@/model/alerts-status';
 import { connectionsChanged, type ConnectionsSnapshot } from '@/model/connections-status';
 import { findingsChanged, type FindingsSnapshot } from '@/model/findings-status';
 import type { TrafficSnapshot } from '@/model/traffic-status';
@@ -18,11 +19,11 @@ export interface ClusterEntry extends Omit<ClusterSnapshot, 'name' | 'findings' 
 }
 
 /**
- * What changed: a cluster's own state, its traffic, its findings or its connections, which only the pages
+ * What changed: a cluster's own state, its traffic, its findings, its connections or its alerts, which only the pages
  * that show them follow. A source that changes its state is a cluster change, since every page counts the
  * sources that answer ("Prometheus, 1 of 1", "Kubescape, 1 of 2"), and a page tells a cluster's states apart.
  */
-export type ChangeKind = 'cluster' | 'traffic' | 'findings' | 'connections';
+export type ChangeKind = 'cluster' | 'traffic' | 'findings' | 'connections' | 'alerts';
 
 /** The kinds a change stream follows beside a cluster's own changes. */
 export type FollowedKinds = { readonly [K in Exclude<ChangeKind, 'cluster'>]: boolean };
@@ -38,7 +39,7 @@ export interface Store {
   /** Takes the cluster out and tells every listener its name, as a `cluster` change; a name the store does not hold changes nothing. */
   remove(name: string): void;
   /** Replaces the cluster's entry with the patch applied, then tells every listener the cluster's name, as a `cluster` change. */
-  update(name: string, patch: Partial<Omit<ClusterEntry, 'config' | 'traffic' | 'findings' | 'connections'>>): void;
+  update(name: string, patch: Partial<Omit<ClusterEntry, 'config' | 'traffic' | 'findings' | 'connections' | 'alerts'>>): void;
   /**
    * Replaces the cluster's traffic, then tells every listener the cluster's name: as a `cluster` change
    * when the source's state changed, else as a `traffic` change.
@@ -52,6 +53,11 @@ export interface Store {
   updateFindings(name: string, findings: FindingsSnapshot): void;
   /** Replaces the cluster's connections and tells the listeners as updateFindings does, as a `connections` change for other profiles. */
   updateConnections(name: string, connections: ConnectionsSnapshot): void;
+  /**
+   * Replaces what the cluster keeps of its alerts, then tells every listener the cluster's name as an `alerts` change,
+   * and no listener when only the poll's time moved: the alerts are polled every minute, and most polls read nothing new.
+   */
+  updateAlerts(name: string, alerts: ClusterAlerts): void;
   /** Returns the function that removes the listener. */
   on(fn: (cluster: string, kind: ChangeKind) => void): () => void;
   /**
@@ -63,7 +69,7 @@ export interface Store {
   version(): string;
   /**
    * Whether a change a stream follows was announced after `since`, a value of version(): one of `cluster`, or of
-   * any cluster when null, with its traffic, findings and connections changes only when `kinds` asks for them. Always true
+   * any cluster when null, with its traffic, findings, connections and alerts changes only when `kinds` asks for them. Always true
    * for a value this store did not give, such as one from before the process started again.
    */
   changedSince(since: string, cluster: string | null, kinds: FollowedKinds): boolean;
@@ -85,7 +91,7 @@ export function createStore(r: Registry): Store {
   let changes = 0;
   /** Each cluster's last announced change of each kind, by its count: what changedSince compares a page's count with. */
   const lastChange = new Map<string, Record<ChangeKind, number>>();
-  const lastOf = (name: string): Record<ChangeKind, number> => lastChange.get(name) ?? { cluster: 0, traffic: 0, findings: 0, connections: 0 };
+  const lastOf = (name: string): Record<ChangeKind, number> => lastChange.get(name) ?? { cluster: 0, traffic: 0, findings: 0, connections: 0, alerts: 0 };
   /**
    * Tells every listener of a change of `kind` to the cluster. A removed cluster keeps its last change, so a stream of
    * every cluster that a page opens after the removal is told the cluster went.
@@ -119,11 +125,11 @@ export function createStore(r: Registry): Store {
     remove(name) {
       if (clusters.delete(name)) announce(name, 'cluster');
     },
-    // Wider than the interface on purpose: its type keeps `config`, `traffic`, `findings` and `connections`
+    // Wider than the interface on purpose: its type keeps `config`, `traffic`, `findings`, `connections` and `alerts`
     // out only at compile time, and a caller that spreads the entry it read (the runner's reduceSync does)
-    // would write back the sources it read, undoing an update made since. So all four are dropped here.
+    // would write back the sources it read, undoing an update made since. So all five are dropped here.
     update(name, patch: Partial<ClusterEntry>) {
-      const { config: _config, traffic: _traffic, findings: _findings, connections: _connections, ...rest } = patch;
+      const { config: _config, traffic: _traffic, findings: _findings, connections: _connections, alerts: _alerts, ...rest } = patch;
       replace(name, (entry) => ({ ...entry, ...rest }), 'cluster');
     },
     updateTraffic(name, traffic) {
@@ -139,6 +145,9 @@ export function createStore(r: Registry): Store {
       const before = clusters.get(name)?.connections;
       replace(name, (entry) => ({ ...entry, connections }), sourceChange(before ? connectionsChanged(before, connections) : 'state', 'connections'));
     },
+    updateAlerts(name, alerts) {
+      replace(name, (entry) => ({ ...entry, alerts }), alertsChanged(clusters.get(name)?.alerts, alerts) ? 'alerts' : null);
+    },
     on(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
@@ -149,7 +158,11 @@ export function createStore(r: Registry): Store {
       const count = since.startsWith(prefix) ? Number(since.slice(prefix.length)) : Number.NaN;
       if (!Number.isInteger(count)) return true;
       const followed = (last: Record<ChangeKind, number>) =>
-        last.cluster > count || (kinds.traffic && last.traffic > count) || (kinds.findings && last.findings > count) || (kinds.connections && last.connections > count);
+        last.cluster > count ||
+        (kinds.traffic && last.traffic > count) ||
+        (kinds.findings && last.findings > count) ||
+        (kinds.connections && last.connections > count) ||
+        (kinds.alerts && last.alerts > count);
       if (cluster !== null) return followed(lastOf(cluster));
       return [...lastChange.values()].some(followed);
     },

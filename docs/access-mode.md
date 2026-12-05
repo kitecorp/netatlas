@@ -6,12 +6,13 @@ Use it to add a cluster on the page without pasting an admin kubeconfig into net
 
 ## What it installs
 
-Access mode installs these objects, with fixed names. The ServiceAccount, the Role and its binding are in the namespace `netatlas-access`, and the ClusterRoles and their bindings belong to no namespace.
+Access mode installs these objects, with fixed names. The ServiceAccount, the Role and its binding are in the namespace `netatlas-access`, the Role `netatlas-logs` and its binding are in Kubescape's namespace, and the ClusterRoles and their bindings belong to no namespace.
 
 - The ServiceAccount `netatlas`.
 - The Role and RoleBinding `netatlas-renew`, which let that ServiceAccount create tokens of itself and of no other account. netatlas renews its token in this cluster with them. The binding names the ServiceAccount only.
 - The ClusterRole `netatlas-reader`, which grants get, list and watch on what netatlas watches, and only the verbs it uses on Kubescape's kinds. It cannot read Secrets and cannot change anything ([The role](traffic.md#the-role)).
 - The ClusterRoleBinding `netatlas-reader`, which binds that role to the ServiceAccount and to the group `netatlas.dev:netatlas`.
+- The Role and RoleBinding `netatlas-logs` in Kubescape's namespace (`kubescape-operator.ksNamespace`, `kubescape` unless you set another): `get` on `pods/log` there and nowhere else, so that netatlas reads the log of Kubescape's node agent, bound to the same two subjects as the reader. The chart makes them only when it knows the namespace is there: when it installs Kubescape, or when Helm finds the namespace at the time of the install or the upgrade (`alerts.logRole: auto`). Set `alerts.logRole: always` where the chart is rendered with no cluster ([The role](alerts.md#the-role)).
 - With `--set access.writer=true`, the ClusterRole and ClusterRoleBinding `netatlas-writer`: create and update on NetworkPolicies, in every namespace, and no delete, bound to the same two subjects. A netatlas in mode writer then applies NetworkPolicies in this cluster with its own account.
 
 It makes no token Secret. netatlas's token in this cluster expires at most a day after netatlas made it, and netatlas makes a new one at least every hour. A copy that nobody uses stops working within a day. Whoever holds a working token can make new ones before it expires, and keeps that access until you delete netatlas's ServiceAccount here ([End every token of a cluster](clusters.md#end-every-token-of-a-cluster)).
@@ -39,7 +40,7 @@ In mode writer, the setup does not stop where netatlas's account may not update 
 Install the chart in the cluster to read, in the namespace `netatlas-access`:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.11.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
 ```
 
 `--set access.writer=true` is for a netatlas in mode writer, the default. Leave it out for a netatlas in mode viewer. To install Kubescape in that cluster too, add `--set kubescape-operator.enabled=true`.
@@ -86,7 +87,7 @@ A 0.4.0 release, installed with the mode `reader`, cannot be upgraded: its mode 
 From 0.5.0 on, upgrade with `--reset-then-reuse-values`, which keeps the values you set and takes the new release's defaults:
 
 ```sh
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.11.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
 ```
 
 Add `--set access.writer=true` to it where a netatlas in mode writer should apply NetworkPolicies in that cluster with its own account. A setup from netatlas's page makes nothing in a cluster with an access release. A setup in mode writer says to run this upgrade beside its steps when netatlas's account may not change NetworkPolicies there ([What it refuses](#what-it-refuses)), and the upgrade is then all that is left to do. Where a setup before 0.6.1 made objects beside the release, read [What an earlier setup left](#what-an-earlier-setup-left) first.
@@ -117,5 +118,5 @@ The empty namespace `netatlas-access` stays. The ServiceAccount goes with the re
 ## What to know before you install it
 
 - Whoever a cluster's authenticator puts in the group `netatlas.dev:netatlas` reads what netatlas reads, and with `access.writer` changes NetworkPolicies as netatlas may. On EKS that is whoever may create or update the cluster's access entries ([EKS](eks.md#access-in-each-cluster)). On any cluster, it is also whoever may create a group of that name in an identity provider the cluster trusts without a group prefix: through OIDC, structured authentication, a webhook or an authenticating proxy, and on EKS an associated OIDC identity provider. Otherwise, only someone with cluster-admin-level control of the cluster's authentication can put anyone in it.
-- Whatever logs in with this role, with a token of netatlas's account or through IAM, can read the secrets a pod spec or one of Kubescape's container profiles may hold, though it reads no Secret: [Keeping netatlas's tokens safe](clusters.md#keeping-netatlass-tokens-safe) says what to do, with the tokens' other risks.
+- Whatever logs in with this role, with a token of netatlas's account or through IAM, can read the secrets a pod spec, one of Kubescape's container profiles or a log in Kubescape's namespace may hold, though it reads no Secret: [Keeping netatlas's tokens safe](clusters.md#keeping-netatlass-tokens-safe) says what to do, with the tokens' other risks.
 - With `access.writer`, a token of netatlas's account can create and update NetworkPolicies in every namespace of the cluster, `kube-system` included. netatlas's own Apply never writes in the namespaces of `apply.refusedNamespaces`, but that is netatlas's check, not a limit of the role.

@@ -32,14 +32,15 @@ import {
   vsDestination,
   vsRoute,
   wayIn,
+  wayInLine,
   waysIn as waysOf,
   workloadPod,
 } from './fixtures/exposure';
 import { aliasOf } from './fixtures/exposure-gateway-cases';
-import { STOREFRONT_AT_NODE_PORTS } from './fixtures/way-in-lines';
+import { STOREFRONT_AT_NODE_PORTS, STOREFRONT_HTTP_AT, STOREFRONT_TCP_AT } from './fixtures/way-in-lines';
 import { CILIUM } from './fixtures/cilium';
 import { DEV, EDGE } from './fixtures/clusters';
-import { istioShop } from './fixtures/exposure-istio-cases';
+import { istioShop, storefrontAtNodePorts, storefrontBesideUncarriedTcp, storefrontOnTwoCarriedTcpServers, storefrontOnTwoTcpServers, TCP_TO_CART } from './fixtures/exposure-istio-cases';
 import { initResources, meshResources, trafficResources } from './fixtures/observed';
 import { OUTBOUND } from './fixtures/outbound';
 import { AMBIENT_SHOP, POSTGRES_THROUGH_SHOP, SHOP, WAYPOINT_FOR_ALL, WAYPOINT_SHOP, WAYPOINT_UNSEEN, WITH_ISTIOD } from './fixtures/shop';
@@ -362,8 +363,8 @@ describe('the lines of one workload', () => {
   it('one for the host and path that leads to it, and one with no host for a way that leads to it by its address only', () => {
     const w = waysOf([STOREFRONT_INGRESS, INVOICES_ROUTE]);
     expect([linesTo(w, CART), linesTo(w, 'billing/Deployment/invoicer')]).toStrictEqual([
-      [{ host: 'shop.example.com/cart', way: STOREFRONT_INGRESS, sure: true }],
-      [{ host: null, way: INVOICES_ROUTE, sure: false }],
+      [wayInLine('shop.example.com/cart', STOREFRONT_INGRESS, true)],
+      [wayInLine(null, INVOICES_ROUTE, false)],
     ]);
   });
 
@@ -433,26 +434,27 @@ describe('the lines of one workload', () => {
   });
 
   it.each<[string, WayInLine, string]>([
-    ['a host and path', { host: 'shop.example.com/cart', way: STOREFRONT_INGRESS, sure: true }, 'shop.example.com/cart'],
-    ['no host: the first address of its way', { host: null, way: INVOICES_ROUTE, sure: false }, '198.51.100.24, public address'],
-    ['no host and no address: its way', { host: null, way: wayIn({ kind: 'host-network', id: 'host-network/shop/Deployment/web', namespace: 'shop', object: 'Pod shop / web' }), sure: true }, 'Pod shop / web'],
-    // The gateway's load balancer has no address yet, but its node ports take requests today: the line reads the first
-    // of them, not the waiting line before it.
+    ['a host and path', wayInLine('shop.example.com/cart', STOREFRONT_INGRESS, true), 'shop.example.com/cart'],
+    ['no host: the first address of its way', wayInLine(null, INVOICES_ROUTE, false), '198.51.100.24, public address'],
+    ['no host and no address: its way', wayInLine(null, wayIn({ kind: 'host-network', id: 'host-network/shop/Deployment/web', namespace: 'shop', object: 'Pod shop / web' }), true), 'Pod shop / web'],
+    // The gateway's load balancer has no address yet, but the node port that carries the tcp route's port takes requests
+    // today: the line reads that node port, not the waiting line before it, and not the node port of the HTTP server,
+    // which its way lists first.
     [
-      'no host, on a way whose first address line is not there yet: its first address line that is there',
-      { host: null, way: STOREFRONT_AT_NODE_PORTS, sure: true },
-      "every node's address, port 30080, through Service istio-ingress / istio-ingressgateway",
+      'no host, whose first address line is not there yet: its own first address line that is there',
+      wayInLine(null, STOREFRONT_AT_NODE_PORTS, true, STOREFRONT_TCP_AT),
+      "every node's address, port 30432, through Service istio-ingress / istio-ingressgateway",
     ],
     [
       'no host, on a way none of whose address lines is there yet: its first address line',
-      {
-        host: null,
-        way: wayIn(
+      wayInLine(
+        null,
+        wayIn(
           { kind: 'istio-route', id: 'istio-route/shop/tcp/istio-ingress/public', namespace: 'shop', object: 'VirtualService shop / tcp on Gateway istio-ingress / public' },
           { address: ['no address yet, through Service istio-ingress / east', 'no address yet, through Service istio-ingress / west'] },
         ),
-        sure: true,
-      },
+        true,
+      ),
       'no address yet, through Service istio-ingress / east',
     ],
   ])('the words of a line with %s', (_case, line, expected) => {
@@ -464,7 +466,7 @@ describe('the lines of one workload', () => {
     const loadBalancer = wayIn(name('load-balancer', 'load-balancer/shop/web'), { address: ['10.0.0.7, private address'] });
     const nodePort = wayIn(name('node-port', 'node-port/shop/web'), { address: ["every node's address, port 31443"] });
     const waiting = wayIn(name('ingress', 'ingress/shop/storefront'), { address: ['no address yet'] });
-    const line = (host: string | null, way: WayIn, sure: boolean): WayInLine => ({ host, way, sure });
+    const line = wayInLine;
 
     it.each<[string, readonly WayInLine[], string | null]>([
       ['a host it is not sure of, then a load balancer', [line('shop.example.com/', STOREFRONT_INGRESS, false), line(null, loadBalancer, true)], '10.0.0.7, private address'],
@@ -501,11 +503,58 @@ describe('the lines of one workload', () => {
         'shop.example.com/ and 1 more',
       ],
       // The gateway's load balancer has no address yet, its node ports do take requests: the way is not waiting.
-      ['a host line of a way reached at its node ports while its load balancer has no address yet, then a load balancer: the host line', [line('shop.example.com/', STOREFRONT_AT_NODE_PORTS, true), line(null, loadBalancer, true)], 'shop.example.com/ and 1 more'],
-      ['a line with no host of that way alone: its first address line that is there', [line(null, STOREFRONT_AT_NODE_PORTS, true)], "every node's address, port 30080, through Service istio-ingress / istio-ingressgateway"],
+      [
+        'a host line of a way reached at its node ports while its load balancer has no address yet, then a load balancer: the host line',
+        [line('shop.example.com/', STOREFRONT_AT_NODE_PORTS, true, STOREFRONT_HTTP_AT), line(null, loadBalancer, true)],
+        'shop.example.com/ and 1 more',
+      ],
+      [
+        'a line with no host of that way alone: its own first address line that is there',
+        [line(null, STOREFRONT_AT_NODE_PORTS, true, STOREFRONT_TCP_AT)],
+        "every node's address, port 30432, through Service istio-ingress / istio-ingressgateway",
+      ],
+      // Whether a line waits for its address is read from the line's own address lines: this host line is on a server
+      // only the load balancer with no address yet carries, though a node port carries another server of its way.
+      [
+        'a host line whose own address lines are not there yet, on a way reached at a node port, then a load balancer: the load balancer',
+        [
+          line('shop.example.com/', STOREFRONT_AT_NODE_PORTS, true, { address: ['no address yet, through Service istio-ingress / istio-ingressgateway'], ports: ['HTTP 80'] }),
+          line(null, loadBalancer, true),
+        ],
+        '10.0.0.7, private address and 1 more',
+      ],
     ])('%s', (_case, lines, expected) => {
       expect(firstReachText(lines)).toBe(expected);
     });
+  });
+
+  // The storefront's http route and tcp route are on two servers of one gateway, reached at their own node ports while
+  // the load balancer has no address yet: cart, reached by the tcp route alone, is first reached at the node port of the
+  // TCP server, never the HTTP server's.
+  it("names a workload reached by a tcp route alone at the node port of the route's own server", () => {
+    const r = storefrontAtNodePorts({ http: [vsRoute([vsDestination('frontend')])], tcp: [TCP_TO_CART] });
+    expect(firstReachText(linesTo(waysIn(r, DOMAIN), CART))).toBe("every node's address, port 30432, through Service istio-ingress / istio-ingressgateway");
+  });
+
+  // Two tcp routes on two servers that node ports 30432 and 30379 both carry: checkout, behind the tcp route on 6379, is
+  // first reached at that server's node port, never at the other's, with an http route beside them or not.
+  it.each<[string, ClusterResources]>([
+    ['with tcp routes alone', storefrontOnTwoCarriedTcpServers()],
+    ['beside an http route', storefrontOnTwoCarriedTcpServers([vsRoute([vsDestination('frontend')])])],
+  ])("names the workload of one of two carried tcp servers at the node port of its own server, %s", (_case, r) => {
+    expect(firstReachText(linesTo(waysIn(r, DOMAIN), 'shop/Deployment/checkout'))).toBe("every node's address, port 30379, through Service istio-ingress / istio-ingressgateway");
+  });
+
+  // The gateway's load balancer carries port 80 alone, so nothing outside reaches the TCP server on 5432 that the tcp
+  // route to cart is on: cart is reached by no line, and no first reach names it.
+  it('names no first reach for a workload reached only by a tcp route on a port nothing outside carries', () => {
+    expect(firstReachText(linesTo(waysIn(storefrontBesideUncarriedTcp(), DOMAIN), CART))).toBe(null);
+  });
+
+  // A way of tcp routes alone: the load balancer carries 5432 and not 6379, so checkout, behind the tcp route on 6379,
+  // is reached by no line.
+  it('names no first reach for the workload of a tcp route on a port nothing outside carries, beside one on a carried port', () => {
+    expect(firstReachText(linesTo(waysIn(storefrontOnTwoTcpServers(), DOMAIN), 'shop/Deployment/checkout'))).toBe(null);
   });
 
   // A Service and a pod name no host or path, so no way of theirs has an entry for one.

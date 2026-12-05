@@ -125,7 +125,9 @@ export function waysInText(c: WaysInCount): string {
  * Each workload's lines, the host lines in name order (ties by the way's id, so the order never rests on the cluster's
  * lists), then the lines with no host in the page's order of ways. A way's host lines say which workloads each leads
  * to; its parts that write no host line reach `behindWithoutHost` where it says so, and otherwise a workload behind
- * the way that no host line names is reached through the way's address alone.
+ * the way that no host line names is reached through the way's address alone. A host line is at its own address and
+ * ports; a line with no host at those of the parts that write none and lead to its workload, where the way gives
+ * them, else at the way's.
  */
 function lineIndexOf(w: WaysIn): ReadonlyMap<string, readonly WayInLine[]> {
   const hosted = new Map<string, WayInLine[]>();
@@ -137,13 +139,16 @@ function lineIndexOf(w: WaysIn): ReadonlyMap<string, readonly WayInLine[]> {
   };
   for (const way of opened(w)) {
     const named = new Set<string>();
-    for (const { host, behind } of way.hostsBehind) {
+    for (const { host, behind, address, ports } of way.hostsBehind) {
       for (const b of behind) {
-        add(hosted, b.id, { host, way, sure: b.sure });
+        add(hosted, b.id, { host, way, sure: b.sure, address, ports });
         named.add(b.id);
       }
     }
-    for (const b of way.behindWithoutHost ?? way.behind.filter((x) => !named.has(x.id))) add(bare, b.id, { host: null, way, sure: b.sure });
+    for (const b of way.behindWithoutHost ?? way.behind.filter((x) => !named.has(x.id))) {
+      const { address, ports } = way.byAddressOf?.[b.id] ?? way.byAddress ?? way;
+      add(bare, b.id, { host: null, way, sure: b.sure, address, ports });
+    }
   }
   const index = new Map<string, readonly WayInLine[]>();
   for (const id of new Set([...hosted.keys(), ...bare.keys()])) {
@@ -170,23 +175,19 @@ export function linesTo(w: WaysIn, workloadId: string): readonly WayInLine[] {
 }
 
 /**
- * A line's words: its host and path; with no host, its way's first address line that is there, else its first address
- * line, or the way itself where it has none. netatlas does not tell which address line a part of the way is reached at,
- * so the first one there stands for the way.
+ * A line's words: its host and path; with no host, its first address line that is there, else its first address line,
+ * or the way itself where it has none. Several address lines can carry the line, and the first one there stands for
+ * them.
  */
-export const lineText = (line: WayInLine): string => {
-  const { address, object } = line.way;
-  return line.host ?? firstAddressThere(address) ?? address[0] ?? object;
-};
+export const lineText = (line: WayInLine): string => line.host ?? firstAddressThere(line.address) ?? line.address[0] ?? line.way.object;
 
 /**
- * The first line a workload is reached by, and how many other sure lines it was given: a host and path whose way is not
- * waiting for its address, then a line with no host whose way is not waiting, then the first sure line; none where
- * netatlas is sure of no line.
+ * The first line a workload is reached by, and how many other sure lines it was given: a host and path not waiting for
+ * its address, then a line with no host not waiting, then the first sure line; none where netatlas is sure of no line.
  */
 export function firstReachText(lines: readonly WayInLine[]): string | null {
   const sure = lines.filter((l) => l.sure);
-  const reachable = (l: WayInLine): boolean => !waitingForAddress(l.way.address);
+  const reachable = (l: WayInLine): boolean => !waitingForAddress(l.address);
   const first = sure.find((l) => l.host !== null && reachable(l)) ?? sure.find((l) => l.host === null && reachable(l)) ?? sure[0];
   if (!first) return null;
   return sure.length > 1 ? `${lineText(first)} and ${sure.length - 1} more` : lineText(first);

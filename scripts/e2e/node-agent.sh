@@ -3,8 +3,9 @@
 # netatlas's chart in reader mode, and runs the tests of test/node-agent/ against what Kubescape records. CI's node-agent
 # job runs it; the kind battery cannot, because the agent needs fanotify's permission events from the node's kernel,
 # which Docker Desktop's kernel lacks. The one argument names the folder where the tests save the profiles of a meshed
-# pod and of an init container, and the vulnerability summary of starter's fortio with the loaded list it names, which
-# the job uploads from a public repository: nothing else is written there, and the tests count the files they write.
+# pod and of an init container, the vulnerability summary of starter's fortio with the loaded list it names, and the
+# alert lines the node agent wrote, which the job uploads from a public repository: nothing else is written there, and
+# the tests count the files they write.
 # What Kubescape saw, the profile table and the summaries among it, is printed by scripts/e2e/node-agent-report.sh,
 # which the job runs after this script on every result, so a run that stops at a wait shows it too.
 #
@@ -28,11 +29,12 @@ source scripts/e2e/images.sh
 PROFILES=containerprofiles.spdx.softwarecomposition.kubescape.io
 # The profiles the wait asks for: one for each container of each workload's ReplicaSet that runs when the agent starts,
 # counted in e2e/node-agent/workloads.yaml. traffic: client's 4, server's 1, late's 1; shop: recommender's 1; mesh:
-# client's 4, server's 1; init: starter's app and fortio, 2 (its init container has ended by then). 14. Istio's
+# client's 4, server's 1; init: starter's app and fortio, 2 (its init container has ended by then); alerts: shell's 1.
+# 15. Istio's
 # containers, which that file does not write, and starter's three after its restart, which start after the agent, are
 # left out: whether the agent records them is what the job reads, and the wait still requires every profile it finds to
 # have ended.
-AT_LEAST=14
+AT_LEAST=15
 
 source scripts/e2e/fanotify-check.sh
 if [ -n "$(ls -A "$RECORDS" 2>/dev/null)" ]; then
@@ -84,7 +86,7 @@ bash scripts/e2e/istio.sh kind-netatlas-agent
 # second ReplicaSet, and with it a second profile of each container.
 sed -e "s|FORTIO_IMAGE|$FORTIO_IMAGE|g" -e "s|BUSYBOX_IMAGE|$BUSYBOX_IMAGE|g" -e "s/OUTSIDE_IP/$OUTSIDE_IP/g" e2e/node-agent/workloads.yaml |
   kubectl --context kind-netatlas-agent apply -f -
-for namespace in shop traffic mesh init; do
+for namespace in shop traffic mesh init alerts; do
   kubectl --context kind-netatlas-agent wait deployment --all --namespace "$namespace" --for=condition=Available --timeout=300s
 done
 
@@ -200,13 +202,13 @@ for restart in $(seq "$RESTARTS"); do
   echo "node-agent.sh: restart $restart of at most $RESTARTS: no profile of starter's $missing in ReplicaSet $hash after 150 seconds, so starter starts again"
 done
 
-# The profiles of the four namespaces, and those that have not ended: a profile ends completed, when its learning time is
+# The profiles of the five namespaces, and those that have not ended: a profile ends completed, when its learning time is
 # over or its container stopped with 0, or as incomplete, failed or too-large. While a profile learns, each save is also
 # written as a short-lived copy that carries kubescape.io/report-series-id, which storage folds into the profile and
 # deletes; the tests require that none is left.
 profiles_state() {
   kubectl --context kind-netatlas-agent get "$PROFILES" --all-namespaces -o json |
-    jq -c '[.items[] | select(.metadata.namespace | IN("traffic", "shop", "mesh", "init"))
+    jq -c '[.items[] | select(.metadata.namespace | IN("traffic", "shop", "mesh", "init", "alerts"))
         | {name: "\(.metadata.namespace)/\(.metadata.name)", status: (.metadata.annotations["kubescape.io/status"] // ""),
            copy: (.metadata.annotations["kubescape.io/report-series-id"] != null)}]
       | {profiles: (map(select(.copy | not)) | length),
@@ -331,5 +333,10 @@ while true; do
   fi
   sleep 30
 done
+
+# shell's profile has ended (the wait above), so cp is a process the node agent did not learn, which R0001 reports.
+# Once: the rule's cooldown sends one alert per container. Run last, right before the tests, so the alert is among the
+# node agent's newest lines when test/node-agent/alerts.test.ts first reads the log, which takes the last 1000 lines.
+kubectl --context kind-netatlas-agent -n alerts exec deploy/shell -- cp /bin/busybox /dev/shm/echo
 
 OUTSIDE_IP="$OUTSIDE_IP" RECORDS="$RECORDS" npm run test:node-agent

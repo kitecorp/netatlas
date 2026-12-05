@@ -1,5 +1,5 @@
 {{- if ne .Values.mode "access" }}
-# What the server reads: the registry, its settings, and the three rules files, which the setup of a cluster added on
+# What the server reads: the registry, its settings, and the four rules files, which the setup of a cluster added on
 # the page grants there and whose hash each cluster's record keeps.
 apiVersion: v1
 kind: ConfigMap
@@ -18,4 +18,6 @@ data:
     {{- .Files.Get "files/writer-rules.yaml" | trimSuffix "\n" | nindent 4 }}
   renew-rules.yaml: |
     {{- .Files.Get "files/renew-rules.yaml" | trimSuffix "\n" | nindent 4 }}
+  log-rules.yaml: |
+    {{- .Files.Get "files/log-rules.yaml" | trimSuffix "\n" | nindent 4 }}
 {{- end }}

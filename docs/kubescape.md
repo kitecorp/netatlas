@@ -1,6 +1,6 @@
 # Kubescape with netatlas's chart
 
-netatlas's chart can install Kubescape in the same release. Kubescape then scans each workload's images and configuration, and the [Findings](findings.md) view reads its results. Its node agent records the connections each container makes, which netatlas shows ([Connections](connections.md)), and Kubescape builds a NetworkPolicy for each workload from them ([Suggested policies](suggested-policies.md)). Kubescape is off by default, and the value `kubescape-operator.enabled` turns it on, in every mode of the chart: with netatlas in writer or viewer mode, or with the read access in access mode.
+netatlas's chart can install Kubescape in the same release. Kubescape then scans each workload's images and configuration, and the [Findings](findings.md) view reads its results. Its node agent records the connections each container makes, which netatlas shows ([Connections](connections.md)), and Kubescape builds a NetworkPolicy for each workload from them ([Suggested policies](suggested-policies.md)). With its runtime detection on, which is off by default, the node agent also raises alerts, which netatlas reads from its log ([Alerts](alerts.md)). Kubescape is off by default, and the value `kubescape-operator.enabled` turns it on, in every mode of the chart: with netatlas in writer or viewer mode, or with the read access in access mode.
 
 A cluster that keeps a Kubescape installed with Kubescape's own chart keeps it: [A Kubescape you installed yourself](#a-kubescape-you-installed-yourself).
 
@@ -118,7 +118,9 @@ Kubescape's values sit under `kubescape-operator` in netatlas's values, with the
 | `capabilities.admissionController` | `disable` | No admission webhook: Kubernetes would send it every pod change, every `exec` and every role change, and netatlas reads nothing from it. |
 | `capabilities.seccompProfileService` | `disable` | Kubescape writes no seccomp profiles, which netatlas does not read, so the node agent does less. |
 | `capabilities.nodeProfileService` and `capabilities.networkEventsStreaming` | `disable` | Both feed Kubescape's hosted service. Without a server, Kubescape's chart turns them off anyway and prints a warning for each; off here, nothing warns. |
-| `capabilities.httpDetection` | `disable` | It runs only with runtime detection, which is off. |
+| `capabilities.httpDetection` | `disable` | It runs only with runtime detection, which is off. It stays off in netatlas's chart also where you turn runtime detection on ([Alerts](alerts.md#turn-runtime-detection-on)), because netatlas does not read what it would add. |
+
+netatlas's chart leaves `capabilities.runtimeDetection` at Kubescape's default, `disable`, and `alertCRD.installDefault` at Kubescape's default, `false`, so Kubescape raises no alert and installs no rule binding until you set both. [Turn runtime detection on](alerts.md#turn-runtime-detection-on) says how.
 
 ## What the node agent needs from each node
 
@@ -139,6 +141,8 @@ Its kernel needs fanotify permission events (`CONFIG_FANOTIFY_ACCESS_PERMISSIONS
 
 The node agent runs on every node. It requests 100m CPU and 180Mi of memory, and is limited to 500m and 1400Mi. Kubescape's storage runs once per cluster: it requests 100m and 400Mi, is limited to 1500m and 1500Mi, and keeps a volume of 5Gi.
 
+Runtime detection, which is off, adds the node agent's evaluation of its rules when you turn it on. netatlas has not measured what that costs, so this page gives no figure.
+
 Measured once, in a trial on one node with small example containers: the node agent used 113 to 151 MiB and 10 to 22m CPU on average while it learned, and storage used 41 to 50 MiB. The node agent's image is 94.5 MB, and storage's 161 MB.
 
 ## Turn Kubescape on
@@ -146,7 +150,7 @@ Measured once, in a trial on one node with small example containers: the node ag
 In the cluster netatlas runs in, add `--set kubescape-operator.enabled=true` to the command of [Install](install.md). One install then gives netatlas and Kubescape:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.11.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --namespace netatlas --create-namespace --set kubescape-operator.enabled=true
 ```
 
 Kubescape's accounts can then read every Secret of that cluster, the tokens netatlas holds among them, unless you also set `kubescape-operator.global.enableClusterWideSecretAccess=false`. [Kubescape and Secrets](#kubescape-and-secrets) says what that takes away and what it costs.
@@ -154,21 +158,21 @@ Kubescape's accounts can then read every Secret of that cluster, the tokens neta
 In a cluster netatlas reads, add it to the command of [Access mode](access-mode.md):
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.11.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set kubescape-operator.enabled=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set kubescape-operator.enabled=true
 ```
 
 Helm installs a chart's CRDs only on its first install, so to turn Kubescape on in a release that exists, apply Kubescape's CRDs first, then upgrade the release in its namespace:
 
 ```sh
-kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/deploy/kubescape-crds.yaml
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.11.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.enabled=true
+kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/deploy/kubescape-crds.yaml
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.enabled=true
 ```
 
 ### When the chart refuses
 
 With Kubescape on, the chart checks that Kubescape's CRDs are in the cluster, and fails when one is missing. In a cluster that holds none of them, the message is:
 
-`Kubescape's CRDs are missing (clustersecurityexceptions.kubescape.io, operatorcommands.kubescape.io, rules.kubescape.io, runtimerulealertbindings.kubescape.io, securityexceptions.kubescape.io, servicesscanresults.kubescape.io). Helm installs a chart's CRDs only on its first install: apply them first with kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/deploy/kubescape-crds.yaml`
+`Kubescape's CRDs are missing (clustersecurityexceptions.kubescape.io, operatorcommands.kubescape.io, rules.kubescape.io, runtimerulealertbindings.kubescape.io, securityexceptions.kubescape.io, servicesscanresults.kubescape.io). Helm installs a chart's CRDs only on its first install: apply them first with kubectl apply -f https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/deploy/kubescape-crds.yaml`
 
 You meet it when an upgrade turns Kubescape on before the CRDs are applied: apply them, then upgrade again. You also meet it when you preview a first install with `helm install --dry-run=server`, because a dry run installs no CRD: apply the CRDs first, or preview with `--dry-run=client`, which reads nothing from the cluster and skips the check.
 
@@ -192,7 +196,7 @@ Deleting the namespace removes Kubescape's results and records with it. Kubescap
 Turn Kubescape off with an upgrade:
 
 ```sh
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.11.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.enabled=false
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.enabled=false
 ```
 
 That, or `helm uninstall` of the release, deletes Kubescape's objects and the namespace `kubescape`, with everything Kubescape kept there: its results and its records. Kubescape's six CRDs stay, because Helm never deletes a CRD it installed as one, and so does any resource made of them, such as a security exception. The eleven CRDs rendered as ordinary objects go with the release.

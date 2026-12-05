@@ -258,6 +258,23 @@ a path would never be one of them.
 {{- end -}}
 
 {{- /*
+The log Role is made in Kubescape's namespace and the server reads the node agent's log there, so the value must be a
+namespace name, in every mode and whether the Role is made or not: with no name the log grant would be cluster-wide, and
+a name that is no namespace's fails the install halfway. The pattern of apply.refusedNamespaces. Written as mode is, so
+a number or null prints as it was given.
+*/ -}}
+{{- $ksNamespace := $kubescape.ksNamespace -}}
+{{- if not (and (kindIs "string" $ksNamespace) (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $ksNamespace)) -}}
+{{- fail (printf "kubescape-operator.ksNamespace %q is not a namespace name" (ternary "" (toString $ksNamespace) (kindIs "invalid" $ksNamespace))) -}}
+{{- end -}}
+
+{{- /*
+alerts.logRole is checked where the log Role is decided, and asked here too, so a wrong word is refused in every mode
+and with every login, also where no template renders the Role.
+*/ -}}
+{{- $_ := include "netatlas.logRole" . -}}
+
+{{- /*
 Helm installs a chart's CRDs only on its first install, so an upgrade that turns Kubescape on in a release that exists
 installs none of them. lookup answers empty for an object that is not there, and for every object under a render that
 has no cluster (helm template, a client-side dry run), so the check acts only when the Namespace kube-system answers.

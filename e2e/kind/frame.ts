@@ -17,8 +17,28 @@ export const SHORT = { width: 1008, height: 457 };
  */
 export const dropdownSummary = (within: Page | Locator, words: RegExp): Locator => within.locator('summary').filter({ hasText: words });
 
-/** The button that folds the views column away and brings it back. Its name stays `Menu` in both states. */
+/**
+ * The button that folds the views column away and brings it back on a window 784 px wide or wider. Its name stays
+ * `Menu` in both states.
+ */
 export const menuButton = (page: Page) => page.getByRole('button', { name: 'Menu', exact: true });
+
+/**
+ * The phone's Menu: the summary of the disclosure that opens the list of pages under the bar, found by its words as
+ * `dataSourcesSummary` finds its summary, since a summary has no role a search by role finds. It opens the list with no
+ * script, so a page whose scripts fail to load can still be left by its menu.
+ */
+export const phoneMenu = (page: Page) => viewsColumn(page).locator('summary').filter({ hasText: /^\s*Menu\s*$/ });
+
+/**
+ * The cluster picker's summary, found as the views column's summary that is not the phone's Menu. The column holds
+ * those two, and the Menu stays in the page when a wide window does not draw it. It is not found by the words it shows,
+ * since a row that reads those words, as the cluster's name changes, would then find nothing.
+ */
+export const clusterPickerSummary = (page: Page) => viewsColumn(page).locator('summary').filter({ hasNotText: /^\s*Menu\s*$/ });
+
+/** The disclosure around the phone's Menu, whose `open` says whether the list of pages shows. */
+export const phoneMenuOpen = (page: Page) => phoneMenu(page).locator('xpath=ancestor::details[1]');
 
 /** The summary of the cluster picker: its text is only a cluster's name, or an icon on a phone, so it is found by its name. */
 export const clusterSummary = (page: Page, cluster: string) => viewsColumn(page).getByLabel(`Cluster: ${cluster}`, { exact: true });

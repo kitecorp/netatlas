@@ -232,6 +232,11 @@ jobs:
       - run: bash scripts/e2e/wait-traffic.sh
       - run: npm run e2e:kind
         id: journeys
+      # Journey 99 stopped atlas-b's node, so this run starts it again, and its pods with it, and fails when a pod of the
+      # shop does not get ready under the shop's policies. It runs whenever the journeys ran, green or red, as the
+      # releases below do, so a red journey does not hide a pod that cannot start again.
+      - run: bash scripts/e2e/up.sh
+        if: ${{ !cancelled() && (steps.journeys.outcome == 'success' || steps.journeys.outcome == 'failure') }}
       # A second release, installed in atlas-a with no password given and then upgraded, as a person would
       # (test/kind-login). It reads atlas-a alone, so journey 99 stopping atlas-b's node does not touch it. It runs
       # whenever the journeys ran, green or red: its release and namespace are its own, so a red journey does not hide a

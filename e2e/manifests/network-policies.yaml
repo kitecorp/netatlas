@@ -1,5 +1,11 @@
 # The example shop's five NetworkPolicies (src/model/fixtures/shop.ts). Every egress side also
 # reaches kube-dns.
+#
+# frontend-allow, cart-allow and api-allow also let their pods reach istiod on 15012: shop and payments
+# carry istio-injection=enabled in atlas-b, and a sidecar gets its certificate and its configuration
+# from istiod on that port, so a pod that starts under these policies without the rule stays in Init.
+# atlas-a has no istiod, so the rule selects nothing there. It is the one rule the fixture leaves out,
+# because the fixture models the shop's own calls.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -62,6 +68,13 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: istio-system }
+          podSelector:
+            matchLabels: { app: istiod }
+      ports:
+        - { protocol: TCP, port: 15012 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -94,6 +107,13 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: istio-system }
+          podSelector:
+            matchLabels: { app: istiod }
+      ports:
+        - { protocol: TCP, port: 15012 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -126,6 +146,13 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: istio-system }
+          podSelector:
+            matchLabels: { app: istiod }
+      ports:
+        - { protocol: TCP, port: 15012 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

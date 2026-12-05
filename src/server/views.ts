@@ -64,6 +64,18 @@ export interface GrantHint {
   readonly link?: { readonly text: string; readonly href: string };
 }
 
+/** The words that ask to upgrade an access release of the chart in `c`, which every access release hint starts with. */
+const upgradeAccessRelease = (c: ClusterConfig): string => `If you installed netatlas's chart in access mode in ${c.name}, upgrade it`;
+
+/** The upgrade of an access release of the chart in `c`, to the version running, keeping the values it was installed with. */
+function accessReleaseHint(c: ClusterConfig): GrantHint {
+  return {
+    login: 'token',
+    text: `${upgradeAccessRelease(c)}:`,
+    command: `helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version ${packageJson.version} --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values`,
+  };
+}
+
 /**
  * How to give netatlas the read rules for Kubescape's kinds again, for each way its access to `c` can have
  * been given: the three rules of reader-rules.yaml that grant each of Kubescape's kinds only the verbs netatlas
@@ -83,18 +95,17 @@ export interface GrantHint {
  * is that of the release running, whose version the release check holds package.json to: a fixed version would
  * one day be an older one. The chart is upgraded with --reset-then-reuse-values, because Helm's flag that only
  * reuses the values keeps the previous chart's defaults too, so a value the new chart adds would be missing and
- * one it changes would keep its old default. netatlas set its own access up in a cluster added on the page, so no
- * command of the chart gives that access again: setting the cluster up again on the page does, and it gets no hint.
+ * one it changes would keep its old default. A cluster added on the page gets its access from netatlas's setup there,
+ * or, where an access release was installed before it, from that release, since the setup then makes nothing; the
+ * registry does not say which. Here it gets no hint: what its pages offer is to set it up again. The Alerts page adds the
+ * release's upgrade for it (alertsGrantHint), because there the release grants the node agent's log, and setting the
+ * cluster up again does not.
  */
 export function grantHint(c: ClusterConfig, mode: 'writer' | 'viewer'): readonly GrantHint[] {
   if (c.login.type === 'added') return [];
   const version = packageJson.version;
-  const upgrade = `If you installed netatlas's chart in access mode in ${c.name}, upgrade it`;
-  const token: GrantHint = {
-    login: 'token',
-    text: `${upgrade}:`,
-    command: `helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version ${version} --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values`,
-  };
+  const upgrade = upgradeAccessRelease(c);
+  const token = accessReleaseHint(c);
   const writer = mode === 'writer' ? ' --set access.writer=true' : '';
   const hints: Readonly<Record<Exclude<LoginType, 'added'>, readonly GrantHint[]>> = {
     token: [
@@ -120,4 +131,14 @@ export function grantHint(c: ClusterConfig, mode: 'writer' | 'viewer'): readonly
     ],
   };
   return c.login.type === 'token' ? hints.token : [...hints[c.login.type], token];
+}
+
+/**
+ * The hints of the Alerts page and a workload's Alerts tab where the role refuses the node agent's log: grantHint's, and
+ * for a cluster added on the page the access release's upgrade. Such a cluster beside an access release gets the log
+ * Role from that release, and setting it up again makes nothing there, so the page names both ways: its offer to set the
+ * cluster up again, then this hint.
+ */
+export function alertsGrantHint(c: ClusterConfig, mode: 'writer' | 'viewer'): readonly GrantHint[] {
+  return c.login.type === 'added' ? [accessReleaseHint(c)] : grantHint(c, mode);
 }

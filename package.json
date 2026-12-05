@@ -1,6 +1,6 @@
 {
   "name": "netatlas",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "private": true,
   "description": "See the network policies of several Kubernetes clusters from one place.",
   "license": "Apache-2.0",

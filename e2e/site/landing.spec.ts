@@ -52,6 +52,7 @@ const docs = [
     line: 'the page of what leaves a cluster: each destination, the workloads that may call it and the ones that do.',
   },
   { path: '/docs/findings.html', name: 'Findings', line: "Kubescape's results per workload, installing Kubescape for netatlas, and what each state means." },
+  { path: '/docs/alerts.html', name: 'Alerts', line: "what Kubescape's node agent detected, read from its log." },
   { path: '/docs/kubescape.html', name: 'Kubescape', line: "installing Kubescape with netatlas's chart, and what its node agent needs from each node." },
   { path: '/docs/connections.html', name: 'Connections', line: 'the calls Kubescape saw, on the Policy map, in the panel and in Outbound, and what it cannot see.' },
   { path: '/docs/suggested-policies.html', name: 'Suggested policies', line: "Kubescape's suggested NetworkPolicy per workload, what it would change, and creating it." },

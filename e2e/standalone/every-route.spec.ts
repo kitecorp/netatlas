@@ -13,6 +13,8 @@ const APP = join(__dirname, '../../src/app');
 
 /** Each page under src/app with the address this file asks for. A page added later fails the first test until it is listed. */
 const PAGES: readonly (readonly [file: string, path: string])[] = [
+  ['alerts/[cluster]/page.tsx', '/alerts/no-such-cluster'],
+  ['alerts/page.tsx', '/alerts'],
   ['clusters/add/page.tsx', '/clusters/add'],
   ['exposure/[cluster]/page.tsx', '/exposure/no-such-cluster'],
   ['exposure/page.tsx', '/exposure'],
@@ -32,6 +34,7 @@ const PAGES: readonly (readonly [file: string, path: string])[] = [
   ['policies/page.tsx', '/policies'],
   ['traffic/[cluster]/page.tsx', '/traffic/no-such-cluster'],
   ['traffic/page.tsx', '/traffic'],
+  ['workloads/[cluster]/[namespace]/[kind]/[name]/alerts/page.tsx', '/workloads/no-such-cluster/default/Deployment/api/alerts'],
   ['workloads/[cluster]/[namespace]/[kind]/[name]/behaviour/page.tsx', '/workloads/no-such-cluster/default/Deployment/api/behaviour'],
   ['workloads/[cluster]/[namespace]/[kind]/[name]/findings/page.tsx', '/workloads/no-such-cluster/default/Deployment/api/findings'],
   ['workloads/[cluster]/[namespace]/[kind]/[name]/page.tsx', '/workloads/no-such-cluster/default/Deployment/api'],

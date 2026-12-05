@@ -221,7 +221,7 @@ it('the snapshot carries the Ingresses, IngressClasses, routes, Istio Gateways a
         name: 'storefront',
         className: 'nginx',
         rules: [{ host: 'shop.example.com', paths: [{ path: '/', pathType: 'Prefix', backend: { service: 'storefront', port: 80 } }] }],
-        tls: false,
+        tlsHosts: null,
         addresses: [],
       },
     ],

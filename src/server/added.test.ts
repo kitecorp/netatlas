@@ -55,6 +55,13 @@ vi.mock('./sources/kubescape', async (importOriginal) => ({
   kubescapeSource: () => ({ label: 'Kubescape', start: () => Promise.resolve(), stop: () => Promise.resolve() }),
 }));
 
+// Each cluster's source of the node agents' alerts, which would list pods and read their logs: it reads nothing, so the
+// rows that count the requests of a cluster count only what they mean to.
+vi.mock('./sources/alerts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./sources/alerts')>()),
+  alertsSource: () => ({ label: 'Alerts', start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+}));
+
 // The API servers, by server address: what netatlas asks with a cluster's KubeConfig goes to the fake at its server,
 // which tells netatlas's token from any other.
 const api = vi.hoisted(() => new Map<string, FakeCluster>());
@@ -267,7 +274,7 @@ const NO_VERSION: readonly [name: string, file: string, json: string][] = [
  */
 const CURRENT_NO_VERSION: readonly [name: string, file: string, json: string][] = [
   ['a record with both times whose version is a sentence', 'atlas-b-current-version-sentence', JSON.stringify({ ...RECORD, version: 'version-under-test, set by hand' })],
-  ['a record with both times whose version holds a line break', 'atlas-b-current-version-break', JSON.stringify({ ...RECORD, version: '0.11.0\nversion-under-test' })],
+  ['a record with both times whose version holds a line break', 'atlas-b-current-version-break', JSON.stringify({ ...RECORD, version: '0.12.0\nversion-under-test' })],
   ['a record with both times whose version is empty', 'atlas-b-current-version-empty', JSON.stringify({ ...RECORD, version: '' })],
   ['a record with both times whose version is two numbers', 'atlas-b-current-version-two', JSON.stringify({ ...RECORD, version: '0.6' })],
 ];

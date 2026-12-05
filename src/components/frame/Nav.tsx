@@ -69,6 +69,8 @@ const ICONS: Record<View, ReactNode> = {
       <path d="M8 5.25 V8.5 M8 10.9 V11" />
     </>
   ),
+  // A bell: what the node agent raised.
+  alerts: <path d="M4 11 V7.25 A4 4 0 0 1 12 7.25 V11 L13.25 12.25 H2.75 Z M6.5 14.25 H9.5" />,
 };
 
 /**

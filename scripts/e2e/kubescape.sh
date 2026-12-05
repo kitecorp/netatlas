@@ -33,8 +33,10 @@ git diff --exit-code -- charts/netatlas/Chart.lock
 kubectl --context kind-atlas-b apply -f deploy/kubescape-crds.yaml
 # A setup of an earlier netatlas may have left objects in atlas-b with the setup's label, such as the writer pair it made
 # beside a release without the writer role, and Helm will not install an object of the same name over one of another
-# owner. A setup now makes nothing beside the release, so these find only what such a run left.
+# owner. A setup now makes nothing beside the release, so these find only what such a run left. The release makes the
+# log Role netatlas-logs in Kubescape's namespace, where a setup without a release may have made one of the same name.
 kubectl --context kind-atlas-b -n netatlas-access delete serviceaccount,role,rolebinding,secret -l app.kubernetes.io/managed-by=netatlas-setup --ignore-not-found
+kubectl --context kind-atlas-b -n kubescape delete role,rolebinding -l app.kubernetes.io/managed-by=netatlas-setup --ignore-not-found
 kubectl --context kind-atlas-b delete clusterrolebinding,clusterrole -l app.kubernetes.io/managed-by=netatlas-setup --ignore-not-found
 # access.writer=true: the journeys' global setup sets atlas-b up in mode writer, and journey 23 applies there with
 # netatlas's own account, which the release's writer role lets it do.

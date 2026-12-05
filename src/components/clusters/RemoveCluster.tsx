@@ -12,8 +12,9 @@ const Removed = createContext<(cluster: string) => void>(() => undefined);
  * What each removal on this page left, above the table, with the commands that remove what netatlas made in that
  * cluster. It holds them above the rows: the row a removal started from goes when the page renders again
  * without the cluster, and the commands must stay. The newest takes the focus, since the button that removed it is gone.
+ * `kubescapeNamespace` is the settings' namespace of Kubescape, where the setup made the log Role the commands remove.
  */
-export function RemovedClusters({ children }: { children: ReactNode }) {
+export function RemovedClusters({ kubescapeNamespace, children }: { kubescapeNamespace: string; children: ReactNode }) {
   const [removed, setRemoved] = useState<readonly string[]>([]);
   const newest = useRef<HTMLDivElement>(null);
   const onRemoved = useCallback((cluster: string) => setRemoved((before) => [cluster, ...before.filter((c) => c !== cluster)]), []);
@@ -25,7 +26,7 @@ export function RemovedClusters({ children }: { children: ReactNode }) {
           <p>netatlas forgot {cluster}. What it made there stays until someone with admin there runs:</p>
           <p>{ownContextSentence(cluster)}</p>
           <pre className="command">
-            <code>{removalCommands().join('\n')}</code>
+            <code>{removalCommands(kubescapeNamespace).join('\n')}</code>
           </pre>
         </div>
       ))}

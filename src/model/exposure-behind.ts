@@ -1,7 +1,7 @@
 // What a Service leads to: the workloads of the pods it sends requests to. netatlas can name them, and say when
 // Kubernetes leaves them out of its endpoints, but never whether a request gets an answer.
 import { compareText, workloadIdOf } from './classes';
-import type { Behind, BehindWorkload, HostBehind } from './exposure-types';
+import type { Behind, BehindWorkload, HostBehind, ReachedAt } from './exposure-types';
 import { forbidden, mayNotReadText, workloadText } from './format';
 import type { ClusterResources, PodInfo, ServiceInfo, WatchedKind } from './types';
 import { podsAtAddress, selects } from './waypoints';
@@ -25,12 +25,24 @@ export function mergeBehind(lists: readonly (readonly BehindWorkload[])[]): Behi
 export type Reached = readonly [line: string, workloads: readonly BehindWorkload[]];
 
 /**
+ * Where each line of a way is reached. A line is on some of the way's servers, listeners or TLS hosts only, and the
+ * order of its ports is the way's, so each kind works it out from the line as a whole, not from one use of it.
+ */
+export type ReachedAtOf = (line: string) => ReachedAt;
+
+/**
  * One entry per line of a way's hosts, in their order. Two uses can write the same line (two listeners or servers, two
  * matches written alike, two paths of an Ingress), and the line then leads to what each of them reaches.
  */
-export function hostsBehindOf(hosts: readonly string[], reached: readonly Reached[]): HostBehind[] {
+export function hostsBehindOf(hosts: readonly string[], reached: readonly Reached[], at: ReachedAtOf): HostBehind[] {
   const byLine = Map.groupBy(reached, ([line]) => line);
-  return hosts.map((host) => ({ host, behind: mergeBehind((byLine.get(host) ?? []).map(([, workloads]) => workloads)) }));
+  return hosts.map((host) => entryOf(host, mergeBehind((byLine.get(host) ?? []).map(([, workloads]) => workloads)), at));
+}
+
+// Only the address and ports are taken: a way's reach can carry more of its cells, which belong to the way alone.
+function entryOf(host: string, behind: readonly BehindWorkload[], at: ReachedAtOf): HostBehind {
+  const { address, ports } = at(host);
+  return { host, behind, address, ports };
 }
 
 /** What a route's match asks that netatlas does not work out, so it cannot tell which requests the match takes. */
@@ -49,7 +61,7 @@ const MATCH_DOUBT_WORDS: Readonly<Record<MatchDoubt, string>> = {
 export const matchDoubtNote = (backend: string, doubt: MatchDoubt): string => `cannot tell which requests reach ${backend}: ${MATCH_DOUBT_WORDS[doubt]}`;
 
 /** Every line leading to the same workloads: where netatlas did not work out which line leads where, or none leads anywhere. */
-export const hostsLeadingTo = (hosts: readonly string[], behind: readonly BehindWorkload[]): HostBehind[] => hosts.map((host) => ({ host, behind }));
+export const hostsLeadingTo = (hosts: readonly string[], behind: readonly BehindWorkload[], at: ReachedAtOf): HostBehind[] => hosts.map((host) => entryOf(host, behind, at));
 
 const nothing = (note: string): Behind => ({ workloads: [], notes: [note], anyWorkload: false });
 

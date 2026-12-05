@@ -5,6 +5,8 @@ import { signIn } from '../sign-in';
 import { restoreCartAllow } from './editor';
 import { deleteExposureObjects } from './exposure-objects';
 import { ATLAS_A, ATLAS_B, kubectl } from './kube';
+import { MESH_EGRESS_NAMESPACE } from './mesh-egress-objects';
+import { deleteStandIn } from './node-agent-stand-in';
 import { adminKubeconfig, atlasBServer, STEP_LINE } from './paste';
 import { deleteUnreadable } from './unreadable';
 
@@ -28,8 +30,8 @@ function kubescapeObjects(kinds: string): number {
   }
 }
 
-/** The namespaces journeys 07, 08 and 16 make in atlas-b for the length of their rows. */
-const JOURNEY_NAMESPACES = ['outbound-block', 'mesh-egress', 'target-ref'];
+/** The namespaces journeys 07, 08 and 16 make in atlas-b for the length of their rows; the demo's walk makes 08's too. */
+const JOURNEY_NAMESPACES = ['outbound-block', MESH_EGRESS_NAMESPACE, 'target-ref'];
 
 /** The label on each object netatlas's setup makes in a cluster added on the page, which its removal commands delete by. */
 export const SETUP_LABEL = 'app.kubernetes.io/managed-by=netatlas-setup';
@@ -244,7 +246,8 @@ async function addAtlasB(config: FullConfig): Promise<void> {
  * atlas-b, which journey 01 would count, with journey 34's IngressClass, journeys 05's and 23's change to cart-allow in atlas-a and 23's in atlas-b,
  * journey 09's Prometheus at zero replicas, journey 10's DENY policy in atlas-b's shop, which journey 01 would count
  * too, journey 15's Kubescape record netatlas cannot read, which journey 11 would see as recommender's
- * vulnerabilities, the NetworkPolicy journey 19 creates in atlas-b's traffic, which would refuse that
+ * vulnerabilities, journey 35's stand-in for the node agent in atlas-b's kubescape, which journey 17 would see as a node
+ * agent that runs, the NetworkPolicy journey 19 creates in atlas-b's traffic, which would refuse that
  * journey's next create and close traffic / client to the journeys after it, and what journey 25 sets up from a
  * paste (forgetAddedClusters), restarting netatlas when a record of journey 25 was left, so the running server forgets
  * that cluster too. Each journey puts back its own when it ends; a run killed inside one cannot.
@@ -272,6 +275,9 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   kubectl(ATLAS_B, '--namespace', 'shop', 'delete', 'authorizationpolicy', 'recommender-deny', '--ignore-not-found');
   kubectl(ATLAS_B, '--namespace', 'traffic', 'delete', 'networkpolicy', 'deployment-client', '--ignore-not-found');
   deleteUnreadable();
+  // Before atlas-b is added below: that setup gives netatlas a new reading of atlas-b, which keeps no alert, and its
+  // first poll must find no stand-in pod to read them from again.
+  deleteStandIn();
   // Read before forgetAddedClusters removes the records: with none of journey 25's left, nothing restarts.
   const leftByJourney25 = recordNames().some((name) => ADDED_CLUSTERS.includes(name));
   forgetAddedClusters();

@@ -35,13 +35,14 @@ export const WAY_IN_CANNOT_TELL_LINE = 'Way in, cannot tell';
 export const allWaysInText = (name: string): string => `All ways in of ${name}`;
 
 /**
- * Under a host line, the way and its first address that is there only, since the note is one line; `no address yet`
- * only where the way is waiting for every address it has, as the map draws no line for it then. A line with no host
- * already shows the address as its text, so its note names only the way; where that text is the way itself, the note
- * would repeat it.
+ * Under a host line, the way and the line's first address that is there only, since the note is one line; `no address
+ * yet` only where the line is waiting for every address it has. A line is at the address of the server, listener or TLS
+ * host it is on, which may differ from its way's. A line with no host already shows the address as its text, so its
+ * note names only the way; where that text is the way itself, the note would repeat it.
  */
 function noteOf(line: WayInLine): string {
-  const { object, address } = line.way;
+  const { address } = line;
+  const { object } = line.way;
   if (line.host === null) return address.length ? `through ${object}` : '';
   if (!address.length) return `through ${object}`;
   return waitingForAddress(address) ? `through ${object}; no address yet` : `through ${object}, at ${firstAddressThere(address)}`;
@@ -55,7 +56,7 @@ function panelLine(line: WayInLine): PanelWayInLine {
     host: line.host !== null,
     note: noteOf(line),
     // Ports beside a line netatlas is not sure of would read as a sure way in; why it cannot tell is in the way's notes.
-    rule: line.sure ? line.way.ports.join(', ') : 'cannot tell',
+    rule: line.sure ? line.ports.join(', ') : 'cannot tell',
     sure: line.sure,
   };
 }

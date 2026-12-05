@@ -5,22 +5,22 @@ flowchart TB
     subgraph home["Cluster A"]
         netatlas["netatlas<br/>one pod, the chart<br/>in writer mode,<br/>behind a sign-in page"]
         apiA["Kubernetes API"]
-        ksA["Kubescape operator<br/>scans images and settings,<br/>records connections, optional"]
+        ksA["Kubescape operator<br/>scans images and settings,<br/>records connections, raises alerts<br/>where runtime detection is on,<br/>optional"]
         promA["Prometheus<br/>Istio's metrics, optional"]
     end
 
     subgraph other["Clusters B, C and so on"]
         apiB["Kubernetes API"]
-        ksB["Kubescape operator<br/>scans images and settings,<br/>records connections, optional"]
+        ksB["Kubescape operator<br/>scans images and settings,<br/>records connections, raises alerts<br/>where runtime detection is on,<br/>optional"]
         promB["Prometheus<br/>Istio's metrics, optional"]
         readerB["the read access netatlas reads with:<br/>made by netatlas from a kubeconfig<br/>you paste once, or installed by<br/>the chart in access mode"]
     end
 
     you -->|"signs in, opens the views,<br/>gets live updates"| netatlas
-    netatlas -->|"reads policies,<br/>workloads, findings<br/>and connections"| apiA
+    netatlas -->|"reads policies,<br/>workloads, findings,<br/>connections and alerts"| apiA
     netatlas -->|"reads Istio's<br/>call rates"| promA
     ksA -->|"publishes its findings as<br/>Kubernetes resources"| apiA
-    netatlas -->|"the same reads in every<br/>other cluster you add or list,<br/>with its own token there,<br/>which it renews, a token<br/>you list or an EKS login"| apiB
+    netatlas -->|"the same reads, alerts<br/>included, in every other<br/>cluster you add or list,<br/>with its own token there,<br/>which it renews, a token<br/>you list or an EKS login"| apiB
     netatlas ==>|"the only change to your objects,<br/>in any cluster:<br/>a NetworkPolicy you apply or create,<br/>with netatlas's account<br/>or your own token"| apiB
     netatlas -->|"reads Istio's call rates,<br/>for a cluster listed in values"| promB
     apiB ~~~ ksB

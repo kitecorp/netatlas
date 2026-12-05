@@ -15,7 +15,9 @@
 /* A host, path or address of a workload's panel is one word to the browser, so on a phone it breaks inside itself rather
    than push the drawer wider than the screen. */
 .ways-in-lines .line-peer { min-width: 0; overflow-wrap: anywhere; }
-.banner { margin: 0; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); color: var(--muted); }
+/* A banner names what the cluster or Kubescape gave it (a node, a field, a reason), any of which may be one word wider
+   than a phone; it breaks anywhere rather than make the page scroll sideways. */
+.banner { margin: 0; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); color: var(--muted); overflow-wrap: anywhere; }
 .banner-open { border: 1px dashed var(--open); background: var(--open-bg); color: var(--open); }
 /* The overview's first ask, while netatlas reads only its own cluster: the sentence and Add cluster on one line where
    they fit, the button under it on a phone. */

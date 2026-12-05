@@ -24,7 +24,7 @@ const NETATLAS_TOKEN = 'token-under-test';
 export const NETATLAS_USER = 'system:serviceaccount:netatlas-access:netatlas';
 
 /**
- * The rules the setup is given, as parsed from the three rules files. They are written here and never read from the
+ * The rules the setup is given, as parsed from the four rules files. They are written here and never read from the
  * chart's files: a test that read the file it checks could not fail when the file is wrong.
  */
 export const RULES = {
@@ -34,13 +34,18 @@ export const RULES = {
   ],
   writer: [{ apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], verbs: ['create', 'update'] }],
   renew: [{ apiGroups: [''], resources: ['serviceaccounts/token'], verbs: ['create'], resourceNames: ['netatlas'] }],
+  logs: [{ apiGroups: [''], resources: ['pods/log'], verbs: ['get'] }],
 };
 
-/** The SHA-256, in hex, of `JSON.stringify([RULES.reader, RULES.writer, RULES.renew])`, measured once with node:crypto. */
-export const RULES_HASH = '88d8eabfe4951a1527d61be4316f88b46c33cc393207807fe54d0fd02dc7f7f9';
+/**
+ * The SHA-256, in hex, of `JSON.stringify([RULES.reader, RULES.writer, RULES.renew, RULES.logs])`, measured once with
+ * node:crypto. The hash of the first three lists alone is 88d8eabfe4951a1527d61be4316f88b46c33cc393207807fe54d0fd02dc7f7f9,
+ * what a record of a release without the log rules keeps.
+ */
+export const RULES_HASH = 'e852eb257b4807e639d54215782025dde8c8df86a24e1aafbc36066d5c2f81f9';
 
 /**
- * Writes the chart's three rules files into `folder`, as netatlas's ConfigMap mounts them beside settings.json, holding
+ * Writes the chart's four rules files into `folder`, as netatlas's ConfigMap mounts them beside settings.json, holding
  * RULES in YAML. The reader rules open with a comment, which changes no rule.
  */
 export function writeRulesFiles(folder: string): void {
@@ -59,6 +64,7 @@ export function writeRulesFiles(folder: string): void {
   );
   writeFileSync(join(folder, 'writer-rules.yaml'), ['- apiGroups: [networking.k8s.io]', '  resources: [networkpolicies]', '  verbs: [create, update]', ''].join('\n'));
   writeFileSync(join(folder, 'renew-rules.yaml'), ['- apiGroups: [""]', '  resources: [serviceaccounts/token]', '  verbs: [create]', '  resourceNames: [netatlas]', ''].join('\n'));
+  writeFileSync(join(folder, 'log-rules.yaml'), ['- apiGroups: [""]', '  resources: [pods/log]', '  verbs: [get]', ''].join('\n'));
 }
 
 /**
@@ -72,7 +78,7 @@ export const RECORD: AddedRecord = {
   mode: 'writer',
   rules: RULES_HASH,
   // package.json's version, which the record names: moves with the release.
-  version: '0.11.0',
+  version: '0.12.0',
   at: '2026-11-30T12:00:00.000Z',
   issuedAt: '2026-11-30T12:00:00.000Z',
   expiresAt: '2026-12-01T12:00:00.000Z',
@@ -126,6 +132,10 @@ export const PATHS = {
   readerBinding: `${RBAC}/clusterrolebindings/netatlas-reader`,
   writerRole: `${RBAC}/clusterroles/netatlas-writer`,
   writerBinding: `${RBAC}/clusterrolebindings/netatlas-writer`,
+  /** Kubescape's namespace, SETTINGS' kubescapeNamespace, where the log Role lives. */
+  kubescapeNamespace: '/api/v1/namespaces/kubescape',
+  logsRole: `${RBAC}/namespaces/kubescape/roles/netatlas-logs`,
+  logsBinding: `${RBAC}/namespaces/kubescape/rolebindings/netatlas-logs`,
   selfSubjectReviews: '/apis/authentication.k8s.io/v1/selfsubjectreviews',
   selfSubjectAccessReviews: '/apis/authorization.k8s.io/v1/selfsubjectaccessreviews',
 };
@@ -188,6 +198,11 @@ export const METADATA_ONLY = 'application/json;as=PartialObjectMetadata;g=meta.k
 export interface FakeClusterOptions {
   /** The UID of the cluster's kube-system Namespace. */
   uid?: string;
+  /**
+   * Whether the cluster holds Kubescape's namespace kubescape, as one where Kubescape runs: yes unless false. A row that
+   * gives `objects` keeps it.
+   */
+  kubescape?: boolean;
   /** Objects already in the cluster, by path. */
   objects?: Readonly<Record<string, unknown>>;
   /** Answers to the pasted login, by `<METHOD> <path>`, given in place of the cluster's own. */
@@ -243,7 +258,8 @@ const RENEWS_ITSELF = 'create serviceaccounts/token netatlas in netatlas-access'
 export type FakeCluster = ReturnType<typeof fakeCluster>;
 
 /**
- * The pasted cluster's API server, holding objects by path. The pasted login may do anything there (cluster-admin),
+ * The pasted cluster's API server, holding objects by path, Kubescape's namespace kubescape among them unless
+ * `kubescape` is false. The pasted login may do anything there (cluster-admin),
  * unless `answers` says otherwise for a request, or `pastedUser` makes it netatlas's own account, which may only make
  * its own token while the RoleBinding netatlas-renew is there. A TokenRequest answers a token of netatlas's account
  * (`issued`) while the ServiceAccount is there, and every token it issued is netatlas's from then on. netatlas's token
@@ -257,6 +273,9 @@ export type FakeCluster = ReturnType<typeof fakeCluster>;
  */
 export function fakeCluster(o: FakeClusterOptions = {}) {
   const objects = new Map<string, unknown>(Object.entries(o.objects ?? {}).map(([path, obj]) => [path, structuredClone(obj)]));
+  if (o.kubescape !== false && !objects.has(PATHS.kubescapeNamespace)) {
+    objects.set(PATHS.kubescapeNamespace, { apiVersion: 'v1', kind: 'Namespace', metadata: { name: 'kubescape' } });
+  }
   const calls: FakeCall[] = [];
   const issuedTokens = new Set<string>([o.issued?.token ?? NETATLAS_TOKEN]);
   let connects = 0;

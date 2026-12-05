@@ -9,6 +9,8 @@
 # - mesh, with Istio's sidecar: the same client and server, client calling the server of its own namespace.
 # - init: starter, whose init container calls traffic's server before its app container starts, and whose container
 #   fortio runs fortio's server, the program Kubescape's scan gives packages to (see the container's comment).
+# - alerts: shell, a busybox that only waits, in which node-agent.sh runs one process the node agent did not learn,
+#   once its profile has ended, so the agent raises one alert.
 #
 # Every caller opens a new connection for each call (fortio's -keepalive=false, one nc or wget per call): the node agent
 # records a connection when it opens, and these workloads start before it, so a connection kept open from before would
@@ -37,6 +39,11 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: init
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: alerts
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -259,3 +266,24 @@ spec:
         - name: fortio
           image: FORTIO_IMAGE
           args: [server]
+---
+# Its container runs sh and sleep while the node agent learns it. After its profile has ended, node-agent.sh runs cp in
+# it, a process the profile does not hold, which the rule R0001 (Unexpected process launched) of the default rules reports
+# (the trial's run 3 recorded it for the same command in a busybox container).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shell
+  namespace: alerts
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: shell }
+  template:
+    metadata:
+      labels: { app: shell }
+    spec:
+      containers:
+        - name: shell
+          image: BUSYBOX_IMAGE
+          command: [sh, -c, 'trap "exit 0" TERM; while true; do sleep 1; done']

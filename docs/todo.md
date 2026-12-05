@@ -1,6 +1,6 @@
 # What netatlas does not do yet
 
-netatlas 0.11.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It reads and shows the network policies of your clusters, Cilium's as well, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
+netatlas 0.12.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It reads and shows the network policies of your clusters, Cilium's as well, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads, the connections its node agent saw and the alerts it raised, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
 
 ## Signing in and adding clusters
 
@@ -30,14 +30,17 @@ netatlas 0.11.0 signs people in with a password or through your identity provide
 ## Findings
 
 - Compliance framework scores. Kubescape stores none in the cluster: they appear only in its scanner's log, so netatlas has none to show.
-- Runtime alerts. Kubescape's runtime detection is off by default, and it stores no alert in the cluster.
 - Starting a scan from netatlas. Starting a scan is a write to Kubescape, and netatlas's account holds no right to write there.
+
+## Alerts
+
+- Acknowledging an alert, and making an exception. Both write to the cluster, and netatlas's account holds no right to write to Kubescape.
+- Reading the log of a container that restarted. The node agent's log before its restart is the previous container's, and netatlas reads the running container's log only (`previous=true` would return it).
+- Alerts sent by Kubescape's other exporters. netatlas reads the node agent's own log, so an alert that goes only to another exporter is not on the page.
 
 ## Workloads
 
-- A column and a tab for the alerts Kubescape raises about a workload. Kubescape's runtime detection is off by default, and it stores no alert in the cluster (see Runtime alerts under Findings).
 - The account a workload's pods run as, and a tab for what that account may do.
-- The filter With alerts, which needs the column above.
 - Loaded counts for a container Kubescape started watching after it was already running. With Kubescape's default settings it gives none for such a container, and its partial relevancy setting, which would change that, is not set by Kubescape's chart ([Loaded packages](findings.md#loaded-packages)). Such a workload reads `not known`.
 - System calls and Linux capabilities in Behaviour with netatlas's chart. Kubescape records system calls only with its runtime detection or its seccomp profile service on, and capabilities only with its runtime detection on, and netatlas's chart leaves both off, so those two lists stay empty ([What Kubescape records](behaviour.md#what-kubescape-records)).
 - A reason for each unsure line of the Ways in tab. A way's notes say why netatlas cannot tell, and the tab repeats them under each line of the way, so they do not say which host and path a reason is about ([A workload's lines](exposure.md#a-workloads-lines)).

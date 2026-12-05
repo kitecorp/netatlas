@@ -2,8 +2,8 @@ apiVersion: v2
 name: netatlas
 description: "Open-source security UI for all your Kubernetes clusters: NetworkPolicies, Cilium policies, Istio AuthorizationPolicies, traffic and Kubescape findings."
 type: application
-version: 0.11.0
-appVersion: "0.11.0"
+version: 0.12.0
+appVersion: "0.12.0"
 # Off by default (values.yaml). Helm drops a dependency whose condition is false before it renders anything, with its
 # CRDs and its own subcharts, and passes the values section named after the chart to it, so Kubescape's value names
 # stay as its docs give them.
@@ -15,7 +15,7 @@ dependencies:
 home: https://github.com/kitecorp/netatlas
 # Artifact Hub downloads the icon when it indexes a version and never reads that version again, so the address names the
 # release's tag, as the screenshots do; scripts/release-versions.sh holds it there.
-icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/docs/logo/netatlas-icon.svg
+icon: https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/docs/logo/netatlas-icon.svg
 sources:
   - https://github.com/kitecorp/netatlas
 keywords:
@@ -64,7 +64,7 @@ annotations:
   # login.type proxy.
   artifacthub.io/images: |
     - name: netatlas
-      image: ghcr.io/kitecorp/netatlas:0.11.0
+      image: ghcr.io/kitecorp/netatlas:0.12.0
       platforms:
         - linux/amd64
         - linux/arm64
@@ -91,30 +91,32 @@ annotations:
       whitelisted: true
   artifacthub.io/screenshots: |
     - title: "Traffic: the calls Istio measured over the time you choose, from 5 minutes to 7 days, each marked against the policies"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/docs/screenshots/traffic.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/docs/screenshots/traffic.png
     - title: "Overview: every cluster in one table, and what needs attention in each"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/docs/screenshots/overview.png
-    - title: "Workloads: every workload of a cluster with its pods, policies, findings and the calls Kubescape saw"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/docs/screenshots/workloads.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/docs/screenshots/overview.png
+    - title: "Workloads: every workload of a cluster with its pods, policies, ways in, findings, alerts of the last 24 hours and the calls Kubescape saw"
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/docs/screenshots/workloads.png
     - title: "Policy map: which workload may call which, by NetworkPolicy, Cilium policy and Istio"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/docs/screenshots/map.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/docs/screenshots/map.png
     - title: "Connections: the calls Kubescape saw, beside what the policies allow"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/docs/screenshots/connections.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/docs/screenshots/connections.png
     - title: "Suggested NetworkPolicy: Kubescape's policy for one workload, what it would change, and creating it with netatlas's account or your own token"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/docs/screenshots/suggestion.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/docs/screenshots/suggestion.png
     - title: "Outbound: each destination outside the cluster, who may call it and who does"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/docs/screenshots/outbound.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/docs/screenshots/outbound.png
     - title: "Exposure: each way into a cluster from outside it, with its address, ports, hosts and paths, who may connect and the workloads behind it"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/docs/screenshots/exposure.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/docs/screenshots/exposure.png
     - title: "Findings: each workload's vulnerabilities and failed controls from Kubescape, the most severe first in each namespace"
-      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/docs/screenshots/findings.png
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/docs/screenshots/findings.png
+    - title: "Alerts: what Kubescape's node agent detected, newest first, with the rule, the workload and what happened, and the rules in force"
+      url: https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/docs/screenshots/alerts.png
   artifacthub.io/changes: |
-    - "Exposure is a page of its own under Network: each way into a cluster from outside it, with its address, ports, hosts and paths, who may connect and the workloads behind it"
-    - "Ingresses, Gateway API routes and Istio's Gateways with their VirtualServices are followed to the workloads they lead to, and a route netatlas cannot follow says why"
-    - "Workloads has a Ways in column that shows the count and where each workload is first reached, with how many more, and the filter Exposed only, and a workload's page has a Ways in tab with one line for each host and path that leads to it and what it goes through"
-    - "A workload's panel on the Policy map starts with its ways in from outside, and the map draws a line from the Internet to each workload a way in reaches, labelled with its first host and path, or its first address, and how many more; Ways in in the Lines dropdown turns them off"
-    - "On a phone the menu is a bar with netatlas's mark, the cluster's name and a Menu button, which lists every page by name"
-    - "The reader role also reads Ingresses, IngressClasses, the five Gateway API route kinds, and Istio's Gateways and VirtualServices: upgrading the chart grants them, and a cluster added on the page must be set up again"
+    - "Alerts is a page of its own under Security: what Kubescape's node agent detected in each workload, newest first, read from the node agent's log through each cluster's API server, with the rules in force and every log netatlas could not read named"
+    - "Workloads has an Alerts column with the alerts of the last 24 hours and the filter With alerts, and a workload's page has an Alerts tab"
+    - "A line of a way in shows the address and ports of the server it is on, not those of the whole way, and an Istio route on a port that nothing outside the cluster carries is no longer counted as a way in"
+    - "On a phone the Menu opens the list of pages also when the page's scripts fail to load"
+    - "The reader role also lists Kubescape's rules and rule bindings, and a Role in Kubescape's namespace lets netatlas read the node agent's log there: upgrading the chart grants them, and a cluster added on the page must be set up again"
+    - "The chart value alerts.logRole, set to always, makes the Role that reads the node agent's log in a render without a cluster, as a GitOps tool does"
   # Kubescape's chart alone: netatlas reads its findings. oauth2-proxy's own chart runs the proxy in a pod of its own,
   # and netatlas takes a person's name only from the oauth2-proxy this chart runs in netatlas's pod.
   artifacthub.io/recommendations: |

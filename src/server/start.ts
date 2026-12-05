@@ -18,6 +18,7 @@ import { kubeRequester, type KubeAnswer } from './kube-request';
 import { kubeConfigFor } from './logins/kubeconfig';
 import { logLine } from './log-line';
 import { loadRegistry, type ClusterConfig, type Login } from './registry';
+import { alertsSink } from './alerts';
 import { findingsSink } from './findings';
 import { detailsReader, registerDetails } from './findings-details';
 import { createRunner } from './runner';
@@ -25,7 +26,8 @@ import { clustersSecretPath, patchOwnSecret, serverPassword } from './session-de
 import { serverSettings } from './settings';
 import { accessReview, CHANGE_POLICIES, reviewAllows, rulesHash, SELF_SUBJECT_ACCESS_REVIEWS, type AddedRecord, type OldRecord } from './setup';
 import { directSource } from './sources/direct';
-import { kubeGetter } from './sources/kube-get';
+import { alertsSource } from './sources/alerts';
+import { kubeGetter, kubeTextGetter } from './sources/kube-get';
 import { kubescapeSource } from './sources/kubescape';
 import { prometheusSource, type Every } from './sources/prometheus';
 import { prometheusClient } from './sources/prometheus-client';
@@ -37,10 +39,10 @@ import { trafficSink } from './traffic';
 const readingConfig = (c: ClusterConfig) => kubeConfigFor(c, { heldToken: currentToken });
 
 /**
- * Starts the cluster's runner, its Kubescape source and, when its registry entry names a Prometheus, its
- * traffic source beside it. Neither source waits for the runner's probe, and the runner losing its
- * cluster never stops them: the traffic shows even while the API server does not answer, and Kubescape
- * not answering never stops the policies from updating.
+ * Starts the cluster's runner, its Kubescape source, its alerts source and, when its registry entry names a Prometheus,
+ * its traffic source beside it. No source waits for the runner's probe, and the runner losing its cluster never stops
+ * them: the traffic shows even while the API server does not answer, and Kubescape not answering never stops the
+ * policies from updating. The alerts source reads the node agent's log in Kubescape's namespace as the settings name it.
  */
 export function startCluster(c: ClusterConfig, store: Store, every?: Every): { stop(): Promise<void> } {
   const kc = readingConfig(c);
@@ -51,11 +53,13 @@ export function startCluster(c: ClusterConfig, store: Store, every?: Every): { s
   const get = kubeGetter(kc);
   const findings = kubescapeSource(c, get);
   void findings.start(findingsSink(store, c.name));
+  const alerts = alertsSource(c, get, kubeTextGetter(kc), { namespace: serverSettings().kubescapeNamespace });
+  void alerts.start(alertsSink(store, c.name));
   registerDetails(c.name, detailsReader(get));
   return {
     async stop() {
       registerDetails(c.name, null);
-      await Promise.all([runner.stop(), traffic?.stop(), findings.stop()]);
+      await Promise.all([runner.stop(), traffic?.stop(), findings.stop(), alerts.stop()]);
     },
   };
 }
@@ -295,8 +299,8 @@ export function start(): void {
   });
   // The rules are loaded for one use, to compare a record with them: an install with no record never needs them.
   if (added.length > 0) {
-    const { reader, writer, renew } = releaseRules();
-    const now: ReleaseAccess = { rules: rulesHash(reader, writer, renew), mode: settings.mode };
+    const { reader, writer, renew, logs } = releaseRules();
+    const now: ReleaseAccess = { rules: rulesHash(reader, writer, renew, logs), mode: settings.mode };
     for (const [name, read] of added) readAtStart(running, name, read, now);
   }
   // Never rejects: a password netatlas could not keep is the sign-in's 503, which says why.

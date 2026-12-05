@@ -2,7 +2,7 @@
 // a builder for each object as the reader keeps it, every field a row does not name at the value a cluster gives it
 // when the manifest leaves the field out. Each builder takes the fields a row cares about over those values, so a row
 // names only what it is about.
-import type { BehindWorkload, HostBehind, WayIn, WaysIn } from '../exposure-types';
+import type { BehindWorkload, HostBehind, WayIn, WayInLine, WaysIn } from '../exposure-types';
 import type {
   ClusterResources,
   EndpointSliceInfo,
@@ -156,12 +156,12 @@ export const ingressPath = (path: string, backend: IngressBackendInfo, pathType:
 /** A rule of an Ingress for this host, or for every host with none, with these paths; `null` paths is a rule with no http. */
 export const ingressRule = (host: string | undefined, paths: readonly IngressPathInfo[] | null): IngressRuleInfo => (host === undefined ? { paths } : { host, paths });
 
-/** An Ingress with these rules, no class named, no TLS and no address in its status, and `over` over that. */
+/** An Ingress with these rules, no class named, no TLS entry and no address in its status, and `over` over that. */
 export const ingressOf = (namespace: string, name: string, rules: readonly IngressRuleInfo[], over: Partial<IngressInfo> = {}): IngressInfo => ({
   namespace,
   name,
   rules,
-  tls: false,
+  tlsHosts: null,
   addresses: [],
   ...over,
 });
@@ -275,25 +275,58 @@ export const behindOf = (id: string, sure = true): BehindWorkload => ({ id, sure
 /** What names a way in: its kind, its id in the cluster, its namespace and the cell that names it. */
 export type WayInName = Pick<WayIn, 'kind' | 'id' | 'namespace' | 'object'>;
 
-/** One host and path of a way in and the workloads its requests reach, named by `behindOf`. */
-export const hostBehindOf = (host: string, ...behind: readonly BehindWorkload[]): HostBehind => ({ host, behind });
+/**
+ * One host and path of a way in and the workloads its requests reach, at the address and ports the row names, or with
+ * neither where the line is at those of its whole way, which `wayIn` then gives it.
+ */
+export type HostLine = Pick<HostBehind, 'host' | 'behind'> & Partial<Pick<HostBehind, 'address' | 'ports'>>;
+
+/** One host and path of a way in and the workloads its requests reach, named by `behindOf`, at its way's address and ports. */
+export const hostBehindOf = (host: string, ...behind: readonly BehindWorkload[]): HostLine => ({ host, behind });
+
+/**
+ * A way's host and path entries as the workloads each leads to, without their address and ports, for a row about where
+ * each line leads and not where it is reached.
+ */
+export const hostLinesOf = (way: WayIn): readonly HostLine[] => way.hostsBehind.map(({ host, behind }) => ({ host, behind }));
+
+/** What a row says of a way in: any field of it, its host and path entries with or without their own address and ports. */
+export type WayInOver = Partial<Omit<WayIn, 'hostsBehind'>> & { readonly hostsBehind?: readonly HostLine[] };
 
 /**
  * A way in that opens, with no address, port, host, source, workload or note, and `over` over that. A host and path the
  * row names leads to no workload unless the row also names `hostsBehind`, so the two lists always hold the same hosts.
+ * An entry that names no address and ports of its own is at the way's, as every line of an Ingress or a route on one
+ * listener is.
  */
-export const wayIn = (name: WayInName, over: Partial<WayIn> = {}): WayIn => ({
-  ...name,
-  address: [],
-  ports: [],
-  hosts: [],
-  hostsBehind: (over.hosts ?? []).map((host) => hostBehindOf(host)),
-  from: [],
-  behind: [],
-  notes: [],
-  anyWorkload: false,
-  opens: true,
-  ...over,
+export const wayIn = (name: WayInName, over: WayInOver = {}): WayIn => {
+  const { hostsBehind, ...rest } = over;
+  const at = { address: over.address ?? [], ports: over.ports ?? [] };
+  return {
+    ...name,
+    address: [],
+    ports: [],
+    hosts: [],
+    from: [],
+    behind: [],
+    notes: [],
+    anyWorkload: false,
+    opens: true,
+    ...rest,
+    hostsBehind: (hostsBehind ?? (over.hosts ?? []).map((host) => hostBehindOf(host))).map((line) => ({ ...at, ...line })),
+  };
+};
+
+/** The way at this address or with these ports, and every host and path of it too, as a way of one server or listener is. */
+export const reachedAt = (way: WayIn, at: Partial<Pick<WayIn, 'address' | 'ports'>>): WayIn => ({ ...way, ...at, hostsBehind: way.hostsBehind.map((line) => ({ ...line, ...at })) });
+
+/** One line of a workload's ways in, at its way's address and ports unless the row names the line's own. */
+export const wayInLine = (host: string | null, way: WayIn, sure: boolean, at: Pick<WayInLine, 'address' | 'ports'> = way): WayInLine => ({
+  host,
+  way,
+  sure,
+  address: at.address,
+  ports: at.ports,
 });
 
 /** The ids of the ways whose host and path entries do not name, in order, the hosts and paths of their Hosts cell. */

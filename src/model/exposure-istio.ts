@@ -7,7 +7,7 @@ import { hostsBehindOf, hostsLeadingTo, type MatchDoubt, matchDoubtNote, mergeBe
 import { hostPath } from './exposure-ingress';
 import { podWaysIn } from './exposure-pods';
 import { serviceWaysIn } from './exposure-services';
-import { MAX_ROUTE_USES, type BehindWorkload, type WayIn } from './exposure-types';
+import { MAX_ROUTE_USES, type BehindWorkload, type ReachedAt, type WayIn } from './exposure-types';
 import { forbidden, joinNames, mayNotReadText, workloadText } from './format';
 import { exportedTo, hostSubsetOf, hostsMatch } from './istio-hosts';
 import { isWaypoint, servesIstiod } from './istio-proxies';
@@ -302,6 +302,11 @@ interface Bound extends Routes {
   /** The notes on the whole way, before those of its rules. */
   readonly notes: readonly string[];
   readonly reach: Reach;
+  /**
+   * Where a part of the way on these of its servers alone is reached; null where nothing outside the cluster carries the
+   * port of any of them, so a route there is no way in, though the way is reached on its other servers.
+   */
+  readonly reachOn: (servers: readonly IstioServer[]) => ReachedAt | null;
 }
 
 type Closed = Pick<WayIn, 'address' | 'notes'> & Partial<Pick<WayIn, 'anyWorkload' | 'opens' | 'ports' | 'from' | 'hosts'>>;
@@ -499,8 +504,10 @@ function reachOf(ctx: Context, gw: Ref, pods: readonly PodInfo[], servers: reado
   return { reach: address.length ? { address: unique(address), ports: unique(shown), from: unique(from) } : null, notes };
 }
 
+const NO_WAY_IN = ['no way in'];
+
 const noWayIn = (gw: Ref): Closed => ({
-  address: ['no way in'],
+  address: NO_WAY_IN,
   notes: [`No load balancer, node port, external IP, host port or host network leads to the pods of Gateway ${refText(gw)}.`],
 });
 
@@ -540,6 +547,23 @@ function podNotes(ctx: Context, gw: IstioGatewayInfo, pods: GatewayPods, used: r
   return { notes, unsure: pods.unsure || !certain };
 }
 
+/**
+ * What reaches the gateway pods on some of the Gateway's servers alone: its address lines and ports only, so a node
+ * port line names only a node port that carries one of those servers' ports; null where nothing carries them. Many
+ * lines share a few sets of servers, so each set is worked out once.
+ */
+function cachedReach(ctx: Context, gw: IstioGatewayInfo, used: readonly PodInfo[]): (servers: readonly IstioServer[]) => ReachedAt | null {
+  const done = new Map<string, ReachedAt | null>();
+  return (servers) => {
+    const key = servers.map((s) => gw.servers.indexOf(s)).join(' ');
+    if (!done.has(key)) {
+      const { reach } = reachOf(ctx, gw, used, servers);
+      done.set(key, reach ? { address: reach.address, ports: reach.ports } : null);
+    }
+    return done.get(key) ?? null;
+  };
+}
+
 /** A VirtualService on one Gateway: its routes and what reaches them, or why it opens nothing there. */
 function bind(ctx: Context, vs: VirtualServiceInfo, gw: IstioGatewayInfo, pods: GatewayPods): Closed | Omit<Bound, 'vs' | 'gw' | 'way'> {
   const gwText = refText(gw);
@@ -561,9 +585,9 @@ function bind(ctx: Context, vs: VirtualServiceInfo, gw: IstioGatewayInfo, pods: 
   const notes = [...own.notes, ...portNotes, ...meshDoubt];
   const unsure = own.unsure || portNotes.length > 0 || meshDoubt.length > 0;
   // A Gateway that only redirects still answers on its ports, so they are where the way is reached.
-  if (reach) return { ...routes, used, mesh, unsure, notes, reach };
+  if (reach) return { ...routes, used, mesh, unsure, notes, reach, reachOn: cachedReach(ctx, gw, used) };
   const why = unreached(ctx, gw, used, hostsOf(routes));
-  if ('secondProxy' in why) return { ...routes, used, mesh, unsure: true, notes: [...notes, why.secondProxy], reach: UNKNOWN_REACH };
+  if ('secondProxy' in why) return { ...routes, used, mesh, unsure: true, notes: [...notes, why.secondProxy], reach: UNKNOWN_REACH, reachOn: () => UNKNOWN_REACH };
   return why;
 }
 
@@ -707,6 +731,25 @@ function conflicts(bounds: readonly Bound[]): Map<Use, string[]> {
 
 const audienceOf = (b: Bound): Audience => ({ namespaces: unique(b.used.map((p) => p.namespace)).sort(compareText), mesh: b.mesh });
 
+/**
+ * Where each line is reached, by its key (a host line, `null` for the line with no host, or a workload's line with no
+ * host): on every server a use of it is on, together, so its ports keep the way's order (the servers' ports, then the
+ * ports outside that carry them). A line on servers nothing outside carries is at none, as a closed way's hosts are; it
+ * leads to no workload, so no page lists it as a line.
+ */
+function reachedOnServers<K>(b: Bound, on: readonly (readonly [key: K, server: IstioServer])[]): (key: K) => ReachedAt {
+  const servers = Map.groupBy(on, ([key]) => key);
+  return (key) => b.reachOn(b.gw.servers.filter((s) => (servers.get(key) ?? []).some(([, server]) => server === s))) ?? NOT_CARRIED;
+}
+
+const sameReach = (a: ReachedAt, b: ReachedAt): boolean =>
+  a.address.length === b.address.length && a.ports.length === b.ports.length && a.address.every((x, i) => x === b.address[i]) && a.ports.every((x, i) => x === b.ports[i]);
+
+const NOT_CARRIED: ReachedAt = { address: NO_WAY_IN, ports: [] };
+
+const notCarriedNote = (s: IstioServer, gw: Ref): string =>
+  `No load balancer, node port, external IP, host port or host network leads to port ${s.port} of Gateway ${refText(gw)}, so its routes on that port are no way in.`;
+
 /** The way's cells from its items: the workloads behind each route, sure only where nothing leaves it open. */
 function settle(ctx: Context, b: Bound, conflicting: Map<Use, string[]>): WayIn {
   if (b.large) return settleLarge(ctx, b, b.large);
@@ -714,7 +757,10 @@ function settle(ctx: Context, b: Bound, conflicting: Map<Use, string[]>): WayIn 
   const reached: Reached[] = [];
   // What the uses that write no host line reach, apart from the host lines, which say nothing of how sure these are.
   const withoutHost: BehindWorkload[] = [];
+  // Each workload a use that writes no host line reaches, with that use's server: its line is on those servers alone.
+  const withoutHostOn: (readonly [id: string, server: IstioServer])[] = [];
   const notes: string[] = [...b.notes];
+  const carriedUses: Use[] = [];
   let anyWorkload = false;
   const audience = audienceOf(b);
   for (const item of b.items) {
@@ -723,6 +769,13 @@ function settle(ctx: Context, b: Bound, conflicting: Map<Use, string[]>): WayIn 
       continue;
     }
     const { use } = item;
+    // A request from outside never reaches a server whose port nothing carries, so its routes lead nowhere from outside:
+    // its workloads are left out here, and every page reads the way's lines and workloads from what this gives.
+    if (b.reachOn([use.server]) === null) {
+      notes.push(notCarriedNote(use.server, b.gw));
+      continue;
+    }
+    carriedUses.push(use);
     const { rule } = use;
     const against = conflicting.get(use) ?? [];
     const unsure = b.unsure || use.server.bind !== undefined || against.length > 0 || use.doubts.length > 0 || rule.doubt !== undefined;
@@ -746,14 +799,35 @@ function settle(ctx: Context, b: Bound, conflicting: Map<Use, string[]>): WayIn 
       behind.push(...own);
       // A tcp route writes no host line, so its workloads are reached by the way's address only.
       if (use.text !== null) reached.push([use.text, own]);
-      else withoutHost.push(...own);
+      else {
+        withoutHost.push(...own);
+        withoutHostOn.push(...own.map((w) => [w.id, use.server] as const));
+      }
     }
     notes.push(...against);
   }
   const hosts = hostsOf(b);
+  const at = reachedOnServers(b, carriedUses.map((u) => [u.text, u.server] as const));
   // Only beside host lines can one name a workload and hide how surely a tcp route reaches it; alone, `behind` says it.
-  const hostless = hosts.length && b.items.some((i) => 'use' in i && i.use.text === null) ? { behindWithoutHost: mergeBehind([withoutHost]) } : {};
-  return { ...b.way, ...b.reach, hosts, hostsBehind: hostsBehindOf(hosts, reached), behind: mergeBehind([behind]), ...hostless, notes: unique(notes), anyWorkload, opens: true };
+  // There too its servers differ from the host lines', so the line with no host is reached on its own.
+  const hostless = hosts.length && carriedUses.some((u) => u.text === null) ? { behindWithoutHost: mergeBehind([withoutHost]), byAddress: at(null) } : {};
+  // Two tcp routes on two servers each lead to a workload of their own, which is reached on its route's server alone.
+  const shared = hostless.byAddress ?? b.reach;
+  const ofWorkload = reachedOnServers(b, withoutHostOn);
+  const apart = unique(withoutHostOn.map(([id]) => id)).flatMap((id) => (sameReach(ofWorkload(id), shared) ? [] : [[id, ofWorkload(id)] as const]));
+  const byWorkload = apart.length ? { byAddressOf: Object.fromEntries(apart) } : {};
+  return {
+    ...b.way,
+    ...b.reach,
+    hosts,
+    hostsBehind: hostsBehindOf(hosts, reached, at),
+    behind: mergeBehind([behind]),
+    ...hostless,
+    ...byWorkload,
+    notes: unique(notes),
+    anyWorkload,
+    opens: true,
+  };
 }
 
 /**
@@ -795,8 +869,9 @@ function settleLarge(ctx: Context, b: Bound, large: Large): WayIn {
   const notes = unique([...b.notes, ...b.items.flatMap((i) => ('note' in i ? [i.note] : [])), note]);
   const hosts = hostsOf(b);
   const behind = mergeBehind([workloads]);
+  const at = reachedOnServers(b, [...large.hosts].flatMap(([server, served]) => served.map((host) => [host, server] as const)));
   // Which rule a host's requests take was not worked out, so every host it serves may lead to any of its workloads.
-  return { ...b.way, ...b.reach, hosts, hostsBehind: hostsLeadingTo(hosts, behind), behind, notes, anyWorkload, opens: true };
+  return { ...b.way, ...b.reach, hosts, hostsBehind: hostsLeadingTo(hosts, behind, at), behind, notes, anyWorkload, opens: true };
 }
 
 /** A way netatlas follows to no workload; the hosts and paths it read stay, each leading to none netatlas can name. */
@@ -809,7 +884,7 @@ const closedWay = (way: Bound['way'], closed: Closed): WayIn => ({
   opens: false,
   ...closed,
   hosts: closed.hosts ?? [],
-  hostsBehind: hostsLeadingTo(closed.hosts ?? [], []),
+  hostsBehind: hostsLeadingTo(closed.hosts ?? [], [], () => ({ address: closed.address, ports: closed.ports ?? [] })),
 });
 
 /** A server that passes TLS through to the host the client names opens a way of its own, with no VirtualService. */

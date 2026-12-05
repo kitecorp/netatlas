@@ -98,3 +98,19 @@ it.each<[string, object]>([
 
   expect(() => loadSettings(file)).toThrow(unreadable(file, 'tokenMinutes is not a whole number from 10 to 1440'));
 });
+
+// netatlas reads the node agent's log in Kubescape's namespace, which the chart names (kubescape-operator.ksNamespace).
+// The chart always writes it, so a file without it, or with a name no namespace can have, was not written by the chart.
+it.each<[string, object, string]>([
+  ['left out', without('kubescapeNamespace'), 'kubescapeNamespace is missing or empty'],
+  ['empty', { ...SETTINGS, kubescapeNamespace: '' }, 'kubescapeNamespace is missing or empty'],
+  ['Bad_Name, which no namespace can be named', { ...SETTINGS, kubescapeNamespace: 'Bad_Name' }, 'kubescapeNamespace is not a namespace name'],
+])('kubescapeNamespace %s stops the server with a reason naming the file', (_name, settings, reason) => {
+  const file = settingsFileHolding(settings);
+
+  expect(() => loadSettings(file)).toThrow(unreadable(file, reason));
+});
+
+it("parseSettings reads Kubescape's namespace as the chart names it", () => {
+  expect(parseSettings(JSON.stringify({ ...SETTINGS, kubescapeNamespace: 'security' }), '/etc/netatlas').kubescapeNamespace).toBe('security');
+});
