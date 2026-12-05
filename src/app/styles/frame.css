@@ -7,7 +7,8 @@
 .nav-name { display: flex; align-items: center; gap: 4px; padding: 0 12px 0 8px; font-family: var(--display); font-size: 20px; line-height: 28px; font-weight: 600; }
 .nav-name svg { flex: none; color: var(--link); }
 .nav-sub { font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--muted); }
-/* The views take the room left in the column, so the person and Sign out stay at its foot, apart from the views. */
+/* The views take the room left in the column, so Theme, the person and Sign out stay at its foot, apart from the
+   views. */
 .nav-links { display: flex; flex-direction: column; gap: 4px; margin-bottom: auto; }
 /* The part the phone's Menu opens. Beside the page it is no box, so the views, the person and Sign out lay out as
    the column's own items. */
@@ -25,6 +26,17 @@
 /* Who the proxy signed in, above Sign out and at the views' edge. A name may be 256 characters with no space, so it
    breaks anywhere rather than widen the column. */
 .nav-user { padding: 0 12px; color: var(--muted); overflow-wrap: anywhere; }
+/* Theme at the column's foot: the menu's group label over the View switch, at the views' edge. Dark and White share
+   the column's width, so their words stay whole. */
+.theme-switch { padding: 0 12px 8px; }
+.theme-choices { display: flex; flex-direction: column; gap: 6px; }
+.theme-switch .view-switch { display: flex; }
+.theme-switch .view-button { flex: 1 1 0; justify-content: center; }
+/* The folded menu's form of Theme: one bordered square on the raised ground, a button as Menu is. Its edge is
+   --outside-line, 3:1 or more on the column's ground in both themes. Only the folded menu draws it, and display: none
+   keeps it out of the Tab order and of what a screen reader meets elsewhere. */
+.theme-toggle { display: none; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--outside-line); border-radius: 8px; background: var(--raised); color: var(--text); cursor: pointer; }
+.theme-toggle:hover { border-color: var(--link); }
 .eyebrow { font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 /* The column's group labels are smaller and quieter than a view, so each reads as the heading of the views under it
    and not as one more view. */
@@ -40,13 +52,56 @@
 .nav .picker-menu a { display: block; line-height: 40px; }
 /* In the wide layout, where the column stands beside the page, it stays in view while a long page scrolls, so its
    views and Sign out are always on screen. It is as tall as the window shows now (dvh, so a tablet's toolbar does
-   not hide its foot), and a window shorter than its content scrolls it on its own. 784px is where the column's 224px
-   and the page's 560px fit side by side (their flex bases above). The row stops wrapping at the same width, because a
-   media query counts a classic scrollbar and the row does not: between the two, the column would stay in view above
-   the page and cover it. No overscroll-behavior: on a column with nothing to scroll it keeps the wheel from the page. */
+   not hide its foot), and a window shorter than its content scrolls it, or only its views (the rule below). 784px is
+   where the column's 224px and the page's 560px fit side by side (their flex bases above). The row stops wrapping at
+   the same width, because a media query counts a classic scrollbar and the row does not: between the two, the column
+   would stay in view above the page and cover it. No overscroll-behavior: on a column with nothing to scroll it keeps
+   the wheel from the page. */
 @media (min-width: 784px) {
   .frame { flex-wrap: nowrap; }
   .nav { position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
+}
+/* In a window too short for the whole column but tall enough for its head, its foot and four views, the views scroll,
+   so the head (the logo, Menu, the cluster picker) and the foot (Theme, the person, Sign out) stay in view. In a window
+   shorter still, the whole column scrolls as one box, as above: never a scrolling box inside another, whose wheel turn
+   would stop at the inner one. 558px is the open column with a signed-in name on one line, its views cut to four:
+   40 the column's padding, 92 its head (Menu 40, a gap of 8, the picker 44), 188 four views (4 × 44 and 3 gaps of 4),
+   4 the ring's room under them, 74 Theme (the label 16, a gap of 6, the switch 44, its 8 under it), 20 the name, 44
+   Sign out, and 4 gaps of 24 between the five. The folded column needs less (488px), so one height serves both.
+   The list keeps four views' height with the ring's room, so a foot taller than the sum (a signed-in name that wraps,
+   20px a line) cannot shrink the views to a strip; in that one case the whole column scrolls with the list inside it.
+   A scroll box cuts what is drawn outside it, so the list gives a view's focus ring, drawn its width and gap outside
+   the link, that room on every side, and its margins take the room back: where everything fits, the views stand where
+   they always did. Its scroll padding keeps the same room when the focus scrolls a view into sight, so the ring shows
+   whole at the list's edge too. A view that takes the focus is scrolled into sight, and the arrow keys then scroll the
+   list, so the list needs no Tab stop of its own. */
+@media (min-width: 784px) and (min-height: 558px) {
+  .nav-links {
+    min-height: calc(4 * 44px + 3 * 4px + 2 * (var(--ring-width) + var(--ring-gap)));
+    margin: calc(-1 * (var(--ring-width) + var(--ring-gap))) calc(-1 * (var(--ring-width) + var(--ring-gap))) auto;
+    padding: calc(var(--ring-width) + var(--ring-gap));
+    overflow-y: auto;
+    scroll-padding: calc(var(--ring-width) + var(--ring-gap));
+  }
+  /* The folded list shows a thin scroll bar, so a person who scrolls by the bar (a mouse with no wheel, a head pointer,
+     eye gaze) reaches every view and sees that the list goes on. Its box spans the rail from its left edge to its
+     border, 63px, taking back the rail's 10px and 9px of padding, so a classic bar up to 17px takes room already there:
+     1.5 + 44 + 0.5 + 17 = 63, and the 44px squares are never squeezed. Where nothing scrolls, or the bar is drawn over
+     the list, the squares stand where they did, centred in 61px from 1.5px: 1.5 + (61 - 44) / 2 = 10, the rail's own
+     padding. A classic bar moves them left, by 8.5px for 17px. A focused square's ring, 4px outside it, fits beside a
+     bar up to 10px; a wider bar cuts the ring at both sides by part of the difference (2.5px left and 3.5px right at
+     17px), while the square stays whole. Nothing in it ever scrolls sideways. The rail centres its items, so the list
+     stretches across it to take that width. The words the rail hides are placed absolutely; the list is their
+     containing block, so they scroll and are cut with their views and give the column no room of its own to scroll. */
+  .frame[data-menu='collapsed'] .nav-links {
+    position: relative;
+    align-self: stretch;
+    margin: calc(-1 * (var(--ring-width) + var(--ring-gap))) calc(-1 * var(--rail-right)) auto
+      calc(-1 * var(--rail-left));
+    padding: calc(var(--ring-width) + var(--ring-gap)) 0.5px calc(var(--ring-width) + var(--ring-gap)) 1.5px;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+  }
 }
 
 /* The column's head: the logo, and the Menu button that folds the column away and brings it back. */
@@ -69,7 +124,7 @@
 .nav .picker .cluster-icon { display: none; }
 
 /* Folded beside the page: a 64 px rail of icons, the logo's mark over the Menu button, the cluster picker's drawing,
-   the views and Sign out's door, each in a 44 px square. The rail's right padding is 1 px less than
+   the views, Theme and Sign out's door, each in a 44 px square. The rail's right padding is 1 px less than
    its left, so the border and the squares make exactly 64 px and nothing in it scrolls sideways. */
 @media (min-width: 784px) {
   /* The double chevron points where the menu goes: left while it is open, right while it is a rail. */
@@ -79,7 +134,8 @@
   .frame[data-menu='collapsed'] .nav-text, .frame[data-menu='collapsed'] .nav-user {
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
   }
-  .frame[data-menu='collapsed'] .nav { flex: 0 0 64px; width: 64px; padding: 16px 9px 16px 10px; align-items: center; gap: 16px; }
+  /* The rail's side padding, read again by the folded list of views, which spans the rail by taking it back. */
+  .frame[data-menu='collapsed'] .nav { --rail-left: 10px; --rail-right: 9px; flex: 0 0 64px; width: 64px; padding: 16px var(--rail-right) 16px var(--rail-left); align-items: center; gap: 16px; }
   .frame[data-menu='collapsed'] .nav-brand { align-items: center; }
   .frame[data-menu='collapsed'] .nav-head { flex-direction: column; }
   .frame[data-menu='collapsed'] .nav-name { padding: 0; }
@@ -92,12 +148,17 @@
   .frame[data-menu='collapsed'] .nav-links { align-items: center; }
   .frame[data-menu='collapsed'] .nav-link { width: 44px; padding: 0; justify-content: center; }
   .frame[data-menu='collapsed'] .nav-group { width: 44px; margin-top: 4px; padding: 4px 0 0; }
+  /* Dark and White do not fit a 44 px square, so Theme is one square here. The pair is not drawn at all rather than
+     hidden from the eye, so Tab and a screen reader meet only the square. */
+  .frame[data-menu='collapsed'] .theme-switch { padding: 0; }
+  .frame[data-menu='collapsed'] .theme-choices { display: none; }
+  .frame[data-menu='collapsed'] .theme-toggle { display: flex; }
 }
 
 /* On a phone the column is a bar above the page, one row 61 px tall with its border: netatlas's mark, the cluster
    picker with its drawing, the cluster's name and its chevron, and Menu at the row's end, every control 44 px tall. The
    bar holds no view: eight do not fit 360 px at the 32 px a finger needs beside the picker and Menu. Menu opens them
-   under the bar by name instead, the current page marked, then the person and Sign out; the list pushes the page down
+   under the bar by name instead, the current page marked, then Theme, the person and Sign out; the list pushes the page down
    rather than cover it, and the bar's row stays where it was. The list is the page's own state (data-menu-list), not
    the column's fold that a wide window remembers (data-menu), so a phone starts every page with the list closed. The
    chevrons point down to open the list and up to close it. */
@@ -126,7 +187,7 @@
   .nav-list { display: none; grid-area: 2 / 1 / 3 / -1; flex-direction: column; gap: 4px; margin: 8px -12px -8px; padding: 8px 12px 12px; border-top: 1px solid var(--line); }
   .frame[data-menu-list='open'] .nav-list, .nav:has(.menu-disclosure[open]) .nav-list { display: flex; }
   .nav-list .nav-group { margin-top: 4px; }
-  /* A hairline sets the person and Sign out apart from the pages. */
+  /* A hairline sets Theme, the person and Sign out apart from the pages. */
   .nav-list .nav-links { margin-bottom: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
   /* A browser set to run no script keeps the list open under the bar and draws neither Menu. */
   @media (scripting: none) {

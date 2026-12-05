@@ -37,7 +37,7 @@
    it. The page's own rule would show it while closed, and its width is kept off the window's edges at phone width. */
 dialog.dialog { width: calc(100% - 32px); color: var(--text); }
 dialog.dialog:not([open]) { display: none; }
-dialog.dialog::backdrop { background: rgba(5, 8, 14, 0.75); }
+dialog.dialog::backdrop { background: var(--scrim); }
 dialog.dialog p { margin: 0; }
 
 /* Findings: the tabs, the filters, the table of workloads grouped by namespace, and Kubescape's states. */

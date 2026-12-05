@@ -46,7 +46,7 @@
   /* The ground at 88%, so a docs page shows faintly under its sticky top bar. */
   --topbar-bg: rgb(231 236 242 / 88%);
 
-  /* Terminal blocks stay dark in both looks, as the product is. */
+  /* Terminal blocks stay dark in both looks, as the product's pictures are. */
   --term-bg: #0b111b;
   --term-line: #2c3a52;
   --term-text: #d5deeb;

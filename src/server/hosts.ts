@@ -1,4 +1,7 @@
 import { isIP } from 'node:net';
+// The sign-in page reads the same names, to send a password over http only where a cookie set here leaves out Secure.
+import { isLoopbackName } from '@/model/sign-in';
+import { refusal } from './refusal';
 
 /**
  * The name a Host header gives (or a URL's host): lower case, as names compare, without the port. An IPv6 address
@@ -10,6 +13,16 @@ export function hostName(host: string | null): string | null {
   const close = lower.indexOf(']');
   const name = lower.startsWith('[') && close !== -1 ? lower.slice(0, close + 1) : lower.split(':')[0];
   return name ? name : null;
+}
+
+/**
+ * Whether a cookie set in answer to this request is Secure: on every Host name but the three a port-forward is opened
+ * on. Safari before 27 drops a Secure cookie on http://localhost, and Chrome and Firefox take one there anyway. Every
+ * other name keeps Secure, so a page that gives itself another name over http never holds the cookie. The session
+ * cookie and the layout cookie the theme form writes share the rule, so whoever holds a session can hold the other.
+ */
+export function cookiesSecure(request: Request): boolean {
+  return !isLoopbackName(hostName(request.headers.get('host')));
 }
 
 /** A name as answersTo compares it: lower case, one trailing dot removed, as DNS reads `a.example.` as `a.example`. */
@@ -34,7 +47,7 @@ export function answersTo(name: string | null, hosts: readonly string[]): boolea
 /** The answer to a request for a name netatlas does not answer to. No cache keeps it. */
 export function misdirected(name: string | null): Response {
   const message = name === null ? 'netatlas does not answer to a request without a Host header.' : `netatlas does not answer to ${name}.`;
-  return Response.json({ message }, { status: 421, headers: { 'Cache-Control': 'no-store' } });
+  return refusal(421, message);
 }
 
 /**

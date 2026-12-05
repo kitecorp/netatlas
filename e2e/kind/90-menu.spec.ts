@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
-import { boxOf, clusterPicker, clusterSummary, menuButton, near, PHONE, phoneMenu, phoneMenuOpen, SHORT, SMALL_PHONE } from './frame';
-import { drawer, layoutCookie, pageWidths, WIDE } from './map';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { boxOf, clusterPicker, clusterSummary, menuButton, near, PHONE, phoneMenu, phoneMenuOpen, SHORT, SMALL_PHONE, withScrollbars } from './frame';
+import { drawer, layoutCookie, openSettled, pageWidths, WIDE } from './map';
 import { columnPlace, expectViewIcons, sidesInWindow, signOut, VIEWS, viewsColumn, whereInWindow } from './views-menu';
 
 // The menu folds away to give the page the window: to a rail of the ten views' icons on a wide window, and on a phone
@@ -115,6 +115,212 @@ test('at 1440 by 900 the folded menu shows Sign out inside the window, with the 
   await expect.poll(async () => near((await boxOf(viewsColumn(page))).width, 64, 1)).toBe(64);
 
   expect({ signOut: await whereInWindow(signOut(page)), scrollY: await page.evaluate(() => window.scrollY) }).toStrictEqual({ signOut: 'inside the window', scrollY: 0 });
+});
+
+// Folded, the column has no room for two buttons with words, so Theme is one square that shows the theme in use and
+// switches to the other, its name saying both. The page holds both forms of the switch and shows one, so a screen reader
+// meets only the one that shows. The square adds a row to the rail, which still ends with Sign out inside the window.
+test('at 1440 by 900 the folded menu holds Theme as one square named for the theme in use, which switches it, with nothing scrolling sideways and Sign out inside the window', async ({
+  page,
+}) => {
+  const square = (name: string) => viewsColumn(page).getByRole('button', { name, exact: true });
+  const group = viewsColumn(page).getByRole('group', { name: 'Theme', exact: true });
+  await openSettled(page, '/traffic/atlas-b', WIDE);
+  await expect(group).toBeVisible();
+  await expect(viewsColumn(page).getByRole('button', { name: /^Theme: / })).toHaveCount(0);
+
+  await menuButton(page).click();
+  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(async () => near((await boxOf(viewsColumn(page))).width, 64, 1)).toBe(64);
+  await expect(square('Theme: Dark. Switch to White')).toBeVisible();
+  await expect(group).toHaveCount(0);
+
+  await square('Theme: Dark. Switch to White').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'white');
+  await expect(square('Theme: White. Switch to Dark')).toBeVisible();
+  await expect(square('Theme: Dark. Switch to White')).toHaveCount(0);
+  await expect.poll(() => pageWidths(page)).toStrictEqual([WIDE.width, WIDE.width]);
+
+  expect({ signOut: await whereInWindow(signOut(page)), scrollY: await page.evaluate(() => window.scrollY) }).toStrictEqual({ signOut: 'inside the window', scrollY: 0 });
+});
+
+/** A laptop window too short for the whole views column: its head, ten views and foot are taller than 700 px. */
+const SHORT_LAPTOP = { width: 1440, height: 700 };
+
+/** The last view of the column, Access, found by its name. */
+const lastView = (page: Page) => viewsColumn(page).getByRole('link', { name: VIEWS[VIEWS.length - 1] ?? '', exact: true });
+
+/** The box the views scroll in: the last view's parent, since the list carries no role or name of its own. */
+const viewsList = (page: Page) => lastView(page).locator('xpath=..');
+
+/** The open menu's Theme switch. */
+const themeGroup = (page: Page) => viewsColumn(page).getByRole('group', { name: 'Theme', exact: true });
+
+/**
+ * Whether the element is whole in sight: `cut by the list's edge` when it is not whole inside the box that scrolls it,
+ * which cuts what lies outside it though that may be inside the window; else `outside the window` when it is not whole
+ * inside the window; else `whole in sight`.
+ */
+async function inSight(target: Locator, scroller: Locator): Promise<string> {
+  const [box, room] = [await boxOf(target), await boxOf(scroller)];
+  const height = target.page().viewportSize()?.height ?? Number.NaN;
+  const within = (top: number, bottom: number) => box.y >= top - 0.5 && box.y + box.height <= bottom + 0.5;
+  if (!within(room.y, room.y + room.height)) return "cut by the list's edge";
+  return within(0, height) ? 'whole in sight' : 'outside the window';
+}
+
+/** Where the element and the box that scrolls it are, top to bottom in whole pixels, for a failure's message. */
+async function placesSaid(target: Locator, scroller: Locator): Promise<string> {
+  const [box, room] = [await boxOf(target), await boxOf(scroller)];
+  return `the element from ${Math.round(box.y)} to ${Math.round(box.y + box.height)} px, the list shows ${Math.round(room.y)} to ${Math.round(room.y + room.height)} px`;
+}
+
+/** How far the window and the views column are scrolled down. */
+const scrolled = async (page: Page) => ({ page: await page.evaluate(() => window.scrollY), column: await viewsColumn(page).evaluate((nav) => nav.scrollTop) });
+
+// In a window too short for the whole column the views scroll between the head and the foot, so Theme, Sign out and
+// the fold button are in view without any scroll; a view below the list's edge comes into sight when it takes the focus,
+// as a keyboard reaches it, and stays above the foot.
+test('at 1440 by 700 with the menu open, the head and the foot are in view, and the last view comes into sight above the foot once it has the focus', async ({ page }) => {
+  await openSettled(page, '/map/atlas-b', SHORT_LAPTOP);
+  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+
+  expect({
+    theme: await whereInWindow(themeGroup(page)),
+    signOut: await whereInWindow(signOut(page)),
+    fold: await whereInWindow(menuButton(page)),
+    scrolled: await scrolled(page),
+    widths: await pageWidths(page),
+  }).toStrictEqual({
+    theme: 'inside the window',
+    signOut: 'inside the window',
+    fold: 'inside the window',
+    scrolled: { page: 0, column: 0 },
+    widths: [SHORT_LAPTOP.width, SHORT_LAPTOP.width],
+  });
+  expect(await inSight(lastView(page), viewsList(page)), await placesSaid(lastView(page), viewsList(page))).toBe("cut by the list's edge");
+
+  await lastView(page).focus();
+  await expect(lastView(page)).toBeFocused();
+  await expect
+    .poll(async () => {
+      const [view, theme] = [await boxOf(lastView(page)), await boxOf(themeGroup(page))];
+      return { sight: await inSight(lastView(page), viewsList(page)), aboveTheFoot: view.y + view.height <= theme.y + 0.5 };
+    })
+    .toStrictEqual({ sight: 'whole in sight', aboveTheFoot: true });
+});
+
+/** A laptop window between the height from which the views scroll alone (558 px) and the folded column's full height. */
+const SHORTER_LAPTOP = { width: 1440, height: 600 };
+
+/** How much the views column holds beyond what it shows: 0 when only the list of views scrolls, or nothing does. */
+const columnOverflow = (page: Page) => viewsColumn(page).evaluate((nav) => nav.scrollHeight - nav.clientHeight);
+
+// Folded, everything in the rail but the list fits 600 px, so the list alone scrolls and the column has nothing to
+// scroll: a box inside the list that stood outside it would give the column room to scroll into empty space.
+test('at 1440 by 600 with the menu folded, the column has nothing to scroll, and the Theme square and Sign out are inside the window', async ({ page }) => {
+  await openSettled(page, '/map/atlas-b', SHORTER_LAPTOP);
+  await menuButton(page).click();
+  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(async () => near((await boxOf(viewsColumn(page))).width, 64, 1)).toBe(64);
+  const square = viewsColumn(page).getByRole('button', { name: 'Theme: Dark. Switch to White', exact: true });
+
+  await expect
+    .poll(async () => {
+      const [wide, shown] = await pageWidths(page);
+      return { column: await columnOverflow(page), theme: await whereInWindow(square), signOut: await whereInWindow(signOut(page)), pageSideways: wide - shown };
+    })
+    .toStrictEqual({ column: 0, theme: 'inside the window', signOut: 'inside the window', pageSideways: 0 });
+});
+
+// Open at 600 px, the views scroll alone and the list keeps room for four. Whole views, from frame.css's sums: the
+// column is the window's 600 px, less its padding (40), its head (92: Menu 40, a gap of 8, the cluster picker 44), Theme
+// (74), Sign out (44) and three gaps of 24 between the four parts (72; the battery signs in with a password, so no name
+// stands above Sign out): 278 px for the list, which reaches 4 px higher by its margin, 282 px tall. In it, from its top:
+// Overview 4 to 48, Workloads 52 to 96, the group label Network 108 to 141 (a gap of 4, its margin of 8, its line 1,
+// padding 12, word 16 and padding 4), Policy map 145 to 189, Policies 193 to 237, and Traffic from 241, cut at 282. So 4.
+test('at 1440 by 600 with the menu open, the column has nothing to scroll, the head and the foot are in the window, and the list shows four views whole', async ({ page }) => {
+  await openSettled(page, '/map/atlas-b', SHORTER_LAPTOP);
+  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+
+  await expect
+    .poll(async () => {
+      let whole = 0;
+      for (const name of VIEWS) if ((await inSight(viewsColumn(page).getByRole('link', { name, exact: true }), viewsList(page))) === 'whole in sight') whole += 1;
+      const [wide, shown] = await pageWidths(page);
+      return {
+        column: await columnOverflow(page),
+        scrolled: await scrolled(page),
+        theme: await whereInWindow(themeGroup(page)),
+        signOut: await whereInWindow(signOut(page)),
+        fold: await whereInWindow(menuButton(page)),
+        pageSideways: wide - shown,
+        wholeViews: whole,
+      };
+    })
+    .toStrictEqual({
+      column: 0,
+      scrolled: { page: 0, column: 0 },
+      theme: 'inside the window',
+      signOut: 'inside the window',
+      fold: 'inside the window',
+      pageSideways: 0,
+      wholeViews: 4,
+    });
+});
+
+test('at 1440 by 700 with the menu folded, the Theme square and Sign out are inside the window', async ({ page }) => {
+  await openSettled(page, '/map/atlas-b', SHORT_LAPTOP);
+  await menuButton(page).click();
+  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(async () => near((await boxOf(viewsColumn(page))).width, 64, 1)).toBe(64);
+
+  const square = viewsColumn(page).getByRole('button', { name: 'Theme: Dark. Switch to White', exact: true });
+  await expect(square).toBeVisible();
+  expect({ theme: await whereInWindow(square), signOut: await whereInWindow(signOut(page)) }).toStrictEqual({ theme: 'inside the window', signOut: 'inside the window' });
+});
+
+// Where the column fits, the list has nothing to scroll, so the views stand as they did before the list could scroll.
+// Folded, the list of views asks for a thin scroll bar and spans the rail, so a bar drawn beside the squares takes room
+// the rail already has: no square is squeezed and the list never scrolls sideways. A Mac draws its bar over the content
+// and Linux beside it, so the row does not read the bar; its width goes into the failure only.
+test('at 1440 by 700 in a browser that draws its scroll bars, the folded list keeps its 44 px squares, scrolls only down, and leaves the Theme square and Sign out in the window', async ({
+  playwright,
+  baseURL,
+  context,
+}) => {
+  await withScrollbars(playwright, { baseURL, viewport: SHORT_LAPTOP, storageState: await context.storageState() }, async (page) => {
+    await openSettled(page, '/map/atlas-b', SHORT_LAPTOP);
+    await menuButton(page).click();
+    await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+    await expect.poll(async () => near((await boxOf(viewsColumn(page))).width, 64, 1)).toBe(64);
+
+    const square = viewsColumn(page).getByRole('button', { name: 'Theme: Dark. Switch to White', exact: true });
+    const bar = await viewsList(page).evaluate((list) => (list instanceof HTMLElement ? list.offsetWidth - list.clientWidth : Number.NaN));
+    await expect
+      .poll(
+        async () => {
+          const squares: (readonly [number, number])[] = [];
+          for (const name of VIEWS) {
+            const box = await boxOf(viewsColumn(page).getByRole('link', { name, exact: true }));
+            squares.push([near(box.width, 44, 0.5), near(box.height, 44, 0.5)]);
+          }
+          const [sideways, down] = await viewsList(page).evaluate((list) => [list.scrollWidth - list.clientWidth, list.scrollHeight > list.clientHeight] as const);
+          const [pageWide, pageShown] = await pageWidths(page);
+          return { squares, sideways, down, theme: await whereInWindow(square), signOut: await whereInWindow(signOut(page)), pageSideways: pageWide - pageShown };
+        },
+        { message: `the folded list's scroll bar takes ${bar} px of its box in this browser` },
+      )
+      .toStrictEqual({ squares: VIEWS.map(() => [44, 44]), sideways: 0, down: true, theme: 'inside the window', signOut: 'inside the window', pageSideways: 0 });
+  });
+});
+
+test('at 1440 by 900 with the menu open, the list of views does not scroll', async ({ page }) => {
+  await openSettled(page, '/map/atlas-b', WIDE);
+  await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true');
+
+  // What the list holds beyond what it shows, in pixels.
+  await expect.poll(() => viewsList(page).evaluate((list) => list.scrollHeight - list.clientHeight)).toBe(0);
 });
 
 test('a folded menu stays folded on the next page and after a reload', async ({ page }) => {

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { PHONE, SHORT } from './frame';
+import { PHONE, SHORT, withScrollbars } from './frame';
 import { pageWidths, WIDE } from './map';
 import {
   columnPlace,
@@ -142,18 +142,14 @@ test('on a window the column fits, a wheel turn over the column scrolls the page
 // launches Chromium with --hide-scrollbars, so this row launches its own without it and styles the scrollbar 15 px
 // wide, as such a browser draws it.
 test('on a 790 px window with classic scrollbars, the column stands beside the page', async ({ playwright, baseURL }) => {
-  const browser = await playwright.chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
-  try {
-    const page = await browser.newPage({ baseURL, viewport: { width: 790, height: 900 } });
+  await withScrollbars(playwright, { baseURL, viewport: { width: 790, height: 900 } }, async (page) => {
     await page.goto('/traffic/atlas-b');
     await page.addStyleTag({ content: '::-webkit-scrollbar { width: 15px } ::-webkit-scrollbar-thumb { background: #888 }' });
 
     // The scrollbar takes its room, so the row reads the layout this browser gets.
     await expect.poll(() => page.evaluate(() => document.documentElement.clientWidth)).toBe(775);
     await expect.poll(() => columnPlace(page)).toStrictEqual({ top: 0, left: 0, main: 'beside the column' });
-  } finally {
-    await browser.close();
-  }
+  });
 });
 
 // A guard: the narrow layout is as it was, its values measured at 48a0db1. A column that stayed in view here would

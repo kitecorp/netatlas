@@ -11,6 +11,7 @@ import { answerReason, type KubeAnswer, type KubeMethod, type KubeRequester } fr
 import { logLine } from './log-line';
 import { readPaste, tokenUser, type Paste } from './paste';
 import { readJson } from './read-json';
+import { NO_STORE, refusal } from './refusal';
 import type { Settings } from './settings';
 import { noteLine, resultLine, stepLine } from './setup-lines';
 import { refusedToWrite, type SignedIn } from './signed-in';
@@ -414,12 +415,11 @@ export const settingUp = (name: string): boolean => setupSlots().holds(name);
 
 const STREAM_HEADERS = {
   'Content-Type': 'application/x-ndjson; charset=utf-8',
-  'Cache-Control': 'no-store',
+  ...NO_STORE,
   // As for the events stream: nginx would hold every line back until the setup ends.
   'X-Accel-Buffering': 'no',
 };
 
-const refusal = (status: number, message: string): Response => Response.json({ message }, { status, headers: { 'Cache-Control': 'no-store' } });
 /** A setup that ends before it connects: its one result line. */
 const resultResponse = (failed: string): Response => new Response(`${resultLine({ failed })}\n`, { headers: STREAM_HEADERS });
 
@@ -780,7 +780,7 @@ async function checked(request: Request, signedIn: SignedIn, deps: SetupDeps): P
     deps.log(logLine('cluster', { event: 'setup-refused', ...signedIn.by }));
     return refusal(notAWriter.status, notAWriter.message);
   }
-  if (!deps.started) return Response.json({ ...healthBody(false), message: STARTING }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  if (!deps.started) return Response.json({ ...healthBody(false), message: STARTING }, { status: 503, headers: NO_STORE });
   const read = await readJson(request, { maxBytes: MAX_BODY_BYTES, notJson: NOT_JSON, malformed: MALFORMED });
   if ('status' in read) return refusal(read.status, read.message);
   const asked = askedOf(read.body);

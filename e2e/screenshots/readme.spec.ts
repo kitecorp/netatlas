@@ -12,8 +12,8 @@ import { windowAsTallAsThePage } from './whole-page';
 
 // The pictures the README shows, written to docs/screenshots/ and committed. Each waits until its page shows what
 // the picture is of, so a page still loading fails here rather than being committed. The views are of atlas-b,
-// the cluster with the example shop, Istio and traffic. The app has one theme, and a scale of 2 keeps the text
-// sharp on a high-density screen. atlas-b's findings are the ones scripts/e2e/kubescape.sh writes, and netatlas reads
+// the cluster with the example shop, Istio and traffic. The pictures show the Dark theme, which netatlas opens in, and
+// no picture sets one. A scale of 2 keeps the text sharp on a high-density screen. atlas-b's findings are the ones scripts/e2e/kubescape.sh writes, and netatlas reads
 // Kubescape when it starts and then every 60 s, so a page with findings waits up to 90 s for them, as the journeys
 // do, rather than show `reading Kubescape`. Scan times are shown in UTC, as the fixtures write them.
 test.use({ viewport: WIDE, deviceScaleFactor: 2, timezoneId: 'UTC' });

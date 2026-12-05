@@ -1,13 +1,10 @@
 /* The policy map. */
-/* The ground of a box that policies restrict both ways: a dark green under which its --ok border is 9.3:1, its
-   --ok-text words 11.1:1 and its name 13.7:1. */
-:root { --ok-ground: #14241f; }
-/* The Cilium kind's violet and its dash and dot, one look on the map, its legend, the Lines dropdown, the panel and the
-   policy list: 8.3:1 on the map's ground, 6.7:1 on a raised row. Butt ends keep the dot as short as the pattern says. */
-:root { --cilium: #b69cff; --cilium-dash: 8 4 2 4; }
+/* The Cilium kind's dash and dot, with its violet --cilium from the token list in base.css. Butt ends keep the dot as
+   short as the pattern says. */
+:root { --cilium-dash: 8 4 2 4; }
 /* A way in's line from the Internet: one solid line in the text colour, set here alone, so its look changes in this one
-   place: the map's line and label, the Lines dropdown, the legend and the panel read it. PolicyMap's COLOURS repeats the
-   value for the arrowhead. A line netatlas cannot tell takes the thin grey look below, as a policy's line does. */
+   place: the map's line and label, the Lines dropdown, the legend and the panel read it, and PolicyMap's arrowhead
+   reads the same token. A line netatlas cannot tell takes the thin grey look below, as a policy's line does. */
 :root { --way-in-line: var(--text); }
 .line-ways-in, .map-edge-ways-in path.react-flow__edge-path { fill: none; stroke: var(--way-in-line); stroke-width: 2; }
 .map-edge-ways-in .react-flow__edge-text { fill: var(--way-in-line); font-family: var(--mono); font-size: 12px; }
@@ -29,13 +26,16 @@
 .map-counts b { color: var(--text); }
 .map-counts b.open-text { color: var(--open); }
 .map-controls { display: flex; flex-wrap: wrap; gap: 8px; }
-.picker-plain summary { border-color: var(--line); background: var(--raised); }
+/* A control's edge reads --control-edge and a separator's reads --line: a control's edge tells a person where the
+   control is, so it needs 3:1 on its ground, and a hairline between rows does not. The plain dropdown, the toggle and
+   the map bar here, the View switch and the tool button (room.css) and Add rule (editor.css) are controls. */
+.picker-plain summary { border-color: var(--control-edge); background: var(--raised); }
 fieldset.picker-menu { display: flex; flex-direction: column; gap: 2px; padding: 8px; }
 .picker-check { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; cursor: pointer; }
 /* A kind's checkbox in the Lines dropdown: its line keeps its width beside the name, and the row stays one line. */
 .picker-check svg { flex: none; }
 .picker-check:has(> svg) { white-space: nowrap; }
-.toggle { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--muted); font: inherit; cursor: pointer; }
+.toggle { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border: 1px solid var(--control-edge); border-radius: 8px; background: var(--raised); color: var(--muted); font: inherit; cursor: pointer; }
 .line-networkpolicy, .line-istio { fill: none; stroke-width: 2; stroke-linecap: round; }
 .line-networkpolicy { stroke: var(--link); }
 .line-istio { stroke: var(--warn-line); stroke-dasharray: 5 5; }
@@ -51,7 +51,7 @@ fieldset.picker-menu { display: flex; flex-direction: column; gap: 2px; padding:
 .line-text-istio { color: var(--warn); }
 .line-text-cilium { color: var(--cilium); }
 /* What Kubescape saw: a dotted line, in the status green when a policy allows the call and in its mark's colour
-   otherwise (the arrowheads' colours are PolicyMap's OBSERVED_COLOURS). */
+   otherwise (PolicyMap's OBSERVED_COLOURS gives each arrowhead the same token as its line). */
 .line-observed { fill: none; stroke: var(--ok); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1 6; }
 .line-observed-uncovered { stroke: var(--open); }
 .line-observed-refused { stroke: var(--refused); }
@@ -75,7 +75,7 @@ svg.line-cannot-tell { stroke: var(--muted); stroke-width: 1.25; }
 .map-box .react-flow {
   --xy-background-color: var(--bg-deep);
   --xy-minimap-background-color: var(--card);
-  --xy-minimap-mask-background-color: rgb(11 17 27 / 0.6);
+  --xy-minimap-mask-background-color: var(--minimap-mask);
   background: var(--bg-deep);
   /* The library makes only a node and a line's label text unselectable; a double click on the rectangle behind a
      label (or on the ground) still selects across the canvas. The canvas holds nothing a person copies; the text
@@ -86,13 +86,13 @@ svg.line-cannot-tell { stroke: var(--muted); stroke-width: 1.25; }
 /* The zoom buttons, Minimap and the library's credit, under the canvas, where they cover no box: 47 px tall. */
 .map-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; border-top: 1px solid var(--line-soft); background: var(--bg-deep); }
 .map-bar svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.map-bar-zoom { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.map-bar-zoom { display: flex; border: 1px solid var(--control-edge); border-radius: 6px; overflow: hidden; }
 .map-bar-icon { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; background: var(--raised); color: var(--text); cursor: pointer; }
-.map-bar-icon + .map-bar-icon { border-left: 1px solid var(--line); }
+.map-bar-icon + .map-bar-icon { border-left: 1px solid var(--control-edge); }
 .map-bar-icon:hover { background: var(--selected); }
 /* The zoom buttons touch and their group clips its corners, so each draws its ring inside itself. */
 .map-bar-icon:focus-visible { outline-offset: calc(-1 * (var(--ring-width) + var(--ring-gap))); }
-.map-bar-button { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.map-bar-button { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid var(--control-edge); border-radius: 6px; background: var(--raised); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 .map-bar-button:hover { border-color: var(--link); }
 .map-bar-button[aria-pressed='true'] { border-color: var(--link); background: var(--button); }
 .map-bar-credit { margin-left: auto; padding: 6px 8px; border-radius: 6px; color: var(--muted); font-size: 12px; line-height: 16px; }
@@ -131,8 +131,8 @@ a.map-node:hover { color: var(--text); border-color: var(--link); }
 .map-node-open { background: var(--open-bg); border: 1px dashed var(--open); }
 .map-node-open .map-node-sub { color: var(--open); }
 .map-node-outside { background: var(--bg-deep); border: 1px dashed var(--outside-line); }
-.map-node-selected { background: #1e2d47; border: 2px solid var(--text); }
-/* A box restricted both ways: a solid green border on a dark green ground, and its words in green after a shield, so
+.map-node-selected { background: var(--chosen); border: 2px solid var(--text); }
+/* A box restricted both ways: a solid green border on a green-tinted ground, and its words in green after a shield, so
    the shape and the words say it as well as the colour. Chosen, it keeps its ground and takes the chosen border. */
 .map-node-restricted { background: var(--ok-ground); border: 1px solid var(--ok); }
 .map-node-restricted.map-node-selected { border: 2px solid var(--text); }

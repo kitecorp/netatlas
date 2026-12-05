@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto';
 import { isRecord } from '@/model/is-record';
-// The sign-in page reads the same names, to send a password over http only where this cookie leaves out Secure.
-import { isLoopbackName } from '@/model/sign-in';
-import { hostName, misdirectedRequest } from './hosts';
+import { cookiesSecure, misdirectedRequest } from './hosts';
 import { countsEachMinute, logLine } from './log-line';
 import type { PasswordState } from './password';
 import { readJson } from './read-json';
+import { NO_STORE, refusal } from './refusal';
 import { SESSION_COOKIE, SESSION_SECONDS, sessionCookieIn, type Sessions } from './sessions';
 import { passwordLoginOf, type Settings } from './settings';
 
@@ -90,25 +89,16 @@ function countFailure(deps: SessionDeps, kind: Failure): void {
 
 const sha256 = (text: string): Buffer => createHash('sha256').update(text).digest();
 
-/** Every answer of the session routes: none may be kept by a cache, the browser's or a proxy's. */
-const NO_STORE = { 'Cache-Control': 'no-store' };
-
-const refusal = (status: number, message: string, headers: Record<string, string> = {}) => Response.json({ message }, { status, headers: { ...NO_STORE, ...headers } });
-
 /**
  * The 404 of both session routes with login.type proxy, where the proxy in netatlas's pod signs people in and out: no
  * body is read and no password asked for (passwordLoginOf stops a path that would). Null with the password login.
  */
 const proxySignsIn = (deps: SessionDeps): Response | null => (deps.settings.login.type === 'proxy' ? refusal(404, SIGNS_IN_THROUGH_PROXY) : null);
 
-/**
- * The session cookie with `value`. Secure, but on the three names a port-forward is opened on: Safari before 27 drops a
- * Secure cookie on http://localhost, and Chrome and Firefox take one there anyway. Every other name keeps Secure, so a
- * page that gives itself another name over http never holds a session.
- */
+/** The session cookie with `value`, Secure by cookiesSecure's rule. */
 function sessionCookie(request: Request, value: string, maxAge: number): string {
   // Only a request with a Host header gets here: misdirectedRequest answers 421 to any other.
-  const secure = isLoopbackName(hostName(request.headers.get('host'))) ? '' : '; Secure';
+  const secure = cookiesSecure(request) ? '; Secure' : '';
   return `${SESSION_COOKIE}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${secure}`;
 }
 

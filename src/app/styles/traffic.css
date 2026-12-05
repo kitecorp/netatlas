@@ -1,6 +1,6 @@
 /* The traffic view. A traffic edge's colour and dashes come from its mark (components/traffic/look.ts). */
 .toolbar-lead { margin: 0; }
-.toggle-compare[aria-pressed='true'] { border-color: var(--text); background: #1e2d47; color: var(--text); }
+.toggle-compare[aria-pressed='true'] { border-color: var(--text); background: var(--chosen); color: var(--text); }
 .line-traffic { fill: none; stroke-width: 2; stroke-linecap: round; }
 /* The legend's sample of the outline around a row of alike workloads: the map's dashed, quiet outline (.map-rows). */
 .legend-rows { fill: none; stroke: var(--quiet); stroke-width: 1.5; stroke-dasharray: 3 3; }

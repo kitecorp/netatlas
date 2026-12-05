@@ -62,7 +62,7 @@ Kubescape raises alerts only while its runtime detection is on, and Kubescape's 
 To keep runtime detection off with netatlas's chart, set both values to Kubescape's defaults under `kubescape-operator`, on the install or on an upgrade of the release:
 
 ```sh
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.capabilities.runtimeDetection=disable --set kubescape-operator.alertCRD.installDefault=false
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --namespace <its namespace> --reset-then-reuse-values --set kubescape-operator.capabilities.runtimeDetection=disable --set kubescape-operator.alertCRD.installDefault=false
 ```
 
 An upgrade of a release that has Kubescape on, without those two values, turns runtime detection on: the node agent's pods restart, and Kubescape installs its default rules and rule binding.

@@ -26,7 +26,7 @@
 
 /* The View switch: Map and Grid joined in one 44 px frame, the one shown filled. Each draws its focus ring inside
    itself, since the two touch and the frame holds them close. */
-.view-switch { display: inline-flex; align-items: center; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-deep); }
+.view-switch { display: inline-flex; align-items: center; padding: 2px; border: 1px solid var(--control-edge); border-radius: 8px; background: var(--bg-deep); }
 .view-button { display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
 .view-button:hover { color: var(--text); }
 .view-button[aria-pressed='true'] { background: var(--selected); color: var(--text); font-weight: 600; }
@@ -34,7 +34,7 @@
 .view-button svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
 /* A square control of the toolbar: an icon, with words beside it where the control has them. */
-.tool-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--text); font: inherit; cursor: pointer; }
+.tool-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; height: 44px; padding: 0 12px; border: 1px solid var(--control-edge); border-radius: 8px; background: var(--raised); color: var(--text); font: inherit; cursor: pointer; }
 .tool-button:hover { border-color: var(--link); }
 .tool-button[aria-pressed='true'], .tool-button[aria-expanded='true'] { border-color: var(--link); background: var(--button); }
 .tool-button svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

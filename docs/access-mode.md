@@ -40,7 +40,7 @@ In mode writer, the setup does not stop where netatlas's account may not update 
 Install the chart in the cluster to read, in the namespace `netatlas-access`:
 
 ```sh
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
 ```
 
 `--set access.writer=true` is for a netatlas in mode writer, the default. Leave it out for a netatlas in mode viewer. To install Kubescape in that cluster too, add `--set kubescape-operator.enabled=true`.
@@ -87,7 +87,7 @@ A 0.4.0 release, installed with the mode `reader`, cannot be upgraded: its mode 
 From 0.5.0 on, upgrade with `--reset-then-reuse-values`, which keeps the values you set and takes the new release's defaults:
 
 ```sh
-helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
+helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
 ```
 
 Add `--set access.writer=true` to it where a netatlas in mode writer should apply NetworkPolicies in that cluster with its own account. A setup from netatlas's page makes nothing in a cluster with an access release. A setup in mode writer says to run this upgrade beside its steps when netatlas's account may not change NetworkPolicies there ([What it refuses](#what-it-refuses)), and the upgrade is then all that is left to do. Where a setup before 0.6.1 made objects beside the release, read [What an earlier setup left](#what-an-earlier-setup-left) first.

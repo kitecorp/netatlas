@@ -4,7 +4,7 @@
    holds the longest line of a panel on one row, and 640 px, past which the rows only get emptier. It leaves the page
    where it is, so the map keeps its width under it and stays usable beside it. Closed, it waits outside the window,
    hidden from the eye, the keyboard and assistive technology. */
-.drawer { position: fixed; z-index: 41; top: 0; right: 0; bottom: 0; width: 100%; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line-strong); box-shadow: -16px 0 40px rgb(5 8 14 / 0.55); transform: translateX(100%); visibility: hidden; }
+.drawer { position: fixed; z-index: 41; top: 0; right: 0; bottom: 0; width: 100%; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line-strong); box-shadow: var(--drawer-shadow); transform: translateX(100%); visibility: hidden; }
 @media (min-width: 640px) {
   .drawer { width: clamp(480px, 50vw, 640px); }
 }
