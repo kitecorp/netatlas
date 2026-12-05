@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { deleteExposureObjects, EXPOSURE_OBJECTS_MS, makeExposureObjects } from './exposure-objects';
 import { GATEWAY_BALANCER, group, headerName, INTERNET_LINES, ISTIO_ROUTE, istioNotesRow, istioRows, REGEX_NOTE, WAY_IN_LINES, waysTable } from './exposure-page';
-import { boxOf, dropdownSummary, near, SMALL_PHONE } from './frame';
+import { boxOf, dropdownSummary, near, search, SMALL_PHONE } from './frame';
 import { drawnContentBox } from './lines';
 import { lineCheckbox, linesSummary, openLines, openSettled, pageWidths, WIDE } from './map';
 import { cellsOf, escaped, linesOf, rowCells } from './tables';
@@ -35,9 +35,6 @@ const groupHeader = (page: Page, cluster: string, label: string) => waysTable(pa
 /** The Kind of way in dropdown's summary while no kind is chosen, and its list of kinds. */
 const kindsSummary = (page: Page) => dropdownSummary(page, /^Kind of way in: all$/);
 const kindsPicker = (page: Page) => kindsSummary(page).locator('xpath=ancestor::details[1]');
-
-/** The page's own search, apart from any search in the header. */
-const search = (page: Page) => page.getByRole('main').getByRole('searchbox', { name: 'Search', exact: true });
 
 /** The Istio route's rows on atlas-b, once its notes' row is in: the rows every test of the page reads first. */
 async function openAtlasB(page: Page): Promise<void> {
@@ -236,7 +233,7 @@ test.describe("atlas-b's ways in, with the example objects", () => {
     // its load balancer and its node port, neither with a host, the load balancer first as the Exposure page orders the
     // kinds. host-port: its host port. recommender: the Istio route's /recommend. db: the Istio route's tcp route, by the
     // address of its gateway's load balancer. cart: none, so nothing under its 0.
-    await expect(rowCells(workloads(page, 'atlas-b'), 'web').nth(4)).toHaveText(linesOf('2 or more', '203.0.113.10, public address and 1 more', '1 cannot tell'), {
+    await expect(rowCells(workloads(page, 'atlas-b'), 'web').nth(5)).toHaveText(linesOf('2 or more', '203.0.113.10, public address and 1 more', '1 cannot tell'), {
       timeout: FIRST_READ,
     });
     for (const [name, ways] of [
@@ -246,7 +243,7 @@ test.describe("atlas-b's ways in, with the example objects", () => {
       ['db', linesOf('1', GATEWAY_BALANCER)],
       ['cart', '0'],
     ] as const) {
-      await expect(rowCells(workloads(page, 'atlas-b'), name).nth(4)).toHaveText(ways);
+      await expect(rowCells(workloads(page, 'atlas-b'), name).nth(5)).toHaveText(ways);
     }
 
     await page.getByRole('checkbox', { name: 'Exposed only', exact: true }).check();
@@ -421,7 +418,7 @@ test.describe("atlas-b's ways in, with the example objects", () => {
     await page.setViewportSize(SMALL_PHONE);
     await page.goto('/workloads/atlas-b?exposed=1');
     // web's cell holds the longest lines under its count.
-    await expect(rowCells(workloads(page, 'atlas-b'), 'web').nth(4)).toHaveText(linesOf('2 or more', '203.0.113.10, public address and 1 more', '1 cannot tell'), {
+    await expect(rowCells(workloads(page, 'atlas-b'), 'web').nth(5)).toHaveText(linesOf('2 or more', '203.0.113.10, public address and 1 more', '1 cannot tell'), {
       timeout: FIRST_READ,
     });
     // Read once the list is drawn: the filter is in force, so cart, which nothing leads to, is not listed.

@@ -2,7 +2,7 @@
 
 import Form from 'next/form';
 import { ChoicePicker } from '@/components/frame/ChoicePicker';
-import { Check, Choice, sendOnChoice } from '@/components/frame/FilterChecks';
+import { Check, Choice, sendOnChoice, withAny } from '@/components/frame/FilterChecks';
 import { NamespaceChoices } from '@/components/frame/NamespaceChoices';
 import type { AlertsFilter, AlertsView } from '@/model/alerts-page';
 
@@ -13,9 +13,6 @@ export interface AlertsFiltersProps {
   /** The namespaces, rule IDs and severities the dropdowns offer, from the alerts kept and the rules read. */
   readonly options: AlertsView['options'];
 }
-
-/** The choices of a dropdown, `any` first, sent as an empty value so the filter takes its default. */
-const withAny = (values: readonly string[]): readonly { readonly value: string; readonly label: string }[] => [{ value: '', label: 'any' }, ...values.map((v) => ({ value: v, label: v }))];
 
 /**
  * The Alerts page's filters, sent as a GET form to the page's own URL in `alertsFilter`'s parameters, as the Exposure

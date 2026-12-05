@@ -28,6 +28,9 @@ kubescape-operator:
     autoUpgrading: disable
     kubescapeOffline: enable
   alertCRD:
+    # The chart's default installs Kubescape's default rules. This install runs storage alone, with no node agent, and the
+    # Alerts journey makes the Rules object and the rule binding it reads, so default rules here would be counted beside them.
+    installDefault: false
     scopeClustered: false
     scopeNamespaced: false
   storage:

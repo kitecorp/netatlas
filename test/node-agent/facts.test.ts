@@ -23,8 +23,8 @@ const lengthOf = (value: unknown) => (Array.isArray(value) ? value.length : valu
 
 describe("what netatlas relies on in the records of Kubescape's real node agent", () => {
   // The node agent's log in Kubescape's namespace alone, through the chart's Role there: any other pod's log may hold
-  // anything. Kubescape's rules and bindings are listed, never read one by one.
-  it("the reader may read what netatlas reads, Kubescape's rules and the node agent's log among them, and nothing else", () => {
+  // anything. Kubescape's rules and bindings are listed, never read one by one. Roles and bindings are read, never made.
+  it("the reader may read what netatlas reads, Kubescape's rules, the node agent's log, and Roles and bindings among them, and nothing else", () => {
     const asked: readonly (readonly [verb: string, resource: string, namespace: string, subresource?: string])[] = [
       ['list', 'containerprofiles.spdx.softwarecomposition.kubescape.io', 'traffic'],
       ['get', 'generatednetworkpolicies.spdx.softwarecomposition.kubescape.io', 'traffic'],
@@ -38,6 +38,8 @@ describe("what netatlas relies on in the records of Kubescape's real node agent"
       ['list', 'rules.kubescape.io', 'kubescape'],
       ['list', 'runtimerulealertbindings.kubescape.io', 'kubescape'],
       ['get', 'rules.kubescape.io', 'kubescape'],
+      ['list', 'rolebindings.rbac.authorization.k8s.io', 'traffic'],
+      ['create', 'rolebindings.rbac.authorization.k8s.io', 'traffic'],
     ];
 
     expect(asked.map(([verb, resource, namespace, subresource]) => asReader(verb, resource, namespace, subresource))).toStrictEqual([
@@ -51,6 +53,8 @@ describe("what netatlas relies on in the records of Kubescape's real node agent"
       'yes',
       'no',
       'yes',
+      'yes',
+      'no',
       'yes',
       'no',
     ]);

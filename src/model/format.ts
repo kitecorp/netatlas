@@ -30,6 +30,18 @@ export const capitalised = (text: string): string => text.charAt(0).toUpperCase(
 /** A workload as a person reads it beside workloads of other namespaces: `traffic / client`. */
 export const workloadText = (namespace: string, name: string): string => `${namespace} / ${name}`;
 
+const NUMBER = new Intl.NumberFormat('en-US');
+
+/** A number as the pages write it: `1,000`. */
+export const numberText = (n: number): string => NUMBER.format(n);
+
+/**
+ * The first `most` names joined by commas, then how many more there are; `most` or fewer as `whole` joins them. A
+ * list a cluster's objects make can be any length, so a sentence or a line holds only its first names.
+ */
+export const firstNames = (names: readonly string[], most: number, whole: (names: readonly string[]) => string = (all) => all.join(', ')): string =>
+  names.length <= most ? whole(names) : `${names.slice(0, most).join(', ')} and ${numberText(names.length - most)} more`;
+
 /** `1 pod`, `2 pods`. */
 export const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
@@ -59,6 +71,10 @@ const KIND_NAMES: Readonly<Record<WatchedKind, string>> = {
   // Named apart from the Gateway API's Gateways, which a line may name beside them.
   istiogateways: "Istio's Gateways",
   virtualservices: 'VirtualServices',
+  roles: 'Roles',
+  clusterroles: 'ClusterRoles',
+  rolebindings: 'RoleBindings',
+  clusterrolebindings: 'ClusterRoleBindings',
 };
 
 /** `NetworkPolicies`, `AuthorizationPolicies`: a kind as people read it. */

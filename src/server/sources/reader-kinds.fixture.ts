@@ -23,6 +23,11 @@ export const EXPECTED = [
   'networking.k8s.io/ingressclasses',
   'networking.k8s.io/ingresses',
   'networking.k8s.io/networkpolicies',
+  // Who may do what: they hold no secret, and name users and groups, which netatlas shows and never logs.
+  'rbac.authorization.k8s.io/clusterrolebindings',
+  'rbac.authorization.k8s.io/clusterroles',
+  'rbac.authorization.k8s.io/rolebindings',
+  'rbac.authorization.k8s.io/roles',
   'security.istio.io/authorizationpolicies',
 ];
 

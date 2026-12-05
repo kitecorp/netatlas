@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
 /** The views the column lists, in its order. */
-export const VIEWS = ['Overview', 'Workloads', 'Policy map', 'Policies', 'Traffic', 'Outbound', 'Exposure', 'Findings', 'Alerts'];
+export const VIEWS = ['Overview', 'Workloads', 'Policy map', 'Policies', 'Traffic', 'Outbound', 'Exposure', 'Findings', 'Alerts', 'Access'];
 
 /** The views column. */
 export const viewsColumn = (page: Page) => page.getByRole('navigation', { name: 'Views', exact: true });
@@ -76,7 +76,7 @@ export async function columnPlace(page: Page): Promise<{ readonly top: number; r
 }
 
 /**
- * kitecorp/netatlas#37: in the Views navigation, the nine views and no other link, each with one visible icon hidden
+ * kitecorp/netatlas#37: in the Views navigation, the ten views and no other link, each with one visible icon hidden
  * from assistive technology, so a link is still named by its words alone. Journey 22 runs it, and the README's
  * pictures run it before each is taken.
  */

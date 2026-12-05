@@ -33,6 +33,7 @@ import type {
   VsRoute,
   WatchedKind,
 } from '../types';
+import { NO_RBAC } from '../types';
 
 /** The Gateway API's group, which its Gateways and routes carry. */
 export const GATEWAY_API_GROUP = 'gateway.networking.k8s.io';
@@ -78,6 +79,7 @@ export const exposureResources = (over: Partial<ClusterResources> = {}): Cluster
   routes: NO_ROUTES,
   istioGateways: [],
   virtualServices: [],
+  rbac: NO_RBAC,
   ...over,
 });
 

@@ -21,3 +21,22 @@ clusters:
 # long enough for journey 98 to see a renewal, which the day of the default would not give.
 addedClusters:
   tokenMinutes: 10
+# A rule written as a graph query, which the Access page lists and does not evaluate, one of Krane's rules turned off,
+# and an allow list that hides one role from one rule. With namespaces-with-many-subjects off, the built-in groups'
+# cluster-wide bindings stay out of every example workload's Access tab, so the journeys see the same tabs on every run.
+krane:
+  customRules: |
+    rules:
+      - id: team-graph-check
+        group_title: Subjects a team's query names
+        severity: :warning
+        info: An example of a rule written as a graph query, which netatlas lists and does not evaluate.
+        query: "MATCH (s:Subject) RETURN s.name"
+        writer: "result.name"
+      - id: namespaces-with-many-subjects
+        disabled: true
+  allowList: |
+    rules:
+      common:
+        risky-get-secrets:
+          whitelist_role_names: [allowed-secret-reader]

@@ -1,4 +1,19 @@
-import type { KubernetesObject, V1DaemonSet, V1Endpoint, V1EndpointSlice, V1Ingress, V1IngressClass, V1Pod, V1PodStatus, V1Service } from '@kubernetes/client-node';
+import type {
+  KubernetesObject,
+  V1ClusterRole,
+  V1ClusterRoleBinding,
+  V1DaemonSet,
+  V1Endpoint,
+  V1EndpointSlice,
+  V1Ingress,
+  V1IngressClass,
+  V1Pod,
+  V1PodStatus,
+  V1PolicyRule,
+  V1Role,
+  V1RoleBinding,
+  V1Service,
+} from '@kubernetes/client-node';
 import { describe, expect, it } from 'vitest';
 import { compareText } from '@/model/classes';
 import {
@@ -36,7 +51,9 @@ import {
   trimIstioGateway,
   trimMeshConfig,
   trimPod,
+  trimBinding,
   trimPolicy,
+  trimRole,
   trimRoute,
   trimService,
   trimVirtualService,
@@ -1778,3 +1795,218 @@ it('keeps a VirtualService destination of weight 0 with its weight', () =>
     { host: 'frontend', weight: 100 },
     { host: 'frontend-canary', weight: 0 },
   ]));
+
+// Access reads of a role only its rules, its kind, namespace and name, and whether Kubernetes or a cloud provider made
+// it; of a binding, the role it names and its subjects. Everything else of each object is dropped before it is kept.
+describe('Roles and bindings, as netatlas keeps them', () => {
+  /** A Role or ClusterRole as the API returns it, with fields netatlas drops. */
+  const roleObject = (kind: 'Role' | 'ClusterRole', namespace: string | undefined, name: string, rules: V1PolicyRule[] | undefined, labels: Record<string, string> = {}): V1Role => ({
+    apiVersion: 'rbac.authorization.k8s.io/v1',
+    kind,
+    metadata: {
+      name,
+      ...(namespace === undefined ? {} : { namespace }),
+      uid: '3f1c2a7e-5b6d-4e8f-9a0b-1c2d3e4f5a6b',
+      resourceVersion: '7710',
+      labels,
+      annotations: { 'kubectl.kubernetes.io/last-applied-configuration': '{}' },
+      managedFields: [{ manager: 'kubectl-client-side-apply', operation: 'Update', apiVersion: 'rbac.authorization.k8s.io/v1' }],
+    },
+    ...(rules === undefined ? {} : { rules }),
+  });
+
+  /** A RoleBinding or ClusterRoleBinding as the API returns it. */
+  const bindingObject = (
+    kind: 'RoleBinding' | 'ClusterRoleBinding',
+    namespace: string | undefined,
+    name: string,
+    roleRef: { kind: string; name: string },
+    subjects: { kind: string; name: string; apiGroup?: string; namespace?: string }[] | undefined,
+  ): V1RoleBinding => ({
+    apiVersion: 'rbac.authorization.k8s.io/v1',
+    kind,
+    metadata: {
+      name,
+      ...(namespace === undefined ? {} : { namespace }),
+      uid: '9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a',
+      managedFields: [{ manager: 'kubectl-client-side-apply', operation: 'Update', apiVersion: 'rbac.authorization.k8s.io/v1' }],
+    },
+    roleRef: { apiGroup: 'rbac.authorization.k8s.io', ...roleRef },
+    ...(subjects === undefined ? {} : { subjects }),
+  });
+
+  /** A rule whose one verb tells it from the others: the verbs v0, v1, and so on. */
+  const numbered = (count: number): V1PolicyRule[] => Array.from({ length: count }, (_, i) => ({ apiGroups: [''], resources: ['pods'], verbs: [`v${i}`] }));
+
+  it('keeps of a Role its kind, namespace, name and rules, each rule with all five lists', () =>
+    expect(
+      trimRole(
+        roleObject('Role', 'shop', 'deployer', [
+          { apiGroups: ['apps'], resources: ['deployments'], verbs: ['create', 'patch'] },
+          { apiGroups: [''], resources: ['secrets'], verbs: ['get'], resourceNames: ['db-password'] },
+        ], { app: 'x' }),
+        'Role',
+      ),
+    ).toStrictEqual({
+      kind: 'Role',
+      namespace: 'shop',
+      name: 'deployer',
+      rules: [
+        { apiGroups: ['apps'], resources: ['deployments'], verbs: ['create', 'patch'], resourceNames: [], nonResourceURLs: [] },
+        { apiGroups: [''], resources: ['secrets'], verbs: ['get'], resourceNames: ['db-password'], nonResourceURLs: [] },
+      ],
+      platform: false,
+      cut: false,
+    }));
+
+  // The control plane writes an aggregated ClusterRole's rules from the roles it selects, and Krane reads those rules
+  // and follows no aggregation: netatlas keeps the rules as written and drops the aggregation rule.
+  it('keeps the rules of an aggregated ClusterRole as written, and nothing of its aggregation', () => {
+    const monitoring: V1ClusterRole = {
+      ...roleObject('ClusterRole', undefined, 'monitoring', [{ apiGroups: [''], resources: ['pods'], verbs: ['get', 'list', 'watch'] }]),
+      aggregationRule: { clusterRoleSelectors: [{ matchLabels: { 'rbac.example.com/aggregate-to-monitoring': 'true' } }] },
+    };
+
+    expect(trimRole(monitoring, 'ClusterRole')).toStrictEqual({
+      kind: 'ClusterRole',
+      namespace: '',
+      name: 'monitoring',
+      rules: [{ apiGroups: [''], resources: ['pods'], verbs: ['get', 'list', 'watch'], resourceNames: [], nonResourceURLs: [] }],
+      platform: false,
+      cut: false,
+    });
+  });
+
+  it('keeps a rule of URLs that are not resources with no API group and no resource, and a role with no rules as one with none', () =>
+    expect([
+      trimRole(roleObject('ClusterRole', undefined, 'health-reader', [{ nonResourceURLs: ['/healthz'], verbs: ['get'] }]), 'ClusterRole').rules,
+      trimRole(roleObject('ClusterRole', undefined, 'empty', undefined), 'ClusterRole').rules,
+    ]).toStrictEqual([[{ apiGroups: [], resources: [], verbs: ['get'], resourceNames: [], nonResourceURLs: ['/healthz'] }], []]));
+
+  // The labels are dropped once they have told whether Kubernetes made the role.
+  it("marks a ClusterRole with Kubernetes' label of its default roles as made by Kubernetes, and keeps no label", () =>
+    expect(
+      trimRole(
+        roleObject('ClusterRole', undefined, 'system:controller:job-controller', [{ apiGroups: ['batch'], resources: ['jobs'], verbs: ['create'] }], {
+          'kubernetes.io/bootstrapping': 'rbac-defaults',
+        }),
+        'ClusterRole',
+      ),
+    ).toStrictEqual({
+      kind: 'ClusterRole',
+      namespace: '',
+      name: 'system:controller:job-controller',
+      rules: [{ apiGroups: ['batch'], resources: ['jobs'], verbs: ['create'], resourceNames: [], nonResourceURLs: [] }],
+      platform: true,
+      cut: false,
+    }));
+
+  // A person with rights in one namespace can name a Role anything and label it as they like, so a name or label of a
+  // cloud provider marks a Role as made by the platform only where such a person cannot write one: a ClusterRole, and a
+  // Role in kube-system or kube-public.
+  const EKS_LABEL = { 'eks.amazonaws.com/component': 'kube-proxy' };
+  const KUBERNETES_LABEL = { 'kubernetes.io/bootstrapping': 'rbac-defaults' };
+  it.each<[string, 'Role' | 'ClusterRole', string | undefined, string, Record<string, string>, boolean]>([
+    ['a Role in shop with a provider prefix in its name', 'Role', 'shop', 'aks-reader', {}, false],
+    ['a Role in shop with a provider label', 'Role', 'shop', 'reader', EKS_LABEL, false],
+    ['a Role in shop with the label of Kubernetes default roles', 'Role', 'shop', 'reader', KUBERNETES_LABEL, false],
+    ['a Role in kube-system with a provider prefix in its name', 'Role', 'kube-system', 'aks-reader', {}, true],
+    ['a Role in kube-system with a provider label', 'Role', 'kube-system', 'reader', EKS_LABEL, true],
+    ['a Role in kube-public with a provider prefix in its name', 'Role', 'kube-public', 'eks:addon-manager', {}, true],
+    ['a Role in kube-system with an ordinary name and no label', 'Role', 'kube-system', 'reader', {}, false],
+    ['a ClusterRole with a provider prefix in its name', 'ClusterRole', undefined, 'aks-reader', {}, true],
+    ['a ClusterRole with a provider label', 'ClusterRole', undefined, 'reader', EKS_LABEL, true],
+  ])('tells %s as made by the platform or not', (_name, kind, namespace, name, labels, expected) => {
+    expect(trimRole(roleObject(kind, namespace, name, [], labels), kind).platform).toBe(expected);
+  });
+
+  // A role of more rules, or a rule of longer lists, than netatlas keeps is kept in part and marked, so a rule that
+  // matched nothing in it says it cannot tell.
+  it.each<[string, V1PolicyRule[], [number, string | undefined, boolean]]>([
+    ['1000 rules whole', numbered(1000), [1000, 'v999', false]],
+    ['the first 1000 of 1001 rules, marked as kept in part', numbered(1001), [1000, 'v999', true]],
+    ['a rule of 1000 verbs whole', [{ apiGroups: [''], resources: ['pods'], verbs: numbered(1000).flatMap((r) => r.verbs) }], [1000, 'v999', false]],
+    ['the first 1000 of a rule of 1001 verbs, marked as kept in part', [{ apiGroups: [''], resources: ['pods'], verbs: numbered(1001).flatMap((r) => r.verbs) }], [1000, 'v999', true]],
+  ])('keeps %s', (_name, rules, expected) => {
+    const kept = trimRole(roleObject('Role', 'shop', 'huge', rules), 'Role');
+    const counted = kept.rules.length === 1 ? kept.rules[0]?.verbs ?? [] : kept.rules.map((r) => r.verbs[0]);
+
+    expect([counted.length, counted.at(-1), kept.cut]).toStrictEqual(expected);
+  });
+
+  // A name is at most 253 characters in Kubernetes; a longer text is cut as an alert's text is.
+  it.each<[string, string, string]>([
+    ['253 characters as it is', 'a'.repeat(253), 'a'.repeat(253)],
+    ['300 characters cut to its first 252 and an ellipsis', 'a'.repeat(300), `${'a'.repeat(252)}…`],
+  ])("keeps a role's name of %s", (_name, name, expected) => {
+    expect(trimRole(roleObject('ClusterRole', undefined, name, []), 'ClusterRole').name).toBe(expected);
+  });
+
+  it("keeps of a RoleBinding the role it names and each subject's kind, name and namespace as written", () =>
+    expect(
+      trimBinding(
+        bindingObject('RoleBinding', 'shop', 'deployer', { kind: 'Role', name: 'deployer' }, [
+          { kind: 'ServiceAccount', name: 'deployer' },
+          { kind: 'User', apiGroup: 'rbac.authorization.k8s.io', name: 'alice', namespace: 'x' },
+          { kind: 'Group', apiGroup: 'rbac.authorization.k8s.io', name: 'auditors' },
+        ]),
+        'RoleBinding',
+      ),
+    ).toStrictEqual({
+      kind: 'RoleBinding',
+      namespace: 'shop',
+      name: 'deployer',
+      roleRef: { kind: 'Role', name: 'deployer' },
+      subjects: [
+        { kind: 'ServiceAccount', name: 'deployer', namespace: '' },
+        { kind: 'User', name: 'alice', namespace: 'x' },
+        { kind: 'Group', name: 'auditors', namespace: '' },
+      ],
+      cut: false,
+    }));
+
+  it('keeps a ClusterRoleBinding with no namespace, and its ServiceAccount with the namespace it names', () => {
+    const wide: V1ClusterRoleBinding = bindingObject('ClusterRoleBinding', undefined, 'wide', { kind: 'ClusterRole', name: 'wide-admin' }, [
+      { kind: 'ServiceAccount', name: 'client', namespace: 'legacy' },
+    ]);
+
+    expect(trimBinding(wide, 'ClusterRoleBinding')).toStrictEqual({
+      kind: 'ClusterRoleBinding',
+      namespace: '',
+      name: 'wide',
+      roleRef: { kind: 'ClusterRole', name: 'wide-admin' },
+      subjects: [{ kind: 'ServiceAccount', name: 'client', namespace: 'legacy' }],
+      cut: false,
+    });
+  });
+
+  // The API server takes any name for a User or a Group: a page shows it as text, so it is kept as written, but a
+  // character that turns the direction of the text is shown as U+FFFD, as in an alert.
+  it.each<[string, string, string]>([
+    ['a character that turns the direction of the text, shown as U+FFFD', 'access-example-‮resu', 'access-example-�resu'],
+    ['markup, as written', '<b>access-example-user</b>', '<b>access-example-user</b>'],
+  ])("keeps a User's name holding %s", (_name, name, expected) => {
+    expect(trimBinding(bindingObject('RoleBinding', 'shop', 'example', { kind: 'Role', name: 'reader' }, [{ kind: 'User', name }]), 'RoleBinding').subjects).toStrictEqual([
+      { kind: 'User', name: expected, namespace: '' },
+    ]);
+  });
+
+  // The API server refuses a subject of any other kind, so one is not a subject netatlas can show.
+  it('drops a subject of a kind other than ServiceAccount, User and Group', () =>
+    expect(
+      trimBinding(bindingObject('RoleBinding', 'shop', 'example', { kind: 'Role', name: 'reader' }, [{ kind: 'Robot', name: 'r2' }, { kind: 'Group', name: 'auditors' }]), 'RoleBinding')
+        .subjects,
+    ).toStrictEqual([{ kind: 'Group', name: 'auditors', namespace: '' }]));
+
+  const subjects = (count: number) => Array.from({ length: count }, (_, i) => ({ kind: 'User', name: `s${i}` }));
+
+  it.each<[string, ReturnType<typeof subjects> | undefined, [number, string | undefined, boolean]]>([
+    ['1000 subjects whole', subjects(1000), [1000, 's999', false]],
+    ['the first 1000 of 1001 subjects, marked as kept in part', subjects(1001), [1000, 's999', true]],
+    ['no subjects field as no subject', undefined, [0, undefined, false]],
+  ])('keeps of a binding %s', (_name, written, expected) => {
+    const kept = trimBinding(bindingObject('ClusterRoleBinding', undefined, 'many', { kind: 'ClusterRole', name: 'view' }, written), 'ClusterRoleBinding');
+
+    expect([kept.subjects.length, kept.subjects.at(-1)?.name, kept.cut]).toStrictEqual(expected);
+  });
+});

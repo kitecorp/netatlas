@@ -52,6 +52,10 @@ description = "Read Kubescape's vulnerability and configuration results for each
 title = 'Kubernetes runtime alerts from Kubescape · netatlas'
 description = "See what Kubescape's node agent detected in each Kubernetes workload, read from its log, with every rule in force and what netatlas cannot know."
 
+['docs/access.html']
+title = 'Kubernetes RBAC: who may do what · netatlas'
+description = "See which Kubernetes service accounts, users and groups hold risky rights, checked against Krane's risk rules, and which workloads run as each."
+
 ['docs/kubescape.html']
 title = 'Install Kubescape with the netatlas Helm chart · netatlas'
 description = 'Turn on Kubescape inside the netatlas chart, see what its node agent needs from each node, and apply its CRDs first in a release that exists.'

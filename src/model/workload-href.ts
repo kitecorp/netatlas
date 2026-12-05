@@ -1,7 +1,7 @@
 // The address of a workload's page and its tabs, on its own so that the page models that link to a workload (the
 // Workloads list, the Alerts page) need not import each other.
 
-export type WorkloadTab = 'summary' | 'findings' | 'behaviour' | 'alerts' | 'ways-in';
+export type WorkloadTab = 'summary' | 'findings' | 'behaviour' | 'alerts' | 'ways-in' | 'access';
 
 export type WorkloadAddress = { readonly namespace: string; readonly kind: string; readonly name: string };
 

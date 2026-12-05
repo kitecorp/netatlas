@@ -82,7 +82,7 @@ Kubescape's node agent fills the lists from its own tracers, and some are switch
 - System calls are recorded only when Kubescape's runtime detection (`capabilities.runtimeDetection`) or its seccomp profile service (`capabilities.seccompProfileService`) is on.
 - Linux capabilities are recorded only when its runtime detection is on.
 
-netatlas's chart leaves Kubescape's runtime detection off, which is Kubescape's own default, and turns the seccomp profile service off ([The values netatlas's chart sets](kubescape.md#the-values-netatlass-chart-sets)). So with netatlas's chart, a record's lists of system calls and Linux capabilities stay empty.
+netatlas's chart turns Kubescape's runtime detection on, and turns the seccomp profile service off ([The values netatlas's chart sets](kubescape.md#the-values-netatlass-chart-sets)). This page has not checked what a record holds with netatlas's chart now, so a record's lists of system calls and Linux capabilities may still be empty.
 
 ## How netatlas reads a record
 

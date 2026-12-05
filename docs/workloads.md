@@ -1,6 +1,6 @@
 # Workloads: every workload of a cluster, and a page for each
 
-Workloads lists every workload of one cluster in one table: its pods, what its policies do to it, how many ways into the cluster from outside it lead to it, what Kubescape found in it, the calls Kubescape saw and what Kubescape's node agent detected. The name of a workload opens its own page, with the tabs Summary, Findings, Behaviour, Alerts and Ways in. The list reads what the other pages read. It changes nothing in a cluster and starts no scan.
+Workloads lists every workload of one cluster in one table: its pods, the service account they run as, what its policies do to it, how many ways into the cluster from outside it lead to it, what Kubescape found in it, the calls Kubescape saw and what Kubescape's node agent detected. The name of a workload opens its own page, with the tabs Summary, Findings, Behaviour, Alerts, Ways in and Access. The list reads what the other pages read. It changes nothing in a cluster and starts no scan.
 
 ![The Workloads page of atlas-b: a row per workload grouped by namespace, with its kind, its pods, what its policies do to it, how many ways into the cluster from outside it lead to it, its critical and high vulnerabilities and failed controls, how many alerts it raised in the last 24 hours, and the calls Kubescape saw](screenshots/workloads.png)
 
@@ -17,6 +17,7 @@ The page is headed `Workloads`. Under it a line says `Every workload of <cluster
 | Workload | Its name, which opens its page. |
 | Kind | Its kind, for example `Deployment`. |
 | Pods | How many pods it has. |
+| Runs as | The service accounts its pods run as, sorted and joined by commas, for example `recommender`. [A workload's Runs as and Access tab](access.md#a-workloads-runs-as-and-access-tab) says what it is read from. |
 | Policies | What the policies do to it. [The Policies cell](#the-policies-cell) lists the words. |
 | Ways in | How many ways into the cluster from outside it lead to it, one for each host and path, and where the first of them is. [The Ways in cell](#the-ways-in-cell) lists the words. |
 | Vulnerabilities | The critical and high vulnerabilities in the images of its own containers, headed `critical · high`. |
@@ -122,15 +123,16 @@ When the table has no row, it says why. `No workload matches these filters.` mea
 
 ## A workload's page
 
-The name of a workload opens its page, at `/workloads/<cluster>/<namespace>/<kind>/<name>`. The page starts with a link back, `All workloads in <cluster>`, then the namespace and the kind, the name, the `open` mark and, for an open workload, the reason it is open. Under it a bar of tabs, named `What <name> shows`, has five links: Summary, Findings, Behaviour, Alerts and Ways in. The tab you are on is marked as the current page, and each tab has an address of its own, so a link keeps it.
+The name of a workload opens its page, at `/workloads/<cluster>/<namespace>/<kind>/<name>`. The page starts with a link back, `All workloads in <cluster>`, then the namespace and the kind, the name, the `open` mark and, for an open workload, the reason it is open. Under it a bar of tabs, named `What <name> shows`, has six links: Summary, Findings, Behaviour, Alerts, Ways in and Access. The tab you are on is marked as the current page, and each tab has an address of its own, so a link keeps it.
 
 ### Summary
 
-The Summary tab has eight cards, each with its figure:
+The Summary tab has nine cards, each with its figure:
 
 | Card | What it shows |
 |---|---|
 | Pods | How many pods the workload has. |
+| Runs as | The Runs as cell. |
 | Policies | The first line of the Policies cell as the card's figure, and any other line under it. |
 | Ways in | The count of the Ways in cell, without the lines under it. |
 | Vulnerabilities | The counts of the Vulnerabilities cell, with `critical · high` under them. |
@@ -173,6 +175,10 @@ Each line shows the address and ports of the server, listener or TLS host it is 
 
 What netatlas could not read is above the table, since it may hide a way in, in the lines [A kind netatlas may not read](exposure.md#a-kind-netatlas-may-not-read) lists. With no way to list, the tab says why: `Nothing opens <name> to outside the cluster: no load balancer, node port, external IP, Ingress, Gateway route, Istio route, host port or host networking leads to it.` where netatlas read everything and no open way may lead to a workload it cannot name. Otherwise the tab says `netatlas found no way in to <name> in what it could read.`: a kind was not read, or a way that is open somewhere in the cluster may lead to a workload netatlas cannot name, which the notes on the Exposure page say.
 
+### Access
+
+The Access tab names the service accounts the workload's pods run as and lists what Krane's risk rules say about them and the groups they belong to. [Access](access.md#a-workloads-runs-as-and-access-tab) describes it. Its address is the workload's address followed by `/access`.
+
 A workload that the cluster does not list answers 404 on every tab.
 
 ## The old address of a workload's findings
@@ -181,4 +187,4 @@ A workload's findings used to be at `/findings/<cluster>/<namespace>/<kind>/<nam
 
 ## What is not here yet
 
-The list has no column for the account its pods run as. [What netatlas does not do yet](todo.md#workloads) lists what is left out and why.
+[What netatlas does not do yet](todo.md#workloads) lists what is left out and why.

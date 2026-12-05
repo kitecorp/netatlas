@@ -25,6 +25,9 @@ export function Choice({ name, value, label, chosen }: { name: string; value: st
   );
 }
 
+/** The choices of a dropdown, `any` first, sent as an empty value so the filter takes its default. */
+export const withAny = (values: readonly string[]): readonly { readonly value: string; readonly label: string }[] => [{ value: '', label: 'any' }, ...values.map((v) => ({ value: v, label: v }))];
+
 /** A filter bar's form sends itself on each choice; typing in its search sends nothing until Enter. */
 export function sendOnChoice(e: ChangeEvent<HTMLFormElement>): void {
   if (e.target instanceof HTMLInputElement && e.target.type !== 'search') e.currentTarget.requestSubmit();

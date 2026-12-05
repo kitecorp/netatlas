@@ -265,7 +265,8 @@ its own namespace too, so the release's namespace is added to apply.refusedNames
 in one login object whose type names its form, because each form has fields of its own: the password's Secret and
 file, or the address people open netatlas on and login.proxy.writers. tokenMinutes is how long the
 server asks the token of each cluster added on the page to last. kubescapeNamespace is where netatlas reads the node
-agent's log, in every cluster, and where the setup of a cluster added on the page makes the log Role.
+agent's log, in every cluster, and where the setup of a cluster added on the page makes the log Role. krane carries the
+two texts as given: the server reads the rules in them, so one place owns what they mean.
 */}}
 {{- define "netatlas.settings" -}}
 {{- $refused := .Values.apply.refusedNamespaces -}}
@@ -295,6 +296,7 @@ agent's log, in every cluster, and where the setup of a cluster added on the pag
   "refusedNamespaces" $refused
   "hosts" (include "netatlas.hosts" . | fromJsonArray)
   "kubescapeNamespace" (index .Values "kubescape-operator").ksNamespace
+  "krane" (dict "customRules" .Values.krane.customRules "allowList" .Values.krane.allowList)
 ) -}}
 {{- end -}}
 

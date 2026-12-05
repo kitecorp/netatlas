@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page, type PageScreenshotOptions } from '@playwright/test';
+import { ACCESS_OBJECTS_MS, deleteAccessObjects, makeAccessObjects } from '../kind/access-objects';
 import { deleteExposureObjects, EXPOSURE_OBJECTS_MS, makeExposureObjects } from '../kind/exposure-objects';
 import { INTERNET_LINES, istioNotesRow, istioRows, REGEX_NOTE, WAY_IN_LINES, waysTable } from '../kind/exposure-page';
 import { expectMapFits, WIDE } from '../kind/map';
@@ -25,7 +26,7 @@ const picture = (name: string) => join(__dirname, '../../docs/screenshots', name
 
 /**
  * A picture of the first screen, of the whole page for a map, which is taller than a screen, or of the part a clip names,
- * taken once the views column shows its nine views with their icons and netatlas's logo (journey 22's checks), so no
+ * taken once the views column shows its ten views with their icons and netatlas's logo (journey 22's checks), so no
  * picture keeps a column of an older app. A picture of the whole page is taken in a window as tall as the page when the
  * column would end before the page does (windowAsTallAsThePage), so no picture shows the page's left side empty.
  */
@@ -165,6 +166,33 @@ test("findings.png: Findings: each workload's vulnerabilities and failed control
   await take(page, 'findings.png');
 });
 
+test.describe('with the example Roles and bindings of atlas-b', () => {
+  // The example objects of journey 36, made for the picture and deleted after it, also when it fails. They may first
+  // have to go: a run stopped before its afterAll.
+  test.beforeAll(() => {
+    test.setTimeout(ACCESS_OBJECTS_MS + 30_000);
+    deleteAccessObjects();
+    makeAccessObjects();
+  });
+
+  test.afterAll(() => {
+    test.setTimeout(ACCESS_OBJECTS_MS);
+    deleteAccessObjects();
+  });
+
+  test("access.png: atlas-b's Access findings with the example objects", async ({ page }) => {
+    await page.goto('/access/atlas-b/findings?q=access-example');
+    // The block of the rule for cluster-wide access once it names the account bound cluster-wide and the workload that
+    // runs as it, as journey 36 reads them.
+    const wide = page.getByRole('region', { name: 'Subjects of subjects-with-open-cluster-wide-access', exact: true });
+    // The kind, one space, then the name, as a screen reader reads the row's header.
+    await expect(wide.getByRole('rowheader').filter({ hasText: linesOf('ServiceAccount access-example / wide') })).toHaveCount(1, { timeout: KUBESCAPE_WAIT });
+    await expect(wide.getByRole('link', { name: 'access-example / wide-client', exact: true })).toBeVisible();
+    // The first screen: the filters, then the first blocks.
+    await take(page, 'access.png');
+  });
+});
+
 // Last, so no picture before these shows the stand-in: while it runs, atlas-b has a node agent. The two pictures of the
 // alerts show what a user of an ordinary cluster sees, so the stand-in writes alerts of workloads atlas-b holds
 // (pictureLines), not journey 35's hard cases.
@@ -190,11 +218,12 @@ test.describe('with a stand-in for the node agent in atlas-b', () => {
     await page.goto('/workloads/atlas-b');
     // recommender's row once every read is in: its vulnerabilities from the findings, its two alerts from the node
     // agent's log, and its calls from the records, which netatlas reads apart (journey 31 reads the same cells). The name
-    // heads the row, so Ways in is its fourth cell, then Vulnerabilities, Failed controls, Alerts and Calls Kubescape saw.
+    // heads the row, so Ways in is its fifth cell, after Kind, Pods, Runs as and Policies, then Vulnerabilities, Failed
+    // controls, Alerts and Calls Kubescape saw.
     const cells = page.getByRole('region', { name: 'Workloads of atlas-b', exact: true }).getByRole('row', { name: /^recommender\b/ }).getByRole('cell');
-    await expect(cells.nth(4)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
-    await expect(cells.nth(6)).toHaveText('2', { timeout: POLL });
-    await expect(cells.nth(7)).toHaveText('1, started late', { timeout: KUBESCAPE_WAIT });
+    await expect(cells.nth(5)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
+    await expect(cells.nth(7)).toHaveText('2', { timeout: POLL });
+    await expect(cells.nth(8)).toHaveText('1, started late', { timeout: KUBESCAPE_WAIT });
     // The first screen of the Workloads page.
     await take(page, 'workloads.png');
   });

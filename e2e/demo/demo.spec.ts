@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { ACCESS_OBJECTS_MS, deleteAccessObjects, makeAccessObjects } from '../kind/access-objects';
 import { deleteExposureObjects, EXPOSURE_OBJECTS_MS, makeExposureObjects } from '../kind/exposure-objects';
 import { DELETE_MESH_EGRESS_MS, deleteMeshEgressObjects, MAKE_MESH_EGRESS_MS, makeMeshEgressObjects, PROBE_EGRESS_TEXT, PROBE_EGRESS_WAIT, PROBE_POLICY, probeEgressLine } from '../kind/mesh-egress-objects';
 import { rowCells } from '../kind/tables';
@@ -10,10 +11,13 @@ import { doCallCell, FIGURES_WAIT, IDLE_EDGE } from '../kind/traffic';
 // the frames Playwright's screencast sends and written as lists scripts/encode-demo.sh turns into the videos under
 // docs/demo/. It shows only the example clusters, never a token or a terminal, and applies nothing: the policy it
 // edits stays a draft in the browser, shown as YAML and copied. It goes through the Overview, the Policy map and the
-// editor, Traffic, Outbound, Workloads with one workload's Behaviour, and Findings, each after its title card. atlas-b
-// holds journey 34's example ways in for the walk, so its Policy map draws the Internet's lines, and journey 08's example
-// of an egress policy that cuts a sidecar off from istiod, so the Overview has egress the mesh needs to name and the
-// editor a policy to fix: the shop's own policies let its sidecars reach istiod.
+// editor, Traffic, Outbound, Workloads with one workload's Behaviour, Findings, and Access with one workload's Access
+// tab, each after its title card. atlas-b holds journey 34's example ways in for the walk, so its Policy map draws the
+// Internet's lines, journey 08's example of an egress policy that cuts a sidecar off from istiod, so the Overview has
+// egress the mesh needs to name and the editor a policy to fix: the shop's own policies let its sidecars reach istiod,
+// and journey 36's example Roles and bindings, so Access names an account bound cluster-wide to every verb on every
+// resource and the workload that runs as it. The whole walk stays under 90 seconds, so each view is held about as long
+// as a person needs to read what the step names.
 //
 // The page is laid out 1440 CSS pixels wide, the width the README's pictures are taken at, where the editor shows both
 // of its sides, and drawn at 1280 by 720 device pixels, so the text is drawn sharp at the video's size rather than
@@ -40,6 +44,7 @@ const VIEWS = [
   { clip: 'outbound', title: 'Outbound', line: 'What the workloads call outside the cluster' },
   { clip: 'workloads', title: 'Workloads', line: 'Every workload, and what Kubescape saw each container do' },
   { clip: 'findings', title: 'Findings', line: "Kubescape's vulnerabilities and failed controls for each workload" },
+  { clip: 'access', title: 'Access', line: "Who may do what in the cluster, checked against Krane's risk rules" },
 ] as const;
 type Clip = (typeof VIEWS)[number]['clip'];
 /** Each view of VIEWS by its clip's name. */
@@ -181,6 +186,12 @@ const nav = (page: Page, name: string) => page.getByRole('navigation', { name: '
 /** The Workloads table of atlas-b. */
 const workloadsTable = (page: Page) => page.getByRole('region', { name: 'Workloads of atlas-b', exact: true });
 
+/** The table of the rule for cluster-wide access on atlas-b's Access page, as journey 36 reads it. */
+const clusterWideTable = (page: Page) => page.getByRole('region', { name: 'Subjects of subjects-with-open-cluster-wide-access', exact: true });
+
+/** The workload that runs as the account bound cluster-wide, linked to its Access tab from that table. */
+const wideClient = (page: Page) => clusterWideTable(page).getByRole('link', { name: 'access-example / wide-client', exact: true });
+
 /** Waits until each view shows what the walk shows of it, so the recording never waits on a loading page. */
 async function waitForData(page: Page): Promise<void> {
   await page.goto('/');
@@ -197,35 +208,44 @@ async function waitForData(page: Page): Promise<void> {
   await page.goto('/outbound/atlas-b');
   await expect(await doCallCell(page, /^outside-http\.example/)).toHaveText(/traffic \/ client\s*\d/, { timeout: FIGURES_WAIT });
   await page.goto('/workloads/atlas-b');
-  await expect(rowCells(workloadsTable(page), 'recommender').nth(5)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
+  await expect(rowCells(workloadsTable(page), 'recommender').nth(6)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
   // Calls Kubescape saw comes after the Alerts column.
-  await expect(rowCells(workloadsTable(page), 'recommender').nth(8)).toHaveText('1, started late', { timeout: KUBESCAPE_WAIT });
+  await expect(rowCells(workloadsTable(page), 'recommender').nth(9)).toHaveText('1, started late', { timeout: KUBESCAPE_WAIT });
   await page.goto('/workloads/atlas-b/traffic/Deployment/client/behaviour');
   await expect(page.getByRole('region', { name: 'outside-tcp', exact: true }).getByText('/bin/nc', { exact: true })).toBeVisible({ timeout: KUBESCAPE_WAIT });
   await page.goto('/findings/atlas-b');
   await expect(page.getByText('Kubescape · newest scan 14:53')).toBeVisible({ timeout: KUBESCAPE_WAIT });
+  await page.goto('/access/atlas-b/findings');
+  await expect(wideClient(page)).toBeVisible({ timeout: KUBESCAPE_WAIT });
 }
 
 // The example ways in of journey 34, so the Policy map shows the Internet's lines to the workloads a way in reaches,
-// and journey 08's example of egress the mesh needs, made for the walk and deleted after it, also when it fails.
+// journey 08's example of egress the mesh needs, and journey 36's example Roles and bindings, made for the walk and
+// deleted after it, also when it fails.
 test.beforeAll(async () => {
   // The objects may first have to go: a run stopped before its afterAll. makeMeshEgressObjects deletes its own first.
-  test.setTimeout(EXPOSURE_OBJECTS_MS + MAKE_MESH_EGRESS_MS + 30_000);
+  test.setTimeout(EXPOSURE_OBJECTS_MS + MAKE_MESH_EGRESS_MS + ACCESS_OBJECTS_MS + 30_000);
   deleteExposureObjects();
   await makeExposureObjects();
   makeMeshEgressObjects();
+  deleteAccessObjects();
+  makeAccessObjects();
 });
 
 test.afterAll(() => {
-  test.setTimeout(210_000 + DELETE_MESH_EGRESS_MS);
+  test.setTimeout(210_000 + DELETE_MESH_EGRESS_MS + ACCESS_OBJECTS_MS);
   try {
     deleteExposureObjects();
   } finally {
-    deleteMeshEgressObjects();
+    try {
+      deleteMeshEgressObjects();
+    } finally {
+      deleteAccessObjects();
+    }
   }
 });
 
-test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads with a workload's Behaviour, and Findings", async ({ page }) => {
+test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads with a workload's Behaviour, Findings, and Access with a workload's Access tab", async ({ page }) => {
   await waitForData(page);
   await page.goto('/');
   await expect(page.getByRole('row', { name: /^atlas-b/ }).getByRole('cell').nth(7)).toHaveText('0 · 9');
@@ -239,10 +259,10 @@ test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads wi
   await recording.step("atlas-b's critical and high vulnerabilities", 1500);
   const attention = page.getByRole('complementary', { name: 'Needs attention' });
   await attention.getByRole('region', { name: 'Open and vulnerable' }).hover();
-  await recording.step('needs attention: the open and vulnerable workload', 1800);
+  await recording.step('needs attention: the open and vulnerable workload', 1500);
   // The region lists mesh-egress / probe, which waitForData waited for.
   await attention.getByRole('region', { name: 'Egress the mesh needs' }).hover();
-  await recording.step('needs attention: the egress the mesh needs, probe cut off from istiod', 2000);
+  await recording.step('needs attention: the egress the mesh needs, probe cut off from istiod', 1600);
 
   // The Policy map of atlas-b: recommender is open and vulnerable, and its panel says why and what Kubescape found.
   await nav(page, 'Policy map').click();
@@ -296,7 +316,7 @@ test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads wi
   await expect(page.getByText("Copied. Paste it over the policy's file in git.", { exact: true })).toBeVisible();
   await recording.step('Copy YAML: copied, nothing applied', 1200);
   await bringIntoView(page, page.locator('pre').getByText('app: istiod'));
-  await recording.step("the YAML's added lines", 2500);
+  await recording.step("the YAML's added lines", 1900);
 
   // The Traffic map of atlas-b: the calls Istio measured, each line drawn around the boxes in its way.
   await nav(page, 'Traffic').click();
@@ -306,7 +326,7 @@ test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads wi
   // What stands out is a drawer that starts closed: the button opens it, so the list is on the recorded page.
   await page.getByRole('button', { name: 'What stands out', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Traffic no policy covers' })).toBeVisible();
-  await recording.step("atlas-b's Traffic map, with what stands out opened", 2200);
+  await recording.step("atlas-b's Traffic map, with what stands out opened", 1800);
   // The drawer lies over the right of the page and stays open until it is closed, so a person closes it to see the
   // whole map before they go on.
   const standsOut = page.locator('[data-drawer]');
@@ -314,7 +334,7 @@ test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads wi
   await expect(standsOut).not.toHaveAttribute('data-drawer', 'open');
   await recording.step('what stands out closed, the Traffic map in the whole width', 1200);
   await bringIntoView(page, page.getByRole('application', { name: 'Traffic map of atlas-b', exact: true }).getByText('recommender', { exact: true }));
-  await recording.step("the shop and payments: recommender's mark, and the allowed calls nobody made", 2500);
+  await recording.step("the shop and payments: recommender's mark, and the allowed calls nobody made", 1900);
 
   // Outbound, a page of its own after Traffic in the views column: what leaves atlas-b, the workloads that may call each
   // destination and the ones that do.
@@ -324,15 +344,15 @@ test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads wi
   await recording.view(view('outbound'));
   await recording.step('what leaves atlas-b', 1000);
   await page.getByRole('row', { name: /^outside-http\.example/ }).hover();
-  await recording.step('outside-http.example: who may call it, and who does', 2000);
+  await recording.step('outside-http.example: who may call it, and who does', 1600);
   await page.getByRole('row', { name: /^Unregistered TLS or TCP traffic/ }).hover();
-  await recording.step('the TCP calls Istio cannot name', 2000);
+  await recording.step('the TCP calls Istio cannot name', 1600);
 
   // Workloads, after Outbound: every workload of atlas-b in one list, then traffic / client's page and its Behaviour
   // tab, where outside-tcp's card shows the program behind the TCP call Outbound could not name.
   await nav(page, 'Workloads').click();
   await expect(page).toHaveURL(/\/workloads\/atlas-b$/);
-  await expect(rowCells(workloadsTable(page), 'recommender').nth(5)).toHaveText('0 · 9');
+  await expect(rowCells(workloadsTable(page), 'recommender').nth(6)).toHaveText('0 · 9');
   await recording.view(view('workloads'));
   await recording.step("atlas-b's workloads: their policies, findings and the calls Kubescape saw", 1600);
   const client = workloadsTable(page).getByRole('link', { name: 'client', exact: true });
@@ -344,21 +364,38 @@ test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads wi
   await expect(page).toHaveURL(/\/workloads\/atlas-b\/traffic\/Deployment\/client\/behaviour$/);
   const outsideTcp = page.getByRole('region', { name: 'outside-tcp', exact: true });
   await expect(outsideTcp).toBeVisible();
-  await recording.step("client's Behaviour: what Kubescape saw each container do", 1800);
+  await recording.step("client's Behaviour: what Kubescape saw each container do", 1500);
   await bringIntoView(page, outsideTcp.getByText('/bin/nc', { exact: true }));
-  await recording.step('outside-tcp ran nc to 172.18.0.3 on TCP 8078, the call Outbound could not name', 2200);
+  await recording.step('outside-tcp ran nc to 172.18.0.3 on TCP 8078, the call Outbound could not name', 1800);
 
   // Findings: every workload of atlas-b with what Kubescape found, then recommender's vulnerabilities and failed controls,
   // on the Findings tab of its page, where the table's link leads.
   await nav(page, 'Findings').click();
   await expect(page.getByText('Kubescape · newest scan 14:53')).toBeVisible({ timeout: KUBESCAPE_WAIT });
   await recording.view(view('findings'));
-  await recording.step("atlas-b's workloads with what Kubescape found", 1800);
+  await recording.step("atlas-b's workloads with what Kubescape found", 1500);
   await page.getByRole('row', { name: /^recommender\b/ }).getByRole('link', { name: 'recommender', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'recommender', level: 2 })).toBeVisible();
-  await recording.step("recommender's page: its vulnerabilities", 2500);
+  await recording.step("recommender's page: its vulnerabilities", 1900);
   await bringIntoView(page, page.getByRole('heading', { name: 'Failed controls', level: 2 }));
-  await recording.step('its failed controls', 2800);
+  await recording.step('its failed controls', 2000);
+
+  // Access: the Overview of atlas-b's Roles and bindings, the Findings tab with the account bound cluster-wide to every
+  // verb on every resource, and the Access tab of the workload that runs as it.
+  await nav(page, 'Access').click();
+  await expect(page).toHaveURL(/\/access\/atlas-b$/);
+  const accessTabs = page.getByRole('navigation', { name: 'What Access shows', exact: true });
+  await expect(page.getByRole('region', { name: 'Subjects with the most danger rules', exact: true })).toBeVisible();
+  await recording.view(view('access'));
+  await recording.step("atlas-b's rules by grade, and the subjects the most danger rules name", 1500);
+  await accessTabs.getByRole('link', { name: 'Findings', exact: true }).click();
+  await expect(page).toHaveURL(/\/access\/atlas-b\/findings$/);
+  await bringIntoView(page, clusterWideTable(page));
+  await recording.step('the rule for cluster-wide access: the account access-example / wide, and the workload that runs as it', 1800);
+  await wideClient(page).click();
+  await expect(page).toHaveURL(/\/workloads\/atlas-b\/access-example\/Deployment\/wide-client\/access$/);
+  await expect(page.getByText('Runs as ServiceAccount access-example / wide', { exact: true })).toBeVisible();
+  await recording.step("wide-client's Access tab: the rules that name the account it runs as", 1800);
 
   await recording.stop();
   recording.write();

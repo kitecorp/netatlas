@@ -251,6 +251,27 @@ a path would never be one of them.
 {{- end -}}
 {{- end -}}
 
+{{- /*
+Krane's custom-rules.yaml and whitelist.yaml, each passed to netatlas as text. The chart checks the form alone, and
+netatlas's start checks the rules in them, so one place owns what they mean. A map given with --set-json would reach
+settings.json as JSON, not as the file Krane reads, and null (which deletes the key) as nothing at all. The size is
+checked before the parse, and the limit is the server's, so a value the chart passes is never refused for its size at
+start. fromYaml answers a text it cannot parse, or one that is not a map, which neither of Krane's files is, with a
+map holding Error.
+*/ -}}
+{{- range $key, $files := dict "customRules" (list "custom-rules.yaml" "custom-rules.yaml") "allowList" (list "whitelist.yaml" "allow-list.yaml") -}}
+{{- $value := index $.Values.krane $key -}}
+{{- if not (kindIs "string" $value) -}}
+{{- fail (printf "krane.%s must be text: Krane's %s, for example with --set-file krane.%s=%s" $key (first $files) $key (last $files)) -}}
+{{- end -}}
+{{- if gt (len $value) 65536 -}}
+{{- fail (printf "krane.%s must be at most 65536 bytes" $key) -}}
+{{- end -}}
+{{- if and $value (hasKey (fromYaml $value) "Error") -}}
+{{- fail (printf "krane.%s must be a YAML map, as Krane's %s is" $key (first $files)) -}}
+{{- end -}}
+{{- end -}}
+
 {{- /* Helm keeps a dependency on when its condition's value is not a boolean, and only logs a warning. */ -}}
 {{- $kubescape := index .Values "kubescape-operator" -}}
 {{- if not (kindIs "bool" $kubescape.enabled) -}}

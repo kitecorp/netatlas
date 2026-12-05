@@ -37,6 +37,12 @@ describe("atlas-b's API server, with access mode installed", () => {
     ['create', 'networkpolicies.networking.k8s.io', 'netatlas.dev:netatlas', YES],
     ['delete', 'networkpolicies.networking.k8s.io', 'netatlas.dev:netatlas', NO],
     ['watch', 'services', 'netatlas.dev:netatlas', YES],
+    // Who may do what is read, never changed: no binding made, and no role widened or bound beyond what netatlas holds.
+    ['watch', 'clusterrolebindings.rbac.authorization.k8s.io', 'netatlas.dev:netatlas', YES],
+    ['list', 'roles.rbac.authorization.k8s.io', 'netatlas.dev:netatlas', YES],
+    ['create', 'rolebindings.rbac.authorization.k8s.io', 'netatlas.dev:netatlas', NO],
+    ['escalate', 'clusterroles.rbac.authorization.k8s.io', 'netatlas.dev:netatlas', NO],
+    ['bind', 'clusterroles.rbac.authorization.k8s.io', 'netatlas.dev:netatlas', NO],
   ])('answers %s %s for a member of the group %s', (verb, resource, group, expected) => {
     expect(canI([verb, resource, '--as', 'netatlas-test-user', '--as-group', group])).toStrictEqual(expected);
   });

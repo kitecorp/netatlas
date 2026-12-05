@@ -2,23 +2,26 @@
 # for each video its length in whole seconds as ffprobe reads it.
 recorded = '2026-12-05'
 
-[findings]
-seconds = 11
-
-[netatlas-demo]
-seconds = 84
-
-[outbound]
+[access]
 seconds = 9
 
+[findings]
+seconds = 10
+
+[netatlas-demo]
+seconds = 89
+
+[outbound]
+seconds = 8
+
 [overview]
-seconds = 11
+seconds = 10
 
 [policy-map]
-seconds = 31
+seconds = 30
 
 [traffic]
-seconds = 11
+seconds = 10
 
 [workloads]
 seconds = 12

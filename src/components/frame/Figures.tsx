@@ -1,5 +1,7 @@
 export interface Figure {
   readonly label: string;
+  /** A look of its own for the label, such as a grade's pill; the label's words stay the same. */
+  readonly labelClass?: string;
   readonly value: string;
   /** The lines under the value, each said after it; a line marked `severe` reads in the open colour. */
   readonly notes: readonly { readonly text: string; readonly severe?: boolean }[];
@@ -14,7 +16,7 @@ export function Figures({ figures }: { figures: readonly Figure[] }) {
     <dl className="cards">
       {figures.map((f) => (
         <div key={f.label} className="card">
-          <dt className="card-label">{f.label}</dt>
+          <dt className="card-label">{f.labelClass ? <span className={f.labelClass}>{f.label}</span> : f.label}</dt>
           <dd className="card-value">{f.value}</dd>
           {f.notes.map((n) => (
             <dd key={n.text} className={n.severe ? 'card-note open-text' : 'card-note'}>

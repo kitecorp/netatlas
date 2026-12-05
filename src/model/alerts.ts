@@ -12,15 +12,15 @@ const DIRECTION_CONTROLS = /[؜‎‏‪-‮⁦-⁩]/g;
 const copied = (value: string): string => Array.from(value).join('');
 
 /**
- * A text of an alert as netatlas keeps it: each direction-control character shown as U+FFFD, then cut to
- * ALERT_TEXT_MOST characters, the first 299 and `…` when longer, never inside a character of two UTF-16 units.
- * The result is a copy: a slice of a long string keeps the whole string alive in V8, so a kept alert of 300 characters
- * would hold the megabytes of the field it was cut from, 2,000 times per cluster.
+ * A text as netatlas keeps it: each direction-control character shown as U+FFFD, then cut to `most` characters
+ * (ALERT_TEXT_MOST for an alert's), the first `most - 1` and `…` when longer, never inside a character of two UTF-16
+ * units. The result is a copy: a slice of a long string keeps the whole string alive in V8, so a kept alert of 300
+ * characters would hold the megabytes of the field it was cut from, 2,000 times per cluster.
  */
-export function cutText(value: string): string {
+export function cutText(value: string, most: number = ALERT_TEXT_MOST): string {
   const shown = value.replace(DIRECTION_CONTROLS, '�');
-  if (shown.length <= ALERT_TEXT_MOST) return copied(shown);
-  const head = shown.slice(0, ALERT_TEXT_MOST - 1);
+  if (shown.length <= most) return copied(shown);
+  const head = shown.slice(0, most - 1);
   // A last unit that is the first half of a pair would end the text in half a character.
   const whole = /[\uD800-\uDBFF]$/.test(head) ? head.slice(0, -1) : head;
   return `${copied(whole)}…`;

@@ -143,6 +143,7 @@ export interface ResourcesInput {
   readonly routes: ClusterResources['routes'];
   readonly istioGateways: ClusterResources['istioGateways'];
   readonly virtualServices: ClusterResources['virtualServices'];
+  readonly rbac: ClusterResources['rbac'];
 }
 
 const FINISHED = new Set(['Succeeded', 'Failed']);
@@ -177,5 +178,6 @@ export function buildResources(input: ResourcesInput): ClusterResources {
     routes: input.routes,
     istioGateways: input.istioGateways,
     virtualServices: input.virtualServices,
+    rbac: input.rbac,
   };
 }

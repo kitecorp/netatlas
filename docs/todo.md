@@ -1,6 +1,6 @@
 # What netatlas does not do yet
 
-netatlas 0.12.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It reads and shows the network policies of your clusters, Cilium's as well, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads, the connections its node agent saw and the alerts it raised, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
+netatlas 0.13.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It reads and shows the network policies of your clusters, Cilium's as well, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads, the connections its node agent saw and the alerts it raised, who may do what in each cluster, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
 
 ## Signing in and adding clusters
 
@@ -40,10 +40,18 @@ netatlas 0.12.0 signs people in with a password or through your identity provide
 
 ## Workloads
 
-- The account a workload's pods run as, and a tab for what that account may do.
 - Loaded counts for a container Kubescape started watching after it was already running. With Kubescape's default settings it gives none for such a container, and its partial relevancy setting, which would change that, is not set by Kubescape's chart ([Loaded packages](findings.md#loaded-packages)). Such a workload reads `not known`.
-- System calls and Linux capabilities in Behaviour with netatlas's chart. Kubescape records system calls only with its runtime detection or its seccomp profile service on, and capabilities only with its runtime detection on, and netatlas's chart leaves both off, so those two lists stay empty ([What Kubescape records](behaviour.md#what-kubescape-records)).
+- System calls and Linux capabilities in Behaviour with netatlas's chart. Kubescape records system calls only with its runtime detection or its seccomp profile service on, and capabilities only with its runtime detection on, and netatlas's chart now turns runtime detection on and the seccomp profile service off. What a record then holds has not been checked, so those two lists may still be empty ([What Kubescape records](behaviour.md#what-kubescape-records)).
 - A reason for each unsure line of the Ways in tab. A way's notes say why netatlas cannot tell, and the tab repeats them under each line of the way, so they do not say which host and path a reason is about ([A workload's lines](exposure.md#a-workloads-lines)).
+
+## Access
+
+- Who is in a group. The identity provider keeps a group's members, and netatlas does not read it.
+- What another authorizer allows or refuses: an admission webhook, or a cloud's own access system. The page reads Roles and bindings only.
+- Reading ServiceAccounts, to say whether a pod mounts its account's token.
+- Krane's check at the time of reading that is not a rule in its file: bindings with no subject.
+- Reach saying which role grants which line in which namespace. Its drawing has no lines between boxes, because that pairing is not computed ([Reach](access.md#reach)).
+- Rules about PodSecurityPolicy, and rules written as graph queries. They are listed as not evaluated ([What netatlas cannot know](access.md#what-netatlas-cannot-know)).
 
 ## Reading more sources
 

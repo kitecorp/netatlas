@@ -40,7 +40,11 @@ export type WatchedKind =
   | 'udproutes'
   /** Istio's Gateways (networking.istio.io), named apart from the Gateway API's, whose resource name is the same. */
   | 'istiogateways'
-  | 'virtualservices';
+  | 'virtualservices'
+  | 'roles'
+  | 'clusterroles'
+  | 'rolebindings'
+  | 'clusterrolebindings';
 
 export interface PolicyRef {
   readonly kind: 'NetworkPolicy' | 'AuthorizationPolicy' | 'CiliumNetworkPolicy' | 'CiliumClusterwideNetworkPolicy';
@@ -753,6 +757,63 @@ export interface VirtualServiceInfo {
  */
 export type NotServed = 'not-installed' | 'no-v1';
 
+/** One rule of a Role or ClusterRole; a list the object leaves out is empty. */
+export interface RbacRule {
+  readonly apiGroups: readonly string[];
+  readonly resources: readonly string[];
+  readonly verbs: readonly string[];
+  readonly resourceNames: readonly string[];
+  readonly nonResourceURLs: readonly string[];
+}
+
+/** A Role or ClusterRole, with only what Krane's rules read of it. */
+export interface RoleInfo {
+  readonly kind: 'Role' | 'ClusterRole';
+  /** `''` for a ClusterRole, which belongs to no namespace. */
+  readonly namespace: string;
+  readonly name: string;
+  readonly rules: readonly RbacRule[];
+  /** Made by Kubernetes or a cloud provider, as Krane tells: the rules that leave default roles out leave it out. */
+  readonly platform: boolean;
+  /** More rules, or longer lists, than netatlas keeps: a rule that matched nothing cannot be sure of it. */
+  readonly cut: boolean;
+}
+
+/** A subject of a binding as it is written: a ServiceAccount named without a namespace keeps `''`. */
+export interface SubjectInfo {
+  readonly kind: 'User' | 'Group' | 'ServiceAccount';
+  readonly name: string;
+  readonly namespace: string;
+}
+
+/** A RoleBinding or ClusterRoleBinding: the role it names, which the cluster may not hold, and its subjects. */
+export interface BindingInfo {
+  readonly kind: 'RoleBinding' | 'ClusterRoleBinding';
+  /** `''` for a ClusterRoleBinding, which grants in every namespace. */
+  readonly namespace: string;
+  readonly name: string;
+  readonly roleRef: { readonly kind: string; readonly name: string };
+  readonly subjects: readonly SubjectInfo[];
+  /** More subjects than netatlas keeps. */
+  readonly cut: boolean;
+}
+
+export interface RbacObjects {
+  readonly roles: readonly RoleInfo[];
+  readonly clusterRoles: readonly RoleInfo[];
+  readonly roleBindings: readonly BindingInfo[];
+  readonly clusterRoleBindings: readonly BindingInfo[];
+}
+
+/** A cluster with no Role and no binding: empty when none exist or readErrors names the kinds. */
+export const NO_RBAC: RbacObjects = { roles: [], clusterRoles: [], roleBindings: [], clusterRoleBindings: [] };
+
+/**
+ * The most netatlas keeps of one RBAC object. The API server bounds none of these lists, and each object is kept in
+ * memory for every snapshot; a name is at most 253 characters in Kubernetes, and a User's or a Group's is not checked.
+ */
+export const RBAC_MOST = { rules: 1000, entries: 1000, subjects: 1000, text: 253 } as const;
+
 export interface ClusterResources {
   readonly namespaces: readonly { readonly name: string; readonly labels: Labels }[];
   readonly pods: readonly PodInfo[];
@@ -784,6 +845,8 @@ export interface ClusterResources {
   readonly routes: Readonly<Record<RouteKind, readonly RouteInfo[] | NotServed>>;
   readonly istioGateways: readonly IstioGatewayInfo[] | NotServed;
   readonly virtualServices: readonly VirtualServiceInfo[] | NotServed;
+  /** Every cluster serves rbac.authorization.k8s.io/v1: each list empty when none exist or readErrors names the kind. */
+  readonly rbac: RbacObjects;
 }
 
 /** One cluster as the views read it: its status, and the last resources read from it (kept while it is unreachable). */

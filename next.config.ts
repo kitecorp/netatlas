@@ -12,6 +12,11 @@ const nextConfig: NextConfig = {
   // matches `next-server` (build/collect-build-traces.js), and the image is cross-built, so a native
   // library built for the build machine would be wrong in it anyway.
   outputFileTracingExcludes: { 'next-server': ['**/node_modules/sharp/**/*', '**/node_modules/@img/**/*'] },
+  // The server reads Krane's rule file at run time from its working folder, and nothing imports it, so no trace finds
+  // it: naming it here makes next build copy it to the same path under .next/standalone, the folder the standalone
+  // server works from (node_modules/next/dist/docs/01-app/03-api-reference/05-config/01-next-config-js/output.md).
+  // The file's note points to the LICENSE at the root of this repository, so the image carries it at the same root.
+  outputFileTracingIncludes: { '/*': ['third-party/krane/rules.yaml', 'LICENSE'] },
   poweredByHeader: false,
   // The editor takes a token that may write, so no other site may frame the page, the browser never
   // guesses a type, and no address leaves in a Referer. React escapes all text and nothing sets HTML, so

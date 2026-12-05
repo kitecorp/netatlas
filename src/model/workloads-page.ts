@@ -16,8 +16,9 @@ import { findingsData } from './kubescape';
 import { loadedFigure, loadedSides, SO_FAR_REASON, type LoadedSide } from './loaded';
 import { learningContainers, observedModel, type ObservedWorkload } from './observed';
 import type { ConnectionsData } from './profiles';
+import { runsAs } from './runs-as';
 import { firstValue } from './span';
-import type { ClusterSnapshot } from './types';
+import type { ClusterResources, ClusterSnapshot } from './types';
 import { workloadHref, type WorkloadAddress, type WorkloadTab } from './workload-href';
 
 export { workloadHref, type WorkloadAddress, type WorkloadTab } from './workload-href';
@@ -28,6 +29,7 @@ export const WORKLOAD_TABS: readonly { readonly tab: WorkloadTab; readonly label
   { tab: 'behaviour', label: 'Behaviour' },
   { tab: 'alerts', label: 'Alerts' },
   { tab: 'ways-in', label: 'Ways in' },
+  { tab: 'access', label: 'Access' },
 ];
 
 /** The accessible name of a workload's tab bar. */
@@ -79,6 +81,8 @@ export interface WorkloadRow {
   readonly kind: string;
   readonly name: string;
   readonly pods: number;
+  /** The Runs as cell: the accounts its pods run as, read from the pods, so it holds while the Roles and bindings are refused. */
+  readonly runsAs: string;
   readonly open: boolean;
   /** The lines of the Policies cell. */
   readonly policies: readonly string[];
@@ -182,6 +186,7 @@ function policiesCell(w: WorkloadNode, marks: readonly string[]): { readonly lin
 
 /** What a snapshot gives every row: the findings shown, the connections shown, and the graph they join. */
 interface Sources {
+  readonly r: ClusterResources;
   readonly g: ClusterGraph;
   /** The last findings read, or, never read, the cluster's workloads with no result. */
   readonly f: ClusterFindings;
@@ -206,7 +211,7 @@ function sourcesOf(s: ClusterSnapshot & { readonly resources: NonNullable<Cluste
   const connections = connectionsOf(s);
   const observed = typeof connections === 'string' ? null : observedModel(r, g, connections, new Set()).workloads;
   const f = last ?? clusterFindings(r, NO_FINDINGS);
-  return { g, f, findingsState, connections, observed, vulnerable: vulnerableIds(f), alerts: (id) => alertsCell(s, id) };
+  return { r, g, f, findingsState, connections, observed, vulnerable: vulnerableIds(f), alerts: (id) => alertsCell(s, id) };
 }
 
 const sideCell = (src: Sources, side: Side): string => src.findingsState ?? (side.kind === 'counts' ? countsCell(side.counts) : NO_COUNTS_TEXT[side.kind]);
@@ -219,6 +224,7 @@ function rowOf(src: Sources, w: WorkloadNode, row: FindingsRow, ways: WaysIn): W
     kind: w.kind,
     name: w.name,
     pods: w.pods,
+    runsAs: runsAs(src.r, w.id).join(', '),
     open: w.open,
     policies: policies.lines,
     vulnerabilities: sideCell(src, row.vulnerabilities),
@@ -346,6 +352,7 @@ export function summaryCards(s: ClusterSnapshot, id: string, ways: WaysIn): read
   const [policy = '', ...more] = cells.policies;
   return [
     { label: 'Pods', value: String(cells.pods), note: null },
+    { label: 'Runs as', value: cells.runsAs, note: null },
     { label: 'Policies', value: policy, note: more.length ? more.join(', ') : null },
     { label: 'Ways in', value: cells.waysIn, note: null },
     { label: 'Vulnerabilities', value: cells.vulnerabilities, note: sideNote(row.vulnerabilities) },

@@ -51,7 +51,7 @@ Each object carries the label `app.kubernetes.io/managed-by=netatlas-setup` and 
 - The Namespace `netatlas-access`, only when it is missing. A Namespace that exists is used as it is and is never labelled.
 - The ServiceAccount `netatlas`, and no token Secret: netatlas asks the cluster for tokens of that ServiceAccount that expire.
 - The Role and RoleBinding `netatlas-renew` in `netatlas-access`: `create` on `serviceaccounts/token` for the ServiceAccount `netatlas` alone, so that account can make new tokens of itself and of no other account. netatlas renews its token with them.
-- The ClusterRole and ClusterRoleBinding `netatlas-reader`: get, list and watch on what netatlas shows and on the EndpointSlices that name the pods each Service sends calls to, list on Kubescape's rules and rule bindings, and never Secrets.
+- The ClusterRole and ClusterRoleBinding `netatlas-reader`: get, list and watch on what netatlas shows, on the EndpointSlices that name the pods each Service sends calls to, and on Roles, ClusterRoles, RoleBindings and ClusterRoleBindings, list on Kubescape's rules and rule bindings, and never Secrets. The four RBAC kinds are for [Access](access.md#the-role).
 - The Role and RoleBinding `netatlas-logs` in Kubescape's namespace (`kubescape-operator.ksNamespace`, `kubescape` unless you set another): `get` on `pods/log` there and nowhere else, so that netatlas reads the log of Kubescape's node agent ([Alerts](alerts.md#the-role)). netatlas makes them only when that namespace exists. Where it does not, the page says `<cluster> has no namespace <namespace>, so netatlas may not read the logs of Kubescape's node agent there. Once Kubescape runs in <namespace>, set <cluster> up again.`
 - In writer mode, the ClusterRole and ClusterRoleBinding `netatlas-writer`: create and update on NetworkPolicies, in every namespace, and no delete. In viewer mode netatlas deletes them when they carry its label, as an earlier writer setup left them.
 
@@ -185,7 +185,7 @@ When an access release made it:
 
 ```sh
 helm uninstall netatlas --kube-context <cluster-to-read> --namespace netatlas-access
-helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
+helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true
 kubectl --context <cluster-to-read> -n netatlas-access create token netatlas --duration 10m
 ```
 
@@ -263,12 +263,12 @@ clusters:
 
 netatlas reads a `token` cluster with a token you make and keep in a Secret beside netatlas, and renews nothing. When the token expires, the cluster's pages say `the API server did not accept netatlas's login` until the Secret holds a new one. netatlas reads the token file again a minute after its last read, so it takes a new token without a restart once Kubernetes has updated the mounted file. To have netatlas make and renew the token itself, and still give the cluster a Prometheus, add the cluster on the page and list it with `login.type: added` instead ([Its Prometheus and Istio settings](#its-prometheus-and-istio-settings)).
 
-The token is one of the ServiceAccount `netatlas`, which netatlas's chart installs in access mode in the namespace `netatlas-access` ([Access mode](access-mode.md)). Its ClusterRole is the one the chart gives netatlas in access mode: get, list and watch on what netatlas shows, and never Secrets ([The role](traffic.md#the-role) lists what it grants, Kubescape's results, the connections it saw and the NetworkPolicies it suggests among it).
+The token is one of the ServiceAccount `netatlas`, which netatlas's chart installs in access mode in the namespace `netatlas-access` ([Access mode](access-mode.md)). Its ClusterRole is the one the chart gives netatlas in access mode: get, list and watch on what netatlas shows, Roles and bindings included, and never Secrets ([The role](traffic.md#the-role) lists what it grants, Kubescape's results, the connections it saw and the NetworkPolicies it suggests among it).
 
 1. Install netatlas's chart in access mode in the cluster to read. The chart binds the role to the ServiceAccount and to the group `netatlas.dev:netatlas` ([What to know before you install it](access-mode.md#what-to-know-before-you-install-it)):
 
    ```sh
-   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
+   helm install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
    ```
 
 2. Make a token of that ServiceAccount and keep it in a Secret beside netatlas, in the cluster where netatlas runs, under the key `token`. `--duration` says how long it lasts, and the cluster may give it less. The token goes through a file, which the last command deletes, and is never printed:
@@ -305,7 +305,7 @@ A token of netatlas's account reads its cluster from wherever that cluster's API
 7. The chart is not signed, so whoever can push to `oci://ghcr.io/kitecorp/charts` decides the access that access mode installs. `--version` names a tag, which keeps a later release out but not the same version pushed again, and `helm template` and `helm install` each download the chart, so the copy you read and the copy you install can differ. Download it once, into an empty folder, read the roles and bindings it renders, and install that copy:
 
    ```sh
-   helm pull oci://ghcr.io/kitecorp/charts/netatlas --version 0.12.0 --untar
+   helm pull oci://ghcr.io/kitecorp/charts/netatlas --version 0.13.0 --untar
    helm template netatlas ./netatlas --namespace netatlas-access --set mode=access
    helm install netatlas ./netatlas --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access
    ```

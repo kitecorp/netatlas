@@ -156,8 +156,8 @@ describe('the netatlas chart', () => {
     const shown = (annotation('artifacthub.io/screenshots') as { title: string; url: string }[]).map(({ url }) => url);
 
     expect(shown).toStrictEqual(
-      ['traffic.png', 'overview.png', 'workloads.png', 'map.png', 'connections.png', 'suggestion.png', 'outbound.png', 'exposure.png', 'findings.png', 'alerts.png'].map(
-        (file) => `https://raw.githubusercontent.com/kitecorp/netatlas/v0.12.0/docs/screenshots/${file}`,
+      ['traffic.png', 'overview.png', 'workloads.png', 'map.png', 'connections.png', 'suggestion.png', 'outbound.png', 'exposure.png', 'findings.png', 'alerts.png', 'access.png'].map(
+        (file) => `https://raw.githubusercontent.com/kitecorp/netatlas/v0.13.0/docs/screenshots/${file}`,
       ),
     );
   });
@@ -334,7 +334,7 @@ describe('the netatlas chart', () => {
     const { container } = pod(render());
 
     expect([container.image, container.env, container.ports, container.readinessProbe, container.livenessProbe, container.resources]).toStrictEqual([
-      'ghcr.io/kitecorp/netatlas:0.12.0',
+      'ghcr.io/kitecorp/netatlas:0.13.0',
       [
         { name: 'NETATLAS_CLUSTERS_FILE', value: '/etc/netatlas/clusters.yaml' },
         { name: 'NETATLAS_SETTINGS_FILE', value: '/etc/netatlas/settings.json' },
@@ -748,6 +748,81 @@ describe('the netatlas chart', () => {
     ]);
   });
 
+  // Custom rules and the allow list come in Krane's own formats, its custom-rules.yaml and whitelist.yaml, as text, most
+  // often with --set-file. The chart checks only their form, a text of at most 65536 bytes that is YAML, and passes them
+  // to netatlas, whose start reads the rules in them and says what it cannot read.
+  describe('krane.customRules and krane.allowList', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'netatlas-krane-'));
+    afterAll(() => rmSync(folder, { recursive: true, force: true }));
+    /** `text` in a file of the folder, for --set-file, which reads a comma as the start of another key=path pair: no name holds one. */
+    const fileHolding = (name: string, text: string) => {
+      const file = join(folder, name);
+      writeFileSync(file, text);
+      return file;
+    };
+    /** A rule written as a graph query, as a team adds one, in Krane's custom-rules.yaml. */
+    const QUERY_RULE = [
+      'rules:',
+      '  - id: team-graph-check',
+      "    group_title: Subjects a team's query names",
+      "    severity: ':warning'",
+      '    info: An example.',
+      "    query: 'MATCH (s:Subject) RETURN s.name'",
+      "    writer: 'result.name'",
+      '',
+    ].join('\n');
+    /** An allow list in Krane's whitelist.yaml, hiding one role from one rule. */
+    const ALLOW_LIST = ['rules:', '  common:', '    risky-get-secrets:', '      whitelist_role_names: [allowed-secret-reader]', ''].join('\n');
+    /** YAML of exactly `bytes` bytes: an empty list of rules and a comment that fills the rest. */
+    const yamlOf = (bytes: number) => `rules: []\n#${'a'.repeat(bytes - 'rules: []\n#'.length)}`;
+
+    it.each<[string, string]>([
+      ['krane.customRules', QUERY_RULE],
+      ['krane.allowList', ALLOW_LIST],
+    ])('%s from a file reaches settings.json byte for byte', (key, text) => {
+      const file = fileHolding(`${key}.yaml`, text);
+
+      expect(configJson(render(['--set-file', `${key}=${file}`]), 't', 'settings.json').krane).toStrictEqual({
+        customRules: key === 'krane.customRules' ? text : '',
+        allowList: key === 'krane.allowList' ? text : '',
+      });
+    });
+
+    // 65536 bytes is the most either value may hold, so it renders, whole.
+    it('krane.customRules of 65536 bytes renders into settings.json whole', () => {
+      const run = helm('template', ['--set-file', `krane.customRules=${fileHolding('largest.yaml', yamlOf(65536))}`]);
+
+      expect([run.status, run.status === 0 ? (configJson(manifests(run.stdout), 't', 'settings.json').krane as { customRules?: string } | undefined)?.customRules?.length : run.stderr]).toStrictEqual([0, 65536]);
+    });
+
+    // A refusal prints no object; each names the value and says what it must be.
+    it.each<[string, () => string[], string]>([
+      [
+        'krane.customRules set to a map',
+        () => ['--set-json', 'krane.customRules={"rules":[]}'],
+        "krane.customRules must be text: Krane's custom-rules.yaml, for example with --set-file krane.customRules=custom-rules.yaml",
+      ],
+      [
+        'krane.allowList set to a map',
+        () => ['--set-json', 'krane.allowList={"rules":{}}'],
+        "krane.allowList must be text: Krane's whitelist.yaml, for example with --set-file krane.allowList=allow-list.yaml",
+      ],
+      ['krane.customRules of 65537 bytes', () => ['--set-file', `krane.customRules=${fileHolding('too-long-rules.yaml', yamlOf(65537))}`], 'krane.customRules must be at most 65536 bytes'],
+      ['krane.allowList of 65537 bytes', () => ['--set-file', `krane.allowList=${fileHolding('too-long-list.yaml', yamlOf(65537))}`], 'krane.allowList must be at most 65536 bytes'],
+      // A text that does not parse, a YAML list and a single YAML value are each no map, which neither of Krane's files is.
+      ['krane.customRules that does not parse as YAML', () => ['--set-file', `krane.customRules=${fileHolding('broken-rules.yaml', 'rules: [')}`], "krane.customRules must be a YAML map, as Krane's custom-rules.yaml is"],
+      ['krane.allowList that does not parse as YAML', () => ['--set-file', `krane.allowList=${fileHolding('broken-list.yaml', 'rules: [')}`], "krane.allowList must be a YAML map, as Krane's whitelist.yaml is"],
+      ['krane.customRules that is a YAML list', () => ['--set-file', `krane.customRules=${fileHolding('list-rules.yaml', '- id: team-graph-check\n- id: other\n')}`], "krane.customRules must be a YAML map, as Krane's custom-rules.yaml is"],
+      ['krane.allowList that is a YAML list', () => ['--set-file', `krane.allowList=${fileHolding('list-list.yaml', '- alice\n- bob\n')}`], "krane.allowList must be a YAML map, as Krane's whitelist.yaml is"],
+      ['krane.customRules that is a YAML scalar', () => ['--set-file', `krane.customRules=${fileHolding('scalar-rules.yaml', 'just-a-word\n')}`], "krane.customRules must be a YAML map, as Krane's custom-rules.yaml is"],
+      ['krane.allowList that is a YAML scalar', () => ['--set-file', `krane.allowList=${fileHolding('scalar-list.yaml', 'just-a-word\n')}`], "krane.allowList must be a YAML map, as Krane's whitelist.yaml is"],
+    ])('refuses %s', (_name, args, message) => {
+      const run = helm('template', args());
+
+      expect([run.status, run.stderr.match(/\): (.*)$/m)?.[1], run.stdout]).toStrictEqual([1, message, '']);
+    });
+  });
+
   // A password given from a file (helm --set-file) keeps the file's line end, and a file saved as "UTF-8 with BOM" (as
   // Windows PowerShell 5.1's -Encoding UTF8 and Notepad save it) starts with a byte order mark. netatlas reads its
   // password as the text without one byte order mark at its start and one final line end, so the chart counts it that
@@ -1124,7 +1199,8 @@ describe('the netatlas chart', () => {
   // list. The password's fields sit in one login object, because the sign-in can take another form; tokenMinutes is
   // addedClusters.tokenMinutes, how long the token of each cluster added on the page lasts. With login.type proxy the
   // login object names the address and login.proxy.writers, and the address's host joins the names netatlas answers to.
-  // kubescapeNamespace is kubescape-operator.ksNamespace, where netatlas reads the node agent's log.
+  // kubescapeNamespace is kubescape-operator.ksNamespace, where netatlas reads the node agent's log. krane holds
+  // krane.customRules and krane.allowList as the texts given, empty unless given: the server reads them.
   it.each<[string, string[], unknown]>([
     [
       'writer, the default, with the ingress on',
@@ -1140,6 +1216,7 @@ describe('the netatlas chart', () => {
         refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
         hosts: ['t', 't.default.svc', 't.default.svc.cluster.local', 'netatlas.example.com'],
         kubescapeNamespace: 'kubescape',
+        krane: { allowList: '', customRules: '' },
       },
     ],
     [
@@ -1156,6 +1233,7 @@ describe('the netatlas chart', () => {
         refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
         hosts: ['t', 't.default.svc', 't.default.svc.cluster.local'],
         kubescapeNamespace: 'kubescape',
+        krane: { allowList: '', customRules: '' },
       },
     ],
     [
@@ -1172,6 +1250,7 @@ describe('the netatlas chart', () => {
         refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
         hosts: ['t', 't.default.svc', 't.default.svc.cluster.local', 'proxy.example'],
         kubescapeNamespace: 'kubescape',
+        krane: { allowList: '', customRules: '' },
       },
     ],
     [
@@ -1188,6 +1267,7 @@ describe('the netatlas chart', () => {
         refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
         hosts: ['t', 't.default.svc', 't.default.svc.cluster.local', 'netatlas.example'],
         kubescapeNamespace: 'kubescape',
+        krane: { allowList: '', customRules: '' },
       },
     ],
     [
@@ -1204,6 +1284,7 @@ describe('the netatlas chart', () => {
         refusedNamespaces: ['kube-system', 'kube-public', 'kube-node-lease', 'netatlas-access', 'default'],
         hosts: ['t', 't.default.svc', 't.default.svc.cluster.local', 'netatlas.example'],
         kubescapeNamespace: 'kubescape',
+        krane: { allowList: '', customRules: '' },
       },
     ],
   ])('settings.json for %s', (_name, args, settings) => {
@@ -1237,14 +1318,17 @@ describe('the netatlas chart', () => {
   // netatlas reads settings.json once at start, so a change of it must roll the pod: the pod template carries a hash of
   // the ConfigMap, which changes with the settings and stays the same when the values do. The hash itself is not
   // written here: any change to the ConfigMap would move it.
-  it('a change of the settings changes the pod annotation checksum/config, and the same values keep it', () => {
-    const annotations = (hosts: string) => {
-      const spec = find(render(['--set-json', `allowedHosts=${hosts}`]), 'Deployment')?.spec as unknown as { template: { metadata: { annotations?: Record<string, string> } } };
+  it.each<[string, (value: string) => string[]]>([
+    ['allowedHosts', (value) => ['--set-json', `allowedHosts=["${value}.example"]`]],
+    ['krane.allowList', (value) => ['--set-json', `krane.allowList=${JSON.stringify(`rules:\n  global:\n    whitelist_role_names: [${value}]\n`)}`]],
+  ])('a change of %s changes the pod annotation checksum/config, and the same values keep it', (_name, set) => {
+    const annotations = (value: string) => {
+      const spec = find(render(set(value)), 'Deployment')?.spec as unknown as { template: { metadata: { annotations?: Record<string, string> } } };
       return spec.template.metadata.annotations ?? {};
     };
-    const a = annotations('["a.example"]');
-    const again = annotations('["a.example"]');
-    const b = annotations('["b.example"]');
+    const a = annotations('a');
+    const again = annotations('a');
+    const b = annotations('b');
 
     expect([Object.keys(a), a['checksum/config'] === b['checksum/config'], a['checksum/config'] === again['checksum/config']]).toStrictEqual([['checksum/config'], false, true]);
   });
@@ -1533,6 +1617,20 @@ describe('the netatlas chart', () => {
         ['ClusterRoleBinding netatlas-writer', WRITES, ['create', 'update']],
         ['RoleBinding netatlas-renew', RENEW, ['create']],
       ],
+    ]);
+  });
+
+  // Roles, ClusterRoles and their bindings hold no secret, and name users and groups, which the Access page shows and
+  // netatlas never logs: every mode's reader role reads them with get, list and watch, in one rule and with no other verb.
+  it.each<[string, string, string[]]>([
+    ['t-reader', 'writer mode, with an in-cluster cluster', CI_VALUES],
+    ['t-reader', 'viewer mode', withMode('viewer')],
+    ['netatlas-reader', 'access mode', ACCESS_MODE],
+  ])('the role %s in %s reads Roles, ClusterRoles and their bindings with get, list and watch alone', (name, _mode, args) => {
+    const role = render(args).find((d) => d.kind === 'ClusterRole' && d.metadata.name === name);
+
+    expect((role?.rules ?? []).filter((r) => r.apiGroups.includes('rbac.authorization.k8s.io'))).toStrictEqual([
+      { apiGroups: ['rbac.authorization.k8s.io'], resources: ['clusterrolebindings', 'clusterroles', 'rolebindings', 'roles'], verbs: ['get', 'list', 'watch'] },
     ]);
   });
 
@@ -1940,6 +2038,51 @@ describe('the netatlas chart', () => {
     const { capabilities, capabilityWarnings } = configJson(render(KUBESCAPE_ON), 'ks-capabilities', 'capabilities') as { capabilities?: Record<string, unknown>; capabilityWarnings?: unknown };
 
     expect([Object.fromEntries(Object.keys(SET).map((key) => [key, capabilities?.[key]])), capabilityWarnings]).toStrictEqual([SET, []]);
+  });
+
+  // Runtime detection is on wherever this chart installs Kubescape, and with it Kubescape's default Rules and the rule
+  // binding that sends each rule to every pod: without a binding the node agent raises no alert. Each fact is read where
+  // Kubescape's chart writes it: the capability in ks-capabilities and in the node agent's own config.json, the two
+  // objects by kind and name, and the Role for the node agent's log in Kubescape's namespace. The binding has no
+  // namespace: Kubescape's chart makes it cluster-scoped.
+  const runtimeDetection = (docs: Manifest[]) => ({
+    capability: (configJson(docs, 'ks-capabilities', 'capabilities').capabilities as Record<string, unknown> | undefined)?.runtimeDetection,
+    nodeAgentEnabled: configJson(docs, 'node-agent', 'config.json').runtimeDetectionEnabled,
+    rules: docs.filter((d) => d.kind === 'Rules').map((d) => `${d.metadata.namespace} ${d.metadata.name}`),
+    bindings: docs.filter((d) => d.kind === 'RuntimeRuleAlertBinding').map((d) => `${d.metadata.namespace ?? '-'} ${d.metadata.name}`),
+  });
+
+  it('with Kubescape on and no other value, runtime detection is on with its default Rules and rule binding, and the node agent log has its Role', () => {
+    const docs = render(['--set', 'kubescape-operator.enabled=true']);
+    const logRoles = docs.filter((d) => d.kind === 'Role' && JSON.stringify(d.rules) === JSON.stringify(LOG_RULES)).map((d) => `${d.metadata.namespace} ${d.metadata.name}`);
+
+    expect([runtimeDetection(docs), logRoles]).toStrictEqual([
+      { capability: 'enable', nodeAgentEnabled: true, rules: ['kubescape default-rules'], bindings: ['- all-rules-all-pods'] },
+      ['kubescape t-logs'],
+    ]);
+  });
+
+  // The way out: the two values a person sets to have what Kubescape's own chart gives, runtime detection off and no
+  // default Rules or binding.
+  it('with kubescape-operator.capabilities.runtimeDetection=disable and kubescape-operator.alertCRD.installDefault=false, runtime detection is off and neither default object is rendered', () => {
+    const docs = render(['--set', 'kubescape-operator.enabled=true', '--set', 'kubescape-operator.capabilities.runtimeDetection=disable', '--set', 'kubescape-operator.alertCRD.installDefault=false']);
+
+    expect(runtimeDetection(docs)).toStrictEqual({ capability: 'disable', nodeAgentEnabled: false, rules: [], bindings: [] });
+  });
+
+  // Kubescape stays optional: a release that does not install it holds nothing of this.
+  it('with Kubescape not enabled, no runtime detection setting, Rules or rule binding is rendered', () => {
+    expect(runtimeDetection(render(CI_VALUES))).toStrictEqual({ capability: undefined, nodeAgentEnabled: undefined, rules: [], bindings: [] });
+  });
+
+  // HTTP detection runs on top of runtime detection and sends what it sees of each request to the alert, so turning
+  // runtime detection on does not turn it on: the setting and the node agent's own flag both stay off, and Kubescape
+  // warns of nothing.
+  it('with Kubescape on and runtime detection on, HTTP detection stays off', () => {
+    const docs = render(['--set', 'kubescape-operator.enabled=true']);
+    const { capabilities, capabilityWarnings } = configJson(docs, 'ks-capabilities', 'capabilities') as { capabilities?: Record<string, unknown>; capabilityWarnings?: unknown };
+
+    expect([capabilities?.httpDetection, configJson(docs, 'node-agent', 'config.json').httpDetectionEnabled, capabilityWarnings]).toStrictEqual(['disable', false, []]);
   });
 
   // An empty list means every namespace; Kubescape's own default scans the namespace default only (docs/findings.md).

@@ -1,6 +1,7 @@
 // Clusters as the overview reads them: prod-eu-1 is SHOP, dev-eu has policies but no enforcer and
 // many open workloads, and edge-ap stopped answering 12 minutes before NOW and keeps its last data.
 import type { ClusterResources, ClusterSnapshot, PodInfo } from '../types';
+import { NO_RBAC } from '../types';
 import { ROUTES_NOT_INSTALLED } from './exposure';
 import { networkPolicy, SHOP } from './shop';
 
@@ -52,6 +53,7 @@ function cluster(namespace: string, open: number, policies: number, enforcer: Cl
     routes: ROUTES_NOT_INSTALLED,
     istioGateways: 'not-installed',
     virtualServices: 'not-installed',
+    rbac: NO_RBAC,
   };
 }
 

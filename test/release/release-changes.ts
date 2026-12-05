@@ -5,10 +5,9 @@
  * script on the repository's Chart.yaml. Written once here, so the next release changes one list.
  */
 export const CHANGES = [
-  "Alerts is a page of its own under Security: what Kubescape's node agent detected in each workload, newest first, read from the node agent's log through each cluster's API server, with the rules in force and every log netatlas could not read named",
-  "Workloads has an Alerts column with the alerts of the last 24 hours and the filter With alerts, and a workload's page has an Alerts tab",
-  'A line of a way in shows the address and ports of the server it is on, not those of the whole way, and an Istio route on a port that nothing outside the cluster carries is no longer counted as a way in',
-  "On a phone the Menu opens the list of pages also when the page's scripts fail to load",
-  "The reader role also lists Kubescape's rules and rule bindings, and a Role in Kubescape's namespace lets netatlas read the node agent's log there: upgrading the chart grants them, and a cluster added on the page must be set up again",
-  "The chart value alerts.logRole, set to always, makes the Role that reads the node agent's log in a render without a cluster, as a GitOps tool does",
+  "Access is a page of its own under Security: who may do what in a cluster, read from its Roles, ClusterRoles, RoleBindings and ClusterRoleBindings and checked against Krane's risk rules, which netatlas evaluates in its own code, with an overview, the findings, a tree, what each namespace, subject or role reaches, and every rule",
+  "Workloads has a Runs as column, and a workload's page has a Runs as card and an Access tab",
+  "Custom rules and an allow list in Krane's formats, through the chart values krane.customRules and krane.allowList",
+  'The reader role also gets, lists and watches Roles, ClusterRoles, RoleBindings and ClusterRoleBindings: upgrading the chart grants them, an access release must be upgraded, and a cluster added on the page must be set up again',
+  "Runtime detection is on where the chart installs Kubescape, with Kubescape's default rules, so the Alerts page lists what the node agent detects: an upgrade turns it on for such an install, and kubescape-operator.capabilities.runtimeDetection: disable with kubescape-operator.alertCRD.installDefault: false keeps it off",
 ];

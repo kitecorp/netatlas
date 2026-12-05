@@ -41,12 +41,20 @@ describe('a press of the Menu button', () => {
 });
 
 // Workloads sits under Overview in the first group, which has no label; Outbound is a view of its own under Network,
-// after Traffic, and Exposure follows it. Alerts follows Findings under Security.
-it('lists Overview and Workloads, then Network with Policy map, Policies, Traffic, Outbound and Exposure, then Security with Findings and Alerts', () => {
+// after Traffic, and Exposure follows it. Alerts follows Findings under Security, and Access follows Alerts.
+it('lists Overview and Workloads, then Network with Policy map, Policies, Traffic, Outbound and Exposure, then Security with Findings, Alerts and Access', () => {
   expect(MENU.map((g) => [g.group, g.items.map((item) => item.label)])).toStrictEqual([
     [undefined, ['Overview', 'Workloads']],
     ['Network', ['Policy map', 'Policies', 'Traffic', 'Outbound', 'Exposure']],
-    ['Security', ['Findings', 'Alerts']],
+    ['Security', ['Findings', 'Alerts', 'Access']],
+  ]);
+});
+
+it('opens Access from the last item of Security', () => {
+  expect(MENU.find((g) => g.group === 'Security')?.items).toStrictEqual([
+    { view: 'findings', label: 'Findings' },
+    { view: 'alerts', label: 'Alerts' },
+    { view: 'access', label: 'Access' },
   ]);
 });
 
@@ -70,6 +78,8 @@ describe('the address of a view', () => {
     ['Exposure of every cluster', () => viewHref('exposure'), '/exposure'],
     ['Alerts of one cluster', () => viewHref('alerts', 'atlas-b'), '/alerts/atlas-b'],
     ['Alerts of every cluster', () => viewHref('alerts'), '/alerts'],
+    ['Access of one cluster', () => viewHref('access', 'atlas-b'), '/access/atlas-b'],
+    ['Access of every cluster', () => viewHref('access'), '/access'],
   ])('%s', (_case, actual, expected) => {
     expect(actual()).toBe(expected);
   });

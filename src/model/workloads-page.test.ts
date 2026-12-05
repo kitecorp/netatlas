@@ -6,6 +6,7 @@ import { NOW, PROD } from './fixtures/clusters';
 import { linesTo } from './exposure';
 import { wayInLine, waysIn } from './fixtures/exposure';
 import { COUNTED_RESOURCES, COUNTED_WAYS, INVOICES_ROUTE, NO_WAYS, NO_WAYS_INGRESSES_REFUSED, snapshotOf, STOREFRONT_INGRESS, STOREFRONT_RESOURCES } from './fixtures/exposure-pages';
+import { withPods, workload } from './fixtures/access';
 import { ATLAS_B_AGENT, atlasB, recommenderAlert } from './fixtures/alerts';
 import { about, DATA, withCounts, withLabel, withLoaded, withStatus } from './fixtures/findings';
 import recApp from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.get.json';
@@ -129,7 +130,7 @@ describe('the address of a workload', () => {
 
   it('the tabs', () => {
     expect([WORKLOAD_TABS.map((t) => t.label), workloadTabsLabel('recommender'), workloadsLead('atlas-b')]).toStrictEqual([
-      ['Summary', 'Findings', 'Behaviour', 'Alerts', 'Ways in'],
+      ['Summary', 'Findings', 'Behaviour', 'Alerts', 'Ways in', 'Access'],
       'What recommender shows',
       'Every workload of atlas-b, with what restricts it, its ways in from outside, the calls Kubescape saw and what Kubescape found.',
     ]);
@@ -141,6 +142,11 @@ describe('the address of a workload', () => {
 
   it("a workload's Ways in tab", () => {
     expect(workloadHref('c', { namespace: 'shop', kind: 'Deployment', name: 'web' }, 'ways-in')).toBe('/workloads/c/shop/Deployment/web/ways-in');
+  });
+
+  // What the Roles and bindings grant the accounts a workload runs as: the last tab.
+  it("a workload's Access tab, the last of its tabs", () => {
+    expect([workloadHref('atlas-b', RECOMMENDER, 'access'), WORKLOAD_TABS.at(-1)]).toStrictEqual(['/workloads/atlas-b/shop/Deployment/recommender/access', { tab: 'access', label: 'Access' }]);
   });
 });
 
@@ -347,6 +353,7 @@ describe('the Summary tab', () => {
   it('the Summary tab of the recommender', () => {
     expect(summaryCards(snapshot(trafficResources(), read(DATA), recorded(TRAFFIC_RECORDS)), REC, NO_WAYS)).toStrictEqual<SummaryCard[]>([
       { label: 'Pods', value: '1', note: null },
+      { label: 'Runs as', value: 'recommender', note: null },
       { label: 'Policies', value: 'open and vulnerable', note: null },
       { label: 'Ways in', value: '0', note: null },
       { label: 'Vulnerabilities', value: '0 · 9', note: 'critical · high' },
@@ -431,8 +438,24 @@ describe('the ways in of each workload', () => {
   it('the Summary tab gives the count after the policies', () => {
     const cards = summaryCards(COUNTED, WEB, COUNTED_WAYS);
     expect([cards.map((card) => card.label), cards.find((card) => card.label === 'Ways in')]).toStrictEqual([
-      ['Pods', 'Policies', 'Ways in', 'Vulnerabilities', 'Loaded', 'Failed controls', 'Alerts', 'Calls Kubescape saw'],
+      ['Pods', 'Runs as', 'Policies', 'Ways in', 'Vulnerabilities', 'Loaded', 'Failed controls', 'Alerts', 'Calls Kubescape saw'],
       { label: 'Ways in', value: '2', note: null },
+    ]);
+  });
+});
+
+// The account is read from each pod's spec; a rollout that changes it runs as both until its old pods are gone.
+describe('the accounts each workload runs as', () => {
+  const ROLLOUT = snapshot(withPods(SHOP, workload('shop', 'rollout', 'b'), workload('shop', 'rollout', 'a').map((p) => ({ ...p, name: 'rollout-7f8e9d6c5-r5t6y' }))), read(DATA));
+
+  it('the Runs as cell', () => {
+    expect([rowOf(view(SHOP_READ), REC)?.runsAs, rowOf(view(ROLLOUT), 'shop/Deployment/rollout')?.runsAs]).toStrictEqual(['recommender', 'a, b']);
+  });
+
+  it('the Runs as card, after the pods', () => {
+    expect(summaryCards(ROLLOUT, 'shop/Deployment/rollout', NO_WAYS).slice(0, 2)).toStrictEqual<SummaryCard[]>([
+      { label: 'Pods', value: '2', note: null },
+      { label: 'Runs as', value: 'a, b', note: null },
     ]);
   });
 });
