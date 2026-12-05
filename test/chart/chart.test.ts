@@ -147,14 +147,23 @@ describe('the netatlas chart', () => {
 
   // Artifact Hub shows these pictures on the chart's page, each fetched from the tag of the release, so a page's picture
   // that is missing from the list is a page the chart's page does not show. The names are the files under docs/screenshots/.
-  it("lists a picture of every page the README shows, each at the release's tag, with the Workloads picture after Overview's", () => {
+  it("lists a picture of every page the README shows, each at the release's tag, with the Workloads picture after Overview's, and Exposure's after Outbound's", () => {
     const shown = (annotation('artifacthub.io/screenshots') as { title: string; url: string }[]).map(({ url }) => url);
 
     expect(shown).toStrictEqual(
-      ['traffic.png', 'overview.png', 'workloads.png', 'map.png', 'connections.png', 'suggestion.png', 'outbound.png', 'findings.png'].map(
-        (file) => `https://raw.githubusercontent.com/kitecorp/netatlas/v0.10.0/docs/screenshots/${file}`,
+      ['traffic.png', 'overview.png', 'workloads.png', 'map.png', 'connections.png', 'suggestion.png', 'outbound.png', 'exposure.png', 'findings.png'].map(
+        (file) => `https://raw.githubusercontent.com/kitecorp/netatlas/v0.11.0/docs/screenshots/${file}`,
       ),
     );
+  });
+
+  // The row above fixes the order; this one keeps the list whole when a page's picture is added to docs/screenshots/ and
+  // the annotation is forgotten, because it reads the folder instead of a second copy of the names.
+  it('names every picture file under docs/screenshots/ by exactly one address of the screenshots annotation', () => {
+    const named = (annotation('artifacthub.io/screenshots') as { url: string }[]).map(({ url }) => url.split('/').pop());
+    const files = readdirSync(`${root}docs/screenshots`).filter((file) => file.endsWith('.png'));
+
+    expect(named.sort()).toStrictEqual(files.sort());
   });
 
   // The maker's name is written in three places only, the credit line of the two READMEs and the chart's one link that
@@ -320,7 +329,7 @@ describe('the netatlas chart', () => {
     const { container } = pod(render());
 
     expect([container.image, container.env, container.ports, container.readinessProbe, container.livenessProbe, container.resources]).toStrictEqual([
-      'ghcr.io/kitecorp/netatlas:0.10.0',
+      'ghcr.io/kitecorp/netatlas:0.11.0',
       [
         { name: 'NETATLAS_CLUSTERS_FILE', value: '/etc/netatlas/clusters.yaml' },
         { name: 'NETATLAS_SETTINGS_FILE', value: '/etc/netatlas/settings.json' },

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { dropdownSummary } from './frame';
 import { rowCells } from './tables';
 import { deleteUnreadable, writeUnreadable } from './unreadable';
 
@@ -49,7 +50,7 @@ test('a filter set with the keyboard keeps the focus on its control', async ({ p
   await expect(open).toBeChecked();
   await expect(open).toBeFocused();
   // In a dropdown: Enter opens it, Tab reaches the chosen severity, and the arrow key chooses the next one.
-  await page.getByText('Lowest severity: any').focus();
+  await dropdownSummary(page, /^Lowest severity: any$/).focus();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
   await page.keyboard.press('ArrowDown');

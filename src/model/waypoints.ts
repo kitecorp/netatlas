@@ -38,11 +38,11 @@ const MANAGED = 'gateway.istio.io/managed';
 const NO_WAYPOINT_FOR = new Set(['istio.io-mesh-controller', 'istio.io-eastwest-controller']);
 /** The controller of the class istiod makes for waypoints; netatlas reads what a Gateway of that class enforces. */
 const MESH_CONTROLLER = 'istio.io/mesh-controller';
-/** The group Istio matches a ServiceEntry target with (matchesGroupKind, policyattachment.go). */
-const SERVICE_ENTRY_GROUP = 'networking.istio.io';
+/** The group of Istio's ServiceEntry, which Istio matches a ServiceEntry target with (matchesGroupKind, policyattachment.go). */
+export const SERVICE_ENTRY_GROUP = 'networking.istio.io';
 /** The class a root-namespace policy aims at to apply at every waypoint (policyattachment.go, ShouldAttachPolicy). */
 const WAYPOINT_CLASS = 'istio-waypoint';
-const GATEWAY_API_GROUP = 'gateway.networking.k8s.io';
+export const GATEWAY_API_GROUP = 'gateway.networking.k8s.io';
 
 const NO_V1 = 'the cluster serves the Gateway API without version v1, which netatlas reads';
 
@@ -61,7 +61,7 @@ type Gateways =
   | { readonly kind: 'not-known'; readonly reason: string }
   | { readonly kind: 'read'; readonly gateways: readonly GatewayInfo[]; readonly classes: readonly GatewayClassInfo[] };
 
-function gatewaysOf(r: ClusterResources): Gateways {
+export function gatewaysOf(r: ClusterResources): Gateways {
   // No Gateway API, so no Gateway and no waypoint.
   if (r.gateways === 'not-installed') return { kind: 'none' };
   // Served without v1, the cluster may hold waypoints netatlas does not read: it is no cluster without a Gateway API.
@@ -74,7 +74,7 @@ function gatewaysOf(r: ClusterResources): Gateways {
 const classOf = (g: Extract<Gateways, { kind: 'read' }>, gw: GatewayInfo) => g.classes.find((c) => c.name === gw.className);
 
 /** A Gateway whose class istiod's mesh controller runs, whether or not it has an address yet: one netatlas reads as a waypoint. */
-const isWaypointGateway = (g: Extract<Gateways, { kind: 'read' }>, gw: GatewayInfo): boolean => classOf(g, gw)?.controllerName === MESH_CONTROLLER;
+export const isWaypointGateway = (g: Extract<Gateways, { kind: 'read' }>, gw: GatewayInfo): boolean => classOf(g, gw)?.controllerName === MESH_CONTROLLER;
 
 /** The traffic a waypoint takes: its Gateway's istio.io/waypoint-for, else its class's, else service (gatewayToWaypointTransform). */
 const trafficOf = (gw: GatewayInfo, cls: GatewayClassInfo | undefined): string => gw.labels[WAYPOINT_FOR] ?? cls?.labels[WAYPOINT_FOR] ?? 'service';
@@ -129,7 +129,7 @@ function bindTo(g: Gateways, named: Named, namespace: string, namespaceLabels: L
   if (g.kind === 'not-known') return notKnown(g.reason);
   // ztunnel sends calls straight on when the waypoint does not exist or has no address.
   const gw = g.gateways.find((x) => x.namespace === named.namespace && x.name === named.name);
-  if (!gw || !gw.addressed) return NONE;
+  if (!gw || gw.addresses.length === 0) return NONE;
   const cls = classOf(g, gw), text = workloadText(gw.namespace, gw.name);
   if (gw.inboundBinding !== undefined || cls?.inboundBinding !== undefined) {
     return notKnown(`its waypoint ${text} receives calls through an inbound binding (ambient.istio.io/waypoint-inbound-binding), which netatlas does not read`);
@@ -144,7 +144,7 @@ function bindTo(g: Gateways, named: Named, namespace: string, namespaceLabels: L
 
 /** Whether a label may name a Gateway that takes calls: one with an address, of any class, or Gateways netatlas cannot read. */
 function mayHaveWaypoint(g: Gateways): boolean {
-  return g.kind === 'not-known' || (g.kind === 'read' && g.gateways.some((gw) => gw.addressed));
+  return g.kind === 'not-known' || (g.kind === 'read' && g.gateways.some((gw) => gw.addresses.length > 0));
 }
 
 /**
@@ -193,7 +193,7 @@ function canaryOf(o: Addressed, namespaceLabels: Labels): string | undefined {
  */
 function isInstance(g: Gateways, pod: Pick<PodInfo, 'namespace' | 'labels'>): boolean {
   const name = pod.labels[GATEWAY_NAME];
-  return name !== undefined && (g.kind !== 'read' || g.gateways.some((gw) => gw.namespace === pod.namespace && gw.name === name && gw.addressed));
+  return name !== undefined && (g.kind !== 'read' || g.gateways.some((gw) => gw.namespace === pod.namespace && gw.name === name && gw.addresses.length > 0));
 }
 
 /**
@@ -307,7 +307,7 @@ export function waypointIdentities(r: ClusterResources, waypoint: string): strin
 }
 
 /** Whether the Service's selector matches a pod's labels; a Service with no selector matches no pod by them. */
-const selects = (s: ServiceInfo, labels: Labels): boolean => Object.keys(s.selector).length > 0 && matchesSelector({ matchLabels: s.selector }, labels);
+export const selects = (s: ServiceInfo, labels: Labels): boolean => Object.keys(s.selector).length > 0 && matchesSelector({ matchLabels: s.selector }, labels);
 
 /**
  * Whether a call addressed to the Service may reach its pods with no waypoint between: it has a cluster IP, and uses no
@@ -364,6 +364,32 @@ interface SliceIndex {
 
 const sliceIndexes = new WeakMap<ClusterResources, SliceIndex>();
 
+const podsByAddress = new WeakMap<ClusterResources, ReadonlyMap<string, readonly PodInfo[]>>();
+
+/**
+ * The pods that hold an address, worked out once per resources object. An endpoint of a slice may give an address and
+ * name no pod, and a call to that address still reaches the pod that holds it. Pods on the host network share their
+ * node's address, so one address can name several.
+ */
+export function podsAtAddress(r: ClusterResources, address: string): readonly PodInfo[] {
+  let byAddress = podsByAddress.get(r);
+  if (!byAddress) {
+    const held = new Map<string, PodInfo[]>();
+    for (const pod of r.pods) {
+      for (const ip of pod.ips) {
+        const list = held.get(ip);
+        if (list) list.push(pod);
+        else held.set(ip, [pod]);
+      }
+    }
+    byAddress = held;
+    podsByAddress.set(r, byAddress);
+  }
+  return byAddress.get(address) ?? [];
+}
+
+const podKeyOf = (p: Pick<PodInfo, 'namespace' | 'name'>): string => `${p.namespace}/${p.name}`;
+
 /** Adds `value` to the list under `key`, unless the list holds one `same` finds. */
 function addOnce<T>(m: Map<string, T[]>, key: string, value: T, same: (x: T) => boolean) {
   const list = m.get(key);
@@ -375,10 +401,6 @@ function sliceIndexOf(r: ClusterResources): SliceIndex {
   const cached = sliceIndexes.get(r);
   if (cached) return cached;
   const byName = new Map(r.services.map((s) => [`${s.namespace}/${s.name}`, s] as const));
-  const podsAt = Map.groupBy(
-    r.pods.flatMap((p) => p.ips.map((ip) => ({ ip, pod: `${p.namespace}/${p.name}` }))),
-    (x) => x.ip,
-  );
   const servicesUnread = forbidden(r, 'services');
   const naming = new Map<string, ServiceInfo[]>(), atAddress = new Map<string, AddressMatch[]>(), named = new Set<string>();
   for (const slice of r.endpointSlices) {
@@ -406,13 +428,13 @@ function sliceIndexOf(r: ClusterResources): SliceIndex {
     if (!match) continue;
     const add = (pod: string) => addOnce(atAddress, pod, match, (x) => x.namespace === match.namespace && x.name === match.name);
     // An endpoint of the API server's own Service that names no pod is the API server's own address.
-    for (const address of isApiServerService(ref) ? [] : slice.addresses) for (const { pod } of podsAt.get(address) ?? []) add(pod);
+    for (const address of isApiServerService(ref) ? [] : slice.addresses) for (const pod of podsAtAddress(r, address)) add(podKeyOf(pod));
     // Istio's waypoints and sidecars send the Service's calls to an endpoint's address, not to the address of the pod
     // it names (pilot/pkg/serviceregistry/kube/controller/endpointslice.go:317 and 349, endpoint_builder.go:121), so
     // another pod at that address may get them, as from an endpoint that names no pod.
     for (const pod of slice.pods) {
       const key = `${pod.namespace}/${pod.name}`;
-      for (const address of pod.addresses) for (const at of podsAt.get(address) ?? []) if (at.pod !== key) add(at.pod);
+      for (const address of pod.addresses) for (const at of podsAtAddress(r, address)) if (podKeyOf(at) !== key) add(podKeyOf(at));
     }
   }
   const index: SliceIndex = { naming, atAddress, named };

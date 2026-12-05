@@ -31,18 +31,18 @@ test('Workloads asks for a cluster', async ({ page }) => {
 test("atlas-b's workloads with their pods, policies, findings and the calls Kubescape saw", async ({ page }) => {
   await page.goto('/workloads/atlas-b');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workloads');
-  await expect(page.getByText('Every workload of atlas-b, with what restricts it, the calls Kubescape saw and what Kubescape found.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Every workload of atlas-b, with what restricts it, its ways in from outside, the calls Kubescape saw and what Kubescape found.', { exact: true })).toBeVisible();
   // recommender: one pod and no policy, so it is open, and its map box carries the open and vulnerable mark (journey
   // 14), which already says open, so its Policies cell is that mark alone; 9 high vulnerabilities and 9 high failed
   // controls; one call Kubescape saw, client's on TCP 8080 (journey 17), in a record that started late, as every record
-  // of atlas-b did.
-  await expect(rowCells(workloads(page, 'atlas-b'), 'recommender')).toHaveText(['recommender', 'Deployment', '1', 'open and vulnerable', '0 · 9', '0 · 9', '1, started late'], {
+  // of atlas-b did. No way in leads to it: journey 34's example objects do not exist while this file runs.
+  await expect(rowCells(workloads(page, 'atlas-b'), 'recommender')).toHaveText(['recommender', 'Deployment', '1', 'open and vulnerable', '0', '0 · 9', '0 · 9', '1, started late'], {
     timeout: KUBESCAPE_WAIT,
   });
   // The open line is the badge the Findings table draws: one element in the Policies cell, holding the words whole.
   await expect(rowCells(workloads(page, 'atlas-b'), 'recommender').nth(3).locator('*')).toHaveText(['open and vulnerable']);
   // cart has a configuration summary and no vulnerability scan.
-  await expect(rowCells(workloads(page, 'atlas-b'), 'cart').nth(4)).toHaveText('not scanned');
+  await expect(rowCells(workloads(page, 'atlas-b'), 'cart').nth(5)).toHaveText('not scanned');
   // The shop group names its three workloads: frontend, cart and recommender. The group's header holds the namespace,
   // then its count after a space.
   await expect(workloads(page, 'atlas-b').getByRole('row', { name: /^shop\s*\d/ })).toHaveText(/^\s*shop\s*3 workloads\s*$/);
@@ -50,7 +50,7 @@ test("atlas-b's workloads with their pods, policies, findings and the calls Kube
 
 test('the filters narrow the list, and a link keeps them', async ({ page }) => {
   await page.goto('/workloads/atlas-b');
-  await expect(rowCells(workloads(page, 'atlas-b'), 'recommender').nth(4)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
+  await expect(rowCells(workloads(page, 'atlas-b'), 'recommender').nth(5)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
 
   // Open only: recommender and the provisioner of kind's local-path-storage, which no NetworkPolicy selects, stay;
   // postgres and cart, which policies restrict, go.
@@ -100,7 +100,7 @@ test('atlas-a has no Kubescape, so each row says so for its findings and its cal
   await expect(names(page, 'atlas-a')).toHaveCount(0);
 });
 
-test("a workload's page has the tabs Summary, Findings and Behaviour", async ({ page }) => {
+test("a workload's page has the tabs Summary, Findings, Behaviour and Ways in", async ({ page }) => {
   await page.goto('/workloads/atlas-b');
   await workloads(page, 'atlas-b').getByRole('link', { name: 'recommender', exact: true }).click({ timeout: KUBESCAPE_WAIT });
   await expect(page).toHaveURL(/\/workloads\/atlas-b\/shop\/Deployment\/recommender$/);
@@ -110,12 +110,14 @@ test("a workload's page has the tabs Summary, Findings and Behaviour", async ({ 
 
   const tabs = page.getByRole('navigation', { name: 'What recommender shows', exact: true });
   const tab = (name: string) => tabs.getByRole('link', { name, exact: true });
-  await expect(tabs.getByRole('link')).toHaveText(['Summary', 'Findings', 'Behaviour']);
+  await expect(tabs.getByRole('link')).toHaveText(['Summary', 'Findings', 'Behaviour', 'Ways in']);
   await expect(tab('Summary')).toHaveAttribute('aria-current', 'page');
-  // The Summary's cards, by their labels in the order the page shows them.
-  await expect(page.getByRole('main').getByText(/^(Pods|Policies|Vulnerabilities|Loaded|Failed controls|Calls Kubescape saw)$/)).toHaveText([
+  // The Summary's cards, by their labels in the order the page shows them. Each label is a card's term, so the tab
+  // named Ways in, a link, is not read as the card of that name.
+  await expect(page.getByRole('main').getByRole('term')).toHaveText([
     'Pods',
     'Policies',
+    'Ways in',
     'Vulnerabilities',
     'Loaded',
     'Failed controls',

@@ -5,13 +5,14 @@
 import { blockAdmits, blockMayAdmit } from './cidr';
 import { compareText, uniqueRefs, type PodClass } from './classes';
 import { cannotReadDepends, forbidden, joinNames, POLICY_KIND_TEXT } from './format';
+import { exportedTo, hostSubsetOf } from './istio-hosts';
 import { isGatewayOrWaypoint } from './istio-proxies';
-import { PUBLIC_VISIBILITY, istiodSharedMeshConfig } from './mesh-config';
+import { meshSettingsOf, PUBLIC_VISIBILITY, type FoundMesh } from './mesh-config';
 import { cidrText } from './netpol';
 import { oncePerReason, type AddressRule, type NetworkEvaluator } from './network';
 import { admits, formatPorts, NONE, union } from './ports';
 import { matchesSelector } from './selectors';
-import type { ClusterResources, IPBlock, MeshSettings, OutboundSetting, PolicyRef, Protocol, ServiceEntryObject, ServiceEntrySpec, SidecarObject } from './types';
+import type { ClusterResources, IPBlock, OutboundSetting, PolicyRef, Protocol, ServiceEntryObject, ServiceEntrySpec, SidecarObject } from './types';
 
 export type Outcome = 'allowed' | 'blocked' | 'depends' | 'any';
 
@@ -33,7 +34,6 @@ export interface NetpolTarget {
   readonly port?: { readonly number: number; readonly protocol: Protocol };
 }
 
-type FoundMesh = Extract<MeshSettings, { state: 'found' }>;
 type ListedHosts = Extract<IstioLayer, { kind: 'registry-only' }>['hosts'];
 
 /** A Sidecar egress host `namespace/host`. */
@@ -43,14 +43,6 @@ interface EgressHost {
 }
 
 const NOT_IN_MESH = 'not in the mesh';
-
-/** The mesh config states netatlas cannot read settings from, and why. */
-const UNREAD_MESH: Readonly<Record<Exclude<MeshSettings['state'], 'found'>, string>> = {
-  missing: 'depends: the ConfigMap istio is missing',
-  forbidden: "depends: netatlas's role may not read the ConfigMap istio",
-  unparsable: 'depends: the mesh config is not valid YAML',
-  'not-installed': 'depends: the cluster serves no networking.istio.io API',
-};
 
 const nameOf = (o: SidecarObject | ServiceEntryObject) => `${o.metadata.namespace}/${o.metadata.name}`;
 
@@ -80,11 +72,8 @@ function governingSidecar(c: PodClass, r: ClusterResources): SidecarObject | und
 
 /** The mesh config's settings for the class, or why netatlas cannot read them. */
 function meshOf(c: PodClass, r: ClusterResources): FoundMesh | string {
-  // A pod of another revision reads the ConfigMap istio-<revision>, which the reader does not watch.
-  if (c.istioRevision !== undefined && c.istioRevision !== 'default') return `depends: the pod runs Istio revision ${c.istioRevision}, whose mesh config netatlas does not read`;
-  if (r.meshConfig.state !== 'found') return UNREAD_MESH[r.meshConfig.state];
-  const shared = istiodSharedMeshConfig(r);
-  return shared ? `depends: istiod also reads the ConfigMap ${shared}, which netatlas does not read` : r.meshConfig;
+  const mesh = meshSettingsOf(r, c.istioRevision, 'the pod runs');
+  return typeof mesh === 'string' ? `depends: ${mesh}` : mesh;
 }
 
 interface Mode {
@@ -118,24 +107,9 @@ function hostParts(h: string): EgressHost | null {
   return { namespace, host };
 }
 
-/**
- * Whether host `n` is a subset of host pattern `o`, as Istio's host.Name.SubsetOf (pkg/config/host/name.go:64-87):
- * `*.x` covers `a.x` and `*.b.x`, `*fonts.example` covers `fonts.example`, `*` covers every host, an exact
- * host covers only itself and never a wildcard. Only when both are wildcards does the length count.
- */
-function subsetOf(n: string, o: string): boolean {
-  const nWild = n.startsWith('*'), oWild = o.startsWith('*');
-  if (nWild) return oWild && n.length >= o.length && n.slice(1).endsWith(o.slice(1));
-  if (oWild) return n.endsWith(o.slice(1));
-  return n === o;
-}
-
-/** Whether the entry is visible to the namespace by exportTo; an empty one takes the mesh's default, else every namespace. */
-function exportedTo(se: ServiceEntryObject, namespace: string, meshDefault: readonly string[] | undefined): boolean {
-  const exportTo = se.spec.exportTo?.length ? se.spec.exportTo : meshDefault?.length ? meshDefault : ['*'];
-  // `.` is the entry's own namespace and `~` none.
-  return exportTo.some((x) => x === '*' || x === namespace || (x === '.' && se.metadata.namespace === namespace));
-}
+/** Whether the entry is visible to the namespace by exportTo. */
+const entryExportedTo = (se: ServiceEntryObject, namespace: string, meshDefault: readonly string[] | undefined): boolean =>
+  exportedTo(se.spec.exportTo, se.metadata.namespace, namespace, meshDefault);
 
 /**
  * Of a host's entries, those the namespace sees by exportTo, the one in the namespace itself first, as
@@ -144,7 +118,7 @@ function exportedTo(se: ServiceEntryObject, namespace: string, meshDefault: read
  */
 export function entriesSeenFrom(entries: readonly ServiceEntryObject[], namespace: string, r: ClusterResources): ServiceEntryObject[] {
   const meshDefault = r.meshConfig.state === 'found' ? r.meshConfig.defaultServiceExportTo : undefined;
-  const seen = entries.filter((se) => exportedTo(se, namespace, meshDefault));
+  const seen = entries.filter((se) => entryExportedTo(se, namespace, meshDefault));
   return [...seen.filter((se) => se.metadata.namespace === namespace), ...seen.filter((se) => se.metadata.namespace !== namespace)];
 }
 
@@ -158,11 +132,11 @@ function listedHosts(c: PodClass, r: ClusterResources, imports: readonly EgressH
   const entries = r.serviceEntries === 'not-installed' ? [] : r.serviceEntries;
   // `.` in an egress host is the proxy's own namespace, even in the root namespace's Sidecar.
   const imported = (se: ServiceEntryObject, host: string) =>
-    imports.some((i) => (i.namespace === '*' || (i.namespace === '.' ? c.namespace : i.namespace) === se.metadata.namespace) && subsetOf(host, i.host));
+    imports.some((i) => (i.namespace === '*' || (i.namespace === '.' ? c.namespace : i.namespace) === se.metadata.namespace) && hostSubsetOf(host, i.host));
   // Namespace names hold no `/`, so the prefix names the entry's namespace exactly.
   const elsewhere = (entry: string) => (entry.startsWith(`${c.namespace}/`) ? 0 : 1);
   return entries
-    .filter((se) => exportedTo(se, c.namespace, mesh.defaultServiceExportTo))
+    .filter((se) => entryExportedTo(se, c.namespace, mesh.defaultServiceExportTo))
     .flatMap((se) => se.spec.hosts.filter((host) => imported(se, host)).map((host) => ({ host, entry: nameOf(se) })))
     .sort((a, b) => compareText(a.host, b.host) || elsewhere(a.entry) - elsewhere(b.entry) || compareText(a.entry, b.entry));
 }
@@ -206,7 +180,7 @@ export function istioLayer(c: PodClass, r: ClusterResources): IstioLayer {
 function admittingEntry(hosts: ListedHosts, host: string): string | undefined {
   const exact = hosts.find((h) => h.host === host);
   if (exact) return exact.entry;
-  return hosts.filter((h) => subsetOf(host, h.host)).sort((a, b) => b.host.length - a.host.length)[0]?.entry;
+  return hosts.filter((h) => hostSubsetOf(host, h.host)).sort((a, b) => b.host.length - a.host.length)[0]?.entry;
 }
 
 /** The Istio verdict for one host; `host` null is a destination with no host. */

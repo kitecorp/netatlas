@@ -23,12 +23,17 @@ const docs = [
   {
     path: '/docs/workloads.html',
     name: 'Workloads',
-    line: 'every workload of a cluster with its pods, policies, findings and the calls Kubescape saw, and the page of one workload with its tabs.',
+    line: 'every workload of a cluster with its pods, policies, ways in, findings and the calls Kubescape saw, and the page of one workload with its tabs.',
   },
   {
     path: '/docs/behaviour.html',
     name: 'Behaviour',
     line: 'the programs, files, system calls and Linux capabilities Kubescape saw each container use, and why an empty list does not mean none.',
+  },
+  {
+    path: '/docs/exposure.html',
+    name: 'Exposure',
+    line: 'the ways into a cluster from outside it, load balancers, node ports, Ingresses, Gateway API and Istio routes, and the workloads behind each.',
   },
   { path: '/docs/policy-map.html', name: 'Policy map', line: 'which workload may call which, by NetworkPolicy, Cilium policy and Istio, and how to move around the map.' },
   { path: '/docs/open-workloads.html', name: 'Open workloads', line: 'what open means, where netatlas shows it, and how to close one.' },

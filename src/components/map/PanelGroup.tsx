@@ -8,8 +8,11 @@ import { groupStartsOpen } from '@/model/panel-groups';
 export interface PanelGroupProps {
   readonly id: PanelGroupId;
   readonly title: string;
-  /** How many lines the group holds, beside its title and in its button's name, never in its region's name. */
-  readonly count?: number;
+  /**
+   * How many lines the group holds, beside its title and in its button's name, never in its region's name. Ways in
+   * gives it in words (`2 or more`, `cannot tell`), as the Workloads list does, and the heading shows them as given.
+   */
+  readonly count?: number | string;
   readonly choices: LayoutChoices;
   /** Whether the map draws the lines Kubescape saw, which opens `Kubescape saw` until the person folds it. */
   readonly observedShown: boolean;

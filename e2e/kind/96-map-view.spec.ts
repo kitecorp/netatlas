@@ -396,6 +396,8 @@ test.describe('the View switch and the Grid', () => {
     await expect(lineCheckbox(page, 'NetworkPolicy')).not.toBeChecked();
     await lineCheckbox(page, 'Istio').click();
     await expect(lineCheckbox(page, 'Istio')).not.toBeChecked();
+    await lineCheckbox(page, 'Ways in').click();
+    await expect(lineCheckbox(page, 'Ways in')).not.toBeChecked();
     await expect(page.getByRole('application').getByLabel(/^From /)).toHaveCount(0);
 
     await expectView(page, 'Map');

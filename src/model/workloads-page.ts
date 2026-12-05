@@ -1,7 +1,9 @@
-// The Workloads pages: every workload of a cluster in one table, with what restricts it, what Kubescape found and the
-// calls it saw, and a page per workload with its tabs. A cell whose source netatlas has not read says that source's
+// The Workloads pages: every workload of a cluster in one table, with what restricts it, its ways in from outside, what
+// Kubescape found and the calls it saw, and a page per workload with its tabs. A cell whose source netatlas has not read says that source's
 // state, never 0, and the table shows only the columns whose data netatlas reads.
 import { holdsRecords } from './connections-note';
+import { firstReachText, linesTo, waysInCount, waysInText } from './exposure';
+import type { WayInLine, WaysIn } from './exposure-types';
 import { clusterFindings, countsCell, findingsGroups, findingsReadAt, lastFindings, noWorkloadText, NO_COUNTS_TEXT, STATE_TEXTS, vulnerableIds, type ClusterFindings, type FindingsRow, type Side } from './findings';
 import { imageListHref, sideFigure } from './findings-details';
 import { lastData } from './findings-status';
@@ -16,9 +18,9 @@ import type { ConnectionsData } from './profiles';
 import { firstValue } from './span';
 import type { ClusterSnapshot } from './types';
 
-export type WorkloadTab = 'summary' | 'findings' | 'behaviour';
+export type WorkloadTab = 'summary' | 'findings' | 'behaviour' | 'ways-in';
 
-type WorkloadAddress = { readonly namespace: string; readonly kind: string; readonly name: string };
+export type WorkloadAddress = { readonly namespace: string; readonly kind: string; readonly name: string };
 
 /** A workload's page, or one of its tabs; each part is a path segment of its own, so no name is read as two. */
 export function workloadHref(cluster: string, w: WorkloadAddress, tab: WorkloadTab = 'summary'): string {
@@ -30,6 +32,7 @@ export const WORKLOAD_TABS: readonly { readonly tab: WorkloadTab; readonly label
   { tab: 'summary', label: 'Summary' },
   { tab: 'findings', label: 'Findings' },
   { tab: 'behaviour', label: 'Behaviour' },
+  { tab: 'ways-in', label: 'Ways in' },
 ];
 
 /** The accessible name of a workload's tab bar. */
@@ -55,13 +58,21 @@ export interface WorkloadsFilter {
   readonly open: boolean;
   /** Critical or high only: a row with a critical or high count on either side. */
   readonly severe: boolean;
+  /** Exposed only: a row whose Ways in cell is not a certain 0. */
+  readonly exposed: boolean;
   readonly query: string;
 }
 
-/** The Workloads page's filters from its URL: `ns` (repeated), `open=1`, `severe=1`, `q`. */
+/** The Workloads page's filters from its URL: `ns` (repeated), `open=1`, `severe=1`, `exposed=1`, `q`. */
 export function workloadsFilter(params: Readonly<Record<string, string | string[] | undefined>>): WorkloadsFilter {
   const ns = params.ns === undefined ? [] : ([] as string[]).concat(params.ns);
-  return { namespaces: ns.length ? ns : null, open: firstValue(params.open) === '1', severe: firstValue(params.severe) === '1', query: firstValue(params.q)?.trim() ?? '' };
+  return {
+    namespaces: ns.length ? ns : null,
+    open: firstValue(params.open) === '1',
+    severe: firstValue(params.severe) === '1',
+    exposed: firstValue(params.exposed) === '1',
+    query: firstValue(params.q)?.trim() ?? '',
+  };
 }
 
 export interface WorkloadRow {
@@ -78,6 +89,10 @@ export interface WorkloadRow {
   /** Whether each side's critical or high count is above 0, as the Findings table marks its cells; false for a side without counts. */
   readonly severe: { readonly vulnerabilities: boolean; readonly controls: boolean };
   readonly calls: string;
+  /** The Ways in cell: how many ways in from outside lead to it, `2 or more` or `cannot tell` where more may. */
+  readonly waysIn: string;
+  /** The lines under that count (`waysInLinesOf`): none, one or two. */
+  readonly waysInLines: readonly string[];
   /** The line of `policies` that says the workload is open, `open` or the mark `open and vulnerable`; null when it is not open. */
   readonly openLine: string | null;
 }
@@ -194,7 +209,7 @@ function sourcesOf(s: ClusterSnapshot & { readonly resources: NonNullable<Cluste
 
 const sideCell = (src: Sources, side: Side): string => src.findingsState ?? (side.kind === 'counts' ? countsCell(side.counts) : NO_COUNTS_TEXT[side.kind]);
 
-function rowOf(src: Sources, w: WorkloadNode, row: FindingsRow): WorkloadRow {
+function rowOf(src: Sources, w: WorkloadNode, row: FindingsRow, ways: WaysIn): WorkloadRow {
   const policies = policiesCell(w, workloadMarks(w, src.vulnerable.has(w.id), src.g.unreadable));
   return {
     id: w.id,
@@ -210,7 +225,36 @@ function rowOf(src: Sources, w: WorkloadNode, row: FindingsRow): WorkloadRow {
     severe: { vulnerabilities: sideFigure(row.vulnerabilities).severe, controls: sideFigure(row.controls).severe },
     openLine: policies.openLine,
     calls: typeof src.connections === 'string' ? src.connections : callsCell(src.observed?.get(w.id)),
+    waysIn: waysInText(waysInCount(ways, w.id)),
+    waysInLines: waysInLinesOf(linesTo(ways, w.id)),
   };
+}
+
+/**
+ * The lines under a workload's Ways in count, from its lines in their order: where a way in first reaches it and how
+ * many more surely do, then how many lines netatlas cannot tell about. An unsure line is counted, never named, since
+ * its reason is in its way's notes on the Ways in tab; a count with no line to it has nothing under it.
+ */
+export function waysInLinesOf(lines: readonly WayInLine[]): readonly string[] {
+  const first = firstReachText(lines);
+  const unsure = lines.filter((l) => !l.sure).length;
+  return [...(first === null ? [] : [first]), ...(unsure ? [`${unsure} cannot tell`] : [])];
+}
+
+const nodesOf = (src: Sources): ReadonlyMap<string, WorkloadNode> => new Map(src.g.namespaces.flatMap((n) => n.workloads).map((w) => [w.id, w]));
+
+/** Each workload's row of the Workloads list by its id, unfiltered, so another page can show what the list shows of it. */
+export function workloadRowsById(s: ClusterSnapshot, ways: WaysIn): ReadonlyMap<string, WorkloadRow> {
+  const r = s.resources;
+  if (!r) return new Map();
+  const src = sourcesOf({ ...s, resources: r });
+  const nodes = nodesOf(src);
+  return new Map(
+    src.f.rows.flatMap((row) => {
+      const w = nodes.get(row.id);
+      return w ? [[row.id, rowOf(src, w, row, ways)] as const] : [];
+    }),
+  );
 }
 
 /**
@@ -218,12 +262,15 @@ function rowOf(src: Sources, w: WorkloadNode, row: FindingsRow): WorkloadRow {
  * groups and the rows most severe first by both sides added, those without results last, by name. Its filters are the
  * Findings page's with Critical or high only as the severity high on either side, so the two pages keep the same rows.
  */
-export function workloadsView(s: ClusterSnapshot, filter: WorkloadsFilter): WorkloadsView {
+export function workloadsView(s: ClusterSnapshot, filter: WorkloadsFilter, ways: WaysIn): WorkloadsView {
   const r = s.resources;
   if (!r) return { groups: [], empty: notReadYet(s.name), namespaces: [] };
   const src = sourcesOf({ ...s, resources: r });
-  const nodes = new Map(src.g.namespaces.flatMap((n) => n.workloads).map((w) => [w.id, w]));
-  const groups = findingsGroups(src.f, {
+  const nodes = nodesOf(src);
+  // A workload netatlas cannot tell about may be exposed, so Exposed only leaves out a certain 0 alone. The rows are
+  // left out before grouping, so each namespace counts only the workloads it shows.
+  const exposed = filter.exposed ? { ...src.f, rows: src.f.rows.filter((row) => waysInText(waysInCount(ways, row.id)) !== '0') } : src.f;
+  const groups = findingsGroups(exposed, {
     namespaces: filter.namespaces,
     severity: filter.severe ? 'high' : null,
     side: 'both',
@@ -238,7 +285,7 @@ export function workloadsView(s: ClusterSnapshot, filter: WorkloadsFilter): Work
       count: count(g.workloads, 'workload', 'workloads'),
       rows: g.rows.flatMap((row) => {
         const w = nodes.get(row.id);
-        return w ? [rowOf(src, w, row)] : [];
+        return w ? [rowOf(src, w, row, ways)] : [];
       }),
     }),
   );
@@ -250,7 +297,7 @@ export function workloadsView(s: ClusterSnapshot, filter: WorkloadsFilter): Work
 }
 
 /** The lead line of one cluster's Workloads page. */
-export const workloadsLead = (cluster: string): string => `Every workload of ${cluster}, with what restricts it, the calls Kubescape saw and what Kubescape found.`;
+export const workloadsLead = (cluster: string): string => `Every workload of ${cluster}, with what restricts it, its ways in from outside, the calls Kubescape saw and what Kubescape found.`;
 
 export interface SummaryCard {
   readonly label: string;
@@ -272,14 +319,14 @@ function loadedCard(src: Sources, side: LoadedSide | undefined): SummaryCard {
 }
 
 /** The Summary tab's cards of one workload, in their order; none for a workload the cluster does not hold. */
-export function summaryCards(s: ClusterSnapshot, id: string): readonly SummaryCard[] {
+export function summaryCards(s: ClusterSnapshot, id: string, ways: WaysIn): readonly SummaryCard[] {
   const r = s.resources;
   if (!r) return [];
   const src = sourcesOf({ ...s, resources: r });
   const w = src.g.namespaces.flatMap((n) => n.workloads).find((x) => x.id === id);
   const row = src.f.rows.find((x) => x.id === id);
   if (!w || !row) return [];
-  const cells = rowOf(src, w, row);
+  const cells = rowOf(src, w, row, ways);
   const data = typeof src.connections === 'string' ? undefined : src.connections;
   const loaded = loadedSides(src.f, learningContainers(r, src.g, data)).get(id);
   const sideNote = (side: Side) => (src.findingsState === null && side.kind === 'counts' ? CRITICAL_HIGH : null);
@@ -287,6 +334,7 @@ export function summaryCards(s: ClusterSnapshot, id: string): readonly SummaryCa
   return [
     { label: 'Pods', value: String(cells.pods), note: null },
     { label: 'Policies', value: policy, note: more.length ? more.join(', ') : null },
+    { label: 'Ways in', value: cells.waysIn, note: null },
     { label: 'Vulnerabilities', value: cells.vulnerabilities, note: sideNote(row.vulnerabilities) },
     loadedCard(src, loaded),
     { label: 'Failed controls', value: cells.controls, note: sideNote(row.controls) },

@@ -86,6 +86,8 @@ export function Drawer({ control, chosen, openAtStart, children }: DrawerProps) 
   }, [api, place]);
 
   useEffect(() => {
+    // It runs only in the render that opens the drawer, as `heading` follows the page's one control, so it never gives
+    // the focus to a closed drawer; a panel that comes later takes it on its own, unless the drawer was closed by then.
     if (opened === 0) return;
     // A box of another workload: its panel comes with the page, and its heading takes the focus as it appears.
     const going = pressed.current;

@@ -60,6 +60,8 @@ const ICONS: Record<View, ReactNode> = {
   traffic: <path d="M1.5 8 H3.5 L5.25 3.5 L8 12.5 L9.75 8 H14.5 M12.25 5.75 L14.5 8 L12.25 10.25" />,
   // An arrow leaving a box through its open side: what leaves the cluster.
   outbound: <path d="M7 2.5 H3.75 A1.5 1.5 0 0 0 2.25 4 V12 A1.5 1.5 0 0 0 3.75 13.5 H7 M6.5 8 H14.25 M11.75 5.5 L14.25 8 L11.75 10.5" />,
+  // An arrow entering a box through its open side, the mirror of Outbound: the ways into the cluster from outside it.
+  exposure: <path d="M9 2.5 H12.25 A1.5 1.5 0 0 1 13.75 4 V12 A1.5 1.5 0 0 1 12.25 13.5 H9 M1.75 8 H9.5 M7 5.5 L9.5 8 L7 10.5" />,
   // A shield with a warning mark: the security findings.
   findings: (
     <>
@@ -99,13 +101,16 @@ export function Logo() {
   return (
     <div className="nav-name" role="img" aria-label="netatlas">
       <Mark />
-      {/* A folded menu keeps the mark alone. */}
+      {/* A folded menu and the phone's bar keep the mark alone. */}
       <span className="nav-text">netatlas</span>
     </div>
   );
 }
 
-/** The cluster picker's drawing, a stack of layers: a folded menu shows it in place of the cluster's name. */
+/**
+ * The cluster picker's drawing, a stack of layers: a folded menu shows it in place of the cluster's name, and the
+ * phone's bar before the name.
+ */
 const CLUSTER_ICON = (
   <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" className="icon-stroke cluster-icon">
     <path d="M8 1.75 L14.25 5 L8 8.25 L1.75 5 Z" />
@@ -116,9 +121,10 @@ const CLUSTER_ICON = (
 /**
  * The views column: the cluster dropdown under the name, the views, and Sign out. Where the data comes from is in the
  * header, which every page shows, so the column has room for more views. With login.type proxy, the name the
- * proxy gave stands above Sign out, as login.proxy.writers must write it. The Menu button folds it to a rail of icons,
- * or to a bar above the page on a phone: every word stays in the DOM, hidden from the eye only, so each item keeps its
- * name for assistive technology, and a view's name is its tooltip.
+ * proxy gave stands above Sign out, as login.proxy.writers must write it. The Menu button folds it to a rail of icons:
+ * every word stays in the DOM, hidden from the eye only, so each item keeps its name for assistive technology, and a
+ * view's name is its tooltip. On a phone it is a bar above the page with the mark, the cluster picker and Menu, which
+ * opens the views, the person and Sign out under it by name.
  */
 export function Nav({ view, cluster, time, choices, by }: NavProps) {
   const link = (to: View, label: string) => (
@@ -145,20 +151,23 @@ export function Nav({ view, cluster, time, choices, by }: NavProps) {
           label={`Cluster: ${cluster ?? 'All clusters'}`}
         />
       </div>
-      <div className="nav-links">
-        {MENU.map(({ group, items }) => (
-          <Fragment key={group ?? ''}>
-            {group ? (
-              <div className="nav-label nav-group">
-                <span className="nav-text">{group}</span>
-              </div>
-            ) : null}
-            {items.map((item) => link(item.view, item.label))}
-          </Fragment>
-        ))}
+      {/* What the phone's Menu opens under its bar; beside the page it is no box of its own. */}
+      <div className="nav-list">
+        <div className="nav-links">
+          {MENU.map(({ group, items }) => (
+            <Fragment key={group ?? ''}>
+              {group ? (
+                <div className="nav-label nav-group">
+                  <span className="nav-text">{group}</span>
+                </div>
+              ) : null}
+              {items.map((item) => link(item.view, item.label))}
+            </Fragment>
+          ))}
+        </div>
+        {'user' in by ? <div className="nav-user">{`Signed in as ${by.user}`}</div> : null}
+        <SignOut proxy={'user' in by} />
       </div>
-      {'user' in by ? <div className="nav-user">{`Signed in as ${by.user}`}</div> : null}
-      <SignOut proxy={'user' in by} />
     </nav>
   );
 }

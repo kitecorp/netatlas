@@ -38,8 +38,11 @@ export const dynamic = 'force-dynamic';
 
 type Params = Record<string, string | string[] | undefined>;
 
-/** The Policy map's default lines, every kind of policy, Cilium's too, whose edges the Traffic map lays out with its calls. */
-const BOTH_KINDS = { networkpolicy: true, cilium: true, istio: true, observed: false } as const;
+/**
+ * The Policy map's default lines, every kind of policy, Cilium's too, whose edges the Traffic map lays out with its calls.
+ * It draws no line from the Internet to what a way in reaches, and passes no ways in.
+ */
+const BOTH_KINDS = { networkpolicy: true, cilium: true, istio: true, observed: false, 'ways-in': false } as const;
 
 /** The address parameter that names the workload chosen on the map (mapState reads it as `selected`). */
 const CHOSEN_PARAM = 'w';

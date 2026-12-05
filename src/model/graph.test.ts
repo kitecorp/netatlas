@@ -94,7 +94,7 @@ const INGRESS_GATEWAY: ClusterResources = withPolicies(
   {
     ...SHOP,
     pods: SHOP.pods.map((p) => (p.workload.name === 'gateway' ? { ...p, labels: { ...p.labels, 'gateway.networking.k8s.io/gateway-name': 'shop-ingress' } } : p)),
-    gateways: [gatewayObject('ingress', 'shop-ingress', { className: 'istio', labels: {}, listeners: [{ port: 80, protocol: 'HTTP', from: 'Same' }] })],
+    gateways: [gatewayObject('ingress', 'shop-ingress', { className: 'istio', labels: {}, listeners: [{ name: 'http', port: 80, protocol: 'HTTP', from: 'Same' }] })],
     gatewayClasses: [{ name: 'istio', controllerName: 'istio.io/gateway-controller', labels: {} }],
   },
   authorizationPolicy('ingress', 'shop-gateway', { targetRef: { kind: 'Gateway', group: 'gateway.networking.k8s.io', name: 'shop-ingress' }, rules: [{ from: [{ source: { namespaces: ['ingress'] } }] }] }),
@@ -105,7 +105,7 @@ const INGRESS_GATEWAY: ClusterResources = withPolicies(
  */
 const NAMES_EDGE_GATEWAY: ClusterResources = {
   ...withServices(
-    withGateways(WAYPOINT_SHOP, gatewayObject('shop', 'edge-gw', { className: 'edge', labels: {}, listeners: [{ port: 80, protocol: 'HTTP', from: 'Same' }] })),
+    withGateways(WAYPOINT_SHOP, gatewayObject('shop', 'edge-gw', { className: 'edge', labels: {}, listeners: [{ name: 'http', port: 80, protocol: 'HTTP', from: 'Same' }] })),
     service('shop', 'recommender', { app: 'recommender' }, { 'istio.io/use-waypoint': 'edge-gw' }),
   ),
   gatewayClasses: [{ name: 'istio-waypoint', controllerName: 'istio.io/mesh-controller', labels: {} }, { name: 'edge', controllerName: 'example.net/edge-controller', labels: {} }],
@@ -549,7 +549,7 @@ it.each<[string, ClusterResources, string, string | null]>([
     'a waypoint for all traffic, and a second Service whose waypoint netatlas cannot tell',
     {
       ...withServices(
-        withGateways(withPolicies(WAYPOINT_FOR_ALL, WAYPOINT_FRONTEND), gatewayObject('shop', 'edge-gw', { className: 'edge', labels: {}, listeners: [{ port: 80, protocol: 'HTTP', from: 'Same' }] })),
+        withGateways(withPolicies(WAYPOINT_FOR_ALL, WAYPOINT_FRONTEND), gatewayObject('shop', 'edge-gw', { className: 'edge', labels: {}, listeners: [{ name: 'http', port: 80, protocol: 'HTTP', from: 'Same' }] })),
         service('shop', 'recommender-edge', { app: 'recommender' }, { 'istio.io/use-waypoint': 'edge-gw' }),
       ),
       gatewayClasses: NAMES_EDGE_GATEWAY.gatewayClasses,

@@ -1,6 +1,6 @@
 # Workloads: every workload of a cluster, and a page for each
 
-Workloads lists every workload of one cluster in one table: its pods, what its policies do to it, what Kubescape found in it and the calls Kubescape saw. The name of a workload opens its own page, with the tabs Summary, Findings and Behaviour. The list reads what the other pages read. It changes nothing in a cluster and starts no scan.
+Workloads lists every workload of one cluster in one table: its pods, what its policies do to it, how many ways into the cluster from outside it lead to it, what Kubescape found in it and the calls Kubescape saw. The name of a workload opens its own page, with the tabs Summary, Findings, Behaviour and Ways in. The list reads what the other pages read. It changes nothing in a cluster and starts no scan.
 
 ![The Workloads page of atlas-b: a row per workload grouped by namespace, with its kind, its pods, what its policies do to it, its critical and high vulnerabilities and failed controls, and the calls Kubescape saw](screenshots/workloads.png)
 
@@ -8,7 +8,7 @@ Workloads lists every workload of one cluster in one table: its pods, what its p
 
 Choose Workloads in the views column, next to Overview at the top. It shows one cluster at a time: choose the cluster in the dropdown under the name netatlas, at the top of the views column. With All clusters chosen, the page says `Choose a cluster to see its workloads.` The address of one cluster's list is `/workloads/<cluster>`, and `/workloads` is the address for All clusters.
 
-The page is headed `Workloads`. Under it a line says `Every workload of <cluster>, with what restricts it, the calls Kubescape saw and what Kubescape found.` Then come the filters and the table. A cluster that netatlas cannot read shows why, as the other pages do.
+The page is headed `Workloads`. Under it a line says `Every workload of <cluster>, with what restricts it, its ways in from outside, the calls Kubescape saw and what Kubescape found.` Then come the lines about what netatlas could not read, the filters and the table: Kubescape's lines first ([While Kubescape is not answering](#while-kubescape-is-not-answering)), then the lines about the kinds the Ways in cells rest on ([The Ways in cell](#the-ways-in-cell)). A cluster that netatlas cannot read shows why, as the other pages do.
 
 ### The columns
 
@@ -18,6 +18,7 @@ The page is headed `Workloads`. Under it a line says `Every workload of <cluster
 | Kind | Its kind, for example `Deployment`. |
 | Pods | How many pods it has. |
 | Policies | What the policies do to it. [The Policies cell](#the-policies-cell) lists the words. |
+| Ways in | How many ways into the cluster from outside it lead to it, one for each host and path, and where the first of them is. [The Ways in cell](#the-ways-in-cell) lists the words. |
 | Vulnerabilities | The critical and high vulnerabilities in the images of its own containers, headed `critical · high`. |
 | Failed controls | The critical and high controls its configuration fails, headed `critical · high`. |
 | Calls Kubescape saw | How many calls Kubescape's node agent saw it make or take, and the state of its record. |
@@ -35,6 +36,20 @@ A column of what netatlas does not read yet is not in the table. [What is not he
 | The marks of the workload's box on the Policy map, for example `any caller`, `any caller on <ports>`, `may call anything` or `not all evaluated`, each on its own line | A rule leaves the workload open on a port or in a direction, or netatlas could not judge every policy that selects it. [Restricted workloads on the map](policy-map.md#restricted-workloads-on-the-map) says what each mark means. |
 | `1 policy`, `2 policies` | The number of policies that select it, when the workload is not open and has no mark. |
 | `cannot read its policies` | netatlas may not read a kind of policy that could select it. |
+
+### The Ways in cell
+
+The cell counts the lines that lead to the workload: one for each way and each host and path that leads to it, and one for a way that leads to it through no host and path of its own. The ways are a load balancer, a node port, an external IP, an Ingress, a Gateway API route, an Istio Gateway with its VirtualServices, a host port or host networking. [Exposure](exposure.md) lists each way and says how netatlas follows it, and [A workload's lines](exposure.md#a-workloads-lines) says what a line is. The cell is left-aligned, so the lines under its count start where the count does. Where netatlas could not read a kind a way rests on, the lines above the table say which, in the words [A kind netatlas may not read](exposure.md#a-kind-netatlas-may-not-read) lists, with the commands that grant the access again where the role refused it. The line that says a cluster serves no Gateway API is on the Exposure page only.
+
+| The cell says | What it means |
+|---|---|
+| `0`, `1`, `2` | netatlas read every kind a way rests on, and that many lines lead to the workload for certain. A way that opens nothing is not counted. |
+| `2 or more` | That many lines lead to it for certain, and more may: a line that is not sure of it, a way that may lead to a workload netatlas cannot name, or a kind netatlas could not read. |
+| `cannot tell` | No line is sure to lead to it, and netatlas cannot rule out that one does. |
+
+Under the count, the cell says where the workload is reached. The first line is the first host and path that surely leads to it through a way whose address is there, or, where none does, the first such address, or, where none does, the first line netatlas is sure of. It is followed by `and <n> more` for the other lines netatlas is sure of, for example `203.0.113.10, public address and 1 more` or `10.0.0.7, private address and 1 more`. A way whose address is not there yet is passed over for the first place and still counted in the `and <n> more`. A second line says `<n> cannot tell` for the n lines that may lead to the workload and that netatlas cannot tell. A `0`, and a `cannot tell` with no line behind it, have nothing under them.
+
+The cell never says `0` for something netatlas could not read. The count says nothing about whether an address can be reached from the Internet, which netatlas does not know ([Exposure](exposure.md)). It does not read the workload's own policies either: [Policies](#the-policies-cell) says whether the workload is open.
 
 ### The Vulnerabilities and Failed controls cells
 
@@ -82,6 +97,7 @@ The filters are in the address, so a link keeps them, and they work without scri
 
 - Namespaces: the namespaces to show.
 - Open only: keeps the open workloads.
+- Exposed only: keeps the workloads whose Ways in cell is not `0`, so a workload that reads `cannot tell` stays, because netatlas cannot rule out that a way leads to it.
 - Critical or high only: keeps a workload with a critical or high vulnerability or failed control. A workload with no counts is left out. When netatlas has not read Kubescape's findings at all, no workload has counts, so the table says `netatlas cannot tell which workloads have a critical or high finding: <state>.` with the state the cells would say: `reading Kubescape`, `Kubescape is not installed`, `may not read Kubescape's results` or `Kubescape is not answering`.
 - Search: a part of a workload's name, in any case. The empty field shows `workload name`.
 
@@ -89,16 +105,17 @@ When the table has no row, it says why. `No workload matches these filters.` mea
 
 ## A workload's page
 
-The name of a workload opens its page, at `/workloads/<cluster>/<namespace>/<kind>/<name>`. The page starts with a link back, `All workloads in <cluster>`, then the namespace and the kind, the name, the `open` mark and, for an open workload, the reason it is open. Under it a bar of tabs, named `What <name> shows`, has three links: Summary, Findings and Behaviour. The tab you are on is marked as the current page, and each tab has an address of its own, so a link keeps it.
+The name of a workload opens its page, at `/workloads/<cluster>/<namespace>/<kind>/<name>`. The page starts with a link back, `All workloads in <cluster>`, then the namespace and the kind, the name, the `open` mark and, for an open workload, the reason it is open. Under it a bar of tabs, named `What <name> shows`, has four links: Summary, Findings, Behaviour and Ways in. The tab you are on is marked as the current page, and each tab has an address of its own, so a link keeps it.
 
 ### Summary
 
-The Summary tab has six cards, each with its figure:
+The Summary tab has seven cards, each with its figure:
 
 | Card | What it shows |
 |---|---|
 | Pods | How many pods the workload has. |
 | Policies | The first line of the Policies cell as the card's figure, and any other line under it. |
+| Ways in | The count of the Ways in cell, without the lines under it. |
 | Vulnerabilities | The counts of the Vulnerabilities cell, with `critical · high` under them. |
 | Loaded | The vulnerabilities in packages the containers loaded, or why Kubescape gave none ([Loaded packages](findings.md#loaded-packages)). |
 | Failed controls | The counts of the Failed controls cell, with `critical · high` under them. |
@@ -116,6 +133,24 @@ The Findings tab is the workload's page as it was before Workloads had tabs: its
 
 The Behaviour tab lists what Kubescape saw each container of the workload do while it learned it: the programs it ran, the files it opened, its system calls and the Linux capabilities it used. [Behaviour](behaviour.md) describes it. Its address is the workload's address followed by `/behaviour`.
 
+### Ways in
+
+The Ways in tab lists each line that leads to the workload, one row for each host and path, with the cells of the way it goes through ([A workload's lines](exposure.md#a-workloads-lines) says what a line is). Its address is the workload's address followed by `/ways-in`. Above the table a line says `The ways into <name> from outside <cluster>. Whether an address can be reached from the Internet depends on the network around the cluster, which netatlas does not see.`
+
+The table is named `Ways in to <name>`. Its columns are:
+
+| Column | What it shows |
+|---|---|
+| Host and path | The line's host and path, for example `shop.example.com/cart`, with `, maybe` after it where netatlas is not sure the line leads to the workload. A line with no host and path of its own says `by its address only`, with `, maybe` where it is not sure. |
+| Address | Where the way the line goes through is reached, as on the Exposure page. |
+| Ports | The ports that way takes. |
+| Through | The object that opens the way, for example `Ingress exposure / storefront`, and under it the notes about the way, which say why netatlas is not sure of a line. A way with several lines repeats its notes under each of them. |
+| Who may connect | Who the object itself lets in. |
+
+On a line, the address and the ports are those of the way the line goes through, not of that host alone, and the map's panel gives the same ones. The rows are in the order of the lines: the host and paths first, in the order of their text, and then the lines reached by an address only. A line netatlas is not sure of is listed too, with `, maybe` and the note that says why. A line is on the tab of each workload netatlas names behind its way. What a way may also lead to and netatlas cannot name is on no workload's tab: it is on the Exposure page, with a note.
+
+What netatlas could not read is above the table, since it may hide a way in, in the lines [A kind netatlas may not read](exposure.md#a-kind-netatlas-may-not-read) lists. With no way to list, the tab says why: `Nothing opens <name> to outside the cluster: no load balancer, node port, external IP, Ingress, Gateway route, Istio route, host port or host networking leads to it.` where netatlas read everything and no open way may lead to a workload it cannot name. Otherwise the tab says `netatlas found no way in to <name> in what it could read.`: a kind was not read, or a way that is open somewhere in the cluster may lead to a workload netatlas cannot name, which the notes on the Exposure page say.
+
 A workload that the cluster does not list answers 404 on every tab.
 
 ## The old address of a workload's findings
@@ -124,4 +159,4 @@ A workload's findings used to be at `/findings/<cluster>/<namespace>/<kind>/<nam
 
 ## What is not here yet
 
-The list has no column for who may call a workload, for the alerts Kubescape raises or for the account its pods run as, and no filter for exposed workloads or workloads with alerts. [What netatlas does not do yet](todo.md#workloads) lists what is left out and why.
+The list has no column for the alerts Kubescape raises or for the account its pods run as, and no filter for workloads with alerts. [What netatlas does not do yet](todo.md#workloads) lists what is left out and why.

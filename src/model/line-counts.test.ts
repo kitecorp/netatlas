@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { toFlow } from './flow';
+import { exposureResources, namespaceOf, waysIn, workloadPod } from './fixtures/exposure';
+import { app, networkPolicy, withPolicies } from './fixtures/shop';
+import { WEB, WEB_EXTERNAL } from './fixtures/way-in-lines';
+import { clusterGraph } from './graph';
 import { lineCounts, lineCountsOf, tileLinesName, tileLinesText } from './line-counts';
 
 describe('lineCounts', () => {
@@ -59,6 +64,21 @@ describe('lineCountsOf', () => {
       [{ in: 1, out: 0 }, { in: 1, out: 0 }],
     ]);
   });
+});
+
+// The Grid's tile counts the lines the Map would draw: web's external IP draws the Internet's line to it while the Ways
+// in kind is on. client may call web by web-allow, the one policy line.
+it.each<[string, boolean, { in: number; out: number }]>([
+  ['on', true, { in: 2, out: 0 }],
+  ['off', false, { in: 1, out: 0 }],
+])("counts web's line from the Internet in its tile with the ways in %s", (_case, waysInOn, expected) => {
+  const r = withPolicies(
+    exposureResources({ namespaces: [namespaceOf('exposure')], pods: [workloadPod('exposure', 'web'), workloadPod('exposure', 'client')] }),
+    networkPolicy('exposure', 'web-allow', { podSelector: app('web'), policyTypes: ['Ingress'], ingress: [{ from: [{ podSelector: app('client') }], ports: [{ protocol: 'TCP', port: 8080 }] }] }),
+  );
+  const show = { networkpolicy: true, cilium: true, istio: true, observed: false, 'ways-in': waysInOn };
+  const flow = toFlow(clusterGraph(r), { hidden: new Set(), show, waysIn: waysIn([WEB_EXTERNAL]) });
+  expect(lineCountsOf(flow.edges)(WEB)).toStrictEqual(expected);
 });
 
 describe("a tile's lines", () => {

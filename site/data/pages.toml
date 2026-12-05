@@ -92,6 +92,10 @@ description = 'What the current release of netatlas does not read, draw or measu
 title = 'Kubernetes workload list: policies, findings · netatlas'
 description = 'List every workload of a cluster with its pods, policies, Kubescape findings and the calls Kubescape saw, and open a page for each one.'
 
+['docs/exposure.html']
+title = 'Kubernetes exposure: what is open from outside · netatlas'
+description = 'See each way into a Kubernetes cluster from outside: load balancers, node ports, Ingresses, Gateway API and Istio routes, and the workloads behind each.'
+
 ['docs/behaviour.html']
 title = 'What a container did, as Kubescape saw it · netatlas'
 description = 'See the programs, files, system calls and Linux capabilities Kubescape saw each container use, and why an empty list does not mean none.'

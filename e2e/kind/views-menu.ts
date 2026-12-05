@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
 /** The views the column lists, in its order. */
-export const VIEWS = ['Overview', 'Workloads', 'Policy map', 'Policies', 'Traffic', 'Outbound', 'Findings'];
+export const VIEWS = ['Overview', 'Workloads', 'Policy map', 'Policies', 'Traffic', 'Outbound', 'Exposure', 'Findings'];
 
 /** The views column. */
 export const viewsColumn = (page: Page) => page.getByRole('navigation', { name: 'Views', exact: true });
@@ -44,6 +44,24 @@ export async function whereInWindow(target: Locator): Promise<string> {
   return box.y >= 0 && box.y + box.height <= height ? 'inside the window' : 'across an edge of the window';
 }
 
+/** Where a box's sides are against a left and a right edge, as `sidesInWindow` writes them. */
+export type Sides = { readonly left: number | 'inside'; readonly right: number | 'inside' };
+
+/**
+ * Where a box is against a left and a right edge: `inside` for a side within them, and the side's place in pixels for
+ * one past an edge, which a failure prints.
+ */
+export const sidesWithin = (box: { readonly x: number; readonly width: number }, left: number, right: number): Sides => ({
+  left: box.x >= left ? 'inside' : box.x,
+  right: box.x + box.width <= right ? 'inside' : box.x + box.width,
+});
+
+/** Where an element's box is against the window's left and right edges (`sidesWithin`). */
+export async function sidesInWindow(target: Locator): Promise<Sides> {
+  const box = (await target.boundingBox()) ?? { x: Number.NaN, width: Number.NaN };
+  return sidesWithin(box, 0, target.page().viewportSize()?.width ?? Number.NaN);
+}
+
 /**
  * kitecorp/netatlas#56: where the views column's box is, in whole pixels from the window's top left corner, and where
  * the page's main part is against it: below it in the narrow layout, beside it in the wide one, and over it when one
@@ -58,7 +76,7 @@ export async function columnPlace(page: Page): Promise<{ readonly top: number; r
 }
 
 /**
- * kitecorp/netatlas#37: in the Views navigation, the seven views and no other link, each with one visible icon hidden
+ * kitecorp/netatlas#37: in the Views navigation, the eight views and no other link, each with one visible icon hidden
  * from assistive technology, so a link is still named by its words alone. Journey 22 runs it, and the README's
  * pictures run it before each is taken.
  */

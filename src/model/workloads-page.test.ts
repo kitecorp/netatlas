@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { ConnectionsSnapshot } from './connections-status';
+import type { WayInLine, WaysIn } from './exposure-types';
 import type { FindingsSnapshot } from './findings-status';
 import { NOW, PROD } from './fixtures/clusters';
+import { linesTo } from './exposure';
+import { waysIn } from './fixtures/exposure';
+import { COUNTED_RESOURCES, COUNTED_WAYS, INVOICES_ROUTE, NO_WAYS, NO_WAYS_INGRESSES_REFUSED, snapshotOf, STOREFRONT_INGRESS, STOREFRONT_RESOURCES } from './fixtures/exposure-pages';
 import { about, DATA, withCounts, withLabel, withLoaded, withStatus } from './fixtures/findings';
 import recApp from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.get.json';
 import recAppListItem from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.list-item.json';
 import wcssRec from './fixtures/kubescape/workloadconfigurationscansummaries.shop-recommender.get.json';
 import { complete, dataOf, RECORDS, replacing, TRAFFIC_RECORDS, trafficResources, without } from './fixtures/observed';
 import { networkPolicy, RECOMMENDER_ANY_CALLER, SHOP, withPolicies } from './fixtures/shop';
+import { STOREFRONT_ROUTE, STOREFRONT_WAITING, WEB as EXAMPLE_WEB, WEB_EXTERNAL } from './fixtures/way-in-lines';
 import { clusterGraph } from './graph';
 import { findingsData, type FindingsData } from './kubescape';
 import { connectionsData, readProfile, unreadableProfile } from './profiles';
@@ -24,6 +29,7 @@ import {
   workloadsLead,
   workloadsView,
   workloadTabsLabel,
+  waysInLinesOf,
   type SummaryCard,
   type WorkloadsFilter,
   type WorkloadsView,
@@ -64,7 +70,8 @@ const LOADED_COUNTS = findingsData([withLoaded(recApp, { high: 8, medium: 2 }, L
 /** The traffic records with recommender's still learning, watched from its container's start. */
 const LEARNING_FROM_START = replacing(TRAFFIC_RECORDS, RECORDS.recommender, complete(withStatus(RECORDS.recommender, 'ready')));
 
-const view = (s: ClusterSnapshot, params: Readonly<Record<string, string | string[]>> = {}): WorkloadsView => workloadsView(s, workloadsFilter(params));
+/** The Workloads table of a cluster with these filters, and by default with no way in. */
+const view = (s: ClusterSnapshot, params: Readonly<Record<string, string | string[]>> = {}, ways: WaysIn = NO_WAYS): WorkloadsView => workloadsView(s, workloadsFilter(params), ways);
 const rowOf = (v: WorkloadsView, id: string) => v.groups.flatMap((g) => g.rows).find((row) => row.id === id);
 /** Each group's namespace with the names of its rows, in their order. */
 const namesOf = (v: WorkloadsView) => v.groups.map((g) => [g.namespace, g.rows.map((row) => row.name)]);
@@ -121,19 +128,27 @@ describe('the address of a workload', () => {
 
   it('the tabs', () => {
     expect([WORKLOAD_TABS.map((t) => t.label), workloadTabsLabel('recommender'), workloadsLead('atlas-b')]).toStrictEqual([
-      ['Summary', 'Findings', 'Behaviour'],
+      ['Summary', 'Findings', 'Behaviour', 'Ways in'],
       'What recommender shows',
-      'Every workload of atlas-b, with what restricts it, the calls Kubescape saw and what Kubescape found.',
+      'Every workload of atlas-b, with what restricts it, its ways in from outside, the calls Kubescape saw and what Kubescape found.',
     ]);
+  });
+
+  it("a workload's Ways in tab", () => {
+    expect(workloadHref('c', { namespace: 'shop', kind: 'Deployment', name: 'web' }, 'ways-in')).toBe('/workloads/c/shop/Deployment/web/ways-in');
   });
 });
 
 describe('the Workloads filters', () => {
   it("the filter's parameters", () => {
     expect([workloadsFilter({ ns: ['shop', 'traffic'], open: '1', severe: '1', q: ' rec ' }), workloadsFilter({})]).toStrictEqual<WorkloadsFilter[]>([
-      { namespaces: ['shop', 'traffic'], open: true, severe: true, query: 'rec' },
-      { namespaces: null, open: false, severe: false, query: '' },
+      { namespaces: ['shop', 'traffic'], open: true, severe: true, exposed: false, query: 'rec' },
+      { namespaces: null, open: false, severe: false, exposed: false, query: '' },
     ]);
+  });
+
+  it('the parameter of Exposed only', () => {
+    expect(workloadsFilter({ exposed: '1' })).toStrictEqual<WorkloadsFilter>({ namespaces: null, open: false, severe: false, exposed: true, query: '' });
   });
 
   // SHOP's open workloads are recommender and coredns; recommender has 9 high on both sides, cart 8 failed controls
@@ -285,7 +300,7 @@ describe("a workload's cells", () => {
     const LATE = 'traffic/Deployment/late';
     const reads = [...without(TRAFFIC_RECORDS, RECORDS.late, RECORDS.lateOther).map(readProfile), unreadableProfile(RECORDS.late, 'the API server answered 500')];
     const s = snapshot(trafficResources(), read(DATA), { state: 'read', at: NOW, data: connectionsData(reads, { bytes: 0, ms: 0 }) });
-    expect([rowOf(view(s), LATE)?.calls, summaryCards(s, LATE).find((card) => card.label === 'Calls Kubescape saw')?.value]).toStrictEqual(['cannot read', 'cannot read']);
+    expect([rowOf(view(s), LATE)?.calls, summaryCards(s, LATE, NO_WAYS).find((card) => card.label === 'Calls Kubescape saw')?.value]).toStrictEqual(['cannot read', 'cannot read']);
   });
 
   // The list reads every package, as the Findings page does with Only in loaded packages off: recommender's loaded
@@ -325,9 +340,10 @@ describe('the Summary tab', () => {
   // late with one call in. Kubescape's summary of its container names no loaded counts, and the container is not
   // learning, so Loaded is not known.
   it('the Summary tab of the recommender', () => {
-    expect(summaryCards(snapshot(trafficResources(), read(DATA), recorded(TRAFFIC_RECORDS)), REC)).toStrictEqual<SummaryCard[]>([
+    expect(summaryCards(snapshot(trafficResources(), read(DATA), recorded(TRAFFIC_RECORDS)), REC, NO_WAYS)).toStrictEqual<SummaryCard[]>([
       { label: 'Pods', value: '1', note: null },
       { label: 'Policies', value: 'open and vulnerable', note: null },
+      { label: 'Ways in', value: '0', note: null },
       { label: 'Vulnerabilities', value: '0 · 9', note: 'critical · high' },
       { label: 'Loaded', value: 'not known', note: 'Kubescape gave no loaded counts for a container of this workload' },
       { label: 'Failed controls', value: '0 · 9', note: 'critical · high' },
@@ -337,7 +353,7 @@ describe('the Summary tab', () => {
 
   // The card reads the row's Calls cell, so it follows the same rule as the cell.
   it("the Summary tab's calls card while Kubescape is not answering and its last read holds no record", () => {
-    expect(summaryCards(snapshot(trafficResources(), read(DATA), NOT_ANSWERING_NOTHING_READ), REC).find((card) => card.label === 'Calls Kubescape saw')).toStrictEqual<SummaryCard>({
+    expect(summaryCards(snapshot(trafficResources(), read(DATA), NOT_ANSWERING_NOTHING_READ), REC, NO_WAYS).find((card) => card.label === 'Calls Kubescape saw')).toStrictEqual<SummaryCard>({
       label: 'Calls Kubescape saw',
       value: 'Kubescape is not answering',
       note: null,
@@ -357,13 +373,89 @@ describe('the Summary tab', () => {
     ['a container still learning from its start', DATA, LEARNING_FROM_START, { label: 'Loaded', value: 'not known yet', note: 'Kubescape is still learning a container of this workload' }],
     ['a workload not scanned', findingsData([], []), TRAFFIC_RECORDS, { label: 'Loaded', value: 'not scanned', note: null }],
   ])("the Summary tab's Loaded card with %s", (_case, data, records, expected) => {
-    expect(summaryCards(snapshot(trafficResources(), read(data), recorded(records)), REC).find((card) => card.label === 'Loaded')).toStrictEqual(expected);
+    expect(summaryCards(snapshot(trafficResources(), read(data), recorded(records)), REC, NO_WAYS).find((card) => card.label === 'Loaded')).toStrictEqual(expected);
+  });
+});
+
+describe('the ways in of each workload', () => {
+  // web is behind two ways netatlas is sure of; cart behind the same two and one it is not sure of; frontend behind only
+  // that one; api behind none, in a cluster netatlas read whole.
+  const COUNTED = snapshotOf(COUNTED_RESOURCES);
+  const WEB = 'shop/Deployment/web';
+
+  it('the Ways in cell', () => {
+    const v = view(COUNTED, {}, COUNTED_WAYS);
+    expect([WEB, CART, 'shop/Deployment/frontend', 'payments/Deployment/api'].map((id) => rowOf(v, id)?.waysIn)).toStrictEqual(['2', '2 or more', 'cannot tell', '0']);
+  });
+
+  // Under the count: where a way in first reaches the workload and how many more surely do, then how many netatlas
+  // cannot tell about. web and cart have no host line they are sure of, so the first reach is the load balancer's
+  // address; a count of 0 has no line under it.
+  it('the lines under the count', () => {
+    const v = view(COUNTED, {}, COUNTED_WAYS);
+    expect([WEB, CART, 'shop/Deployment/frontend', 'payments/Deployment/api'].map((id) => rowOf(v, id)?.waysInLines)).toStrictEqual([
+      ['10.0.0.7, private address and 1 more'],
+      ['10.0.0.7, private address and 1 more', '1 cannot tell'],
+      ['1 cannot tell'],
+      [],
+    ]);
+  });
+
+  // A host and path netatlas is sure of comes first; the invoices route names no host and is not sure of invoicer.
+  it('the lines under the count of the storefront ways', () => {
+    const v = view(snapshotOf(STOREFRONT_RESOURCES), {}, waysIn([STOREFRONT_INGRESS, INVOICES_ROUTE]));
+    expect(['shop/Deployment/frontend', CART, 'billing/Deployment/invoicer'].map((id) => rowOf(v, id)?.waysInLines)).toStrictEqual([
+      ['shop.example.com/'],
+      ['shop.example.com/cart'],
+      ['1 cannot tell'],
+    ]);
+  });
+
+  // A kind netatlas could not read makes the count cannot tell, yet no line leads to the workload, so none is under it.
+  it('no line under a count netatlas cannot tell for a kind it could not read', () => {
+    const row = rowOf(view(snapshotOf(STOREFRONT_RESOURCES), {}, NO_WAYS_INGRESSES_REFUSED), CART);
+    expect(row && [row.waysIn, row.waysInLines]).toStrictEqual(['cannot tell', []]);
+  });
+
+  // A workload netatlas cannot tell about may be exposed, so Exposed only keeps it; only a certain 0 is left out.
+  it('Exposed only', () => {
+    expect(namesOf(view(COUNTED, { exposed: '1' }, COUNTED_WAYS))).toStrictEqual([['shop', ['cart', 'frontend', 'web']]]);
+  });
+
+  it('the Summary tab gives the count after the policies', () => {
+    const cards = summaryCards(COUNTED, WEB, COUNTED_WAYS);
+    expect([cards.map((card) => card.label), cards.find((card) => card.label === 'Ways in')]).toStrictEqual([
+      ['Pods', 'Policies', 'Ways in', 'Vulnerabilities', 'Loaded', 'Failed controls', 'Calls Kubescape saw'],
+      { label: 'Ways in', value: '2', note: null },
+    ]);
+  });
+});
+
+describe('the lines under the Ways in count', () => {
+  const FIRST: WayInLine = { host: 'shop.example.com/', way: STOREFRONT_INGRESS, sure: true };
+  const SECOND: WayInLine = { host: 'shop.example.com/cart', way: STOREFRONT_INGRESS, sure: true };
+  const unsure = (line: WayInLine): WayInLine => ({ ...line, sure: false });
+
+  it.each<[string, readonly WayInLine[], readonly string[]]>([
+    ['no line', [], []],
+    ['two host lines netatlas is sure of', [FIRST, SECOND], ['shop.example.com/ and 1 more']],
+    // An unsure line is counted, never named: its reason is in the way's notes on the Ways in tab.
+    ['two lines netatlas is not sure of', [unsure(FIRST), unsure(SECOND)], ['2 cannot tell']],
+  ])('%s', (_case, lines, expected) => {
+    expect(waysInLinesOf(lines)).toStrictEqual(expected);
+  });
+
+  // web of the exposure journey's objects: the Ingress host is sure but has no address yet, so the first reach is the
+  // external IP, as on the map; the list is given every line, so its "and 1 more" counts the Ingress's line, which the
+  // map leaves out.
+  it('starts at the external IP for web, and counts the line of the Ingress that has no address yet', () => {
+    expect(waysInLinesOf(linesTo(waysIn([STOREFRONT_ROUTE, STOREFRONT_WAITING, WEB_EXTERNAL]), EXAMPLE_WEB))).toStrictEqual(['203.0.113.10, public address and 1 more', '1 cannot tell']);
   });
 });
 
 describe('the Summary tab while the findings were never read', () => {
   const NOT_INSTALLED = snapshot(trafficResources(), { state: 'not-installed', since: NOW }, recorded(TRAFFIC_RECORDS));
-  const cardOf = (label: string) => summaryCards(NOT_INSTALLED, REC).find((card) => card.label === label);
+  const cardOf = (label: string) => summaryCards(NOT_INSTALLED, REC, NO_WAYS).find((card) => card.label === label);
 
   // Loaded is a part of Vulnerabilities, so it says the findings' state as that card does.
   it("the Loaded card says the findings' state", () => {
@@ -403,7 +495,7 @@ describe('the time of the read shown while Kubescape is not answering', () => {
   // The cards show the last read, so a container still learning in it is still learning on the Summary tab, as the
   // Calls card says, and the page gives the time of that read.
   it('the Summary tab takes a container still learning from the last read', () => {
-    const cards = summaryCards(snapshot(tr, read(DATA), notAnswering(LEARNING_FROM_START)), REC);
+    const cards = summaryCards(snapshot(tr, read(DATA), notAnswering(LEARNING_FROM_START)), REC, NO_WAYS);
     expect(cards.filter((card) => card.label === 'Loaded' || card.label === 'Calls Kubescape saw')).toStrictEqual<SummaryCard[]>([
       { label: 'Loaded', value: 'not known yet', note: 'Kubescape is still learning a container of this workload' },
       { label: 'Calls Kubescape saw', value: '1, still learning', note: null },

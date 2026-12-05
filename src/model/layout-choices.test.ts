@@ -33,6 +33,10 @@ describe('parseChoices', () => {
     expect(parseChoices('menu=sideways&legend=&view.atlas-b=cards&mapWidth=12.5&group.findings=maybe')).toStrictEqual(DEFAULTS);
   });
 
+  it("reads a fold of the Ways in group of a workload's panel", () => {
+    expect(parseChoices('group.ways-in=folded').groups).toStrictEqual({ 'ways-in': 'folded' });
+  });
+
   it.each<[string, string]>([
     ['a cookie of 1025 characters', 'a'.repeat(1025)],
     ['a cookie of valid choices and an unknown key that is over the limit', `legend=collapsed&x=${'y'.repeat(1010)}`],
@@ -65,6 +69,11 @@ describe('writeChoices', () => {
   it('writes what it reads, in its own order: menu, legend, legendFull, width, groups, then views oldest first', () => {
     const cookie = 'menu=collapsed&legend=collapsed&legendFull=expanded&mapWidth=1119&group.kubescape-saw=open&view.atlas-a=map&view.atlas-b=grid';
     expect(writeChoices(parseChoices(cookie))).toBe(cookie);
+  });
+
+  // The panel shows Ways in first, so its fold is written first among the groups.
+  it("writes the Ways in group's fold before every other group's", () => {
+    expect(writeChoices({ ...DEFAULT_CHOICES, groups: { 'may-call-it': 'open', 'ways-in': 'folded' } })).toBe('legend=expanded&legendFull=collapsed&group.ways-in=folded&group.may-call-it=open');
   });
 
   it('stays within the cookie limit by dropping the oldest views first', () => {

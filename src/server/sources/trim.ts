@@ -1,12 +1,20 @@
 // The direct source keeps only what the model reads. A pod as the API returns it carries env values
 // (some from Secrets), volumes and managedFields; none of that reaches the cache or the browser, but
-// for one value of istiod's environment, the name of the ConfigMap SHARED_MESH_CONFIG gives.
+// for two values of istiod's environment: the name of the ConfigMap SHARED_MESH_CONFIG gives, and
+// PILOT_SCOPE_GATEWAY_TO_NAMESPACE. A value a route's request must match (a header's, a query
+// parameter's, a regular expression, what a VirtualService's condition asks) is kept only as its
+// digest: the rules need only whether two such values are equal, and a header's value can be a shared
+// key. Hosts, and paths that are not regular expressions, are kept as written, since the pages show them.
+import { createHash } from 'node:crypto';
 import type {
   KubernetesObject,
   V1Container,
   V1DaemonSet,
   V1Endpoint,
   V1EndpointSlice,
+  V1Ingress,
+  V1IngressBackend,
+  V1IngressClass,
   V1Job,
   V1Namespace,
   V1ObjectMeta,
@@ -24,6 +32,10 @@ import type {
   GatewayClassInfo,
   GatewayInfo,
   GatewayListener,
+  IngressBackendInfo,
+  IngressClassInfo,
+  IngressInfo,
+  IstioGatewayInfo,
   LabelSelector,
   Labels,
   Mesh,
@@ -31,11 +43,46 @@ import type {
   OutboundSetting,
   Protocol,
   ProxyRole,
+  RouteBackendRef,
+  RouteCondition,
+  RouteInfo,
+  RouteKind,
+  RouteMatch,
+  RouteParentRef,
+  RouteRule,
   ServiceEntryVisibility,
   ServiceInfo,
+  ServiceType,
+  VirtualServiceInfo,
+  VsDestination,
+  VsMatch,
+  VsRoute,
   WorkloadRef,
 } from '@/model/types';
 import type { DaemonSetInfo, OwnedObject, RawPod } from '@/model/workloads';
+
+/**
+ * `sha256:` and the first 16 hex characters of the SHA-256 of the text: enough to tell two values apart, and nothing a
+ * page or the browser could show of the value itself.
+ */
+export function digestOf(text: string): string {
+  return `sha256:${createHash('sha256').update(text).digest('hex').slice(0, 16)}`;
+}
+
+/**
+ * The JSON text of a value with the keys of every mapping sorted and no spaces, so that two objects that ask the same,
+ * written with their keys in another order, give the same text and so the same digest.
+ */
+function canonicalJsonOf(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJsonOf).join(',')}]`;
+  if (isRecord(v))
+    return `{${Object.keys(v)
+      .filter((key) => v[key] !== undefined)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJsonOf(v[key])}`)
+      .join(',')}}`;
+  return JSON.stringify(v) ?? 'null';
+}
 
 const ISTIO_PROXY = 'istio-proxy';
 /** The control plane revision that injected the pod's proxy; absent means the default one. */
@@ -86,6 +133,17 @@ function sharedMeshConfigOf(p: V1Pod): string | undefined {
 }
 
 /**
+ * istiod's PILOT_SCOPE_GATEWAY_TO_NAMESPACE, which keeps each gateway to the Istio Gateways of its own namespace. Only
+ * istiod reads it, and only that one value of its environment is kept: a value set through valueFrom is not read here,
+ * so it is kept as the empty string, which says the variable is set to something netatlas cannot tell.
+ */
+function scopeGatewayToNamespaceOf(p: V1Pod): string | undefined {
+  if (!isIstiod({ labels: p.metadata?.labels ?? {} })) return undefined;
+  const set = (p.spec?.containers ?? []).flatMap((c) => c.env ?? []).find((e) => e.name === 'PILOT_SCOPE_GATEWAY_TO_NAMESPACE');
+  return set && (set.valueFrom ? '' : (set.value ?? ''));
+}
+
+/**
  * Every address of the pod, so that an EndpointSlice endpoint or a ServiceEntry that gives an address without naming
  * its pod can still be matched to the pod, each in the one form the slices' and entries' addresses are kept in
  * (`canonicalAddress`). podIPs holds each family's address on a dual-stack pod; podIP alone is the first of them, and a
@@ -101,6 +159,7 @@ export function trimPod(p: V1Pod): RawPod {
   const istioRevision = p.metadata?.annotations?.[ISTIO_REVISION];
   const proxyRole = proxyRoleOf(p);
   const sharedMeshConfig = sharedMeshConfigOf(p);
+  const scopeGatewayToNamespace = scopeGatewayToNamespaceOf(p);
   return {
     name: p.metadata?.name ?? '',
     namespace: p.metadata?.namespace ?? '',
@@ -114,6 +173,9 @@ export function trimPod(p: V1Pod): RawPod {
         ...(port.name && { name: port.name }),
         port: port.containerPort,
         protocol: (port.protocol ?? 'TCP') as Protocol,
+        // A port taken on the node is a way into the pod from outside the cluster, at the node's address.
+        ...(port.hostPort !== undefined && { hostPort: port.hostPort }),
+        ...(port.hostIP && { hostIP: port.hostIP }),
       })),
     ),
     mesh: meshOf(p),
@@ -125,6 +187,7 @@ export function trimPod(p: V1Pod): RawPod {
     ...(istioRevision && { istioRevision }),
     ...(proxyRole && { proxyRole }),
     ...(sharedMeshConfig && { sharedMeshConfig }),
+    ...(scopeGatewayToNamespace !== undefined && { scopeGatewayToNamespace }),
   };
 }
 
@@ -253,11 +316,13 @@ export function trimMeshConfig(data: Record<string, string> | undefined): MeshSe
   const visibility = visibilityOf(fieldOf(mesh, 'serviceEntryVisibility', 'service_entry_visibility'));
   if (outbound === undefined || visibility === undefined) return { state: 'unparsable' };
   const exportTo = fieldOf(mesh, 'defaultServiceExportTo', 'default_service_export_to');
+  const virtualServiceExportTo = fieldOf(mesh, 'defaultVirtualServiceExportTo', 'default_virtual_service_export_to');
   return {
     state: 'found',
     outbound,
     ...(visibility && { serviceEntryVisibility: visibility }),
     ...(Array.isArray(exportTo) && { defaultServiceExportTo: exportTo.map(String) }),
+    ...(Array.isArray(virtualServiceExportTo) && { defaultVirtualServiceExportTo: virtualServiceExportTo.map(String) }),
   };
 }
 
@@ -290,8 +355,20 @@ export function trimDaemonSet(d: V1DaemonSet): DaemonSetInfo {
   };
 }
 
+/** Each entry of a load balancer's status: its address, else its host name, as either a Service or an Ingress has them. */
+const loadBalancerAddresses = (ingress: readonly { ip?: string; hostname?: string }[] | undefined): string[] =>
+  (ingress ?? []).flatMap((i) => (i.ip ? [i.ip] : i.hostname ? [i.hostname] : []));
+
+/** Istio's annotation that limits the namespaces a Service is visible in, written as a list split by commas. */
+const EXPORT_TO = 'networking.istio.io/exportTo';
+
+/**
+ * Of a Service's ways in from outside the cluster, what a rule reads. Its class and the deprecated loadBalancerIP are
+ * read by no rule, and the ports of its status add nothing to its spec's, so neither is kept.
+ */
 export function trimService(s: V1Service): ServiceInfo {
   const externalName = s.spec?.type === 'ExternalName';
+  const exportTo = s.metadata?.annotations?.[EXPORT_TO];
   return {
     namespace: s.metadata?.namespace ?? '',
     name: s.metadata?.name ?? '',
@@ -304,6 +381,24 @@ export function trimService(s: V1Service): ServiceInfo {
     // Istio builds no ambient Service for it (pilot/pkg/serviceregistry/ambient/services.go:253-260 at 1.32.0), so an
     // EndpointSlice labelled with its name sends no call anywhere.
     ...(externalName && { externalName: true as const }),
+    // As written: whoever follows the alias decides what its letter case and a final dot mean.
+    ...(externalName && s.spec?.externalName !== undefined && { externalNameHost: s.spec.externalName }),
+    // Kubernetes makes a Service that names no type a ClusterIP one.
+    type: (s.spec?.type ?? 'ClusterIP') as ServiceType,
+    ports: (s.spec?.ports ?? []).map((port) => ({
+      ...(port.name && { name: port.name }),
+      protocol: (port.protocol ?? 'TCP') as Protocol,
+      port: port.port,
+      // Absent, the pods' port is the Service's own, which the reader of the field applies.
+      ...(port.targetPort !== undefined && { targetPort: port.targetPort }),
+      ...(port.nodePort !== undefined && { nodePort: port.nodePort }),
+    })),
+    externalIPs: s.spec?.externalIPs ?? [],
+    loadBalancerIngress: loadBalancerAddresses(s.status?.loadBalancer?.ingress),
+    loadBalancerSourceRanges: s.spec?.loadBalancerSourceRanges ?? [],
+    // A Service that names no policy sends each request to a pod on any node.
+    externalTrafficPolicy: s.spec?.externalTrafficPolicy === 'Local' ? 'Local' : 'Cluster',
+    ...(exportTo !== undefined && { exportTo: exportTo.split(',').map((ns) => ns.trim()) }),
   };
 }
 
@@ -337,7 +432,10 @@ export function trimEndpointSlice(s: V1EndpointSlice): EndpointSliceInfo {
     name: s.metadata?.name ?? '',
     service: s.metadata?.labels?.[SERVICE_NAME] ?? '',
     addressType: s.addressType,
-    pods: endpoints.filter(namesPod).map((e) => ({ namespace: e.targetRef?.namespace || namespace, name: e.targetRef?.name ?? '', addresses: addressesOf(e) })),
+    pods: endpoints
+      .filter(namesPod)
+      // Kubernetes reads a readiness the endpoint leaves out as ready.
+      .map((e) => ({ namespace: e.targetRef?.namespace || namespace, name: e.targetRef?.name ?? '', addresses: addressesOf(e), ready: e.conditions?.ready !== false })),
     addresses: endpoints.filter((e) => !namesPod(e)).flatMap(addressesOf),
   };
 }
@@ -346,19 +444,27 @@ export function trimEndpointSlice(s: V1EndpointSlice): EndpointSliceInfo {
 // reads. Their strings stay plain strings, so the trim decides what a value it does not know means.
 
 interface ListenerObject {
+  readonly name?: string;
   readonly port?: number;
   readonly protocol?: string;
-  readonly allowedRoutes?: { readonly namespaces?: { readonly from?: string; readonly selector?: LabelSelector } };
+  readonly hostname?: string;
+  readonly allowedRoutes?: {
+    readonly namespaces?: { readonly from?: string; readonly selector?: LabelSelector };
+    readonly kinds?: readonly { readonly group?: string; readonly kind?: string }[];
+  };
 }
 
 interface GatewayObject extends KubernetesObject {
   readonly spec?: { readonly gatewayClassName?: string; readonly listeners?: readonly ListenerObject[] };
-  readonly status?: { readonly addresses?: readonly unknown[] };
+  readonly status?: { readonly addresses?: readonly { readonly value?: string }[] };
 }
 
 interface GatewayClassObject extends KubernetesObject {
   readonly spec?: { readonly controllerName?: string };
 }
+
+/** The Gateway API's group, which a route's parent and a listener's kind are in when they name none. */
+const GATEWAY_API = 'gateway.networking.k8s.io';
 
 /** Istio's annotation that sends calls into a waypoint another way, on the Gateway or its GatewayClass. */
 const INBOUND_BINDING = 'ambient.istio.io/waypoint-inbound-binding';
@@ -377,11 +483,17 @@ function trimListener(l: ListenerObject): GatewayListener {
   const namespaces = l.allowedRoutes?.namespaces;
   const raw = namespaces?.from;
   const from = raw === 'All' || raw === 'Selector' ? raw : 'Same';
+  const kinds = l.allowedRoutes?.kinds;
   return {
+    name: l.name ?? '',
     port: l.port ?? 0,
     protocol: l.protocol ?? '',
     from,
     ...(from === 'Selector' && namespaces?.selector && { selector: namespaces.selector }),
+    ...(l.hostname && { hostname: l.hostname }),
+    // An absent list admits the kinds the listener's protocol allows, and a list of other groups' kinds admits none of
+    // the Gateway API's, so the two stay apart: no field, or an empty list.
+    ...(kinds && { kinds: kinds.flatMap((k) => ((k.group === undefined || k.group === GATEWAY_API) && k.kind ? [k.kind] : [])) }),
   };
 }
 
@@ -392,7 +504,8 @@ export function trimGateway(g: GatewayObject): GatewayInfo {
     labels: g.metadata?.labels ?? {},
     className: g.spec?.gatewayClassName ?? '',
     listeners: (g.spec?.listeners ?? []).map(trimListener),
-    addressed: (g.status?.addresses ?? []).length > 0,
+    // The Gateway API requires a value on every address, so one without is not an address.
+    addresses: (g.status?.addresses ?? []).flatMap((a) => (a.value ? [a.value] : [])),
     ...inboundBindingOf(g.metadata),
   };
 }
@@ -403,5 +516,348 @@ export function trimGatewayClass(c: GatewayClassObject): GatewayClassInfo {
     controllerName: c.spec?.controllerName ?? '',
     labels: c.metadata?.labels ?? {},
     ...inboundBindingOf(c.metadata),
+  };
+}
+
+/** The older annotation that names an Ingress's class, which Kubernetes still honours where `ingressClassName` is absent. */
+const INGRESS_CLASS = 'kubernetes.io/ingress.class';
+/** The annotation that makes an IngressClass the one an Ingress naming no class takes. */
+const DEFAULT_INGRESS_CLASS = 'ingressclass.kubernetes.io/is-default-class';
+
+function ingressBackendOf(b: V1IngressBackend): IngressBackendInfo {
+  if (b.resource) return { resource: `${b.resource.kind} ${b.resource.name}` };
+  const port = b.service?.port?.number ?? b.service?.port?.name;
+  return { service: b.service?.name ?? '', ...(port !== undefined && { port }) };
+}
+
+const PATH_TYPES: ReadonlySet<string> = new Set(['Exact', 'Prefix', 'ImplementationSpecific']);
+
+export function trimIngress(o: V1Ingress): IngressInfo {
+  const className = o.spec?.ingressClassName || o.metadata?.annotations?.[INGRESS_CLASS];
+  const defaultBackend = o.spec?.defaultBackend;
+  return {
+    namespace: o.metadata?.namespace ?? '',
+    name: o.metadata?.name ?? '',
+    ...(className && { className }),
+    rules: (o.spec?.rules ?? []).map((r) => ({
+      ...(r.host && { host: r.host }),
+      // A rule with no http routes nothing, which an empty list of paths would not say.
+      paths: r.http
+        ? r.http.paths.map((path) => ({
+            path: path.path ?? '',
+            // Every path of networking.k8s.io/v1 names its type; one that does not is left to its controller.
+            pathType: (PATH_TYPES.has(path.pathType) ? path.pathType : 'ImplementationSpecific') as 'Exact' | 'Prefix' | 'ImplementationSpecific',
+            backend: ingressBackendOf(path.backend),
+          }))
+        : null,
+    })),
+    ...(defaultBackend && { defaultBackend: ingressBackendOf(defaultBackend) }),
+    tls: (o.spec?.tls ?? []).length > 0,
+    addresses: loadBalancerAddresses(o.status?.loadBalancer?.ingress),
+  };
+}
+
+export function trimIngressClass(o: V1IngressClass): IngressClassInfo {
+  return { name: o.metadata?.name ?? '', controller: o.spec?.controller ?? '', isDefault: o.metadata?.annotations?.[DEFAULT_INGRESS_CLASS] === 'true' };
+}
+
+// client-node has no type for the routes, Istio's Gateways or VirtualServices either: these give them in the fields read.
+
+interface ParentRefObject {
+  readonly group?: string;
+  readonly kind?: string;
+  readonly namespace?: string;
+  readonly name?: string;
+  readonly sectionName?: string;
+  readonly port?: number;
+}
+
+interface ValueMatchObject {
+  readonly type?: string;
+  readonly name?: string;
+  readonly value?: string;
+}
+
+interface RouteMatchObject {
+  readonly path?: { readonly type?: string; readonly value?: string };
+  readonly headers?: readonly ValueMatchObject[];
+  readonly queryParams?: readonly ValueMatchObject[];
+  /** A string on an HTTPRoute, the service and method on a GRPCRoute. */
+  readonly method?: string | { readonly type?: string; readonly service?: string; readonly method?: string };
+}
+
+interface RouteObject extends KubernetesObject {
+  readonly spec?: {
+    readonly parentRefs?: readonly ParentRefObject[];
+    readonly hostnames?: readonly string[];
+    readonly useDefaultGateways?: string;
+    readonly rules?: readonly {
+      readonly matches?: readonly RouteMatchObject[];
+      readonly backendRefs?: readonly (ParentRefObject & { readonly weight?: number })[];
+      readonly filters?: readonly { readonly type?: string; readonly requestMirror?: { readonly backendRef?: ParentRefObject } }[];
+    }[];
+  };
+  readonly status?: {
+    readonly parents?: readonly { readonly parentRef?: ParentRefObject; readonly conditions?: readonly { readonly type?: string; readonly status?: string; readonly reason?: string }[] }[];
+  };
+}
+
+/** A parent with the Gateway API's defaults filled in: its group, kind Gateway, and the route's namespace. */
+function parentRefOf(r: ParentRefObject, namespace: string): RouteParentRef {
+  return {
+    group: r.group ?? GATEWAY_API,
+    kind: r.kind ?? 'Gateway',
+    namespace: r.namespace ?? namespace,
+    name: r.name ?? '',
+    ...(r.sectionName !== undefined && { sectionName: r.sectionName }),
+    ...(r.port !== undefined && { port: r.port }),
+  };
+}
+
+/** A backend with the Gateway API's defaults filled in: the core group, kind Service, the route's namespace and weight 1. */
+function backendRefOf(r: ParentRefObject & { readonly weight?: number }, namespace: string): RouteBackendRef {
+  return { group: r.group ?? '', kind: r.kind ?? 'Service', namespace: r.namespace ?? namespace, name: r.name ?? '', ...(r.port !== undefined && { port: r.port }), weight: r.weight ?? 1 };
+}
+
+/** A header or query parameter match as `<type> <name> <digest of the value>`, exact where it names no type. */
+const valueMatchesOf = (list: readonly ValueMatchObject[] | undefined): string[] => (list ?? []).map((m) => `${m.type ?? 'Exact'} ${m.name ?? ''} ${digestOf(m.value ?? '')}`);
+
+function routeMatchOf(kind: RouteKind, m: RouteMatchObject): RouteMatch {
+  const common = { headers: valueMatchesOf(m.headers), queryParams: kind === 'HTTPRoute' ? valueMatchesOf(m.queryParams) : [] };
+  if (kind === 'GRPCRoute') {
+    const method = typeof m.method === 'object' ? m.method : undefined;
+    const type = (method?.type ?? 'Exact') as 'Exact' | 'RegularExpression';
+    const kept = (text: string) => (type === 'RegularExpression' ? digestOf(text) : text);
+    return {
+      ...(method && {
+        grpc: {
+          type,
+          ...(method.service !== undefined && { service: kept(method.service) }),
+          ...(method.method !== undefined && { method: kept(method.method) }),
+        },
+      }),
+      ...common,
+    };
+  }
+  // A path with no type, or a match with no path, is a prefix match on `/`, as the Gateway API's CRD defaults them.
+  const type = (m.path?.type ?? 'PathPrefix') as 'Exact' | 'PathPrefix' | 'RegularExpression';
+  const value = m.path?.value ?? '/';
+  const path = { type, value: type === 'RegularExpression' ? digestOf(value) : value };
+  return { path, ...(typeof m.method === 'string' && { method: m.method }), ...common };
+}
+
+/** An HTTPRoute rule with no matches takes every request, the match the Gateway API gives it: a prefix of `/`. */
+const EVERY_REQUEST: RouteMatchObject = { path: { type: 'PathPrefix', value: '/' } };
+
+/** The kinds whose rules match requests: the others only forward a connection. */
+const MATCHING_KINDS: ReadonlySet<RouteKind> = new Set(['HTTPRoute', 'GRPCRoute']);
+
+function conditionOf(conditions: readonly { readonly type?: string; readonly status?: string; readonly reason?: string }[] | undefined, type: string): RouteCondition | undefined {
+  const c = conditions?.find((x) => x.type === type);
+  return c && { status: c.status ?? '', reason: c.reason ?? '' };
+}
+
+/**
+ * A route of the Gateway API with its defaults filled in. Its creation time stays the text the API sends, which a
+ * comparison of two routes' ages reads as it is. Of its status, each parent's Accepted and ResolvedRefs conditions,
+ * without their messages.
+ */
+export function trimRoute(kind: RouteKind, o: KubernetesObject): RouteInfo {
+  const r = o as RouteObject;
+  const namespace = r.metadata?.namespace ?? '';
+  // client-node types the field as a Date, while a list or watch read as plain JSON holds the API's text.
+  const createdAt: unknown = r.metadata?.creationTimestamp;
+  const backend = (b: ParentRefObject & { readonly weight?: number }) => backendRefOf(b, namespace);
+  return {
+    kind,
+    namespace,
+    name: r.metadata?.name ?? '',
+    createdAt: typeof createdAt === 'string' ? createdAt : '',
+    parentRefs: (r.spec?.parentRefs ?? []).map((p) => parentRefOf(p, namespace)),
+    hostnames: r.spec?.hostnames ?? [],
+    rules: (r.spec?.rules ?? []).map(
+      (rule): RouteRule => {
+        const filters = rule.filters ?? [];
+        // The Gateway API requires a mirror's backendRef, so a filter without one, which only skipped validation lets
+        // through, mirrors nowhere.
+        const mirrors = filters.flatMap((f) => (f.type === 'RequestMirror' && f.requestMirror?.backendRef ? [backend(f.requestMirror.backendRef)] : []));
+        return {
+          matches: !MATCHING_KINDS.has(kind)
+            ? []
+            : (kind === 'HTTPRoute' && !rule.matches?.length ? [EVERY_REQUEST] : (rule.matches ?? [])).map((m) => routeMatchOf(kind, m)),
+          backendRefs: (rule.backendRefs ?? []).map(backend),
+          redirect: filters.some((f) => f.type === 'RequestRedirect'),
+          ...(mirrors.length > 0 && { mirrors }),
+        };
+      },
+    ),
+    parents: (r.status?.parents ?? []).map((p) => {
+      const accepted = conditionOf(p.conditions, 'Accepted');
+      const resolvedRefs = conditionOf(p.conditions, 'ResolvedRefs');
+      return { parentRef: parentRefOf(p.parentRef ?? {}, namespace), ...(accepted && { accepted }), ...(resolvedRefs && { resolvedRefs }) };
+    }),
+    defaultGateways: r.spec?.useDefaultGateways === 'All',
+  };
+}
+
+interface IstioGatewayObject extends KubernetesObject {
+  readonly spec?: {
+    readonly selector?: Labels;
+    readonly servers?: readonly {
+      readonly port?: { readonly number?: number; readonly protocol?: string };
+      readonly hosts?: readonly string[];
+      readonly bind?: string;
+      readonly tls?: { readonly mode?: string; readonly httpsRedirect?: boolean };
+    }[];
+  };
+}
+
+/** Istio's Gateway: with no selector it picks no pod by labels, which differs from an empty one, so absent stays absent. */
+export function trimIstioGateway(o: KubernetesObject): IstioGatewayInfo {
+  const g = o as IstioGatewayObject;
+  const selector = g.spec?.selector;
+  return {
+    namespace: g.metadata?.namespace ?? '',
+    name: g.metadata?.name ?? '',
+    ...(selector && { selector }),
+    servers: (g.spec?.servers ?? []).map((server) => ({
+      port: server.port?.number ?? 0,
+      protocol: server.port?.protocol ?? '',
+      hosts: server.hosts ?? [],
+      ...(server.bind && { bind: server.bind }),
+      ...(server.tls?.mode && { tlsMode: server.tls.mode }),
+      httpsRedirect: server.tls?.httpsRedirect === true,
+    })),
+  };
+}
+
+interface StringMatchObject {
+  readonly exact?: string;
+  readonly prefix?: string;
+  readonly regex?: string;
+}
+
+interface VsMatchObject {
+  readonly uri?: StringMatchObject;
+  readonly port?: number;
+  readonly gateways?: readonly string[];
+  readonly sniHosts?: readonly string[];
+  readonly headers?: Record<string, unknown>;
+  readonly method?: StringMatchObject;
+  readonly authority?: StringMatchObject;
+  readonly queryParams?: Record<string, unknown>;
+  readonly scheme?: StringMatchObject;
+  readonly withoutHeaders?: Record<string, unknown>;
+  readonly ignoreUriCase?: boolean;
+  readonly sourceLabels?: Record<string, unknown>;
+  readonly sourceNamespace?: string;
+  readonly destinationSubnets?: readonly string[];
+}
+
+interface DestinationObject {
+  readonly host?: string;
+  readonly subset?: string;
+  readonly port?: { readonly number?: number };
+}
+
+interface VsRouteObject {
+  readonly match?: readonly VsMatchObject[];
+  readonly route?: readonly { readonly destination?: DestinationObject; readonly weight?: number }[];
+  readonly mirror?: DestinationObject;
+  readonly mirrors?: readonly { readonly destination?: DestinationObject }[];
+  readonly redirect?: unknown;
+  readonly directResponse?: unknown;
+  readonly delegate?: { readonly name?: string; readonly namespace?: string };
+}
+
+interface VirtualServiceObject extends KubernetesObject {
+  readonly spec?: {
+    readonly hosts?: readonly string[];
+    readonly gateways?: readonly string[];
+    readonly exportTo?: readonly string[];
+    readonly http?: readonly VsRouteObject[];
+    readonly tls?: readonly VsRouteObject[];
+    readonly tcp?: readonly VsRouteObject[];
+  };
+}
+
+/** A condition is set when it holds something: an empty map or list narrows no request. */
+const isSet = (v: unknown): boolean => (Array.isArray(v) ? v.length > 0 : isRecord(v) ? Object.keys(v).length > 0 : v !== undefined && v !== null && v !== '' && v !== false);
+
+/** The request conditions a way in names, in the order it shows them. */
+const OTHER_CONDITIONS: readonly [keyof VsMatchObject, string][] = [
+  ['headers', 'headers'],
+  ['method', 'method'],
+  ['authority', 'authority'],
+  ['queryParams', 'query parameters'],
+  ['scheme', 'scheme'],
+  ['withoutHeaders', 'without headers'],
+  ['ignoreUriCase', 'letter case'],
+];
+
+/** The conditions on the caller, which netatlas does not read, so a match that sets one may take fewer requests than it can tell. */
+const UNREAD_CONDITIONS: readonly [keyof VsMatchObject, string][] = [
+  ['sourceLabels', 'source labels'],
+  ['sourceNamespace', 'source namespace'],
+  ['destinationSubnets', 'destination subnets'],
+];
+
+function uriOf(u: StringMatchObject | undefined): VsMatch['uri'] {
+  if (u?.exact !== undefined) return { kind: 'exact', value: u.exact };
+  if (u?.prefix !== undefined) return { kind: 'prefix', value: u.prefix };
+  if (u?.regex !== undefined) return { kind: 'regex', value: digestOf(u.regex) };
+  return undefined;
+}
+
+function vsMatchOf(m: VsMatchObject): VsMatch {
+  const uri = uriOf(m.uri);
+  const set = (conditions: readonly [keyof VsMatchObject, string][]) => conditions.filter(([key]) => isSet(m[key]));
+  return {
+    ...(uri && { uri }),
+    ...(m.port !== undefined && { port: m.port }),
+    gateways: m.gateways ?? [],
+    sniHosts: m.sniHosts ?? [],
+    others: set(OTHER_CONDITIONS).map(([key, word]) => `${word} ${digestOf(canonicalJsonOf(m[key]))}`),
+    unread: set(UNREAD_CONDITIONS).map(([, word]) => word),
+  };
+}
+
+function vsDestinationOf(d: DestinationObject | undefined): VsDestination {
+  return { host: d?.host ?? '', ...(d?.subset && { subset: d.subset }), ...(d?.port?.number !== undefined && { port: d.port.number }) };
+}
+
+function vsRouteOf(r: VsRouteObject, namespace: string): VsRoute {
+  // Istio requires a destination on each entry of `mirrors`, so one without, which only skipped validation lets
+  // through, mirrors nowhere.
+  const mirrors = [...(r.mirror ? [r.mirror] : []), ...(r.mirrors ?? []).flatMap((m) => (m.destination ? [m.destination] : []))].map(vsDestinationOf);
+  const route = {
+    matches: (r.match ?? []).map(vsMatchOf),
+    destinations: (r.route ?? []).map((d) => ({ ...vsDestinationOf(d.destination), ...(d.weight !== undefined && { weight: d.weight }) })),
+    ...(mirrors.length > 0 && { mirrors }),
+  };
+  if (r.redirect) return { ...route, action: 'redirect' };
+  if (r.directResponse) return { ...route, action: 'direct-response' };
+  // A delegate that names no namespace hands its requests to a VirtualService of its own namespace.
+  if (r.delegate) return { ...route, action: 'delegate', delegate: { namespace: r.delegate.namespace || namespace, name: r.delegate.name ?? '' } };
+  return { ...route, action: 'route' };
+}
+
+/** A VirtualService that names no gateway serves the mesh alone, as Istio reads an empty list of them. */
+const MESH_ONLY: readonly string[] = ['mesh'];
+
+export function trimVirtualService(o: KubernetesObject): VirtualServiceInfo {
+  const v = o as VirtualServiceObject;
+  const namespace = v.metadata?.namespace ?? '';
+  const exportTo = v.spec?.exportTo;
+  const routes = (list: readonly VsRouteObject[] | undefined) => (list ?? []).map((r) => vsRouteOf(r, namespace));
+  return {
+    namespace,
+    name: v.metadata?.name ?? '',
+    hosts: v.spec?.hosts ?? [],
+    gateways: v.spec?.gateways?.length ? v.spec.gateways : MESH_ONLY,
+    ...(exportTo && { exportTo }),
+    http: routes(v.spec?.http),
+    tls: routes(v.spec?.tls),
+    tcp: routes(v.spec?.tcp),
   };
 }

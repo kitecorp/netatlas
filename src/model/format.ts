@@ -49,6 +49,16 @@ const KIND_NAMES: Readonly<Record<WatchedKind, string>> = {
   endpointslices: 'EndpointSlices',
   ciliumnetworkpolicies: 'CiliumNetworkPolicies',
   ciliumclusterwidenetworkpolicies: 'CiliumClusterwideNetworkPolicies',
+  ingresses: 'Ingresses',
+  ingressclasses: 'IngressClasses',
+  httproutes: 'HTTPRoutes',
+  grpcroutes: 'GRPCRoutes',
+  tlsroutes: 'TLSRoutes',
+  tcproutes: 'TCPRoutes',
+  udproutes: 'UDPRoutes',
+  // Named apart from the Gateway API's Gateways, which a line may name beside them.
+  istiogateways: "Istio's Gateways",
+  virtualservices: 'VirtualServices',
 };
 
 /** `NetworkPolicies`, `AuthorizationPolicies`: a kind as people read it. */

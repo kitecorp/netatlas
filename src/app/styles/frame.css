@@ -9,6 +9,9 @@
 .nav-sub { font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--muted); }
 /* The views take the room left in the column, so the person and Sign out stay at its foot, apart from the views. */
 .nav-links { display: flex; flex-direction: column; gap: 4px; margin-bottom: auto; }
+/* The part the phone's Menu opens. Beside the page it is no box, so the views, the person and Sign out lay out as
+   the column's own items. */
+.nav-list { display: contents; }
 .nav-link { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; color: var(--muted); text-decoration: none; }
 /* A view's icon keeps its 16px beside a name of any length. */
 .nav-link .icon-stroke { flex: none; }
@@ -51,24 +54,25 @@
 /* A bordered square on the raised ground, so it reads as a button and not as part of the logo. */
 .menu-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); color: var(--text); cursor: pointer; }
 .menu-toggle:hover { border-color: var(--link); background: var(--selected); }
-/* The double chevron points where the menu goes: left while it is open, right while it is a rail. */
-.frame[data-menu='collapsed'] .menu-icon { transform: scaleX(-1); }
+/* The word shows in the phone's bar only, where a press has no tooltip to read; the column and the rail keep the icon. */
+.menu-word { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   .menu-icon { transition: transform 150ms ease-out; }
 }
-/* The cluster picker's drawing stands in for the cluster's name only where the menu is folded. */
+/* The cluster picker's drawing shows only where the menu is folded to a rail, and in the phone's bar. */
 .nav .picker .cluster-icon { display: none; }
-
-/* Folded, every word of the column stays for assistive technology and leaves the eye: the views, the logo's name, the
-   group labels, the cluster's name and Sign out. Each item's tooltip says its name to the pointer. */
-.frame[data-menu='collapsed'] .nav-text, .frame[data-menu='collapsed'] .nav-user {
-  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
-}
 
 /* Folded beside the page: a 64 px rail of icons, the logo's mark over the Menu button, the cluster picker's drawing,
    the views and Sign out's door, each in a 44 px square. The rail's right padding is 1 px less than
    its left, so the border and the squares make exactly 64 px and nothing in it scrolls sideways. */
 @media (min-width: 784px) {
+  /* The double chevron points where the menu goes: left while it is open, right while it is a rail. */
+  .frame[data-menu='collapsed'] .menu-icon { transform: scaleX(-1); }
+  /* Every word of the rail stays for assistive technology and leaves the eye: the views, the logo's name, the group
+     labels, the cluster's name and Sign out. Each item's tooltip says its name to the pointer. */
+  .frame[data-menu='collapsed'] .nav-text, .frame[data-menu='collapsed'] .nav-user {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
   .frame[data-menu='collapsed'] .nav { flex: 0 0 64px; width: 64px; padding: 16px 9px 16px 10px; align-items: center; gap: 16px; }
   .frame[data-menu='collapsed'] .nav-brand { align-items: center; }
   .frame[data-menu='collapsed'] .nav-head { flex-direction: column; }
@@ -84,28 +88,42 @@
   .frame[data-menu='collapsed'] .nav-group { width: 44px; margin-top: 4px; padding: 4px 0 0; }
 }
 
-/* Folded above the page on a phone, as the menu starts there: one bar of the cluster picker's drawing, the seven views
-   and Menu, 61 px tall with its border. The person and Sign out are under Menu, and so is netatlas's mark: the folded
-   bar leaves it out, because with it the seven views do not fit one row, and a second row would start every page on a
-   phone 44 px lower. The chevrons point up to fold the bar away and down to open it. A 390 px phone leaves the bar
-   366 px inside its padding: the picker's 40, Menu's 40 and eight gaps of 4 leave 254 px, so the seven views take
-   36 px each (252 px). The views are the only items that shrink, so they keep the 32 px a finger needs from a 360 px
-   phone (224 px for seven); narrower, they shrink under it. An eighth view does not fit this row at 360 px: the bar's
-   form for more views is decided with the page that adds one. */
+/* On a phone the column is a bar above the page, one row 61 px tall with its border: netatlas's mark, the cluster
+   picker with its drawing, the cluster's name and its chevron, and Menu at the row's end, every control 44 px tall. The
+   bar holds no view: eight do not fit 360 px at the 32 px a finger needs beside the picker and Menu. Menu opens them
+   under the bar by name instead, the current page marked, then the person and Sign out; the list pushes the page down
+   rather than cover it, and the bar's row stays where it was. The list is the page's own state (data-menu-list), not
+   the column's fold that a wide window remembers (data-menu), so a phone starts every page with the list closed. The
+   chevrons point down to open the list and up to close it. */
 @media not all and (min-width: 784px) {
-  .menu-icon { transform: rotate(90deg); }
-  .frame:not([data-menu='expanded']) .menu-icon { transform: rotate(-90deg); }
-  .frame[data-menu='auto'] .nav-text { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-  .frame:not([data-menu='expanded']) .nav { flex-direction: row; align-items: center; gap: 4px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .frame:not([data-menu='expanded']) :is(.nav-brand, .nav-head, .nav-links) { display: contents; }
-  .frame:not([data-menu='expanded']) .nav-name { display: none; }
-  .frame:not([data-menu='expanded']) .nav .picker summary { width: 40px; padding: 0; justify-content: center; }
-  .frame:not([data-menu='expanded']) .nav .picker summary .chevron { display: none; }
-  .frame:not([data-menu='expanded']) .nav .picker .cluster-icon { display: block; }
-  .frame:not([data-menu='expanded']) .nav .picker-menu { right: auto; min-width: 220px; }
-  .frame:not([data-menu='expanded']) .nav-link { width: 36px; padding: 0; justify-content: center; }
-  .frame:not([data-menu='expanded']) :is(.nav-group, .nav-user, .nav-sign-out) { display: none; }
-  .frame:not([data-menu='expanded']) .menu-toggle { order: 1; margin-left: auto; }
+  /* A grid rather than a wrapping row: a wrapping row would move Menu under a long cluster name before it cut the
+     name. The third column is the room left, which keeps Menu at the row's end. */
+  .nav { display: grid; grid-template-columns: auto minmax(0, max-content) 1fr auto; align-items: center; gap: 0 4px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  :is(.nav-brand, .nav-head) { display: contents; }
+  .nav-name { grid-area: 1 / 1; padding: 0; }
+  /* The mark alone: the name stays the logo's for assistive technology. */
+  .nav .nav-name .nav-text { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+  /* The cluster's name is the one item that gives way, cut with an ellipsis; the picker's label names it in full. */
+  .nav .picker { grid-area: 1 / 2; min-width: 0; }
+  .nav .picker .cluster-icon { display: block; }
+  .nav .picker-menu { right: auto; min-width: 220px; }
+  .menu-toggle { grid-area: 1 / 4; width: auto; min-width: 44px; height: 44px; gap: 6px; padding: 0 12px; font: inherit; }
+  .menu-word { display: inline; }
+  .menu-icon { transform: rotate(-90deg); }
+  .frame[data-menu-list='open'] .menu-icon { transform: rotate(90deg); }
+  /* The list takes a row of its own under the bar, from edge to edge, its hairline 8 px under the bar's controls; the
+     bar's bottom border closes it. */
+  .nav-list { display: none; grid-area: 2 / 1 / 3 / -1; flex-direction: column; gap: 4px; margin: 8px -12px -8px; padding: 8px 12px 12px; border-top: 1px solid var(--line); }
+  .frame[data-menu-list='open'] .nav-list { display: flex; }
+  .nav-list .nav-group { margin-top: 4px; }
+  /* A hairline sets the person and Sign out apart from the pages. */
+  .nav-list .nav-links { margin-bottom: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  /* Without scripts Menu cannot open the list, so the list stays open under the bar and Menu, which would do nothing,
+     is not drawn. */
+  @media (scripting: none) {
+    .nav-list { display: flex; }
+    .menu-toggle { display: none; }
+  }
 }
 
 /* The header row: the title, the controls, the search, then the live status and the Data sources list at its end. The

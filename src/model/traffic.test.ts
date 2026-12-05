@@ -232,7 +232,7 @@ describe('the note TCP only on a call into a workload in ambient mode', () => {
   /** WAYPOINT_SHOP with recommender's Service naming shop/edge-gw, a Gateway with an address of a class istiod's waypoint controller does not run. */
   const NAMES_EDGE_GATEWAY: ClusterResources = {
     ...withServices(
-      withGateways(WAYPOINT_SHOP, gatewayObject('shop', 'edge-gw', { className: 'edge', labels: {}, listeners: [{ port: 80, protocol: 'HTTP', from: 'Same' }] })),
+      withGateways(WAYPOINT_SHOP, gatewayObject('shop', 'edge-gw', { className: 'edge', labels: {}, listeners: [{ name: 'http', port: 80, protocol: 'HTTP', from: 'Same' }] })),
       service('shop', 'recommender', { app: 'recommender' }, { 'istio.io/use-waypoint': 'edge-gw' }),
     ),
     gatewayClasses: [{ name: 'istio-waypoint', controllerName: 'istio.io/mesh-controller', labels: {} }, { name: 'edge', controllerName: 'example.net/edge-controller', labels: {} }],
@@ -252,7 +252,7 @@ describe('the note TCP only on a call into a workload in ambient mode', () => {
     // say what the edge rests on.
     [
       'Services refused, and the waypoint the namespace names has no address',
-      { ...withGateways(WAYPOINT_SHOP, gatewayObject('shop', 'waypoint', { addressed: false })), services: [], readErrors: [{ kind: 'services', reason: 'forbidden' }] },
+      { ...withGateways(WAYPOINT_SHOP, gatewayObject('shop', 'waypoint', { addresses: [] })), services: [], readErrors: [{ kind: 'services', reason: 'forbidden' }] },
       [TCP_ONLY, "depends: netatlas's role may not read Services"],
     ],
   ])('postgres to recommender: %s', (_name, r, expected) => {

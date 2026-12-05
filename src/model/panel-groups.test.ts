@@ -14,4 +14,8 @@ describe('groupStartsOpen', () => {
       groupStartsOpen('waypoint', undefined, false),
     ]).toStrictEqual([false, true, true, true, false, true]);
   });
+
+  it('starts Ways in open, and folded when the person folded it', () => {
+    expect([groupStartsOpen('ways-in', undefined, false), groupStartsOpen('ways-in', 'folded', true)]).toStrictEqual([true, false]);
+  });
 });

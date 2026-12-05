@@ -25,13 +25,15 @@ function placeLists(nav: HTMLElement): void {
 }
 
 /**
- * The button that folds the views column away and brings it back. Its name stays `Menu` in both states; the tooltip
- * says what a press does. The double chevron points where the menu goes: left to fold it into a rail, right to bring
- * it back, and up and down where it is a bar above the page. A press closes an open picker in the column, whose list
- * would otherwise hang out of the narrower column; the focus stays on the button, which does not move in the DOM.
+ * The button that folds the views column away and brings it back, and on a phone opens and closes the list of pages
+ * under the bar. Its name stays `Menu` in both states; the tooltip says what a press does. The phone's bar also shows
+ * the word, since a phone has no tooltip and the bar has room for it; the column and the rail keep the icon alone. The
+ * double chevron points where the menu goes: left to fold it into a rail, right to bring it back, and down to open the
+ * phone's list, up to close it. A press closes an open picker in the column, whose list would otherwise hang out of the
+ * narrower column; the focus stays on the button, which does not move in the DOM.
  */
 export function MenuToggle({ controls }: { readonly controls: string }) {
-  const { shown, toggle } = useMenu();
+  const { shown, toggle, button } = useMenu();
   useEffect(() => {
     const nav = document.getElementById(controls);
     if (!nav) return;
@@ -51,10 +53,11 @@ export function MenuToggle({ controls }: { readonly controls: string }) {
     toggle();
   };
   return (
-    <button type="button" className="menu-toggle" aria-label="Menu" aria-expanded={shown} aria-controls={controls} title={shown ? 'Hide the menu' : 'Show the menu'} onClick={press}>
+    <button ref={button} type="button" className="menu-toggle" aria-label="Menu" aria-expanded={shown} aria-controls={controls} title={shown ? 'Hide the menu' : 'Show the menu'} onClick={press}>
       <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" className="icon-stroke menu-icon">
         <path d="M8.25 3.75 L4 8 L8.25 12.25 M12.75 3.75 L8.5 8 L12.75 12.25" />
       </svg>
+      <span className="menu-word">Menu</span>
     </button>
   );
 }

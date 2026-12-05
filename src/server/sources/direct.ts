@@ -10,6 +10,8 @@ import {
   type V1ConfigMap,
   type V1DaemonSet,
   type V1EndpointSlice,
+  type V1Ingress,
+  type V1IngressClass,
   type V1Job,
   type V1Namespace,
   type V1Pod,
@@ -25,44 +27,84 @@ import type {
   EndpointSliceInfo,
   GatewayClassInfo,
   GatewayInfo,
+  IngressClassInfo,
+  IngressInfo,
+  IstioGatewayInfo,
   Labels,
   MeshSettings,
   NetworkPolicyObject,
   NotServed,
+  RouteInfo,
+  RouteKind,
   ServiceEntryObject,
   ServiceInfo,
   SidecarObject,
+  VirtualServiceInfo,
   WatchedKind,
 } from '@/model/types';
 import type { DaemonSetInfo, OwnedObject, RawPod } from '@/model/workloads';
+import { answerReason, type KubeAnswer } from '../kube-request';
 import type { ClusterConfig } from '../registry';
+import { kubeGetter } from './kube-get';
+import { listedResources, notServedOf, type ServedGroup } from './served';
 import type { Source, SourceSink } from './source';
-import { trimCiliumConfig, trimDaemonSet, trimEndpointSlice, trimGateway, trimGatewayClass, trimMeshConfig, trimNamespace, trimOwned, trimPod, trimPolicy, trimService } from './trim';
+import {
+  trimCiliumConfig,
+  trimDaemonSet,
+  trimEndpointSlice,
+  trimGateway,
+  trimGatewayClass,
+  trimIngress,
+  trimIngressClass,
+  trimIstioGateway,
+  trimMeshConfig,
+  trimNamespace,
+  trimOwned,
+  trimPod,
+  trimPolicy,
+  trimRoute,
+  trimService,
+  trimVirtualService,
+} from './trim';
 
 /**
  * Every kind the source reads, each at one version alone: v1, the version `no-v1` names, and v2 for Cilium's kinds,
  * the only version of them Cilium 1.20 stores. The chart's reader role grants read on exactly these (a test holds the
- * two together).
+ * two together). Istio's Gateways and the Gateway API's share the resource name `gateways`, so the source keys every
+ * kind by `kind`, which names Istio's apart.
  */
 export const WATCHED = [
-  { group: '', version: 'v1', resource: 'namespaces' },
-  { group: '', version: 'v1', resource: 'pods' },
-  { group: '', version: 'v1', resource: 'services' },
-  { group: 'apps', version: 'v1', resource: 'daemonsets' },
-  { group: 'apps', version: 'v1', resource: 'replicasets' },
-  { group: 'batch', version: 'v1', resource: 'jobs' },
-  { group: 'cilium.io', version: 'v2', resource: 'ciliumclusterwidenetworkpolicies' },
-  { group: 'cilium.io', version: 'v2', resource: 'ciliumnetworkpolicies' },
-  { group: 'discovery.k8s.io', version: 'v1', resource: 'endpointslices' },
-  { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'gatewayclasses' },
-  { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'gateways' },
-  { group: 'networking.istio.io', version: 'v1', resource: 'serviceentries' },
-  { group: 'networking.istio.io', version: 'v1', resource: 'sidecars' },
-  { group: 'networking.k8s.io', version: 'v1', resource: 'networkpolicies' },
-  { group: 'security.istio.io', version: 'v1', resource: 'authorizationpolicies' },
-] as const satisfies readonly { group: string; version: 'v1' | 'v2'; resource: WatchedKind }[];
+  { group: '', version: 'v1', resource: 'namespaces', kind: 'namespaces' },
+  { group: '', version: 'v1', resource: 'pods', kind: 'pods' },
+  { group: '', version: 'v1', resource: 'services', kind: 'services' },
+  { group: 'apps', version: 'v1', resource: 'daemonsets', kind: 'daemonsets' },
+  { group: 'apps', version: 'v1', resource: 'replicasets', kind: 'replicasets' },
+  { group: 'batch', version: 'v1', resource: 'jobs', kind: 'jobs' },
+  { group: 'cilium.io', version: 'v2', resource: 'ciliumclusterwidenetworkpolicies', kind: 'ciliumclusterwidenetworkpolicies' },
+  { group: 'cilium.io', version: 'v2', resource: 'ciliumnetworkpolicies', kind: 'ciliumnetworkpolicies' },
+  { group: 'discovery.k8s.io', version: 'v1', resource: 'endpointslices', kind: 'endpointslices' },
+  { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'gatewayclasses', kind: 'gatewayclasses' },
+  { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'gateways', kind: 'gateways' },
+  { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'grpcroutes', kind: 'grpcroutes' },
+  { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'httproutes', kind: 'httproutes' },
+  { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'tcproutes', kind: 'tcproutes' },
+  { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'tlsroutes', kind: 'tlsroutes' },
+  { group: 'gateway.networking.k8s.io', version: 'v1', resource: 'udproutes', kind: 'udproutes' },
+  { group: 'networking.istio.io', version: 'v1', resource: 'gateways', kind: 'istiogateways' },
+  { group: 'networking.istio.io', version: 'v1', resource: 'serviceentries', kind: 'serviceentries' },
+  { group: 'networking.istio.io', version: 'v1', resource: 'sidecars', kind: 'sidecars' },
+  { group: 'networking.istio.io', version: 'v1', resource: 'virtualservices', kind: 'virtualservices' },
+  { group: 'networking.k8s.io', version: 'v1', resource: 'ingressclasses', kind: 'ingressclasses' },
+  { group: 'networking.k8s.io', version: 'v1', resource: 'ingresses', kind: 'ingresses' },
+  { group: 'networking.k8s.io', version: 'v1', resource: 'networkpolicies', kind: 'networkpolicies' },
+  { group: 'security.istio.io', version: 'v1', resource: 'authorizationpolicies', kind: 'authorizationpolicies' },
+] as const satisfies readonly { group: string; version: 'v1' | 'v2'; resource: string; kind: WatchedKind }[];
 
 type Watched = (typeof WATCHED)[number];
+
+/** Each route kind of the Gateway API by the name the source keys it by. */
+const ROUTE_KINDS = { grpcroutes: 'GRPCRoute', httproutes: 'HTTPRoute', tcproutes: 'TCPRoute', tlsroutes: 'TLSRoute', udproutes: 'UDPRoute' } as const satisfies Record<string, RouteKind>;
+type RouteKey = keyof typeof ROUTE_KINDS;
 
 /**
  * The groups a cluster serves only while something installs them: Istio's, Cilium's, and the Gateway API's, whose CRDs
@@ -98,6 +140,15 @@ interface Held {
   endpointslices: EndpointSliceInfo;
   gatewayclasses: GatewayClassInfo;
   gateways: GatewayInfo;
+  grpcroutes: RouteInfo;
+  httproutes: RouteInfo;
+  tcproutes: RouteInfo;
+  tlsroutes: RouteInfo;
+  udproutes: RouteInfo;
+  istiogateways: IstioGatewayInfo;
+  virtualservices: VirtualServiceInfo;
+  ingressclasses: IngressClassInfo;
+  ingresses: IngressInfo;
   serviceentries: ServiceEntryObject;
   sidecars: SidecarObject;
   networkpolicies: NetworkPolicyObject;
@@ -118,6 +169,15 @@ const TRIM: { [K in ReadKind]: (o: KubernetesObject) => Held[K] } = {
   endpointslices: (o) => trimEndpointSlice(o as V1EndpointSlice),
   gatewayclasses: (o) => trimGatewayClass(o),
   gateways: (o) => trimGateway(o),
+  grpcroutes: (o) => trimRoute(ROUTE_KINDS.grpcroutes, o),
+  httproutes: (o) => trimRoute(ROUTE_KINDS.httproutes, o),
+  tcproutes: (o) => trimRoute(ROUTE_KINDS.tcproutes, o),
+  tlsroutes: (o) => trimRoute(ROUTE_KINDS.tlsroutes, o),
+  udproutes: (o) => trimRoute(ROUTE_KINDS.udproutes, o),
+  istiogateways: (o) => trimIstioGateway(o),
+  virtualservices: (o) => trimVirtualService(o),
+  ingressclasses: (o) => trimIngressClass(o as V1IngressClass),
+  ingresses: (o) => trimIngress(o as V1Ingress),
   serviceentries: (o) => trimPolicy(o as ServiceEntryObject, { apiVersion: 'networking.istio.io/v1', kind: 'ServiceEntry' }),
   sidecars: (o) => trimPolicy(o as SidecarObject, { apiVersion: 'networking.istio.io/v1', kind: 'Sidecar' }),
   networkpolicies: (o) => trimPolicy(o as NetworkPolicyObject, { apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy' }),
@@ -194,8 +254,19 @@ const isForbidden = (err: unknown) => hasStatus(err, 403);
  * The kinds of an optional group, whose group a cluster may serve without one of them: a managed dataplane can serve
  * cilium.io with one Cilium policy kind and add the other only once a feature is turned on.
  */
-const OPTIONAL_KINDS: ReadonlySet<ReadKind> = new Set(WATCHED.filter((w) => OPTIONAL_GROUPS.has(w.group)).map((w) => w.resource));
-const isOptionalKind = (kind: ReadKind): kind is Watched['resource'] => OPTIONAL_KINDS.has(kind);
+const OPTIONAL_KINDS: ReadonlySet<ReadKind> = new Set(WATCHED.filter((w) => OPTIONAL_GROUPS.has(w.group)).map((w) => w.kind));
+const isOptionalKind = (kind: ReadKind): kind is Watched['kind'] => OPTIONAL_KINDS.has(kind);
+
+/**
+ * Why a list of kinds came back without one: its status alone when the API server answered, as the reason of a failed
+ * list of groups reads, else why there was no answer. Neither carries anything of the request.
+ */
+const kindsReason = (answer: Exclude<KubeAnswer, { type: 'ok' }>): string => (answer.type === 'status' ? String(answer.status) : answerReason(answer));
+
+/** The `<group>/<version>` of each optional group a watched kind is read at, in the order the source reads its kinds. */
+const WATCHED_VERSIONS: readonly { group: string; version: string }[] = [
+  ...new Map(WATCHED.filter((w) => OPTIONAL_GROUPS.has(w.group)).map((w) => [`${w.group}/${w.version}`, { group: w.group, version: w.version }])).values(),
+];
 
 /** One run of the source, from start to stop. A restart makes a new one, so nothing carries over. */
 class Session {
@@ -216,15 +287,17 @@ class Session {
   async start(): Promise<void> {
     const { groups } = await this.kc.makeApiClient(ApisApi).getAPIVersions();
     if (this.stopped) return;
-    const versionsOf = (group: string) => groups.find((g) => g.name === group)?.versions.map((v) => v.version);
-    const served = (group: string, version: string) => versionsOf(group)?.includes(version) ?? false;
+    const servedGroups: ServedGroup[] = groups.map((g) => ({ name: g.name, versions: g.versions.map((v) => v.version) }));
+    const served = (group: string, version: string) => servedGroups.some((g) => g.name === group && g.versions.includes(version));
+    const listed = await this.listedKinds(servedGroups);
+    if (this.stopped) return;
     for (const w of WATCHED) {
-      if (OPTIONAL_GROUPS.has(w.group) && !served(w.group, w.version)) {
-        // A Cilium old enough to serve its group without v2 is read as a cluster without Cilium, so no page names it.
-        this.notServed.set(w.resource, versionsOf(w.group) && w.version === 'v1' ? 'no-v1' : 'not-installed');
+      const notServed = OPTIONAL_GROUPS.has(w.group) ? notServedOf(w, servedGroups, listed) : null;
+      if (notServed) {
+        this.notServed.set(w.kind, notServed);
         continue;
       }
-      this.informers.set(w.resource, this.informer(w.resource, pathOf(w), lister(this.kc, w)));
+      this.informers.set(w.kind, this.informer(w.kind, pathOf(w), lister(this.kc, w)));
     }
     if (served(MESH_CONFIG_GROUP, 'v1')) this.informers.set('meshconfig', this.meshConfigInformer());
     if (served(CILIUM_GROUP, CILIUM_VERSION)) this.informers.set('ciliumconfig', this.ciliumConfigInformer());
@@ -235,6 +308,33 @@ class Session {
     if (this.stopped) return this.stopInformers();
     this.ready = true;
     this.schedule();
+  }
+
+  /**
+   * The kinds each optional group lists at the version netatlas reads it at, and, only where one of its watched kinds is
+   * missing there, at each other version the group serves, so that a kind served at an older version alone is told
+   * from one not installed. A group that went away meanwhile (404) lists nothing; any other failure stops the start, as
+   * a failed list of groups does, since netatlas could not tell which kinds it can read.
+   */
+  private async listedKinds(groups: readonly ServedGroup[]): Promise<ReadonlyMap<string, readonly string[]>> {
+    const get = kubeGetter(this.kc);
+    const listed = new Map<string, readonly string[]>();
+    const read = async (group: string, version: string) => {
+      const answer = await get.get(`/apis/${group}/${version}`);
+      if (answer.type === 'ok') listed.set(`${group}/${version}`, listedResources(answer.body));
+      else if (!(answer.type === 'status' && answer.status === 404)) throw new Error(`cannot read the list of kinds of ${group}/${version}: ${kindsReason(answer)}`);
+    };
+    await Promise.all(
+      WATCHED_VERSIONS.map(async ({ group, version }) => {
+        const versions = groups.find((g) => g.name === group)?.versions ?? [];
+        if (!versions.includes(version)) return;
+        await read(group, version);
+        const here = listed.get(`${group}/${version}`) ?? [];
+        if (WATCHED.every((w) => w.group !== group || w.version !== version || here.includes(w.resource))) return;
+        await Promise.all(versions.filter((v) => v !== version).map((v) => read(group, v)));
+      }),
+    );
+    return listed;
   }
 
   async stop(): Promise<void> {
@@ -327,11 +427,17 @@ class Session {
   }
 
   /**
-   * A Gateway API kind keeps why it is not read: a group served without v1 is still a Gateway API, which a page must
-   * not call absent.
+   * A kind of the Gateway API or of Istio's networking group keeps why it is not read: a group served without v1, or a
+   * kind it serves only at an older version, is still there, which a page must not call absent.
    */
-  private gatewayApi<K extends 'gateways' | 'gatewayclasses'>(kind: K): Held[K][] | NotServed {
+  private servedOrHeld<K extends WatchedKind>(kind: K): Held[K][] | NotServed {
     return this.notServed.get(kind) ?? this.held(kind);
+  }
+
+  /** Each route kind on its own, since a cluster may serve some of them at v1 and others not. */
+  private routes(): ClusterResources['routes'] {
+    const of = (key: RouteKey) => this.servedOrHeld(key);
+    return { HTTPRoute: of('httproutes'), GRPCRoute: of('grpcroutes'), TLSRoute: of('tlsroutes'), TCPRoute: of('tcproutes'), UDPRoute: of('udproutes') };
   }
 
   /**
@@ -370,17 +476,23 @@ class Session {
       networkPolicies: this.held('networkpolicies'),
       authorizationPolicies: this.installed('authorizationpolicies'),
       // The mesh config is no kind of its own: a refusal to read it shows in meshConfig instead.
-      readErrors: WATCHED.filter((w) => this.forbidden.has(w.resource)).map((w) => ({ kind: w.resource, reason: 'forbidden' as const })),
+      readErrors: WATCHED.filter((w) => this.forbidden.has(w.kind)).map((w) => ({ kind: w.kind, reason: 'forbidden' as const })),
       istioSettings: this.c.istio,
       serviceEntries: this.installed('serviceentries'),
       sidecars: this.installed('sidecars'),
       meshConfig: this.meshConfig(),
       services: this.held('services'),
-      gateways: this.gatewayApi('gateways'),
-      gatewayClasses: this.gatewayApi('gatewayclasses'),
+      gateways: this.servedOrHeld('gateways'),
+      gatewayClasses: this.servedOrHeld('gatewayclasses'),
       endpointSlices: this.held('endpointslices'),
       ciliumPolicies: this.ciliumPolicies(),
       ciliumSettings: this.ciliumSettings(),
+      // Every cluster serves networking.k8s.io/v1: a refusal reads as none, beside its read error.
+      ingresses: this.held('ingresses'),
+      ingressClasses: this.held('ingressclasses'),
+      routes: this.routes(),
+      istioGateways: this.servedOrHeld('istiogateways'),
+      virtualServices: this.servedOrHeld('virtualservices'),
     });
   }
 }

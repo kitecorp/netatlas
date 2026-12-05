@@ -1,6 +1,6 @@
 # Written by scripts/encode-demo.sh, which made the videos under docs/demo/: the day the walk was recorded (UTC), and
 # for each video its length in whole seconds as ffprobe reads it.
-recorded = '2026-12-04'
+recorded = '2026-12-05'
 
 [findings]
 seconds = 11

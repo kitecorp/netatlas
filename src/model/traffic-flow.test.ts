@@ -18,7 +18,7 @@ const api = 'payments/Deployment/api';
 const postgres = 'payments/Deployment/postgres';
 const search = 'unseen:shop/search';
 
-const BOTH = { networkpolicy: true, cilium: true, istio: true, observed: false };
+const BOTH = { networkpolicy: true, cilium: true, istio: true, observed: false, 'ways-in': false };
 /** The time a page shows with none chosen, which every row here reads unless it names another. */
 const LAST_5_MINUTES = spanOf('5m');
 

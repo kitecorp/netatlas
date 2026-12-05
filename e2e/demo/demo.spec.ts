@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { deleteExposureObjects, EXPOSURE_OBJECTS_MS, makeExposureObjects } from '../kind/exposure-objects';
 import { rowCells } from '../kind/tables';
 import { doCallCell, FIGURES_WAIT, IDLE_EDGE } from '../kind/traffic';
 
@@ -8,7 +9,8 @@ import { doCallCell, FIGURES_WAIT, IDLE_EDGE } from '../kind/traffic';
 // the frames Playwright's screencast sends and written as lists scripts/encode-demo.sh turns into the videos under
 // docs/demo/. It shows only the example clusters, never a token or a terminal, and applies nothing: the policy it
 // edits stays a draft in the browser, shown as YAML and copied. It goes through the Overview, the Policy map and the
-// editor, Traffic, Outbound, Workloads with one workload's Behaviour, and Findings, each after its title card.
+// editor, Traffic, Outbound, Workloads with one workload's Behaviour, and Findings, each after its title card. atlas-b
+// holds journey 34's example ways in for the walk, so its Policy map draws the Internet's lines.
 //
 // The page is laid out 1440 CSS pixels wide, the width the README's pictures are taken at, where the editor shows both
 // of its sides, and drawn at 1280 by 720 device pixels, so the text is drawn sharp at the video's size rather than
@@ -182,18 +184,36 @@ async function waitForData(page: Page): Promise<void> {
   await expect(page.getByRole('row', { name: /^atlas-b/ }).getByRole('cell').nth(7)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
   await page.goto('/map/atlas-b');
   await expect(page.getByRole('link', { name: /^recommender\b/ })).toContainText('open and vulnerable', { timeout: KUBESCAPE_WAIT });
+  // The Internet's line to recommender, through the example Istio route, once netatlas has read the example objects.
+  await expect(
+    page.getByRole('application', { name: 'Policy map of atlas-b', exact: true }).getByLabel('From Internet to recommender, ways in from outside: shop.example.com/recommend', { exact: true }),
+  ).toBeVisible({ timeout: KUBESCAPE_WAIT });
   await page.goto('/traffic/atlas-b');
   await expect(page.getByLabel(IDLE_EDGE, { exact: true })).toBeVisible({ timeout: FIGURES_WAIT });
   await page.goto('/outbound/atlas-b');
   await expect(await doCallCell(page, /^outside-http\.example/)).toHaveText(/traffic \/ client\s*\d/, { timeout: FIGURES_WAIT });
   await page.goto('/workloads/atlas-b');
-  await expect(rowCells(workloadsTable(page), 'recommender').nth(4)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
-  await expect(rowCells(workloadsTable(page), 'recommender').nth(6)).toHaveText('1, started late', { timeout: KUBESCAPE_WAIT });
+  await expect(rowCells(workloadsTable(page), 'recommender').nth(5)).toHaveText('0 · 9', { timeout: KUBESCAPE_WAIT });
+  await expect(rowCells(workloadsTable(page), 'recommender').nth(7)).toHaveText('1, started late', { timeout: KUBESCAPE_WAIT });
   await page.goto('/workloads/atlas-b/traffic/Deployment/client/behaviour');
   await expect(page.getByRole('region', { name: 'outside-tcp', exact: true }).getByText('/bin/nc', { exact: true })).toBeVisible({ timeout: KUBESCAPE_WAIT });
   await page.goto('/findings/atlas-b');
   await expect(page.getByText('Kubescape · newest scan 14:53')).toBeVisible({ timeout: KUBESCAPE_WAIT });
 }
+
+// The example ways in of journey 34, made for the walk and deleted after it, so the Policy map shows the Internet's
+// lines to the workloads a way in reaches.
+test.beforeAll(async () => {
+  // The objects may first have to go: a run stopped before its afterAll.
+  test.setTimeout(EXPOSURE_OBJECTS_MS + 30_000);
+  deleteExposureObjects();
+  await makeExposureObjects();
+});
+
+test.afterAll(() => {
+  test.setTimeout(210_000);
+  deleteExposureObjects();
+});
 
 test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads with a workload's Behaviour, and Findings", async ({ page }) => {
   await waitForData(page);
@@ -299,7 +319,7 @@ test("the demo: Overview, Policy map and editor, Traffic, Outbound, Workloads wi
   // tab, where outside-tcp's card shows the program behind the TCP call Outbound could not name.
   await nav(page, 'Workloads').click();
   await expect(page).toHaveURL(/\/workloads\/atlas-b$/);
-  await expect(rowCells(workloadsTable(page), 'recommender').nth(4)).toHaveText('0 · 9');
+  await expect(rowCells(workloadsTable(page), 'recommender').nth(5)).toHaveText('0 · 9');
   await recording.view(view('workloads'));
   await recording.step("atlas-b's workloads: their policies, findings and the calls Kubescape saw", 1600);
   const client = workloadsTable(page).getByRole('link', { name: 'client', exact: true });

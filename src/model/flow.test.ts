@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { compareText } from './classes';
 import { CILIUM, cnp, validated, withCilium, withSettings } from './fixtures/cilium';
+import { behindOf, exposureResources, namespaceOf, wayIn, waysIn, workloadPod } from './fixtures/exposure';
 import { CLIENT_TO_SERVER_ON_8078, dataOf, RECORDS, SERVER_CANARY, TRAFFIC_RECORDS, trafficResources } from './fixtures/observed';
 import {
   app,
@@ -19,6 +20,7 @@ import {
   WAYPOINT_SHOP,
   withPolicies,
 } from './fixtures/shop';
+import { STOREFRONT_ROUTE, STOREFRONT_WAITING, WEB, WEB_EXTERNAL } from './fixtures/way-in-lines';
 import {
   addressWith,
   boxLines,
@@ -34,6 +36,9 @@ import {
   spokenMark,
   toFlow,
   VULNERABLE_MARK,
+  WAY_IN_CANNOT_TELL_LEGEND,
+  WAY_IN_LEGEND,
+  WAY_IN_NO_ADDRESS_LEGEND,
   type Flow,
   type FlowNode,
   type FlowOptions,
@@ -42,7 +47,7 @@ import { clusterGraph, defaultHidden } from './graph';
 import { observedModel } from './observed';
 import type { CiliumPortRule, ClusterResources, NetworkPolicySpec } from './types';
 
-const BOTH = { networkpolicy: true, cilium: true, istio: true, observed: false };
+const BOTH = { networkpolicy: true, cilium: true, istio: true, observed: false, 'ways-in': false };
 const shop = (show = BOTH, hidden = defaultHidden(SHOP)) => toFlow(clusterGraph(SHOP), { hidden, show });
 
 describe('toFlow', () => {
@@ -113,7 +118,7 @@ describe('toFlow', () => {
   });
 
   it('with Istio off, keeps only the NetworkPolicy edges', () => {
-    expect(shop({ networkpolicy: true, cilium: true, istio: false, observed: false }).edges.map((e) => e.kind)).toStrictEqual(Array(6).fill('networkpolicy'));
+    expect(shop({ networkpolicy: true, cilium: true, istio: false, observed: false, 'ways-in': false }).edges.map((e) => e.kind)).toStrictEqual(Array(6).fill('networkpolicy'));
   });
 
   it('leaves out a hidden namespace, its workloads and their edges, and the Internet when no edge reaches it', () => {
@@ -375,7 +380,7 @@ describe('the restricted state on the map', () => {
   it.each<[string, Pick<FlowOptions, 'hidden' | 'show'>]>([
     ['payments, where cart calls api, hidden', { hidden: new Set([...defaultHidden(SHOP), 'payments']), show: BOTH }],
     ["the NetworkPolicies' lines switched off", { hidden: defaultHidden(SHOP), show: { ...BOTH, networkpolicy: false } }],
-    ['every namespace but shop hidden and every kind of line switched off', { hidden: new Set(['ingress', 'payments', 'kube-system']), show: { networkpolicy: false, cilium: false, istio: false, observed: false } }],
+    ['every namespace but shop hidden and every kind of line switched off', { hidden: new Set(['ingress', 'payments', 'kube-system']), show: { networkpolicy: false, cilium: false, istio: false, observed: false, 'ways-in': false } }],
   ])('keeps cart restricted both ways with %s', (_name, o) => {
     expect(cartBoxOf(SHOP, o)).toStrictEqual(RESTRICTED);
   });
@@ -418,7 +423,7 @@ describe('observed lines', () => {
   /** The map of the observed fixture with the model of these records, its policy edges drawn and its observed lines as `observed` says. */
   const observedFlow = (records: readonly unknown[], observed = true, r: ClusterResources = trafficResources()) => {
     const g = clusterGraph(r), hidden = defaultHidden(r);
-    return toFlow(g, { hidden, show: { networkpolicy: true, cilium: true, istio: true, observed } }, observedModel(r, g, dataOf(records), hidden));
+    return toFlow(g, { hidden, show: { networkpolicy: true, cilium: true, istio: true, observed, 'ways-in': false } }, observedModel(r, g, dataOf(records), hidden));
   };
   /** The observed edges by the fields the map reads off them; the id is the edge's place in the list. */
   const observedEdges = (f: Flow) => f.edges.filter((e) => e.kind === 'observed').map(({ kind, source, target, label, mark, ariaLabel }) => ({ kind, source, target, label, mark, ariaLabel }));
@@ -528,30 +533,162 @@ describe('observed lines', () => {
   });
 });
 
+// The Internet's box draws one line to each workload a way in from outside reaches, labelled with its first host and
+// path or its first address. The ways are those the exposure journey's example objects give web.
+describe("the Internet's lines to what a way in reaches", () => {
+  /** What the map shows when the address names no kind: the ways in among them. */
+  const AT_START = { networkpolicy: true, cilium: true, istio: true, observed: false, 'ways-in': true };
+  /** A cluster whose only workload is web, in the namespace exposure, which no policy selects: the map draws no policy line. */
+  const WEB_ONLY = exposureResources({ namespaces: [namespaceOf('exposure')], pods: [workloadPod('exposure', 'web')] });
+  const WEB_WAYS = waysIn([STOREFRONT_ROUTE, STOREFRONT_WAITING, WEB_EXTERNAL]);
+  const flowOf = (o: Partial<FlowOptions> = {}, r: ClusterResources = WEB_ONLY) => toFlow(clusterGraph(r), { hidden: new Set(), show: AT_START, waysIn: WEB_WAYS, ...o });
+
+  // No policy line reaches the Internet and the map is not asked for its box (`outside`), so the way-in line alone
+  // draws it. The Ingress has no address yet, so its line is not on the label or in the list.
+  it('draws a line from the Internet to web, with its first sure address, the sure lines and those it cannot tell', () => {
+    const f = flowOf();
+    expect([f.nodes.slice(-1), f.edges]).toStrictEqual([
+      [INTERNET],
+      [
+        {
+          id: 'edge-0',
+          source: 'outside',
+          target: WEB,
+          kind: 'ways-in',
+          label: '203.0.113.10, public address',
+          ariaLabel: 'From Internet to web, ways in from outside: 203.0.113.10, public address; cannot tell: shop.example.com, paths matching a regular expression',
+          title: 'exposure / web from outside: 203.0.113.10, public address; cannot tell: shop.example.com, paths matching a regular expression',
+        },
+      ],
+    ]);
+  });
+
+  it.each<[string, Partial<FlowOptions>]>([
+    ['the ways in switched off in Lines', { show: { ...AT_START, 'ways-in': false } }],
+    ["web's namespace hidden", { hidden: new Set(['exposure']) }],
+  ])('draws no way-in line, and no Internet box for it, with %s', (_case, o) => {
+    const f = flowOf(o);
+    expect([f.edges, f.nodes.filter((n) => n.type === 'outside')]).toStrictEqual([[], []]);
+  });
+
+  // With nothing sure to label it by, the label names the first line netatlas cannot tell, and the map draws the line
+  // thin and grey as it draws a policy's line it cannot tell.
+  it('draws the line apart, as one netatlas cannot tell, where no line to the workload is sure', () => {
+    expect(flowOf({ waysIn: waysIn([STOREFRONT_ROUTE]) }).edges).toStrictEqual([
+      {
+        id: 'edge-0',
+        source: 'outside',
+        target: WEB,
+        kind: 'ways-in',
+        label: 'shop.example.com, paths matching a regular expression: cannot tell',
+        ariaLabel: 'From Internet to web, ways in from outside: cannot tell: shop.example.com, paths matching a regular expression',
+        title: 'exposure / web from outside: cannot tell: shop.example.com, paths matching a regular expression',
+        cannotTell: true,
+      },
+    ]);
+  });
+
+  /** web and client in exposure, where client may call web on TCP 8080 by web-allow: the map's one policy line. */
+  const WITH_CLIENT = withPolicies(
+    { ...WEB_ONLY, pods: [...WEB_ONLY.pods, workloadPod('exposure', 'client')] },
+    networkPolicy('exposure', 'web-allow', { podSelector: app('web'), policyTypes: ['Ingress'], ingress: [{ from: [{ podSelector: app('client') }], ports: [{ protocol: 'TCP', port: 8080 }] }] }),
+  );
+
+  it('puts the way-in lines after the policy lines, so no policy line changes its id', () => {
+    expect(flowOf({ waysIn: waysIn([WEB_EXTERNAL]) }, WITH_CLIENT).edges.map((e) => [e.id, e.kind])).toStrictEqual([
+      ['edge-0', 'networkpolicy'],
+      ['edge-1', 'ways-in'],
+    ]);
+  });
+
+  // web's way is given before client's on purpose: the way-in lines follow the workloads' ids, not the ways' order.
+  it("draws the way-in lines of several workloads in the order of the workloads' ids, after the policy lines", () => {
+    const clientBalancer = wayIn(
+      { kind: 'load-balancer', id: 'load-balancer/exposure/client', namespace: 'exposure', object: 'Service exposure / client' },
+      { address: ['10.0.0.8, private address'], ports: ['TCP 8080'], from: ['any address'], behind: [behindOf('exposure/Deployment/client')] },
+    );
+    expect(flowOf({ waysIn: waysIn([WEB_EXTERNAL, clientBalancer]) }, WITH_CLIENT).edges.map((e) => [e.id, e.kind, e.source, e.target])).toStrictEqual([
+      ['edge-0', 'networkpolicy', 'exposure/Deployment/client', WEB],
+      ['edge-1', 'ways-in', 'outside', 'exposure/Deployment/client'],
+      ['edge-2', 'ways-in', 'outside', WEB],
+    ]);
+  });
+
+  // The boxes go by namespace, shop before shop-api, while the ids compare `-` before `/`, so shop-api's id comes
+  // first: the two orders differ, and the lines follow the ids.
+  it("draws the way-in lines in the order of the workloads' ids where that differs from the order of the boxes", () => {
+    const r = exposureResources({ namespaces: [namespaceOf('shop'), namespaceOf('shop-api')], pods: [workloadPod('shop', 'web'), workloadPod('shop-api', 'api')] });
+    const balancer = (namespace: string, name: string) =>
+      wayIn(
+        { kind: 'load-balancer', id: `load-balancer/${namespace}/${name}`, namespace, object: `Service ${namespace} / ${name}` },
+        { address: ['10.0.0.8, private address'], ports: ['TCP 8080'], from: ['any address'], behind: [behindOf(`${namespace}/Deployment/${name}`)] },
+      );
+    const f = flowOf({ waysIn: waysIn([balancer('shop', 'web'), balancer('shop-api', 'api')]) }, r);
+    expect([f.nodes.filter((n) => n.type === 'workload').map((n) => n.id), f.edges.map((e) => [e.id, e.target])]).toStrictEqual([
+      ['shop/Deployment/web', 'shop-api/Deployment/api'],
+      [
+        ['edge-0', 'shop-api/Deployment/api'],
+        ['edge-1', 'shop/Deployment/web'],
+      ],
+    ]);
+  });
+
+  // server is reached from outside by a load balancer. The map has five lines without it, the last ones those Kubescape
+  // saw, and they keep the ids they have without it.
+  it('puts the way-in lines after the lines Kubescape saw, so none of those changes its id', () => {
+    const r = trafficResources(), g = clusterGraph(r), hidden = defaultHidden(r);
+    const model = observedModel(r, g, dataOf(TRAFFIC_RECORDS), hidden);
+    const server = wayIn(
+      { kind: 'load-balancer', id: 'load-balancer/traffic/server', namespace: 'traffic', object: 'Service traffic / server' },
+      { address: ['10.0.0.7, private address'], behind: [behindOf('traffic/Deployment/server')] },
+    );
+    const flow = (ways?: ReturnType<typeof waysIn>) => toFlow(g, { hidden, show: { ...AT_START, observed: true }, ...(ways ? { waysIn: ways } : {}) }, model).edges;
+    const without = flow(), withWay = flow(waysIn([server]));
+    expect([withWay.slice(0, -1), withWay.slice(-1).map((e) => [e.id, e.kind, e.target])]).toStrictEqual([without, [['edge-5', 'ways-in', 'traffic/Deployment/server']]]);
+  });
+
+  it("gives the legend's words for the solid line, the grey line and a way whose address is not there yet", () => {
+    expect([WAY_IN_LEGEND, WAY_IN_CANNOT_TELL_LEGEND, WAY_IN_NO_ADDRESS_LEGEND]).toStrictEqual([
+      'a way in from outside the cluster leads to it, labelled with where it is first reached (its host and path, or its address) and how many more. Whether the Internet reaches that address depends on the network around the cluster, which netatlas does not see',
+      'a way in from outside may lead to it, and netatlas cannot tell; its Ways in tab says why. The line is thin and grey',
+      'A way in whose address is not there yet draws no line; the panel of the workload behind it lists it.',
+    ]);
+  });
+});
+
 describe('mapState', () => {
   const all = ['ingress', 'kube-system', 'payments', 'shop'];
-  /** The lines drawn when the address names none: every kind of policy, Cilium's included, and not what Kubescape saw. */
-  const AT_START = { networkpolicy: true, cilium: true, istio: true, observed: false };
+  /**
+   * The lines drawn when the address names none: every kind of policy, Cilium's included, and the ways in from outside,
+   * and not what Kubescape saw.
+   */
+  const AT_START = { networkpolicy: true, cilium: true, istio: true, observed: false, 'ways-in': true };
   const state = (params: Record<string, string | string[] | undefined>) => {
     const s = mapState(params, all, new Set(['kube-system', 'istio-system']));
     return { hidden: [...s.hidden], show: s.show, selected: s.selected, query: s.query };
   };
 
   it.each<[string, Record<string, string | string[] | undefined>, ReturnType<typeof state>]>([
-    // What Kubescape saw is drawn only when show names it; every kind of policy, Cilium's too, is drawn by default.
+    // What Kubescape saw is drawn only when show names it; every kind of policy, Cilium's too, and the ways in are drawn by default.
     [
-      'no parameters: every namespace but the default hidden ones, every kind of policy, no observed lines',
+      'no parameters: every namespace but the default hidden ones, every kind of policy, the ways in, no observed lines',
       {},
       { hidden: ['kube-system'], show: AT_START, selected: undefined, query: '' },
     ],
     ['the namespaces named in ns', { ns: 'shop,kube-system' }, { hidden: ['ingress', 'payments'], show: AT_START, selected: undefined, query: '' }],
     ['an empty ns, which hides every namespace', { ns: '' }, { hidden: all, show: AT_START, selected: undefined, query: '' }],
-    ['show with one kind', { show: 'networkpolicy' }, { hidden: ['kube-system'], show: { networkpolicy: true, cilium: false, istio: false, observed: false }, selected: undefined, query: '' }],
-    // An address saved before Cilium's lines existed names no cilium, so on a cluster that runs Cilium its lines stay off.
+    ['show with one kind', { show: 'networkpolicy' }, { hidden: ['kube-system'], show: { networkpolicy: true, cilium: false, istio: false, observed: false, 'ways-in': false }, selected: undefined, query: '' }],
+    [
+      'show with the ways in alone',
+      { show: 'ways-in' },
+      { hidden: ['kube-system'], show: { networkpolicy: false, cilium: false, istio: false, observed: false, 'ways-in': true }, selected: undefined, query: '' },
+    ],
+    // An address saved before Cilium's lines existed names no cilium, so on a cluster that runs Cilium its lines stay off;
+    // one saved before the ways in were drawn names no ways-in, so those stay off too.
     [
       'show with both kinds and what Kubescape saw',
       { show: 'networkpolicy,istio,observed' },
-      { hidden: ['kube-system'], show: { networkpolicy: true, cilium: false, istio: true, observed: true }, selected: undefined, query: '' },
+      { hidden: ['kube-system'], show: { networkpolicy: true, cilium: false, istio: true, observed: true, 'ways-in': false }, selected: undefined, query: '' },
     ],
     [
       'the chosen workload and the search',
@@ -707,7 +844,7 @@ describe("Cilium's lines and marks on the map", () => {
 
   it("draws no Cilium line while Cilium's lines are off, and keeps the NetworkPolicy line of the same call", () => {
     const kinds = (show: FlowOptions['show']) => edgesOf(flowOf(cartIn, show), frontend, cart).map((e) => [e.kind, e.label]);
-    expect([kinds({ networkpolicy: true, cilium: false, istio: false, observed: false }), kinds({ networkpolicy: true, cilium: true, istio: false, observed: false })]).toStrictEqual([
+    expect([kinds({ networkpolicy: true, cilium: false, istio: false, observed: false, 'ways-in': false }), kinds({ networkpolicy: true, cilium: true, istio: false, observed: false, 'ways-in': false })]).toStrictEqual([
       [['networkpolicy', 'TCP 8080']],
       [
         ['cilium', 'TCP 8080'],

@@ -29,7 +29,17 @@ export type WatchedKind =
   | 'gatewayclasses'
   | 'endpointslices'
   | 'ciliumnetworkpolicies'
-  | 'ciliumclusterwidenetworkpolicies';
+  | 'ciliumclusterwidenetworkpolicies'
+  | 'ingresses'
+  | 'ingressclasses'
+  | 'httproutes'
+  | 'grpcroutes'
+  | 'tlsroutes'
+  | 'tcproutes'
+  | 'udproutes'
+  /** Istio's Gateways (networking.istio.io), named apart from the Gateway API's, whose resource name is the same. */
+  | 'istiogateways'
+  | 'virtualservices';
 
 export interface PolicyRef {
   readonly kind: 'NetworkPolicy' | 'AuthorizationPolicy' | 'CiliumNetworkPolicy' | 'CiliumClusterwideNetworkPolicy';
@@ -47,6 +57,10 @@ export interface ContainerPort {
   readonly name?: string;
   readonly port: number;
   readonly protocol: Protocol;
+  /** The port of its node that forwards to it: a way into the pod from outside the cluster. */
+  readonly hostPort?: number;
+  /** The node's address `hostPort` is bound to; absent, every address of the node. */
+  readonly hostIP?: string;
 }
 
 export interface PodInfo {
@@ -78,6 +92,11 @@ export interface PodInfo {
    * as a second source of the mesh config (pilot/pkg/features/pilot.go:219-220, bootstrap/mesh.go:112-114).
    */
   readonly sharedMeshConfig?: string;
+  /**
+   * `PILOT_SCOPE_GATEWAY_TO_NAMESPACE` in one of its containers' env, its value as written; `''` when set through
+   * valueFrom, whose value netatlas cannot read. It changes which Istio Gateways a gateway pod takes.
+   */
+  readonly scopeGatewayToNamespace?: string;
 }
 
 export interface ObjectMeta {
@@ -395,6 +414,7 @@ export type MeshSettings =
       readonly outbound: OutboundSetting | 'unset' | 'no-mode' | { readonly other: string };
       readonly serviceEntryVisibility?: ServiceEntryVisibility;
       readonly defaultServiceExportTo?: readonly string[];
+      readonly defaultVirtualServiceExportTo?: readonly string[];
     }
   | { readonly state: 'missing' | 'forbidden' | 'not-installed' | 'unparsable' };
 
@@ -431,7 +451,22 @@ export type CiliumSettings =
     }
   | { readonly state: 'not-installed' | 'forbidden' | 'missing' | 'unparsable' | 'overridden' };
 
-/** A Service as far as waypoints read it: the waypoint its labels may name, and the pods it selects. */
+export type ServiceType = 'ClusterIP' | 'NodePort' | 'LoadBalancer' | 'ExternalName';
+
+/** A port of a Service: `nodePort` only where its type opens one on every node. */
+export interface ServicePortInfo {
+  readonly name?: string;
+  readonly protocol: Protocol;
+  readonly port: number;
+  /** The pods' port, a number or a container port's name; absent, the same as `port`. */
+  readonly targetPort?: number | string;
+  readonly nodePort?: number;
+}
+
+/**
+ * A Service as far as waypoints and the ways into the cluster read it: the waypoint its labels may name, the pods it
+ * selects, and how it may be reached from outside the cluster.
+ */
 export interface ServiceInfo {
   readonly namespace: string;
   readonly name: string;
@@ -445,12 +480,26 @@ export interface ServiceInfo {
   readonly headless: boolean;
   /** Type ExternalName, which Istio builds no Service for in ambient mode, so that an EndpointSlice of it sends no call. */
   readonly externalName?: true;
+  /**
+   * The host a Service of type ExternalName is an alias of, its `spec.externalName` as written, letter case and a final
+   * dot included: an alias of another Service of the cluster leads to that Service's workloads.
+   */
+  readonly externalNameHost?: string;
+  readonly type: ServiceType;
+  readonly ports: readonly ServicePortInfo[];
+  readonly externalIPs: readonly string[];
+  /** Each entry of `status.loadBalancer.ingress`: its ip, else its hostname. */
+  readonly loadBalancerIngress: readonly string[];
+  readonly loadBalancerSourceRanges: readonly string[];
+  readonly externalTrafficPolicy: 'Cluster' | 'Local';
+  /** The annotation `networking.istio.io/exportTo`, split at commas and trimmed; absent when the Service carries none. */
+  readonly exportTo?: readonly string[];
 }
 
 /**
  * An EndpointSlice of discovery.k8s.io/v1 as far as the ways in to a pod read it: the Service it belongs to, and the pods
- * and addresses its endpoints send that Service's calls to, in any namespace. It reaches the browser, so nothing else of
- * it is kept: no UID of the pod an endpoint names, no ports, hostname, node or zone.
+ * and addresses its endpoints send that Service's calls to, in any namespace, and whether each pod is ready. It reaches
+ * the browser, so nothing else of it is kept: no UID of the pod an endpoint names, no ports, hostname, node or zone.
  */
 export interface EndpointSliceInfo {
   readonly namespace: string;
@@ -461,15 +510,17 @@ export interface EndpointSliceInfo {
   readonly addressType: string;
   /**
    * For each endpoint whose targetRef is a Pod, that pod, in the slice's own namespace when the targetRef names none,
-   * whatever the endpoint's conditions, with the endpoint's addresses, which another pod may have.
+   * whatever the endpoint's conditions, with the endpoint's addresses, which another pod may have, and its condition
+   * `ready`: proxies and load balancers leave a pod that is not ready out of the Service's endpoints.
    */
-  readonly pods: readonly { readonly namespace: string; readonly name: string; readonly addresses: readonly string[] }[];
+  readonly pods: readonly { readonly namespace: string; readonly name: string; readonly addresses: readonly string[]; readonly ready: boolean }[];
   /** The addresses, in order, of each endpoint with no Pod targetRef, whatever its conditions. */
   readonly addresses: readonly string[];
 }
 
-/** A Gateway listener as Istio reads it to tell which namespaces may use a waypoint. */
+/** A Gateway listener as Istio reads it to tell which namespaces may use a waypoint, and a route which listener takes it. */
 export interface GatewayListener {
+  readonly name: string;
   readonly port: number;
   readonly protocol: string;
   /** `allowedRoutes.namespaces.from`. */
@@ -479,6 +530,10 @@ export interface GatewayListener {
    * namespace: Istio reads a missing selector as one that matches nothing (apimachinery LabelSelectorAsSelector).
    */
   readonly selector?: LabelSelector;
+  /** The host it takes requests for; absent, every host. */
+  readonly hostname?: string;
+  /** `allowedRoutes.kinds[].kind` of the Gateway API's group; absent, the kinds its protocol allows. */
+  readonly kinds?: readonly string[];
 }
 
 /** A Gateway of gateway.networking.k8s.io/v1; a waypoint is one of them. */
@@ -488,8 +543,8 @@ export interface GatewayInfo {
   readonly labels: Labels;
   readonly className: string;
   readonly listeners: readonly GatewayListener[];
-  /** Whether its status has an address: a waypoint with none takes no calls, and ztunnel sends them straight on. */
-  readonly addressed: boolean;
+  /** The values of `status.addresses`: a waypoint with none takes no calls, and ztunnel sends them straight on. */
+  readonly addresses: readonly string[];
   /** The value of `ambient.istio.io/waypoint-inbound-binding`, present only when the Gateway carries it. */
   readonly inboundBinding?: string;
 }
@@ -501,6 +556,190 @@ export interface GatewayClassInfo {
   readonly labels: Labels;
   /** The value of `ambient.istio.io/waypoint-inbound-binding`, present only when the GatewayClass carries it. */
   readonly inboundBinding?: string;
+}
+
+/** Where an Ingress sends a request: a Service on a port (a number or a name), or another object, as `<Kind> <name>`. */
+export type IngressBackendInfo = { readonly service: string; readonly port?: number | string } | { readonly resource: string };
+
+export interface IngressPathInfo {
+  readonly path: string;
+  readonly pathType: 'Exact' | 'Prefix' | 'ImplementationSpecific';
+  readonly backend: IngressBackendInfo;
+}
+
+export interface IngressRuleInfo {
+  /** Absent, every host. */
+  readonly host?: string;
+  /** `null` where the rule has no http, which routes nothing. */
+  readonly paths: readonly IngressPathInfo[] | null;
+}
+
+/** An Ingress of networking.k8s.io/v1. */
+export interface IngressInfo {
+  readonly namespace: string;
+  readonly name: string;
+  readonly className?: string;
+  readonly rules: readonly IngressRuleInfo[];
+  readonly defaultBackend?: IngressBackendInfo;
+  readonly tls: boolean;
+  /** Each entry of `status.loadBalancer.ingress`: its ip, else its hostname. */
+  readonly addresses: readonly string[];
+}
+
+/** An IngressClass of networking.k8s.io/v1, which has no namespace. */
+export interface IngressClassInfo {
+  readonly name: string;
+  readonly controller: string;
+  /** The annotation `ingressclass.kubernetes.io/is-default-class` is true: an Ingress that names no class takes it. */
+  readonly isDefault: boolean;
+}
+
+export type RouteKind = 'HTTPRoute' | 'GRPCRoute' | 'TLSRoute' | 'TCPRoute' | 'UDPRoute';
+
+/** A route's parent, with the Gateway API's defaults filled in: the namespace is the route's own where it names none. */
+export interface RouteParentRef {
+  readonly group: string;
+  readonly kind: string;
+  readonly namespace: string;
+  readonly name: string;
+  readonly sectionName?: string;
+  readonly port?: number;
+}
+
+/** A route's backend, with the defaults filled in: the core group, kind Service, the route's namespace and weight 1. */
+export interface RouteBackendRef {
+  readonly group: string;
+  readonly kind: string;
+  readonly namespace: string;
+  readonly name: string;
+  readonly port?: number;
+  readonly weight: number;
+}
+
+/**
+ * A value a request must match is kept only as its digest (`digestOf` in the reader): the rules need only whether two
+ * values are equal, and a header's value can be a shared key, which must reach neither a page nor the browser.
+ */
+export interface RouteMatch {
+  /** A prefix or an exact path as written, since the pages show it; a regular expression as its digest. */
+  readonly path?: { readonly type: 'Exact' | 'PathPrefix' | 'RegularExpression'; readonly value: string };
+  /** The service and method as written for an exact match; for a match of type RegularExpression, the digest of each. */
+  readonly grpc?: { readonly type: 'Exact' | 'RegularExpression'; readonly service?: string; readonly method?: string };
+  readonly method?: string;
+  /** Each as `<type> <name> <digest of the value>`. */
+  readonly headers: readonly string[];
+  /** Each as `<type> <name> <digest of the value>`. */
+  readonly queryParams: readonly string[];
+}
+
+export interface RouteRule {
+  readonly matches: readonly RouteMatch[];
+  readonly backendRefs: readonly RouteBackendRef[];
+  /** A filter of the rule answers with a redirect, so its requests reach no backend. */
+  readonly redirect: boolean;
+  /**
+   * The backend of each RequestMirror filter, with the same defaults as `backendRefs`: it gets a copy of each request,
+   * so its workloads are reached from outside too. Absent where the rule mirrors nothing.
+   */
+  readonly mirrors?: readonly RouteBackendRef[];
+}
+
+export interface RouteCondition {
+  readonly status: string;
+  readonly reason: string;
+}
+
+/** What a controller wrote in the route's status for one of its parents. */
+export interface RouteParentStatus {
+  readonly parentRef: RouteParentRef;
+  readonly accepted?: RouteCondition;
+  readonly resolvedRefs?: RouteCondition;
+}
+
+/** A route of the Gateway API, of any of its five kinds. */
+export interface RouteInfo {
+  readonly kind: RouteKind;
+  readonly namespace: string;
+  readonly name: string;
+  /** Its creation time: the Gateway API gives the older of two routes that match alike the request. */
+  readonly createdAt: string;
+  readonly parentRefs: readonly RouteParentRef[];
+  readonly hostnames: readonly string[];
+  readonly rules: readonly RouteRule[];
+  readonly parents: readonly RouteParentStatus[];
+  /** It asks for the cluster's default Gateways rather than naming its parents. */
+  readonly defaultGateways: boolean;
+}
+
+/** A server of an Istio Gateway. */
+export interface IstioServer {
+  readonly port: number;
+  readonly protocol: string;
+  /** Each as written, `<namespace>/<host>` or a bare host. */
+  readonly hosts: readonly string[];
+  readonly bind?: string;
+  readonly tlsMode?: string;
+  readonly httpsRedirect: boolean;
+}
+
+/** A Gateway of networking.istio.io/v1, which configures the gateway pods its selector picks. */
+export interface IstioGatewayInfo {
+  readonly namespace: string;
+  readonly name: string;
+  readonly selector?: Labels;
+  readonly servers: readonly IstioServer[];
+}
+
+export interface VsDestination {
+  readonly host: string;
+  readonly subset?: string;
+  readonly port?: number;
+  readonly weight?: number;
+}
+
+/**
+ * A value a request must match is kept only as its digest (`digestOf` in the reader): the rules need only whether two
+ * values are equal, and a header's value can be a shared key, which must reach neither a page nor the browser.
+ */
+export interface VsMatch {
+  /** An exact path or a prefix as written, since the pages show it; a regular expression (`regex`) as its digest. */
+  readonly uri?: { readonly kind: 'exact' | 'prefix' | 'regex'; readonly value: string };
+  readonly port?: number;
+  readonly gateways: readonly string[];
+  readonly sniHosts: readonly string[];
+  /**
+   * The other conditions the match sets, which narrow its requests but not where they go, each as its name, a space and
+   * the digest of what it asks (its JSON with the keys sorted at every level), so that two matches differ exactly where
+   * the conditions do. A page shows the names alone.
+   */
+  readonly others: readonly string[];
+  /** The conditions netatlas does not read, which may narrow its requests in a way it cannot tell. */
+  readonly unread: readonly string[];
+}
+
+export interface VsRoute {
+  readonly matches: readonly VsMatch[];
+  readonly destinations: readonly VsDestination[];
+  readonly action: 'route' | 'redirect' | 'direct-response' | 'delegate';
+  /**
+   * `mirror`, then the destination of each entry of `mirrors`: each gets a copy of the requests, so its workloads are
+   * reached from outside too. Absent where the route mirrors nothing.
+   */
+  readonly mirrors?: readonly VsDestination[];
+  /** The VirtualService a delegate route hands its requests to. */
+  readonly delegate?: { readonly namespace: string; readonly name: string };
+}
+
+/** A VirtualService of networking.istio.io/v1. */
+export interface VirtualServiceInfo {
+  readonly namespace: string;
+  readonly name: string;
+  readonly hosts: readonly string[];
+  readonly gateways: readonly string[];
+  readonly exportTo?: readonly string[];
+  readonly http: readonly VsRoute[];
+  readonly tls: readonly VsRoute[];
+  readonly tcp: readonly VsRoute[];
 }
 
 /**
@@ -533,6 +772,13 @@ export interface ClusterResources {
   /** Both of Cilium's kinds in one list; 'not-installed' when the cluster does not serve them, which differs from having none. */
   readonly ciliumPolicies: readonly CiliumPolicyObject[] | 'not-installed';
   readonly ciliumSettings: CiliumSettings;
+  /** Every cluster serves networking.k8s.io/v1: empty when none exist or readErrors names the kind. */
+  readonly ingresses: readonly IngressInfo[];
+  readonly ingressClasses: readonly IngressClassInfo[];
+  /** Each route kind on its own, since a cluster may serve some of the Gateway API's kinds and not others. */
+  readonly routes: Readonly<Record<RouteKind, readonly RouteInfo[] | NotServed>>;
+  readonly istioGateways: readonly IstioGatewayInfo[] | NotServed;
+  readonly virtualServices: readonly VirtualServiceInfo[] | NotServed;
 }
 
 /** One cluster as the views read it: its status, and the last resources read from it (kept while it is unreachable). */

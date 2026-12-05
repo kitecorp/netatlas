@@ -63,11 +63,12 @@ describe("atlas-b's API server, with access mode installed", () => {
   // atlas-b serves no Gateway API, and kubectl auth can-i asks about a kind the server does not serve with an empty
   // group and the whole typed name as the resource (resourceFor in kubectl's pkg/cmd/auth/cani.go), which no rule
   // names: it would answer no whatever the role grants. A SubjectAccessReview names the group and the resource apart.
-  // HTTPRoutes, which the role does not grant, show that the review can answer false.
+  // ReferenceGrants, a kind of the same group that the role does not grant, show that the review can answer false.
   it.each<[string, string, string, string, (string | number)[]]>([
     ['list', 'gateway.networking.k8s.io', 'gateways', 'netatlas.dev:netatlas', ALLOWED],
     ['list', 'gateway.networking.k8s.io', 'gatewayclasses', 'netatlas.dev:netatlas', ALLOWED],
-    ['list', 'gateway.networking.k8s.io', 'httproutes', 'netatlas.dev:netatlas', REFUSED],
+    ['list', 'gateway.networking.k8s.io', 'httproutes', 'netatlas.dev:netatlas', ALLOWED],
+    ['list', 'gateway.networking.k8s.io', 'referencegrants', 'netatlas.dev:netatlas', REFUSED],
   ])('reviews %s on %s %s for a member of the group %s', (verb, apiGroup, resource, group, expected) => {
     expect(accessReview(verb, apiGroup, resource, group)).toStrictEqual(expected);
   });

@@ -897,7 +897,7 @@ describe('calls into a workload behind a waypoint', () => {
       });
 
       /** edge-gw, a Gateway of class edge, whose enforcement netatlas does not read. */
-      const edgeGateway = gatewayObject('shop', 'edge-gw', { className: 'edge', labels: {}, listeners: [{ port: 80, protocol: 'HTTP', from: 'Same' }] });
+      const edgeGateway = gatewayObject('shop', 'edge-gw', { className: 'edge', labels: {}, listeners: [{ name: 'http', port: 80, protocol: 'HTTP', from: 'Same' }] });
       /** `r` with the class edge beside istiod's waypoint class. */
       const withEdgeClass = (r: ClusterResources): ClusterResources => ({ ...r, gatewayClasses: [ISTIO_WAYPOINT_CLASS, { name: 'edge', controllerName: 'example.net/edge-controller', labels: {} }] });
       const EDGE_REASON = "its waypoint shop / edge-gw is a Gateway of class edge, which Istio's waypoint controller does not run, and netatlas does not read what it enforces";

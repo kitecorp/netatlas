@@ -3,7 +3,7 @@ import { cannotReadLine, count, forbidden, installedPolicyKinds, joinNames, kind
 import { freshness } from './freshness';
 import { findingsCells, findingsReadAt, openAndVulnerable, type FindingsCells } from './findings';
 import { clusterGraph } from './graph';
-import { LINE_KINDS, listedKinds } from './line-kinds';
+import { isPolicyKind, LINE_KINDS, listedKinds } from './line-kinds';
 import { meshEgressSentence } from './mesh-egress';
 import { ciliumAgentUnknown } from './policies';
 import type { ClusterResources, ClusterSnapshot, IstioMode, WatchedKind } from './types';
@@ -185,7 +185,7 @@ export function policyCountText(c: PolicyCount, style: 'cell' | 'sentence'): str
  */
 export function policyKindsText(rows: readonly OverviewRow[]): string {
   const kinds = listedKinds(rows.some((r) => r.kind === 'reachable' && r.ciliumServed));
-  return joinNames(LINE_KINDS.filter((k) => k.kind !== 'observed' && kinds.includes(k.kind)).map((k) => k.label));
+  return joinNames(LINE_KINDS.filter((k) => isPolicyKind(k.kind) && kinds.includes(k.kind)).map((k) => k.label));
 }
 
 /** The note under a total card, which names the clusters it leaves out. */

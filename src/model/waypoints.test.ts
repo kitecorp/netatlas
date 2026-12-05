@@ -98,7 +98,7 @@ describe('the waypoint of a Service', () => {
     // ztunnel sends calls straight on when the named waypoint does not exist.
     ['the Service names a waypoint that does not exist', recommenderLabelled({ 'istio.io/use-waypoint': 'missing' }), 'shop', 'recommender', NONE],
     // Nor when the waypoint has no address.
-    ['the waypoint has no address', waypointWith({ addressed: false }), 'shop', 'recommender', NONE],
+    ['the waypoint has no address', waypointWith({ addresses: [] }), 'shop', 'recommender', NONE],
     // A waypoint for workloads only takes no calls to a Service.
     ['the waypoint handles workload traffic only', waypointWith({ labels: { 'istio.io/waypoint-for': 'workload' } }), 'shop', 'recommender', NONE],
     // The waypoint's own Service, which Istio labels as managed by the mesh controller, uses no waypoint.
@@ -126,6 +126,7 @@ describe('a waypoint of another namespace', () => {
       service('payments', 'postgres', { app: 'postgres' }, { 'istio.io/use-waypoint': 'waypoint', 'istio.io/use-waypoint-namespace': 'shop' }),
     );
   const hbone = (from: GatewayListener['from'], namespace?: string): GatewayListener => ({
+    name: 'mesh',
     port: 15008,
     protocol: 'HBONE',
     from,
@@ -209,7 +210,7 @@ describe('a workload that names a Gateway of another class', () => {
   /** Istio's own class for ingress gateways: Istio runs it, but not its waypoint controller. */
   const ISTIO_INGRESS_CLASS: GatewayClassInfo = { name: 'istio', controllerName: 'istio.io/gateway-controller', labels: {} };
   /** shop/edge-gw, of that class, with a listener for HTTP and no waypoint label; changed by `options`. */
-  const edgeGateway = (options: GatewayOptions = {}) => gateway('shop', 'edge-gw', { className: 'edge', labels: {}, listeners: [{ port: 80, protocol: 'HTTP', from: 'Same' }], ...options });
+  const edgeGateway = (options: GatewayOptions = {}) => gateway('shop', 'edge-gw', { className: 'edge', labels: {}, listeners: [{ name: 'http', port: 80, protocol: 'HTTP', from: 'Same' }], ...options });
   /** `r` with shop/edge-gw and both classes. */
   const withEdge = (r: ClusterResources, options: GatewayOptions = {}): ClusterResources => ({ ...withGateways(r, edgeGateway(options)), gatewayClasses: [ISTIO_WAYPOINT_CLASS, EDGE_CLASS] });
   /** WAYPOINT_SHOP with shop's namespace naming edge-gw instead of its waypoint. */
@@ -227,7 +228,7 @@ describe('a workload that names a Gateway of another class', () => {
     ['its namespace names it', withEdge(shopNaming('edge-gw')), notRun('edge')],
     // The class is not among those netatlas read, so nothing says istiod runs it.
     ['its Service names it, and netatlas finds no such class', withGateways(recommenderLabelled({ 'istio.io/use-waypoint': 'edge-gw' }), edgeGateway({ className: 'gone' })), notRun('gone')],
-    ['its Service names it, and the Gateway has no address', withEdge(recommenderLabelled({ 'istio.io/use-waypoint': 'edge-gw' }), { addressed: false }), NONE],
+    ['its Service names it, and the Gateway has no address', withEdge(recommenderLabelled({ 'istio.io/use-waypoint': 'edge-gw' }), { addresses: [] }), NONE],
     [
       "its Service names it, and it is of Istio's class for ingress gateways",
       { ...withGateways(recommenderLabelled({ 'istio.io/use-waypoint': 'edge-gw' }), edgeGateway({ className: 'istio' })), gatewayClasses: [ISTIO_WAYPOINT_CLASS, ISTIO_INGRESS_CLASS] },
@@ -254,7 +255,7 @@ describe('a workload that names a Gateway of another class', () => {
   // so no label can name a Gateway that takes them. AMBIENT_SHOP holds no other Gateway.
   it.each<[string, GatewayOptions, Binding]>([
     ['the Gateway has an address', {}, { kind: 'not-known', reason: "netatlas's role may not read Services" }],
-    ['the Gateway has no address', { addressed: false }, NONE],
+    ['the Gateway has no address', { addresses: [] }, NONE],
   ])("the Service's binding while the role may not read Services, and the cluster's one Gateway is of another class: %s", (_name, options, expected) => {
     const r: ClusterResources = { ...withEdge(AMBIENT_SHOP, options), services: [], readErrors: [{ kind: 'services', reason: 'forbidden' }] };
     expect(serviceBinding(r, 'shop', 'recommender')).toStrictEqual(expected);
@@ -480,7 +481,7 @@ describe('the ways in to one pod of a workload, by the Services that reach it', 
   it("an endpoint that names a pod of cart at one pod's address leaves that pod's ways untold, with the reason of an address with no pod named", () => {
     const r = withEndpointSlices(withPodIps(twoSlots(WAYPOINT_FOR_ALL, legacyOf('shop', noWaypoint)), SLOT_A, ['10.244.1.7']), {
       ...endpointSlice('shop', 'legacy-1', 'legacy', [['shop', 'cart-6d5f7c9b8-4xkqz']]),
-      pods: [{ namespace: 'shop', name: 'cart-6d5f7c9b8-4xkqz', addresses: ['10.244.1.7'] }],
+      pods: [{ namespace: 'shop', name: 'cart-6d5f7c9b8-4xkqz', addresses: ['10.244.1.7'], ready: true }],
     });
 
     expect({ untold: untoldInto(r), notKnown: workloadWays(r, RECOMMENDER).notKnown }).toStrictEqual({
@@ -670,7 +671,7 @@ describe('the ways in to one pod of a workload, by the Services that reach it', 
     const r: ClusterResources = withEndpointSlices(
       withServices(
         {
-          ...withGateways(WAYPOINT_FOR_ALL, gateway('shop', 'waypoint', { labels: { 'istio.io/waypoint-for': 'all' }, listeners: [{ port: 15008, protocol: 'HBONE', from: 'All' }] })),
+          ...withGateways(WAYPOINT_FOR_ALL, gateway('shop', 'waypoint', { labels: { 'istio.io/waypoint-for': 'all' }, listeners: [{ name: 'mesh', port: 15008, protocol: 'HBONE', from: 'All' }] })),
           namespaces: [...WAYPOINT_FOR_ALL.namespaces, { name: 'default', labels: { 'kubernetes.io/metadata.name': 'default', 'istio.io/dataplane-mode': 'ambient' } }],
           pods: [...WAYPOINT_FOR_ALL.pods, ...web],
         },

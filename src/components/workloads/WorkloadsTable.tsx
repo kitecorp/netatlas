@@ -1,7 +1,7 @@
 import { workloadHref, type WorkloadRow, type WorkloadsView } from '@/model/workloads-page';
 
 /** The table's columns; a namespace's row spans them all. */
-const COLUMNS = 7;
+const COLUMNS = 8;
 
 /** A column name, with the line that says how its cells read under it. */
 function Head({ name, line, num = false }: { name: string; line?: string; num?: boolean }) {
@@ -50,6 +50,15 @@ function Row({ cluster, row }: { cluster: string; row: WorkloadRow }) {
       <td>
         <PoliciesCell lines={row.policies} openLine={row.openLine} />
       </td>
+      <td className="ways-in-cell">
+        {row.waysIn}
+        {/* Under the count, where a way in first reaches the workload and how many lines netatlas cannot tell about. */}
+        {row.waysInLines.map((line) => (
+          <span key={line} className="cell-note mono">
+            {line}
+          </span>
+        ))}
+      </td>
       <FiguresCell text={row.vulnerabilities} severe={row.severe.vulnerabilities} />
       <FiguresCell text={row.controls} severe={row.severe.controls} />
       <td>{row.calls}</td>
@@ -78,6 +87,8 @@ export function WorkloadsTable({ cluster, view }: WorkloadsTableProps) {
             {/* Right-aligned over its numbers, which are. */}
             <Head name="Pods" num />
             <Head name="Policies" />
+            {/* Left-aligned, unlike Pods: the lines under each count read from where the count starts. */}
+            <Head name="Ways in" />
             <Head name="Vulnerabilities" line="critical · high" />
             <Head name="Failed controls" line="critical · high" />
             <Head name="Calls Kubescape saw" />

@@ -17,10 +17,11 @@ export type WorkloadFlowNode = Node<WorkloadNodeData, 'workload' | 'outside'>;
  * NetworkPolicy's, since a call both network kinds allow is the pair a Cilium cluster draws most; beside
  * Istio's, 22 px away, the label placement keeps the two labels apart. The traffic view draws one edge per
  * pair, so its handle is the middle; a call Kubescape saw, which only the Policy map draws, takes the middle
- * there too, between the kinds of policy.
+ * there too, between the kinds of policy. A line from the Internet to what a way in reaches takes the mirror of
+ * Cilium's, 22 px in from the left edge, so it never lies on a policy's line or a line Kubescape saw to the Internet.
  */
-export const HANDLE_OFFSET: Readonly<Record<FlowEdge['kind'], number>> = { networkpolicy: -44, cilium: 66, istio: 44, traffic: 0, observed: 0 };
-export const EDGE_KINDS: readonly FlowEdge['kind'][] = ['networkpolicy', 'cilium', 'istio', 'traffic', 'observed'];
+export const HANDLE_OFFSET: Readonly<Record<FlowEdge['kind'], number>> = { networkpolicy: -44, cilium: 66, istio: 44, traffic: 0, observed: 0, 'ways-in': -66 };
+export const EDGE_KINDS: readonly FlowEdge['kind'][] = ['networkpolicy', 'cilium', 'istio', 'traffic', 'observed', 'ways-in'];
 
 /** The handles along one edge of a box: where its lines arrive (`target`, the top) or leave (`source`, the bottom). */
 export function BoxHandles({ type }: { readonly type: 'target' | 'source' }) {

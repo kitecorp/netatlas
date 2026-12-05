@@ -3,6 +3,7 @@
 import Form from 'next/form';
 import { ChoicePicker } from '@/components/frame/ChoicePicker';
 import { Check, Choice, sendOnChoice } from '@/components/frame/FilterChecks';
+import { NamespaceChoices } from '@/components/frame/NamespaceChoices';
 import type { FindingsFilter } from '@/model/findings';
 
 const SEVERITY_CHOICES = [
@@ -35,18 +36,10 @@ export interface FindingsFiltersProps {
  */
 export function FindingsFilters({ action, filter, namespaces }: FindingsFiltersProps) {
   const other = filter.tab === 'other';
-  const chosen = filter.namespaces ?? [];
   return (
     <Form action={action} className="findings-filters" onChange={sendOnChoice} scroll={false}>
       {other ? <input type="hidden" name="tab" value="other" /> : null}
-      <ChoicePicker summary={chosen.length ? `Namespaces: ${chosen.join(', ')}` : 'Namespaces'} legend="Namespaces" legendHidden>
-        {namespaces.map((n) => (
-          <label key={n} className="picker-check">
-            <Check type="checkbox" name="ns" value={n} checked={chosen.includes(n)} />
-            <span className="mono">{n}</span>
-          </label>
-        ))}
-      </ChoicePicker>
+      <NamespaceChoices chosen={filter.namespaces} namespaces={namespaces} />
       <ChoicePicker summary={`Lowest severity: ${filter.severity ?? 'any'}`} legend="Lowest severity" legendHidden>
         {SEVERITY_CHOICES.map((c) => (
           <Choice key={c.value} name="severity" value={c.value} label={c.label} chosen={(filter.severity ?? '') === c.value} />

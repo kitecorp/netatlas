@@ -5,8 +5,10 @@
  * script on the repository's Chart.yaml. Written once here, so the next release changes one list.
  */
 export const CHANGES = [
-  'Workloads is a page of its own, next to Overview in the menu: every workload of a cluster with its pods, policies, findings and the calls Kubescape saw, with filters',
-  "A workload's page has the tabs Summary, Findings and Behaviour, and its findings moved to the Findings tab; the old address leads there",
-  'Behaviour lists the programs, files, system calls and Linux capabilities Kubescape saw each container use while it learned it',
-  "Findings has a Loaded column and the filter Only in loaded packages, and an image's list can show only its loaded packages",
+  'Exposure is a page of its own under Network: each way into a cluster from outside it, with its address, ports, hosts and paths, who may connect and the workloads behind it',
+  "Ingresses, Gateway API routes and Istio's Gateways with their VirtualServices are followed to the workloads they lead to, and a route netatlas cannot follow says why",
+  "Workloads has a Ways in column that shows the count and where each workload is first reached, with how many more, and the filter Exposed only, and a workload's page has a Ways in tab with one line for each host and path that leads to it and what it goes through",
+  "A workload's panel on the Policy map starts with its ways in from outside, and the map draws a line from the Internet to each workload a way in reaches, labelled with its first host and path, or its first address, and how many more; Ways in in the Lines dropdown turns them off",
+  "On a phone the menu is a bar with netatlas's mark, the cluster's name and a Menu button, which lists every page by name",
+  "The reader role also reads Ingresses, IngressClasses, the five Gateway API route kinds, and Istio's Gateways and VirtualServices: upgrading the chart grants them, and a cluster added on the page must be set up again",
 ];

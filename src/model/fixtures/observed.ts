@@ -27,6 +27,7 @@ import clientRun1 from './kubescape/containerprofiles.traffic.replicaset-client-
 import late from './kubescape/containerprofiles.traffic.replicaset-late-66dbd65747-app-2a31-0f7a.json';
 import lateOther from './kubescape/containerprofiles.traffic.replicaset-late-775968b9b5-app-c8dc-e0bf.json';
 import server from './kubescape/containerprofiles.traffic.replicaset-server-bd67554f-server-47ee-0c74.json';
+import { ROUTES_NOT_INSTALLED } from './exposure';
 import { withAnnotation, withStatus } from './findings';
 import { app, networkPolicy } from './shop';
 
@@ -254,6 +255,12 @@ export function trafficResources(hashes: Hashes = {}): ClusterResources {
     endpointSlices: [],
     ciliumPolicies: 'not-installed',
     ciliumSettings: { state: 'not-installed' },
+    // It runs Istio's sidecars, so it serves Istio's kinds, and holds none of them.
+    ingresses: [],
+    ingressClasses: [],
+    routes: ROUTES_NOT_INSTALLED,
+    istioGateways: [],
+    virtualServices: [],
   };
 }
 

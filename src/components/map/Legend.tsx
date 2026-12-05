@@ -15,6 +15,9 @@ import {
   RESTRICTED_LEGEND,
   RESTRICTED_VULNERABLE_LEGEND,
   VULNERABLE_LEGEND,
+  WAY_IN_CANNOT_TELL_LEGEND,
+  WAY_IN_LEGEND,
+  WAY_IN_NO_ADDRESS_LEGEND,
 } from '@/model/flow';
 import { CONNECTIONS_PAGE } from '@/model/help-links';
 import { NoteText, ReadAt } from './KubescapeSection';
@@ -146,11 +149,35 @@ function ObservedLegend({ note }: { note: ConnectionsNote }) {
 }
 
 /**
- * What the lines and boxes on the map mean; `observed`, the note on the connections Kubescape saw, only while the map
- * draws them. A cluster that does not serve Cilium's kinds (`ciliumServed` false) never has a Cilium line, so its legend
- * names no Cilium word.
+ * The lines from the Internet to what a way in reaches, while the Lines dropdown draws them: the solid line, the thin
+ * grey one netatlas cannot tell, and why a way with no address yet draws none, which has no line to show.
  */
-export function Legend({ findings, observed, ciliumServed }: { findings: LegendFindings; observed: ConnectionsNote | null; ciliumServed: boolean }) {
+function WaysInLegend() {
+  return (
+    <>
+      <span className="dot-line">
+        <svg aria-hidden="true" width="28" height="8" viewBox="0 0 28 8" className="line-ways-in">
+          <path d="M1 4 L27 4" />
+        </svg>
+        {WAY_IN_LEGEND}
+      </span>
+      <span className="dot-line">
+        <svg aria-hidden="true" width="28" height="8" viewBox="0 0 28 8" className="line-ways-in line-cannot-tell">
+          <path d="M1 4 L27 4" />
+        </svg>
+        {WAY_IN_CANNOT_TELL_LEGEND}
+      </span>
+      <span className="dot-line">{WAY_IN_NO_ADDRESS_LEGEND}</span>
+    </>
+  );
+}
+
+/**
+ * What the lines and boxes on the map mean; `observed`, the note on the connections Kubescape saw, only while the map
+ * draws them, and the lines from the Internet only while `waysIn` says the map draws them. A cluster that does not serve
+ * Cilium's kinds (`ciliumServed` false) never has a Cilium line, so its legend names no Cilium word.
+ */
+export function Legend({ findings, observed, ciliumServed, waysIn }: { findings: LegendFindings; observed: ConnectionsNote | null; ciliumServed: boolean; waysIn: boolean }) {
   return (
     <div className="map-legend">
       <span className="dot-line">
@@ -186,6 +213,7 @@ export function Legend({ findings, observed, ciliumServed }: { findings: LegendF
           </span>
         </>
       ) : null}
+      {waysIn ? <WaysInLegend /> : null}
       <OpenLegend ciliumServed={ciliumServed} />
       {/* Such a workload is open, so its box looks open; its mark says which callers its waypoint leaves out. */}
       <span className="dot-line">

@@ -1,7 +1,7 @@
 import { blockAdmits } from './cidr';
 import { compareText, uniqueRefs, type PodClass } from './classes';
 import { joinNames, workloadText } from './format';
-import { isIstiod } from './istio-proxies';
+import { servesIstiod } from './istio-proxies';
 import type { AddressRule, NetworkEvaluator } from './network';
 import { admits } from './ports';
 import type { ClusterResources, Labels, PolicyRef, Protocol } from './types';
@@ -22,9 +22,6 @@ export const KUBE_DNS_TEXT = 'Kubernetes DNS';
 
 /** The port a sidecar asks istiod for its configuration on. */
 export const ISTIOD_XDS = { port: 15012, protocol: 'TCP' } as const;
-
-/** Whether a pod or class is one of the mesh's istiod: an istiod pod of the Istio root namespace. */
-export const servesIstiod = (c: { readonly namespace: string; readonly labels: Labels }, r: ClusterResources): boolean => c.namespace === r.istioSettings.rootNamespace && isIstiod(c);
 
 interface Need {
   readonly port: number;

@@ -1,6 +1,6 @@
 # What netatlas does not do yet
 
-netatlas 0.10.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It reads and shows the network policies of your clusters, Cilium's as well, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
+netatlas 0.11.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It reads and shows the network policies of your clusters, Cilium's as well, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads and the connections its node agent saw, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
 
 ## Signing in and adding clusters
 
@@ -35,15 +35,24 @@ netatlas 0.10.0 signs people in with a password or through your identity provide
 
 ## Workloads
 
-- A column and a tab for who may call a workload, called Ways in. The list and the page of a workload show what restricts a workload, not who reaches it yet ([Workloads](workloads.md)).
 - A column and a tab for the alerts Kubescape raises about a workload. Kubescape's runtime detection is off by default, and it stores no alert in the cluster (see Runtime alerts under Findings).
 - The account a workload's pods run as, and a tab for what that account may do.
-- The filters Exposed only and With alerts, which need the columns above.
+- The filter With alerts, which needs the column above.
 - Loaded counts for a container Kubescape started watching after it was already running. With Kubescape's default settings it gives none for such a container, and its partial relevancy setting, which would change that, is not set by Kubescape's chart ([Loaded packages](findings.md#loaded-packages)). Such a workload reads `not known`.
 - System calls and Linux capabilities in Behaviour with netatlas's chart. Kubescape records system calls only with its runtime detection or its seccomp profile service on, and capabilities only with its runtime detection on, and netatlas's chart leaves both off, so those two lists stay empty ([What Kubescape records](behaviour.md#what-kubescape-records)).
+- A reason for each unsure line of the Ways in tab. A way's notes say why netatlas cannot tell, and the tab repeats them under each line of the way, so they do not say which host and path a reason is about ([A workload's lines](exposure.md#a-workloads-lines)).
 
 ## Reading more sources
 
+- Nodes, so that the Exposure page can list the address of each node for a node port, a host port and host networking ([Exposure](exposure.md#what-netatlas-does-not-do)). It says `every node's address` instead.
+- ReferenceGrants, which say whether a route may name a Service in another namespace. netatlas follows the Gateway's own status where that settles it, and otherwise says that a ReferenceGrant may be needed.
+- DestinationRules, which define the subsets an Istio route names. A route to a subset reads `cannot tell` which of the Service's pods.
+- ListenerSets, which add listeners to a Gateway of the Gateway API. A route attached through one reads `cannot tell`.
+- What an Ingress controller does with the annotations of an Ingress, such as a rewrite, a redirect or a check on the caller. netatlas reads only the annotations that name or default an Ingress's class.
+- Kubescape's service scan results (`servicesscanresults.kubescape.io`). netatlas does not read them, so the Exposure page says nothing from them about a port.
+- Resolving the host a Service of type ExternalName names outside the cluster, and following an alias of an alias. The Exposure page follows an alias of a Service of the cluster one step and says `cannot tell` for the rest ([Exposure](exposure.md#through-a-service)).
+- Following a request through a second proxy, such as an Istio gateway behind an Ingress or a Gateway API route. The Exposure page says `cannot tell` there ([Exposure](exposure.md#what-reaches-the-gateway-pods-from-outside)).
+- Reading the mesh config of another Istio revision, or the second ConfigMap that istiod's `SHARED_MESH_CONFIG` names, for the Istio ways in. Where they decide, the Exposure page says `cannot tell`.
 - Amazon Managed Prometheus, which signs requests with SigV4.
 - Reading Prometheus through the API server's service proxy, which needs no Prometheus credentials.
 - Telemetry-added labels that would name unregistered TLS and TCP destinations ([What Istio cannot tell](traffic.md#what-istio-cannot-tell)).
@@ -59,6 +68,8 @@ netatlas 0.10.0 signs people in with a password or through your identity provide
 
 - Packing the namespaces of the Traffic map: the Policy map packs the namespaces that no line touches into rows. The Traffic map starts as readable as the Policy map and puts alike workloads in rows ([Rows of alike workloads](traffic.md#rows-of-alike-workloads)), but leaves each namespace where its lines place it.
 - A policy's name on each line of the workload panel ([kitecorp/netatlas#109](https://github.com/kitecorp/netatlas/issues/109)). The panel lists who may call a workload and what it may call, but not which policy allows each line.
+- A line from the Internet for a way that names no workload. Where netatlas cannot follow a route at all, the map draws no line and the Exposure page lists the way with its note ([The Internet's lines](exposure.md#the-internets-lines)).
+- A link from the Internet node's panel to a cluster's Exposure page.
 - The journeys' check of the scale of a map at 1440 by 900. The Traffic journey checks that the map fits its box at 60% or more, and Zoom In on both maps then waits for a scale above the one that was read. The read comes once the namespace checks pass, and those pass whether or not the browser has scaled the map, so it can come before the scaling: a read of 1.0 passes the 60% check, and Zoom In then waits for a scale above 1.0. Read from the code, not run.
 - What still counts as a restriction for the green box ([Restricted workloads on the map](policy-map.md#restricted-workloads-on-the-map)):
   - Every address written as several blocks, for example two halves, or as an IPv4 range in IPv6 form.
@@ -98,7 +109,6 @@ netatlas 0.10.0 signs people in with a password or through your identity provide
 - Evaluating Sidecar `~` hosts, a mesh `serviceEntryVisibility` that sets `applyToSidecars` to anything but `false`, and other Istio revisions. Each reads "depends" today ([What "depends" means](outbound.md#what-depends-means)).
 - A mesh config that istiod gets through `SHARED_MESH_CONFIG` given by `valueFrom` (a ConfigMap or Secret reference) is not read: only a literal value is. netatlas then reads the mesh config as if no second one existed, and does not say `depends`.
 - netatlas reads the ConfigMap `istio` from the root namespace, and istiod reads it from the namespace it runs in. Where the two differ, every workload with a sidecar reads `depends: the ConfigMap istio is missing`, and no setting of netatlas can help.
-- Any pod labelled `app: istiod`, in any namespace, can turn every sidecar's Istio line to "depends", and its `SHARED_MESH_CONFIG` text is shown in that line. The verdict only moves to "depends", never to a false "allowed".
 - On an ambient callee, a CUSTOM AuthorizationPolicy is named as one that may refuse a call, and counts as a policy, though Istio gives ztunnel no CUSTOM policy (`pilot/pkg/serviceregistry/ambient/authorization.go`: "ztunnel does not support the %s action"). On a callee whose only policy is such a CUSTOM policy, a call is marked `allowed` and not `uncovered`.
 - Host headers that differ only in letter case still make separate rows of seen hosts. Only the match to a ServiceEntry host ignores case.
 - With REGISTRY_ONLY, a destination with no host name, and a host on the TCP port of a visible ServiceEntry that has resolution NONE and no addresses, can read "blocked" though Istio passes them.

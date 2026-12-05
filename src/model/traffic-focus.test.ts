@@ -207,7 +207,7 @@ describe('the line above the map while a workload is chosen', () => {
 });
 
 /** The Policy map's lines of every kind, as the Traffic page lays them out. */
-const EVERY_POLICY_KIND = { networkpolicy: true, cilium: true, istio: true, observed: false } as const;
+const EVERY_POLICY_KIND = { networkpolicy: true, cilium: true, istio: true, observed: false, 'ways-in': false } as const;
 
 /**
  * The line above the Traffic map of a fixture's cluster, with `chosen` chosen and the namespaces `hidden` not shown,
