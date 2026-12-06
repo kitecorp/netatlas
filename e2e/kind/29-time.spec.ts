@@ -86,7 +86,8 @@ test("a time longer than Prometheus holds says so, shows no figure, keeps each b
   await settled(page);
   const before = { client: await placeOnMap(page, CLIENT), server: await placeOnMap(page, SERVER) };
 
-  await page.goto('/traffic/atlas-b?time=7d');
+  // Opened as the first read was: `settled` after a bare goto can pass on the server's drawing, before the script runs.
+  await openSettled(page, '/traffic/atlas-b?time=7d', WIDE);
   await expect(page.getByText(NO_FIGURES_FOR_7_DAYS, { exact: true })).toBeVisible({ timeout: FIGURES_WAIT });
   await settled(page);
 

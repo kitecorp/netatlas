@@ -232,7 +232,10 @@
 .picker { position: relative; }
 .picker summary { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border: 1px solid var(--link); border-radius: 8px; background: var(--button); color: var(--text); cursor: pointer; list-style: none; }
 .picker summary::-webkit-details-marker { display: none; }
-.picker-menu { position: absolute; z-index: 20; top: 48px; left: 0; min-width: 220px; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+/* overflow-anchor: the list is drawn over the page, and on a scrolled page it can be the first thing in the window. The
+   browser then keeps the page still by one of its rows, and when a press outside closes the list it moves the page
+   between that press and its release, so the press opens nothing. A list is never what the page holds on to. */
+.picker-menu { position: absolute; z-index: 20; top: 48px; left: 0; min-width: 220px; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); overflow-anchor: none; }
 .picker-menu a { display: flex; align-items: center; min-height: 40px; padding: 0 12px; border-radius: 6px; color: var(--text); text-decoration: none; }
 .picker-menu a[aria-current='page'] { background: var(--selected); font-weight: 600; }
 /* The header's Data sources list. Its summary ends the header's row, so the list opens under it from its right edge,

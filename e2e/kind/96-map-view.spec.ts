@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ensureManyWorkloads, MANY_NAMESPACE, removeManyWorkloads } from './many-workloads';
 import { near } from './frame';
-import { coveredAtStart, enterFullScreen, layoutCookie, lineCheckbox, linesGroup, linesSummary, openLines, openSettled, pageWidths, placeOnCanvas, setLayoutCookie, settled, underDrawer, WIDE } from './map';
+import { coveredAtStart, enterFullScreen, layoutCookie, lineCheckbox, linesGroup, linesSummary, openLines, openSettled, pageWidths, placeOnCanvas, reloadSettled, setLayoutCookie, settled, underDrawer, WIDE } from './map';
 
 // Two views of one cluster's map: the Map, its boxes and lines, and the Grid, its workloads as tiles by namespace. A
 // cluster whose map has a line starts in the Map and one with none in the Grid, until the person picks one for it.
@@ -270,10 +270,7 @@ test.describe('the View switch and the Grid', () => {
       // The press on Map writes the view to the cookie: what the visit wrote there is read after that write.
       await expect.poll(async () => new URLSearchParams((await layoutCookie(context)) ?? '').get('view.atlas-b')).toBe('map');
 
-      const started = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/events');
-      await page.reload();
-      await started;
-      await settled(page);
+      await reloadSettled(page);
 
       // Every key the cookie holds, in the order netatlas writes them: the legend's folds, the width the map was packed
       // for and atlas-b's view.
