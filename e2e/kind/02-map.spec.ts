@@ -31,16 +31,21 @@ test('at 1440 by 900 the whole policy map fits its box, and Zoom In enlarges it'
 /** Every text a policy edge's label shows on atlas-b: the port a NetworkPolicy opens (`TCP 8080`), or the method and path an AuthorizationPolicy allows (`GET /cart`). */
 const POLICY_LABEL = /^((TCP|UDP|SCTP) \d+|[A-Z]+ \/\S+)$/;
 
+// The rows that measure the drawing judge the map a person reads: the server packs it for the width the browser wrote
+// last, or for a default width in a browser that wrote none, as this one, and the browser packs it again for its own
+// width and fits it once its script runs. So the rows below open the map with `openSettled`, which waits for both, but
+// the one that reads lines over namespace titles: it opens with `expectMapFits`, which waits until every namespace box
+// lies whole inside the map box; as that helper says, at 1440 the server's drawing at 100% is wider than the box, so
+// its check holds only once the browser has fitted the map.
+
 test('at 1440 by 900 no edge label lies on a workload box', async ({ page }) => {
-  await page.setViewportSize(WIDE);
-  await page.goto('/map/atlas-b');
+  await openSettled(page, '/map/atlas-b', WIDE);
 
   expect((await edgeLabelsOn(page, POLICY_LABEL)).boxes).toStrictEqual([]);
 });
 
 test('at 1440 by 900 no edge label lies on a namespace title', async ({ page }) => {
-  await page.setViewportSize(WIDE);
-  await page.goto('/map/atlas-b');
+  await openSettled(page, '/map/atlas-b', WIDE);
 
   expect((await edgeLabelsOn(page, POLICY_LABEL)).titles).toStrictEqual([]);
 });
@@ -48,32 +53,28 @@ test('at 1440 by 900 no edge label lies on a namespace title', async ({ page }) 
 // #47: `TCP 5432` lay across the top right corner of the namespace payments, hiding its border there, and `TCP 8443`
 // sat just under shop's bottom edge.
 test("at 1440 by 900 every edge label keeps 8 px clear of each namespace frame's border", async ({ page }) => {
-  await page.setViewportSize(WIDE);
-  await page.goto('/map/atlas-b');
+  await openSettled(page, '/map/atlas-b', WIDE);
 
   expect((await edgeLabelsOn(page, POLICY_LABEL)).frames).toStrictEqual([]);
 });
 
 // #47: `TCP 8080` and `GET /cart`, on the two lines from frontend to cart, met at a corner.
 test('at 1440 by 900 every two edge labels keep 4 px apart', async ({ page }) => {
-  await page.setViewportSize(WIDE);
-  await page.goto('/map/atlas-b');
+  await openSettled(page, '/map/atlas-b', WIDE);
 
   expect((await edgeLabelsOn(page, POLICY_LABEL)).crowded).toStrictEqual([]);
 });
 
 // A label may sit off the middle of its line, across it, to keep clear of a frame; it stays on its own line.
 test("at 1440 by 900 every edge label's own line passes through its box at least 8 px from the box's ends", async ({ page }) => {
-  await page.setViewportSize(WIDE);
-  await page.goto('/map/atlas-b');
+  await openSettled(page, '/map/atlas-b', WIDE);
 
   expect(await labelsOffTheirLines(page, POLICY_LABEL)).toStrictEqual([]);
 });
 
 // #47: the line from recommender to postgres ran along a namespace frame's edge, a few pixels from it.
 test("at 1440 by 900 no line of the policy map runs within 16 px beside a namespace frame's side", async ({ page }) => {
-  await page.setViewportSize(WIDE);
-  await page.goto('/map/atlas-b');
+  await openSettled(page, '/map/atlas-b', WIDE);
 
   expect(await linesBesideFrames(page)).toStrictEqual([]);
 });
@@ -86,8 +87,7 @@ test('at 1440 by 900 no edge line is drawn over a namespace title', async ({ pag
 
 // Drawn as curves, the line from recommender to postgres ran across api, over its text.
 test('at 1440 by 900 no line of the policy map passes over a box it does not start or end at', async ({ page }) => {
-  await page.setViewportSize(WIDE);
-  await page.goto('/map/atlas-b');
+  await openSettled(page, '/map/atlas-b', WIDE);
 
   expect(await linesOverBoxes(page)).toStrictEqual([]);
 });
