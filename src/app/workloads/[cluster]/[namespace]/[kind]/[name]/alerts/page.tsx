@@ -1,11 +1,16 @@
+import type { Metadata } from 'next';
 import { AlertsPage } from '@/components/alerts/AlertsPage';
-import { WorkloadPage, workloadAt, type WorkloadRoute } from '@/components/workloads/WorkloadPage';
+import { WorkloadPage, workloadAt, workloadTitle, type WorkloadRoute } from '@/components/workloads/WorkloadPage';
 import { alertsTab, alertsTabLead, refusedOffer } from '@/model/alerts-page';
 import { serverSettings } from '@/server/settings';
 import { requireSession } from '@/server/signed-in';
 import { alertsGrantHint } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<WorkloadRoute> }): Promise<Metadata> {
+  return workloadTitle(await params, 'alerts');
+}
 
 /**
  * A workload's Alerts tab: what Kubescape's node agents detected in it, newest first, as the Alerts page shows it but

@@ -149,10 +149,11 @@ it('in proxy mode, a stream given a version before one change sends that change 
   ]);
 });
 
-// A request with an X-Forwarded-User netatlas does not read is counted, and the count is logged once a minute while any
-// came; the value is never logged, since it comes from the request.
-it('three requests with an X-Forwarded-User that is not a name are counted in the line written once the minute has passed', async () => {
-  // A count an earlier row started is written and done with first, before the console is read.
+/**
+ * What the server's console says while `asks` runs and the minute passes: a count an earlier row started is written and
+ * done with first, before the console is read.
+ */
+async function loggedWhile(asks: () => Promise<void>): Promise<string[]> {
   await vi.advanceTimersByTimeAsync(60_001);
   const lines: string[] = [];
   for (const name of ['log', 'info', 'warn', 'error', 'debug'] as const) {
@@ -160,7 +161,29 @@ it('three requests with an X-Forwarded-User that is not a name are counted in th
       lines.push(args.map(String).join(' '));
     });
   }
-  for (let i = 0; i < 3; i += 1) await requireSession(as('a b'));
+  await asks();
   await vi.advanceTimersByTimeAsync(60_001);
+  return lines;
+}
+
+// A request with an X-Forwarded-User netatlas does not read is counted, and the count is logged once a minute while any
+// came; the value is never logged, since it comes from the request.
+it('three requests with an X-Forwarded-User that is not a name are counted in the line written once the minute has passed', async () => {
+  const lines = await loggedWhile(async () => {
+    for (let i = 0; i < 3; i += 1) await requireSession(as('a b'));
+  });
   expect(lines).toStrictEqual(['forwarded-user {"refused":3}']);
+});
+
+// A page asks twice for one request, in its layout and in the page itself, with the same headers; a count of the
+// requests refused counts it once. Another request is another count, though its headers read the same.
+it.each<[string, (made: Request) => Request[], string]>([
+  ['the same request asked twice', (made) => [made, made], 'forwarded-user {"refused":1}'],
+  ['the same request asked twice, then another with the same headers', (made) => [made, made, as('a b')], 'forwarded-user {"refused":2}'],
+  ['two requests with the same headers', () => [as('a b'), as('a b')], 'forwarded-user {"refused":2}'],
+])('an X-Forwarded-User that is not a name is counted once for each request: %s', async (_name, asked, expected) => {
+  const lines = await loggedWhile(async () => {
+    for (const request of asked(as('a b'))) await requireSession(request);
+  });
+  expect(lines).toStrictEqual([expected]);
 });

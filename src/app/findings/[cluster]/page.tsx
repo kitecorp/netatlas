@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { FindingsFilters } from '@/components/findings/FindingsFilters';
 import { FindingsState, Unread, WithoutResults } from '@/components/findings/FindingsState';
@@ -5,11 +6,14 @@ import { FindingsTable } from '@/components/findings/FindingsTable';
 import { NewestScan } from '@/components/findings/NewestScan';
 import { OtherResources } from '@/components/findings/OtherResources';
 import { ClusterNote, ClusterNotRead } from '@/components/frame/ClusterNote';
+import { FilterCount } from '@/components/frame/FilterCount';
 import { Frame } from '@/components/frame/Frame';
+import { tableSentence, type FilterNoun } from '@/model/filter-count';
 import {
   clusterFindings,
   findingsFilter,
   findingsGroups,
+  findingsMore,
   noOtherText,
   noWorkloadText,
   otherRows,
@@ -18,17 +22,24 @@ import {
   type ClusterFindings,
   type FindingsFilter,
 } from '@/model/findings';
-import { lastData } from '@/model/findings-status';
+import { lastData, type FindingsSnapshot } from '@/model/findings-status';
 import { clusterGraph } from '@/model/graph';
 import { loadedSides, type LoadedSide } from '@/model/loaded';
 import { learningContainers } from '@/model/observed';
+import { findingsTitle } from '@/model/page-title';
 import type { ClusterResources } from '@/model/types';
 import { serverSettings } from '@/server/settings';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
+import { knownClusterTitle } from '@/server/titles';
 import { grantHint, snapshotOf } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params, searchParams }: { params: Promise<{ cluster: string }>; searchParams: Promise<Params> }): Promise<Metadata> {
+  const { cluster } = await params;
+  return knownClusterTitle(cluster, findingsTitle(findingsFilter(await searchParams).tab, cluster));
+}
 
 type Params = Record<string, string | string[] | undefined>;
 
@@ -46,10 +57,35 @@ function Tabs({ base, tab }: { base: string; tab: FindingsFilter['tab'] }) {
   );
 }
 
+const WORKLOADS: FilterNoun = { one: 'workload', many: 'workloads', by: 'these filters' };
+const RESOURCES: FilterNoun = { one: 'resource', many: 'resources', by: 'these filters' };
+
 /** The findings read last, under the tabs and filters the URL chose. */
-function Findings({ cluster, r, f, filter, loaded }: { cluster: string; r: ClusterResources; f: ClusterFindings; filter: FindingsFilter; loaded: ReadonlyMap<string, LoadedSide> }) {
+function Findings({
+  cluster,
+  r,
+  f,
+  snapshot,
+  filter,
+  loaded,
+}: {
+  cluster: string;
+  r: ClusterResources;
+  f: ClusterFindings;
+  snapshot: FindingsSnapshot;
+  filter: FindingsFilter;
+  loaded: ReadonlyMap<string, LoadedSide>;
+}) {
   const base = `/findings/${encodeURIComponent(cluster)}`;
   const unread = unreadBanner(f);
+  const groups = filter.tab === 'workloads' ? findingsGroups(f, filter, loaded) : [];
+  const other = filter.tab === 'other' ? otherRows(f, filter) : [];
+  const more = findingsMore(snapshot, f);
+  // The rows counted are the workloads or resources, never the namespaces' group rows.
+  const sentence =
+    filter.tab === 'workloads'
+      ? tableSentence(groups.reduce((n, g) => n + g.rows.length, 0), WORKLOADS, more, noWorkloadText(r, f.rows.length))
+      : tableSentence(other.length, RESOURCES, more, noOtherText(f));
   return (
     <>
       <Tabs base={base} tab={filter.tab} />
@@ -57,16 +93,19 @@ function Findings({ cluster, r, f, filter, loaded }: { cluster: string; r: Clust
         <p className="muted findings-lead">Totals count each workload&apos;s own containers. The containers Istio injects are listed apart, on each workload&apos;s page.</p>
       ) : null}
       <FindingsFilters action={base} filter={filter} namespaces={f.namespaces} />
+      {/* The tabs are links, so another tab is a new page, whose region starts empty and speaks nothing; only a filter
+          changes the key within one page. */}
+      <FilterCount key={cluster} filterKey={JSON.stringify(filter)} sentence={sentence} />
       {unread ? <Unread banner={unread} /> : null}
       {filter.tab === 'workloads' ? (
         <>
           {withoutResultsNotes(r, f).map((note) => (
             <WithoutResults key={note.side} note={note} />
           ))}
-          <FindingsTable cluster={cluster} groups={findingsGroups(f, filter, loaded)} loaded={loaded} only={filter.loaded} empty={noWorkloadText(r, f.rows.length)} />
+          <FindingsTable cluster={cluster} groups={groups} loaded={loaded} only={filter.loaded} empty={noWorkloadText(r, f.rows.length)} />
         </>
       ) : (
-        <OtherResources cluster={cluster} rows={otherRows(f, filter)} empty={noOtherText(f)} />
+        <OtherResources cluster={cluster} rows={other} empty={noOtherText(f)} />
       )}
     </>
   );
@@ -93,7 +132,6 @@ export default async function ClusterFindingsPage({ params, searchParams }: { pa
     <Frame
       signedIn={signedIn}
       view="findings"
-      title="Findings"
       cluster={cluster}
       findings
       connections
@@ -105,7 +143,7 @@ export default async function ClusterFindingsPage({ params, searchParams }: { pa
           <>
             <ClusterNote c={c} renderedAt={renderedAt} />
             <FindingsState findings={entry.findings} hints={grantHint(entry.config, serverSettings().mode)} />
-            {f ? <Findings cluster={cluster} r={c.resources} f={f} filter={filter} loaded={loaded} /> : null}
+            {f ? <Findings cluster={cluster} r={c.resources} f={f} snapshot={entry.findings} filter={filter} loaded={loaded} /> : null}
           </>
         ) : (
           <ClusterNotRead c={c} renderedAt={renderedAt} />

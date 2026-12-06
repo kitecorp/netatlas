@@ -1,20 +1,28 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { ClusterNote, ClusterNotRead } from '@/components/frame/ClusterNote';
 import { ExposureNotes } from '@/components/exposure/ExposureNotes';
+import { FilterCount } from '@/components/frame/FilterCount';
 import { Frame } from '@/components/frame/Frame';
 import { KubescapeLines } from '@/components/workloads/KubescapeLines';
 import { WorkloadsFilters } from '@/components/workloads/WorkloadsFilters';
 import { WorkloadsTable } from '@/components/workloads/WorkloadsTable';
 import { waysIn } from '@/model/exposure';
 import { grantHintsOnce } from '@/model/exposure-page';
+import { tableSentence } from '@/model/filter-count';
 import { workloadsFilter, workloadsLead, workloadsView } from '@/model/workloads-page';
 import { clusterDomainOf } from '@/server/registry';
 import { serverSettings } from '@/server/settings';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
+import { clusterViewTitle } from '@/server/titles';
 import { grantHint, snapshotOf } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ cluster: string }> }): Promise<Metadata> {
+  return clusterViewTitle('workloads', (await params).cluster);
+}
 
 /**
  * Every workload of one cluster, with what restricts it, its ways in from outside, what Kubescape found and the calls it
@@ -35,7 +43,7 @@ export default async function ClusterWorkloadsPage({ params, searchParams }: { p
   const view = ways ? workloadsView(c, filter, ways) : null;
   const hints = grantHintsOnce(ways?.grant ?? false, grantHint(entry.config, serverSettings().mode));
   return (
-    <Frame signedIn={signedIn} view="workloads" title="Workloads" cluster={cluster} findings connections alerts renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="workloads" cluster={cluster} findings connections alerts renderedAt={renderedAt}>
       <main className="page">
         {view ? (
           <>
@@ -45,6 +53,17 @@ export default async function ClusterWorkloadsPage({ params, searchParams }: { p
             {/* A Ways in cell reads cannot tell where a kind the ways rest on was not read; these lines say which, and how to grant it. */}
             {ways ? <ExposureNotes notes={ways.unread} hints={hints.ways} /> : null}
             <WorkloadsFilters action={base} filter={filter} namespaces={view.namespaces} />
+            {/* Another cluster is another page to the person, whose first draw speaks nothing, as a filter's first draw does. */}
+            <FilterCount
+              key={cluster}
+              filterKey={JSON.stringify(filter)}
+              sentence={tableSentence(
+                view.groups.reduce((n, g) => n + g.rows.length, 0),
+                { one: 'workload', many: 'workloads', by: 'these filters' },
+                view.more,
+                view.empty,
+              )}
+            />
             <WorkloadsTable cluster={cluster} view={view} />
           </>
         ) : (

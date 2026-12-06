@@ -8,6 +8,7 @@ import { apiServerAnswered, KUBE_MAX_BYTES } from '../kube-request';
 import { messageOf } from '../message-of';
 import type { ClusterConfig } from '../registry';
 import type { KubeAnswer, KubeGet } from './kube-get';
+import { NOT_A_LIST_REASON, pagedList } from './paged-list';
 import { repeatAfter } from './repeat';
 import type { Source } from './source';
 
@@ -19,7 +20,8 @@ export const PAGE_LIMIT = 500;
 /**
  * Pages one list may take, 100,000 summaries at PAGE_LIMIT. The cap bounds one page, not a list, and the
  * tokens are Kubescape's own, so a storage that never stops handing new ones must not hold the poll, and
- * the items it gathers, for ever.
+ * the items it gathers, for ever. A list whose token expires starts again from its first page once, with the
+ * count of pages started again, so one poll may walk a list twice.
  */
 export const MAX_PAGES = 200;
 /**
@@ -39,7 +41,7 @@ type ConnectionsOutcome = WithoutAt<ConnectionsPoll>;
 /** What kept a list or discovery from being read, for both polls. */
 type Miss = Exclude<FindingsOutcome, { kind: 'read' }>;
 
-const NOT_A_LIST: Miss = { kind: 'failed', reason: "the API server's answer was not a list" };
+const NOT_A_LIST: Miss = { kind: 'failed', reason: NOT_A_LIST_REASON };
 const TOO_LARGE: Miss = { kind: 'failed', reason: `a page of Kubescape's results was larger than ${KUBE_MAX_BYTES / 1024 / 1024} MiB` };
 const REPEATED_PAGE: Miss = { kind: 'failed', reason: "Kubescape's API repeated a page" };
 const TOO_MANY_PAGES: Miss = { kind: 'failed', reason: `Kubescape's API answered more than ${MAX_PAGES} pages` };
@@ -91,31 +93,23 @@ export function kubescapeSource(c: ClusterConfig, get: KubeGet, opts: { every?: 
   let kept: ReadonlyMap<string, KeptRead> = new Map();
   let loops: { stop(): Promise<void> }[] = [];
 
-  /**
-   * Every item of one kind, page by page, with their size as JSON, or what kept a page from being read. The size is
-   * counted on each page's items as it comes, the API server writing them without spaces, so a long list is not
-   * written out whole again only to be measured.
-   */
-  async function list(kind: string, query: string, signal: AbortSignal): Promise<{ items: unknown[]; bytes: number } | Miss> {
-    const items: unknown[] = [];
-    let bytes = 0;
-    const tokens = new Set<string>();
-    let token: string | undefined;
-    do {
-      if (tokens.size === MAX_PAGES) return TOO_MANY_PAGES;
-      const next = token === undefined ? '' : `&continue=${encodeURIComponent(token)}`;
-      const answer = await get.get(`${KUBESCAPE_API}/${kind}?${query}limit=${pageLimit}${next}`, signal);
-      if (answer.type !== 'ok') return missOf(answer);
-      const page = field(answer.body, 'items');
-      if (!Array.isArray(page)) return NOT_A_LIST;
-      for (const item of page) items.push(item);
-      bytes += Buffer.byteLength(JSON.stringify(page));
-      const cont = field(field(answer.body, 'metadata'), 'continue');
-      token = typeof cont === 'string' && cont !== '' ? cont : undefined;
-      if (token !== undefined && tokens.has(token)) return REPEATED_PAGE;
-      if (token !== undefined) tokens.add(token);
-    } while (token !== undefined);
-    return { items, bytes };
+  /** Every item of one kind, page by page, with their size as JSON, or what kept a page from being read; `query` starts `?`. */
+  async function list(kind: string, query: string, signal: AbortSignal): Promise<{ items: readonly unknown[]; bytes: number } | Miss> {
+    const listed = await pagedList(get, `${KUBESCAPE_API}/${kind}${query}`, { pageLimit, maxPages: MAX_PAGES }, signal);
+    switch (listed.kind) {
+      case 'items':
+        return { items: listed.items, bytes: listed.bytes };
+      case 'answer':
+        // The first page has shown Kubescape's kind is served, so a 404 on a later page leaves the list incomplete.
+        if (listed.later === true && listed.answer.type === 'status' && listed.answer.status === 404) return { kind: 'failed', reason: statusReason(404) };
+        return missOf(listed.answer);
+      case 'not-a-list':
+        return NOT_A_LIST;
+      case 'repeated':
+        return REPEATED_PAGE;
+      case 'too-many':
+        return TOO_MANY_PAGES;
+    }
   }
 
   /**
@@ -135,9 +129,9 @@ export function kubescapeSource(c: ClusterConfig, get: KubeGet, opts: { every?: 
     if (!('kinds' in api)) return api;
     const absent = SUMMARY_KINDS.find((kind) => !api.kinds.has(kind));
     if (absent) return { kind: 'failed', reason: `Kubescape's API lists no ${absent}` };
-    const vulnerabilities = await list('vulnerabilitymanifestsummaries', 'resourceVersion=fullSpec&', signal);
+    const vulnerabilities = await list('vulnerabilitymanifestsummaries', '?resourceVersion=fullSpec', signal);
     if (!('items' in vulnerabilities)) return vulnerabilities;
-    const configurations = await list('workloadconfigurationscansummaries', 'resourceVersion=fullSpec&', signal);
+    const configurations = await list('workloadconfigurationscansummaries', '?resourceVersion=fullSpec', signal);
     if (!('items' in configurations)) return configurations;
     return { kind: 'read', vulnerabilities: vulnerabilities.items, configurations: configurations.items };
   }

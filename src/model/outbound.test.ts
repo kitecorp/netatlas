@@ -5,11 +5,14 @@ import { dataOf, MESH_RECORDS, meshResources, RECORDS, trafficResources, withSpe
 import { callOut, OUTBOUND, OUTBOUND_TRAFFIC, serviceEntry } from './fixtures/outbound';
 import { AMBIENT_SHOP, app, deployment, networkPolicy, SHOP, withPolicies } from './fixtures/shop';
 import { AMBIENT, bytes, call, closed, EGRESS_GATEWAY, requests, withFigures } from './fixtures/traffic';
+import { connectionsNote, type ConnectionsNote } from './connections-note';
+import type { ConnectionsSnapshot } from './connections-status';
+import { PROD } from './fixtures/clusters';
 import { clusterGraph, defaultHidden } from './graph';
 import { observedModel } from './observed';
-import { internetShortList, mayCallGroups, noDestinationText, onlyKubescapeText, outboundRows, searchOutboundRows, seenLines, type DoCall, type MayCall, type MayCallGroup, type OutboundKind, type OutboundRow, type ShortList } from './outbound';
-import type { TrafficSnapshot } from './traffic-status';
-import type { ClusterResources, Labels } from './types';
+import { internetShortList, mayCallGroups, noDestinationText, onlyKubescapeText, outboundMayMiss, outboundRows, outboundSentence, searchOutboundRows, seenLines, type DoCall, type MayCall, type MayCallGroup, type OutboundKind, type OutboundRow, type ShortList } from './outbound';
+import type { TrafficNote, TrafficSnapshot } from './traffic-status';
+import type { ClusterResources, ClusterSnapshot, Labels } from './types';
 
 const ANY_ADDRESS = 'any address: no NetworkPolicy restricts its egress';
 const ALLOW_ANY_DEFAULT = "any domain (ALLOW_ANY, Istio's default)";
@@ -1372,5 +1375,78 @@ describe('the Outbound rows where netatlas may not read the Cilium kinds', () =>
     ],
   ])('the rows in order: %s', (_name, r, expected) => {
     expect(outboundRows(r, undefined).map((x) => (x.kind === 'any' ? [x.kind, x.destination, x.mayCall.map((m) => m.workload)] : [x.kind, x.destination]))).toStrictEqual(expected);
+  });
+});
+
+// A search leaves out the destinations whose words it does not find, and a count of the destinations a cluster has is
+// short while something Outbound rests on was not read or not measured yet.
+describe('outboundMayMiss', () => {
+  const READ_AT = new Date('2026-12-05T10:00:00.000Z');
+  const VERSIONS = { netatlas: '0.15.0', kubescape: '1.42.0' };
+  const CONNECTIONS_READ: ConnectionsSnapshot = { state: 'read', at: READ_AT, data: dataOf([RECORDS.clientToServer]) };
+  /** The cluster as the page reads it: `r` as its resources and `connections` as Kubescape's connections source. */
+  const snapshotOf = (r: ClusterResources | undefined, connections: ConnectionsSnapshot | undefined): ClusterSnapshot => ({ ...PROD, resources: r, ...(connections && { connections }) });
+  const RECORDS_READ: ConnectionsNote = { kind: 'records', above: null, readAt: null };
+  const LIVE_TRAFFIC: TrafficNote = { kind: 'live' };
+  const refusing = (...kinds: ('networkpolicies' | 'pods')[]): ClusterResources => ({ ...SHOP, readErrors: kinds.map((kind) => ({ kind, reason: 'forbidden' as const })) });
+  const NO_RECORDS = (grant: boolean): ConnectionsNote => ({ kind: 'none', text: 'x', link: null, grant });
+  const WAS_UNAVAILABLE = { kind: 'unavailable', since: new Date('2026-12-05T10:00:00.000Z'), reason: 'the API server answered 503' } as const satisfies TrafficNote;
+
+  it.each<[string, ClusterResources | undefined, ConnectionsNote, TrafficNote, boolean]>([
+    ['everything read', SHOP, RECORDS_READ, LIVE_TRAFFIC, false],
+    ['a cluster not read yet', undefined, RECORDS_READ, LIVE_TRAFFIC, true],
+    ['NetworkPolicies refused', refusing('networkpolicies'), RECORDS_READ, LIVE_TRAFFIC, true],
+    ['pods refused', refusing('pods'), RECORDS_READ, LIVE_TRAFFIC, true],
+    ["Kubescape's records refused, with the commands that grant them", SHOP, NO_RECORDS(true), LIVE_TRAFFIC, true],
+    ['no records of Kubescape for a reason that no grant changes', SHOP, NO_RECORDS(false), LIVE_TRAFFIC, false],
+    ['traffic being read', SHOP, RECORDS_READ, { kind: 'reading' }, true],
+    ['traffic not answering, with no figures from before', SHOP, RECORDS_READ, WAS_UNAVAILABLE, true],
+    ['traffic not answering, with the figures of a minute before', SHOP, RECORDS_READ, { ...WAS_UNAVAILABLE, figuresAt: new Date('2026-12-05T09:59:00.000Z') }, false],
+    ['no traffic measured by Istio at all', SHOP, RECORDS_READ, { kind: 'none', text: 'x' }, false],
+  ])('%s', (_case, r, connections, traffic, expected) => {
+    expect(outboundMayMiss(snapshotOf(r, CONNECTIONS_READ), connections, traffic)).toBe(expected);
+  });
+
+  // A destination row can come from what Kubescape recorded, so a count is short while that source gives no answer.
+  // Each note is the one the page gets for the snapshot.
+  it.each<[string, ConnectionsSnapshot | undefined, boolean]>([
+    ['connections not read yet', undefined, true],
+    ['connections connecting', { state: 'connecting' }, true],
+    ['Kubescape not answering, with nothing read before', { state: 'unavailable', since: READ_AT, reason: "Kubescape's storage did not answer", last: null }, true],
+    ['Kubescape not answering, with records kept from before', { state: 'unavailable', since: READ_AT, reason: "Kubescape's storage did not answer", last: { at: READ_AT, data: dataOf([RECORDS.clientToServer]) } }, false],
+    ['Kubescape not answering, with a last read that held no record', { state: 'unavailable', since: READ_AT, reason: "Kubescape's storage did not answer", last: { at: READ_AT, data: dataOf([]) } }, true],
+    ['Kubescape not installed', { state: 'not-installed', since: READ_AT }, false],
+    ['a Kubescape that does not serve the connections', { state: 'not-served', since: READ_AT }, false],
+  ])('%s', (_case, connections, expected) => {
+    const c = snapshotOf(SHOP, connections);
+    expect(outboundMayMiss(c, connectionsNote(c, VERSIONS), LIVE_TRAFFIC)).toBe(expected);
+  });
+});
+
+// What a screen reader hears after a search or a change of the time on the Outbound page, over every cluster shown. Each
+// part is one cluster's destinations before the search, after it, and whether its count may be short.
+describe('outboundSentence', () => {
+  const part = (all: number, rows: number, more = false) => ({ all, rows, more });
+
+  it.each<[string, readonly { all: number; rows: number; more: boolean }[], string, string]>([
+    ['a count with nothing missed', [part(5, 2)], 'cart', '2 destinations match the search.'],
+    ['no search, a count with nothing missed', [part(2, 2)], '', '2 destinations.'],
+    ['one destination, no search', [part(1, 1)], '', '1 destination.'],
+    ['one destination, a search', [part(4, 1)], 'cart', '1 destination matches the search.'],
+    ['a count that may be short', [part(5, 2, true)], 'cart', '2 or more destinations match the search.'],
+    ['one destination that may be short', [part(5, 1, true)], 'cart', '1 or more destinations match the search.'],
+    ['the counts of several clusters add up, and one that may be short makes the sum so', [part(3, 2), part(4, 1, true)], 'cart', '3 or more destinations match the search.'],
+    ['none left, destinations exist, nothing missed', [part(3, 0)], 'zzz', 'No destination matches the search.'],
+    ['none left in several clusters, one holds destinations', [part(0, 0), part(2, 0)], 'zzz', 'No destination matches the search.'],
+    ['none left while something may be missed', [part(0, 0, true)], 'zzz', '0 or more destinations match the search.'],
+    ['none left while something may be missed, no search', [part(0, 0, true)], '', '0 or more destinations.'],
+    ['none left although destinations exist, while something may be missed', [part(3, 0, true)], 'zzz', '0 or more destinations match the search.'],
+    ['no destination anywhere, one cluster shown', [part(0, 0)], '', 'No destination outside the cluster.'],
+    ['no destination anywhere, one cluster shown, a search', [part(0, 0)], 'zzz', 'No destination outside the cluster.'],
+    // The model has no text for several clusters, so the sentence is the one for one, in the plural.
+    ['no destination anywhere, several clusters shown', [part(0, 0), part(0, 0)], '', 'No destination outside the clusters.'],
+    ['no destination anywhere, several clusters shown, a search', [part(0, 0), part(0, 0)], 'zzz', 'No destination outside the clusters.'],
+  ])('%s', (_case, parts, query, expected) => {
+    expect(outboundSentence(parts, query)).toBe(expected);
   });
 });

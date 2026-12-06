@@ -57,6 +57,11 @@ export interface ExposureView {
   readonly grant: boolean;
   /** The namespaces the Namespaces filter offers: those of the ways in, by name. */
   readonly namespaces: readonly string[];
+  /**
+   * Whether the count of rows a filter leaves may be short: a kind a way in rests on was not read. The filters take
+   * rows out of the table, never what netatlas could not read, so it holds whatever they leave.
+   */
+  readonly more: boolean;
 }
 
 /** The lead line of one cluster's Exposure page. */
@@ -133,6 +138,7 @@ export function exposureView(s: ClusterSnapshot, ways: WaysIn, filter: ExposureF
     notes: ways.gatewayApiAbsent ? [...ways.unread, GATEWAY_API_ABSENT] : ways.unread,
     grant: ways.grant,
     namespaces: [...new Set(ways.ways.map((w) => w.namespace))].sort(compareText),
+    more: ways.unread.length > 0,
   };
 }
 

@@ -26,7 +26,7 @@ export interface RuleBinding {
 }
 
 /** The items of a list the API server answered; none when the answer is not a list. */
-const itemsOf = (list: unknown): readonly unknown[] => {
+export const itemsOf = (list: unknown): readonly unknown[] => {
   const items = field(list, 'items');
   return Array.isArray(items) ? items : [];
 };

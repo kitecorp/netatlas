@@ -1,12 +1,14 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { ClusterNote, ClusterNotRead } from '@/components/frame/ClusterNote';
 import { Frame } from '@/components/frame/Frame';
 import { clusterGraph, openText, type ClusterGraph, type WorkloadNode } from '@/model/graph';
 import { viewHref } from '@/model/menu';
+import { workloadPageTitle } from '@/model/page-title';
 import type { ClusterResources, ClusterSnapshot } from '@/model/types';
 import { findWorkload, WORKLOAD_TABS, workloadHref, workloadTabsLabel, type WorkloadTab } from '@/model/workloads-page';
-import type { SignedIn } from '@/server/signed-in';
+import { requireSession, type SignedIn } from '@/server/signed-in';
 import { getStore, type ClusterEntry } from '@/server/store';
 import { snapshotOf } from '@/server/views';
 
@@ -37,6 +39,17 @@ export function workloadAt(signedIn: SignedIn, route: WorkloadRoute): WorkloadAt
   const workload = findWorkload(g, route.namespace, route.kind, route.name);
   if (!workload) notFound();
   return { kind: 'read', entry, c, r: c.resources, g, workload };
+}
+
+/**
+ * A workload tab's title: the tab (none for the Summary, the workload's own page), the workload, then its cluster. The
+ * address is looked up as the tab looks it up, so one the tab answers with a 404 puts none of its text in a title, and
+ * one of a cluster not read yet, which cannot tell, leaves the workload out.
+ */
+export async function workloadTitle(route: WorkloadRoute, tab: WorkloadTab): Promise<Metadata> {
+  const at = workloadAt(await requireSession(), route);
+  const label = tab === 'summary' ? null : (WORKLOAD_TABS.find((t) => t.tab === tab)?.label ?? null);
+  return { title: workloadPageTitle(at.kind, label, route.cluster, route.namespace, route.name) };
 }
 
 /** The workload's name over its namespace and kind, the way back to its cluster's list, and why it is open. */
@@ -95,7 +108,7 @@ export interface WorkloadPageProps {
  */
 export function WorkloadPage({ signedIn, cluster, at, tab, picker, alerts = false, renderedAt, children }: WorkloadPageProps) {
   return (
-    <Frame signedIn={signedIn} view="workloads" title="Workloads" cluster={cluster} findings connections alerts={alerts} picker={picker} renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="workloads" cluster={cluster} findings connections alerts={alerts} picker={picker} renderedAt={renderedAt}>
       <main className="page">
         {at.kind === 'read' ? (
           <>

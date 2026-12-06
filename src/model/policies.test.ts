@@ -20,8 +20,9 @@ import {
   withPolicies,
   withServices,
 } from './fixtures/shop';
-import { coverage, matchingNames, missingPolicyText, morePodsWords, notCoveredSummary, pickerLabel, podsShown, policyHref, policyRows, suggestedRows } from './policies';
-import type { CiliumEgressRule, CiliumPolicyObject, CiliumRule, ClusterResources, ClusterSnapshot, NetworkPolicyObject, PolicyRef } from './types';
+import { coverage, matchingNames, missingPolicyText, morePodsWords, notCoveredSummary, pickerLabel, podsShown, policiesMayMiss, policiesSentence, policyHref, policyRows, suggestedRows, suggestionsMayMiss } from './policies';
+import type { ConnectionsSnapshot } from './connections-status';
+import type { CiliumEgressRule, CiliumPolicyObject, CiliumRule, ClusterResources, ClusterSnapshot, NetworkPolicyObject, PolicyRef, WatchedKind } from './types';
 
 const np = (namespace: string, name: string): PolicyRef => ({ kind: 'NetworkPolicy', namespace, name });
 const ap = (namespace: string, name: string): PolicyRef => ({ kind: 'AuthorizationPolicy', namespace, name });
@@ -85,6 +86,29 @@ describe('the policy list of a cluster whose role refuses a policy kind', () => 
     ['a cluster not read yet', undefined, 'NetworkPolicy', 'netatlas has not read prod-eu-1 yet.'],
   ])('missingPolicyText %#: %s', (_name, r, kind, expected) => {
     expect(missingPolicyText('prod-eu-1', r, kind)).toBe(expected);
+  });
+});
+
+// A search leaves out the policies whose words it does not find, so a kind netatlas could not read, or a cluster it has
+// not read yet, may hold policies the count does not have.
+describe('policiesMayMiss', () => {
+  /** SHOP as the cluster read it with the role refused these kinds. */
+  const refusing = (...kinds: WatchedKind[]): ClusterSnapshot => withShop({ ...SHOP, readErrors: kinds.map((kind) => ({ kind, reason: 'forbidden' as const })) });
+  const NOT_READ: ClusterSnapshot = { name: 'new-1', status: { state: 'connecting' }, synced: false };
+
+  it.each<[string, readonly ClusterSnapshot[], string, boolean]>([
+    ['every kind read', [PROD], 'cart', false],
+    ['NetworkPolicies refused', [refusing('networkpolicies')], 'cart', true],
+    ['AuthorizationPolicies refused', [refusing('authorizationpolicies')], 'cart', true],
+    ['a cluster not read yet', [NOT_READ], '', true],
+    ['a cluster not read yet beside one read in full', [PROD, NOT_READ], 'cart', true],
+    // A covered workload's name is read from the pods, so they matter only to a search.
+    ['pods refused, no search', [refusing('pods')], '', false],
+    ['pods refused, a search', [refusing('pods')], 'cart', true],
+    // The page reads no Service to list its policies.
+    ['Services refused', [refusing('services')], 'cart', false],
+  ])('%s', (_case, clusters, query, expected) => {
+    expect(policiesMayMiss(clusters, query)).toBe(expected);
   });
 });
 
@@ -441,6 +465,111 @@ describe("Kubescape's suggestions in the Policies view", () => {
       ['traffic / client', 'cannot read NetworkPolicies'],
       ['traffic / server', 'cannot read NetworkPolicies'],
     ]);
+  });
+
+  const AT = new Date('2026-12-05T10:00:00.000Z');
+  const NOT_READ_YET: ClusterSnapshot = { name: 'new-1', status: { state: 'connecting' }, synced: false };
+  /** atlas-b as read, with no connections of Kubescape yet. */
+  const ATLAS_B: ClusterSnapshot = { ...PROD, name: 'atlas-b', resources: AS_ATLAS_B };
+  const withConnections = (connections: ConnectionsSnapshot): ClusterSnapshot => ({ ...ATLAS_B, connections });
+  const NOT_ANSWERING = { state: 'unavailable', since: AT, reason: "Kubescape's storage did not answer" } as const;
+
+  // The suggestions are the records netatlas holds, so their count is short while a cluster's records are not read, or
+  // are refused, or Kubescape does not answer and nothing is kept from before; a Kubescape that is not there offers none.
+  it.each<[string, readonly ClusterSnapshot[], boolean]>([
+    ['the records read', [observedCluster(AS_ATLAS_B)], false],
+    ['a cluster not read yet', [NOT_READ_YET], true],
+    ['connections not read yet', [ATLAS_B], true],
+    ['connections connecting', [withConnections({ state: 'connecting' })], true],
+    ['the records refused', [withConnections({ state: 'forbidden', since: AT })], true],
+    ['Kubescape not answering, with nothing read before', [withConnections({ ...NOT_ANSWERING, last: null })], true],
+    ['Kubescape not answering, with records kept from before', [withConnections({ ...NOT_ANSWERING, last: { at: AT, data: dataOf(TRAFFIC_RECORDS) } })], false],
+    // The same rule as the Outbound page's: a last read that held no record leaves nothing to show.
+    ['Kubescape not answering, with a last read that held no record', [withConnections({ ...NOT_ANSWERING, last: { at: AT, data: dataOf([]) } })], true],
+    ['Kubescape not installed', [withConnections({ state: 'not-installed', since: AT })], false],
+    ['a Kubescape that does not serve the connections', [withConnections({ state: 'not-served', since: AT })], false],
+    ['one cluster read, another connecting', [observedCluster(AS_ATLAS_B), { ...PROD, resources: SHOP, connections: { state: 'connecting' } }], true],
+  ])('suggestionsMayMiss: %s', (_case, clusters, expected) => {
+    expect(suggestionsMayMiss(clusters)).toBe(expected);
+  });
+
+  // What a screen reader hears after a search of the Policies view: the policies, then the suggestions.
+  describe('policiesSentence', () => {
+    /** SHOP as the role reads it when it may not list NetworkPolicies: the kind is an empty list, and refused. */
+    const REFUSED: ClusterSnapshot = withShop({ ...SHOP, networkPolicies: [], readErrors: [{ kind: 'networkpolicies', reason: 'forbidden' }] });
+    /** A cluster with nothing to list and nothing refused. */
+    const NO_POLICIES: ClusterSnapshot = withShop({ ...SHOP, networkPolicies: [], authorizationPolicies: [] });
+
+    /** What the view hands the sentence: what it worked out for its own rows, never worked out again. */
+    const sentenceOf = (clusters: readonly ClusterSnapshot[], filter: { cluster?: string; query?: string }): string => {
+      const query = filter.query ?? '';
+      const shown = clusters.filter((c) => filter.cluster === undefined || c.name === filter.cluster);
+      const parts = policyRows(clusters, filter).map((g) => {
+        const c = shown.find((x) => x.name === g.cluster);
+        return { cluster: filter.cluster === undefined ? g.cluster : null, rows: g.rows.length, more: c ? policiesMayMiss([c], query) : false, empty: g.empty };
+      });
+      return policiesSentence(parts, { count: suggestedRows(clusters, filter).length, more: suggestionsMayMiss(shown) }, query);
+    };
+
+    it.each<[string, readonly ClusterSnapshot[], { cluster?: string; query?: string }, string]>([
+      ['a count with nothing missed', [PROD], { query: 'cart' }, '2 policies match the search.'],
+      ['no search, a count with nothing missed', [PROD], {}, '7 policies.'],
+      ['a count that may be short', [REFUSED], { query: 'cart' }, '1 or more policies match the search.'],
+      ['a cluster not read yet, no search', [NOT_READ_YET], {}, '0 or more policies.'],
+      ['none left, nothing missed, one cluster shown', [PROD, DEV], { cluster: 'dev-eu', query: 'zzz' }, 'No policy matches the search.'],
+      ['none left, nothing missed, every cluster shown', [PROD, DEV], { query: 'zzz' }, 'prod-eu-1: No policy matches the search. dev-eu: No policy matches the search.'],
+      ['no policy at all, one cluster shown', [NO_POLICIES], { cluster: 'prod-eu-1' }, 'This cluster has no policies.'],
+      ['no policy at all, every cluster shown', [NO_POLICIES], {}, 'prod-eu-1: This cluster has no policies.'],
+      ['none left while something may be missed', [REFUSED], { query: 'zzz' }, '0 or more policies match the search.'],
+      // A cluster that is not shown cannot make the count short.
+      ['a cluster not shown, not read yet', [PROD, NOT_READ_YET], { cluster: 'prod-eu-1', query: 'cart' }, '2 policies match the search.'],
+    ])('%s', (_case, clusters, filter, expected) => {
+      expect(sentenceOf(clusters, filter)).toBe(expected);
+    });
+
+    // The sentence works from the parts alone: the count of each cluster, whether it may be short, its own empty sentence.
+    it.each<[string, Parameters<typeof policiesSentence>, string]>([
+      ['a count, no suggestions', [[{ cluster: null, rows: 2, more: false, empty: 'This cluster has no policies.' }], { count: 0, more: false }, 'cart'], '2 policies match the search.'],
+      [
+        'two clusters, the counts add up and one that may be short makes the sum so',
+        [
+          [
+            { cluster: 'a', rows: 2, more: false, empty: 'x' },
+            { cluster: 'b', rows: 1, more: true, empty: 'y' },
+          ],
+          { count: 0, more: false },
+          '',
+        ],
+        '3 or more policies.',
+      ],
+      [
+        'none left in two clusters, each named, a cluster with nothing to say left out',
+        [
+          [
+            { cluster: 'a', rows: 0, more: false, empty: 'No policy matches the search.' },
+            { cluster: 'b', rows: 0, more: false, empty: '' },
+            { cluster: 'c', rows: 0, more: false, empty: 'No policy matches the search.' },
+          ],
+          { count: 0, more: false },
+          'zzz',
+        ],
+        'a: No policy matches the search. c: No policy matches the search.',
+      ],
+      ['suggestions that may be short, one counted', [[{ cluster: null, rows: 1, more: false, empty: '' }], { count: 1, more: true }, ''], '1 policy. 1 or more suggestions of Kubescape.'],
+    ])('from the parts: %s', (_case, args, expected) => {
+      expect(policiesSentence(...args)).toBe(expected);
+    });
+
+    // The first server-allow of atlas-b is its one policy; the search server keeps one suggestion of three.
+    it.each<[string, readonly ClusterSnapshot[], { cluster?: string; query?: string }, string]>([
+      ['suggestions read, no search', [observedCluster(AS_ATLAS_B)], {}, '1 policy. 3 suggestions of Kubescape.'],
+      ['suggestions read, a search', [observedCluster(AS_ATLAS_B)], { query: 'server' }, '1 policy matches the search. 1 suggestion of Kubescape matches the search.'],
+      ['suggestions that may be short beside a cluster read in full', [observedCluster(AS_ATLAS_B), PROD], { query: 'server' }, '1 policy matches the search. 1 or more suggestions of Kubescape match the search.'],
+      // No suggestion to count adds no sentence, even where the records may be missing.
+      ['no suggestion, records that may be missing', [PROD], { query: 'cart' }, '2 policies match the search.'],
+    ])('with Kubescape: %s', (_case, clusters, filter, expected) => {
+      expect(sentenceOf(clusters, filter)).toBe(expected);
+    });
   });
 });
 

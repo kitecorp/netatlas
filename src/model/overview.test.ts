@@ -10,8 +10,8 @@ import { app, RECOMMENDER_AT_SERVICE, RECOMMENDER_DENY, SHOP, WAYPOINT_SHOP, WIT
 import { findingsCells, type FindingsCells } from './findings';
 import type { FindingsSnapshot } from './findings-status';
 import { findingsData, type FindingsData } from './kubescape';
-import { addedActions, emptyTableText, matchesSearch, needsAttention, overviewRows, overviewTotals, policyCountText, policyKindsText, totalNote, type Attention, type OverviewTotals } from './overview';
-import type { ClusterResources, ClusterSnapshot } from './types';
+import { addedActions, emptyTableText, matchesSearch, needsAttention, overviewRows, overviewSearchMayMiss, overviewTotals, policyCountText, policyKindsText, totalNote, type Attention, type OverviewTotals } from './overview';
+import type { ClusterResources, ClusterSnapshot, WatchedKind } from './types';
 
 const CONNECTING: ClusterSnapshot = { name: 'new-1', status: { state: 'connecting' }, synced: false };
 
@@ -311,6 +311,30 @@ describe('matchesSearch', () => {
     ['nothing any cluster has', 'zzz', []],
   ])('keeps the clusters matching %s', (_name, query, expected) => {
     expect([PROD, DEV, EDGE, CONNECTING].filter((c) => matchesSearch(c, query)).map((c) => c.name)).toStrictEqual(expected);
+  });
+});
+
+// A search leaves out the clusters whose names it does not find, and a cluster netatlas could not read in full may hold
+// the name, so the count of clusters it leaves may be short.
+describe('overviewSearchMayMiss', () => {
+  /** A cluster the search leaves out, with the role refused the listed kinds. */
+  const refusing = (s: ClusterSnapshot, ...kinds: WatchedKind[]): ClusterSnapshot => withResources(s, (r) => ({ ...r, readErrors: kinds.map((kind) => ({ kind, reason: 'forbidden' as const })) }));
+
+  it.each<[string, readonly ClusterSnapshot[], string, boolean]>([
+    ['a search that leaves out a cluster netatlas has not read', [PROD, DEV, EDGE, CONNECTING], 'recommender', true],
+    ['the same search over read clusters', [PROD, DEV, EDGE], 'recommender', false],
+    ['no search', [PROD, DEV, EDGE, CONNECTING], '  ', false],
+    ['a left-out cluster whose pods were refused', [PROD, refusing(DEV, 'pods')], 'recommender', true],
+    ['a left-out cluster whose NetworkPolicies were refused', [PROD, refusing(DEV, 'networkpolicies')], 'recommender', true],
+    ['a left-out cluster whose AuthorizationPolicies were refused', [PROD, refusing(DEV, 'authorizationpolicies')], 'recommender', true],
+    ['a left-out cluster whose Cilium policies were refused', [PROD, refusing(DEV, 'ciliumnetworkpolicies')], 'recommender', true],
+    ['a left-out cluster whose cluster-wide Cilium policies were refused', [PROD, refusing(DEV, 'ciliumclusterwidenetworkpolicies')], 'recommender', true],
+    // The search reads no Service, so a refused Service list hides no name it would find.
+    ['a left-out cluster whose Services were refused', [PROD, refusing(DEV, 'services')], 'recommender', false],
+    // A cluster the search keeps leaves nothing out, whatever it could not read.
+    ['a kept cluster whose pods were refused', [refusing(PROD, 'pods'), DEV], 'prod-eu', false],
+  ])('%s', (_case, clusters, query, expected) => {
+    expect(overviewSearchMayMiss(clusters, query)).toBe(expected);
   });
 });
 

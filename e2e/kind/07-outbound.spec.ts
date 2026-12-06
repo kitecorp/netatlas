@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { clusterPicker, clusterSummary } from './frame';
+import { clusterPicker, clusterSummary, drawnText } from './frame';
 import { applyObject, kubectl } from './kube';
 import { doCallCell, FIGURES_WAIT } from './traffic';
 import { viewsColumn } from './views-menu';
@@ -154,23 +154,31 @@ test("the Outbound table's scroll box takes the focus and has a name", async ({ 
 });
 
 // The search is kept in the address, so the address a person copies after a search, or a reload, opens the same rows.
+// Once the search has stayed the same for a second, a screen reader hears how many destinations it keeps. The count
+// says `or more` while atlas-b's traffic figures are not read, since a row Istio alone measured may be missing, so the
+// row searches only once the figures are on the page. main also holds the Time picker's status, so the search's region
+// is the one whose words end with the search.
 test('the Outbound search keeps the destinations it matches, and says when none does', async ({ page }) => {
   await page.goto('/outbound/atlas-b');
   const search = page.getByRole('searchbox', { name: 'Search' });
   const table = page.getByRole('table', { name: 'Destinations of atlas-b' });
+  const heard = page.getByRole('main').getByRole('status').filter({ hasText: /the search\.$/ });
+  await expect(await doCallCell(page, /^outside-http\.example/)).toHaveText(/^\s*traffic \/ client\s*\d+(\.\d)? req\/s\s*$/, { timeout: FIGURES_WAIT });
 
   await search.fill('outside-http');
   await expect(page).toHaveURL(/\/outbound\/atlas-b\?q=outside-http$/);
   // The header row and the one destination whose name holds the search: no workload's name holds it.
   await expect(table.getByRole('row')).toHaveCount(2);
   await expect(table.getByRole('row', { name: /^outside-http\.example/ })).toBeVisible();
+  await expect(heard).toHaveText('1 destination matches the search.');
 
   await page.reload();
   await expect(table.getByRole('row')).toHaveCount(2);
   await expect(table.getByRole('row', { name: /^outside-http\.example/ })).toBeVisible();
 
   await search.fill('no-such-destination');
-  await expect(page.getByText('No destination matches the search.', { exact: true })).toBeVisible();
+  await expect(drawnText(page, 'No destination matches the search.')).toBeVisible();
+  await expect(heard).toHaveText('No destination matches the search.');
 });
 
 // A search for a destination still makes sense on another cluster, or on all of them, so the cluster dropdown keeps it.

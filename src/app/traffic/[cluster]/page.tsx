@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { ClusterNote, ClusterNotRead } from '@/components/frame/ClusterNote';
 import { Frame } from '@/components/frame/Frame';
@@ -32,9 +33,14 @@ import { readLayoutChoices } from '@/server/layout-choices';
 import { requireSession } from '@/server/signed-in';
 import { askSpan } from '@/server/spans';
 import { getStore } from '@/server/store';
+import { clusterViewTitle } from '@/server/titles';
 import { snapshotOf } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ cluster: string }> }): Promise<Metadata> {
+  return clusterViewTitle('traffic', (await params).cluster);
+}
 
 type Params = Record<string, string | string[] | undefined>;
 
@@ -67,7 +73,7 @@ export default async function ClusterTraffic({ params, searchParams }: { params:
   if (!c) notFound();
   const renderedAt = new Date().toISOString();
   const span = spanOf(query.time);
-  const frame = { view: 'traffic', title: 'Traffic', cluster, time: span.key, traffic: true, renderedAt } as const;
+  const frame = { view: 'traffic', cluster, time: span.key, traffic: true, renderedAt } as const;
   if (!c.resources) {
     return (
       <Frame signedIn={signedIn} {...frame}>

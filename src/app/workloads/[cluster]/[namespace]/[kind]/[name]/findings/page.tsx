@@ -1,6 +1,7 @@
+import type { Metadata } from 'next';
 import { NewestScan } from '@/components/findings/NewestScan';
 import { WorkloadFindings } from '@/components/findings/WorkloadFindings';
-import { WorkloadPage, workloadAt, type WorkloadRoute } from '@/components/workloads/WorkloadPage';
+import { WorkloadPage, workloadAt, workloadTitle, type WorkloadRoute } from '@/components/workloads/WorkloadPage';
 import { clusterFindings } from '@/model/findings';
 import { configurationSummary, controlsFromSummary } from '@/model/findings-details';
 import { lastData } from '@/model/findings-status';
@@ -13,6 +14,10 @@ import { requireSession } from '@/server/signed-in';
 import { grantHint } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<WorkloadRoute> }): Promise<Metadata> {
+  return workloadTitle(await params, 'findings');
+}
 
 type Params = Record<string, string | string[] | undefined>;
 

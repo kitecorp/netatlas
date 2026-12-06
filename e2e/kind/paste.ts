@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { expect, type Page } from '@playwright/test';
-import { ATLAS_B, canI, createObject, kubectl } from './kube';
+import { applyOwned, ATLAS_B, canI, kubectl, readOwned, type OwnedObject } from './kube';
 import { fillSecret } from './secret';
 
 // The kubeconfigs a journey pastes to add atlas-b, what the page shows of the setup that follows, and atlas-b's writer
@@ -114,28 +114,13 @@ export const NETATLAS_IN_ATLAS_B = 'system:serviceaccount:netatlas-access:netatl
  */
 export const RBAC_MS = 30_000;
 
-/** A Kubernetes object as `kubectl get -o json` prints it. */
-export interface KubeObject {
-  readonly kind: string;
-  readonly metadata: { readonly name: string } & Readonly<Record<string, unknown>>;
-  readonly [key: string]: unknown;
-}
-
-const isKubeObject = (v: unknown): v is KubeObject =>
-  typeof v === 'object' && v !== null && typeof (v as KubeObject).kind === 'string' && typeof (v as KubeObject).metadata?.name === 'string';
-
 /**
- * atlas-b's ClusterRole and ClusterRoleBinding netatlas-writer as JSON, role first. atlas-b's access release makes them
- * (scripts/e2e/kubescape.sh installs it with access.writer=true), and they let netatlas's account write NetworkPolicies
- * in atlas-b. They are RBAC objects, which hold no Secret and nothing secret, and they keep Helm's label and annotations,
- * so one made again from them is still the release's.
+ * atlas-b's ClusterRole and ClusterRoleBinding netatlas-writer, role first, each with the field manager that owns it.
+ * atlas-b's access release makes them (scripts/e2e/kubescape.sh installs it with access.writer=true), and they let
+ * netatlas's account write NetworkPolicies in atlas-b. They are RBAC objects, which hold no Secret and nothing secret,
+ * and they keep Helm's label and annotations, so one made again from them is still the release's.
  */
-export function readWriterObjects(): KubeObject[] {
-  const list: unknown = JSON.parse(kubectl(ATLAS_B, 'get', 'clusterrole/netatlas-writer', 'clusterrolebinding/netatlas-writer', '--output', 'json'));
-  const items: unknown = typeof list === 'object' && list !== null ? (list as { items?: unknown }).items : undefined;
-  if (!Array.isArray(items) || items.length !== 2 || !items.every(isKubeObject)) throw new Error("atlas-b's netatlas-writer role and binding could not be read as two objects");
-  return items;
-}
+export const readWriterObjects = (): OwnedObject[] => [readOwned(ATLAS_B, null, 'clusterrole/netatlas-writer'), readOwned(ATLAS_B, null, 'clusterrolebinding/netatlas-writer')];
 
 /** What kubectl answers when asked whether netatlas's account may update NetworkPolicies anywhere in atlas-b: yes or no. */
 const netatlasMayUpdatePolicies = (): string => canI(ATLAS_B, 'update', 'networkpolicies', '--as', NETATLAS_IN_ATLAS_B);
@@ -146,20 +131,13 @@ export async function expectNetatlasMayUpdatePolicies(answer: 'yes' | 'no'): Pro
 }
 
 /**
- * The metadata the API server writes for an object it stores: a create that names the old object's resourceVersion is
- * refused, and its uid, creationTimestamp and managedFields belong to the object that is gone.
+ * Makes again each of `objects` that atlas-b no longer has, as readWriterObjects read them and owned by the manager that
+ * owned it (applyOwned says why), then waits until netatlas's account may update NetworkPolicies again.
  */
-const STORED_FIELDS = ['uid', 'resourceVersion', 'creationTimestamp', 'managedFields'];
-
-/**
- * Creates again each of `objects` that atlas-b no longer has, as readWriterObjects read them, then waits until netatlas's
- * account may update NetworkPolicies again.
- */
-export async function restoreWriterObjects(objects: readonly KubeObject[]): Promise<void> {
+export async function restoreWriterObjects(objects: readonly OwnedObject[]): Promise<void> {
   for (const object of objects) {
-    const absent = kubectl(ATLAS_B, 'get', `${object.kind.toLowerCase()}/${object.metadata.name}`, '--ignore-not-found', '--output', 'name') === '';
-    const metadata = Object.fromEntries(Object.entries(object.metadata).filter(([key]) => !STORED_FIELDS.includes(key)));
-    if (absent) createObject(ATLAS_B, { ...object, metadata });
+    const absent = kubectl(ATLAS_B, 'get', `${object.kind.toLowerCase()}/${object.name}`, '--ignore-not-found', '--output', 'name') === '';
+    if (absent) applyOwned(ATLAS_B, object);
   }
   await expectNetatlasMayUpdatePolicies('yes');
 }

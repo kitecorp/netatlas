@@ -1,9 +1,13 @@
+import type { Metadata } from 'next';
 import { Logo } from '@/components/frame/Nav';
 import { SignInForm } from '@/components/sign-in/SignInForm';
+import { pageTitle } from '@/model/page-title';
 import { serverSettings } from '@/server/settings';
 
 // The page reads the settings the chart mounts, which do not exist at build time, so it renders on every request.
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = { title: pageTitle(['Sign in']) };
 
 /**
  * The sign-in page, the one page that answers without a session: it reads nothing of the clusters, so it calls no

@@ -1,10 +1,14 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
+import { FilterCount } from '@/components/frame/FilterCount';
 import { Frame } from '@/components/frame/Frame';
 import { ClusterTable, type AddedClusters } from '@/components/overview/ClusterTable';
 import { NeedsAttention } from '@/components/overview/NeedsAttention';
 import { SummaryCards } from '@/components/overview/SummaryCards';
+import { countSentence, searchedBy } from '@/model/filter-count';
 import { firstValue } from '@/model/flow';
-import { addedActions, matchesSearch, needsAttention, overviewRows, overviewTotals } from '@/model/overview';
+import { addedActions, emptyTableText, matchesSearch, needsAttention, overviewRows, overviewSearchMayMiss, overviewTotals } from '@/model/overview';
+import { viewTitle } from '@/model/page-title';
 import { showsAddFirst } from '@/model/sign-in';
 import { requireSession } from '@/server/signed-in';
 import { addedRecord } from '@/server/start';
@@ -13,6 +17,8 @@ import { snapshots } from '@/server/views';
 
 // The store changes after the build, so the page renders on every request.
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = { title: viewTitle('overview') };
 
 /**
  * The overview: every cluster at once. The search narrows the table; the cards and the attention list count every
@@ -30,6 +36,10 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   const clusters = store ? snapshots(store) : [];
   const rows = overviewRows(clusters);
   const shown = new Set(clusters.filter((c) => matchesSearch(c, query)).map((c) => c.name));
+  const listed = rows.filter((r) => shown.has(r.name));
+  // A cluster the search left out that netatlas could not read in full may hold the name, so none left is not "no match".
+  const more = overviewSearchMayMiss(clusters, query);
+  const heard = countSentence(listed.length, { one: 'cluster', many: 'clusters', by: searchedBy(query) }, more, more ? null : emptyTableText(query));
   const entries = store ? [...store.clusters.values()] : [];
   const { writes } = signedIn;
   const addFirst = writes && store ? showsAddFirst(entries.map((e) => ({ inCluster: e.config.login.type === 'inCluster' }))) : false;
@@ -44,7 +54,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   );
   const renderedAt = new Date().toISOString();
   return (
-    <Frame signedIn={signedIn} view="overview" title="Overview" findings search={{ value: query, placeholder: 'cluster, workload or policy' }} renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="overview" findings search={{ value: query, placeholder: 'cluster, workload or policy' }} renderedAt={renderedAt}>
       <div className="frame-body">
         <main className="page">
           {addFirst ? (
@@ -56,7 +66,8 @@ export default async function Overview({ searchParams }: { searchParams: Promise
             </div>
           ) : null}
           <SummaryCards totals={overviewTotals(rows)} rows={rows} />
-          <ClusterTable rows={rows.filter((r) => shown.has(r.name))} renderedAt={renderedAt} added={added} addCluster={writes && !addFirst} query={query} />
+          <ClusterTable rows={listed} renderedAt={renderedAt} added={added} addCluster={writes && !addFirst} query={query} />
+          <FilterCount filterKey={JSON.stringify({ q: query })} sentence={heard} />
         </main>
         <NeedsAttention items={needsAttention(rows)} />
       </div>

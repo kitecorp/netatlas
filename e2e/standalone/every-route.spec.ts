@@ -88,6 +88,26 @@ test('a preflight from another site gets no Access-Control-Allow-Origin from any
   expect(answers).toStrictEqual(ROUTES.map(([path]) => [path, 204, null]));
 });
 
+// Each page's title, read signed in: this file's own requests carry no cookie, so these open a context with the session
+// the sign-in project saved. The server holds no cluster named no-such-cluster, so its Alerts page is Next.js's own 404
+// page, with its title.
+for (const [path, title] of [
+  ['/', 'Overview · netatlas'],
+  ['/sign-in', 'Sign in · netatlas'],
+  ['/alerts/no-such-cluster', '404: This page could not be found.'],
+] as const) {
+  test(`signed in, ${path} is titled ${title}`, async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ baseURL, storageState: test.info().project.use.storageState });
+    try {
+      const page = await context.newPage();
+      await page.goto(path);
+      await expect(page).toHaveTitle(title);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 // images.unoptimized (next.config.ts) keeps the image optimizer off, so it fetches nothing for anyone.
 test('the image optimizer answers 404', async ({ request }) => {
   const answer = await request.get('/_next/image?url=%2Ffavicon.ico&w=64&q=75', { maxRedirects: 0 });

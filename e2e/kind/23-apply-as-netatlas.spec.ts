@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { allowPodsIn, CART_ALLOW, cartAllowIngress, changesLine, restoreCartAllow } from './editor';
 import { ATLAS_A, ATLAS_B } from './global-setup';
-import { canI, kubectl } from './kube';
-import { expectNetatlasMayUpdatePolicies, readWriterObjects, restoreWriterObjects, type KubeObject } from './paste';
+import { canI, fieldManagers, kubectl, type OwnedObject } from './kube';
+import { expectNetatlasMayUpdatePolicies, readWriterObjects, restoreWriterObjects } from './paste';
 
 // The battery installs netatlas in mode writer, so Apply offers netatlas's own account beside the person's token:
 // netatlas writes with its own login for the cluster, never in the namespaces of apply.refusedNamespaces, and Kubernetes
@@ -35,7 +35,7 @@ const REFUSED_POLICY = 'netatlas-e2e-refused';
 const NETATLAS_IN_ATLAS_A = 'system:serviceaccount:netatlas:netatlas';
 
 /** atlas-b's writer role and binding as the read-access test found them before it deleted the binding; null in every other test. */
-let writerObjects: readonly KubeObject[] | null = null;
+let writerObjects: readonly OwnedObject[] | null = null;
 
 // Each test leaves the clusters as it found them, pass or fail: cart-allow in both shops goes back to up.sh's version,
 // the policy netatlas must refuse to create in kube-system is deleted should it have been made, and atlas-b's writer
@@ -49,7 +49,12 @@ test.afterEach(async () => {
     kubectl(ATLAS_A, '--namespace', 'kube-system', 'delete', 'networkpolicy', REFUSED_POLICY, '--ignore-not-found');
     expect([cartAllowIngress(ATLAS_A), cartAllowIngress(ATLAS_B)]).toStrictEqual(['frontend', 'frontend']);
   } finally {
-    if (deleted !== null) await restoreWriterObjects(deleted);
+    if (deleted !== null) {
+      await restoreWriterObjects(deleted);
+      // The binding made again is owned by the manager that owned it, so the access release's next upgrade is not refused.
+      const binding = deleted.find((o) => o.kind === 'ClusterRoleBinding');
+      expect(fieldManagers(ATLAS_B, null, 'clusterrolebinding/netatlas-writer')).toStrictEqual([binding?.manager]);
+    }
   }
 });
 

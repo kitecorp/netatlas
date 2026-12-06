@@ -157,7 +157,7 @@ describe('the netatlas chart', () => {
 
     expect(shown).toStrictEqual(
       ['traffic.png', 'overview.png', 'workloads.png', 'map.png', 'connections.png', 'suggestion.png', 'outbound.png', 'exposure.png', 'findings.png', 'alerts.png', 'access.png'].map(
-        (file) => `https://raw.githubusercontent.com/kitecorp/netatlas/v0.14.0/docs/screenshots/${file}`,
+        (file) => `https://raw.githubusercontent.com/kitecorp/netatlas/v0.15.0/docs/screenshots/${file}`,
       ),
     );
   });
@@ -334,7 +334,7 @@ describe('the netatlas chart', () => {
     const { container } = pod(render());
 
     expect([container.image, container.env, container.ports, container.readinessProbe, container.livenessProbe, container.resources]).toStrictEqual([
-      'ghcr.io/kitecorp/netatlas:0.14.0',
+      'ghcr.io/kitecorp/netatlas:0.15.0',
       [
         { name: 'NETATLAS_CLUSTERS_FILE', value: '/etc/netatlas/clusters.yaml' },
         { name: 'NETATLAS_SETTINGS_FILE', value: '/etc/netatlas/settings.json' },

@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { Editor } from '@/components/editor/Editor';
 import { GrantHints } from '@/components/findings/FindingsState';
@@ -7,22 +8,53 @@ import { SuggestedYaml } from '@/components/suggestion/SuggestedYaml';
 import { connectionsNote, shownRecords } from '@/model/connections-note';
 import { resourcesForEditor } from '@/model/editor-resources';
 import { notReadYet, workloadText } from '@/model/format';
-import { clusterGraph } from '@/model/graph';
+import { clusterGraph, type ClusterGraph, type WorkloadNode } from '@/model/graph';
 import { offersNetatlasAccount } from '@/model/netatlas-account';
 import { observedModel, workloadProfiles } from '@/model/observed';
+import { suggestionTitle } from '@/model/page-title';
 import { coverage } from '@/model/policies';
 import { sourceSentence, suggestionKey, suggestionName, suggestionOf, type GeneratedRead } from '@/model/suggestion';
 import { tokenDestination } from '@/model/token-destination';
 import { measuredPairs } from '@/model/traffic';
+import type { ClusterResources, ClusterSnapshot } from '@/model/types';
 import { detailsOf } from '@/server/findings-details';
 import { serverSettings } from '@/server/settings';
-import { requireSession } from '@/server/signed-in';
-import { getStore } from '@/server/store';
+import { requireSession, type SignedIn } from '@/server/signed-in';
+import { getStore, type ClusterEntry } from '@/server/store';
 import { grantHint, RELEASE_VERSIONS, snapshotOf, tokenHint } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
 
 type Route = { cluster: string; namespace: string; kind: string; name: string };
+
+type SuggestionAt =
+  | { readonly kind: 'not-read'; readonly entry: ClusterEntry; readonly c: ClusterSnapshot }
+  | { readonly kind: 'read'; readonly entry: ClusterEntry; readonly c: ClusterSnapshot; readonly r: ClusterResources; readonly g: ClusterGraph; readonly node: WorkloadNode };
+
+/**
+ * The cluster and the workload the address names, looked up once for the title and the page: a cluster the registry
+ * does not list, or a workload a cluster read does not run, is a 404 before any text of the address reaches a title. A
+ * cluster not read yet cannot tell, so its page says so and its title leaves the workload out.
+ */
+function suggestionAt(signedIn: SignedIn, route: Route): SuggestionAt {
+  const store = getStore(signedIn);
+  const entry = store?.clusters.get(route.cluster);
+  const c = store ? snapshotOf(store, route.cluster) : undefined;
+  if (!entry || !c) notFound();
+  const r = c.resources;
+  if (!r) return { kind: 'not-read', entry, c };
+  const g = clusterGraph(r);
+  // The address writes the kind in lower case, as Kubescape names the suggestion.
+  const node = g.namespaces.flatMap((n) => n.workloads).find((w) => w.namespace === route.namespace && w.kind.toLowerCase() === route.kind.toLowerCase() && w.name === route.name);
+  if (!node) notFound();
+  return { kind: 'read', entry, c, r, g, node };
+}
+
+export async function generateMetadata({ params }: { params: Promise<Route> }): Promise<Metadata> {
+  const route = await params;
+  const at = suggestionAt(await requireSession(), route);
+  return { title: suggestionTitle(at.kind, route.cluster, route.namespace, route.name) };
+}
 
 /** The page shows no map, so no namespace is hidden from the record it reads. */
 const NONE_HIDDEN: ReadonlySet<string> = new Set();
@@ -52,24 +84,19 @@ function Head({ cluster, namespace, name }: { cluster: string; namespace: string
  */
 export default async function SuggestionPage({ params }: { params: Promise<Route> }) {
   const signedIn = await requireSession();
-  const { cluster, namespace, kind, name } = await params;
-  const store = getStore(signedIn);
-  const entry = store?.clusters.get(cluster);
-  const c = store ? snapshotOf(store, cluster) : undefined;
-  if (!entry || !c) notFound();
+  const route = await params;
+  const { cluster, namespace } = route;
+  const at = suggestionAt(signedIn, route);
+  const { entry, c } = at;
   const renderedAt = new Date().toISOString();
-  const r = c.resources;
-  if (!r) {
+  if (at.kind === 'not-read') {
     return (
       <PolicyFrame signedIn={signedIn} c={c} connections renderedAt={renderedAt}>
         <p className="empty">{notReadYet(cluster)}</p>
       </PolicyFrame>
     );
   }
-  const g = clusterGraph(r);
-  // The address writes the kind in lower case, as Kubescape names the suggestion.
-  const node = g.namespaces.flatMap((n) => n.workloads).find((w) => w.namespace === namespace && w.kind.toLowerCase() === kind.toLowerCase() && w.name === name);
-  if (!node) notFound();
+  const { r, g, node } = at;
   const head = <Head cluster={cluster} namespace={namespace} name={node.name} />;
   const note = connectionsNote(c, RELEASE_VERSIONS);
   const records = shownRecords(c, note);

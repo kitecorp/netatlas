@@ -42,6 +42,26 @@ export async function choose(page: Page, legend: string, choice: string): Promis
   await page.getByRole('group', { name: legend, exact: true }).getByRole('radio', { name: choice, exact: true }).check();
 }
 
+/**
+ * Words the page draws, found by their whole text, apart from a status region that says the same words to a screen
+ * reader: a filtered table's empty sentence is also what its region speaks once the filter has stayed the same for a
+ * second, and a search by text alone would then find two elements.
+ */
+export const drawnText = (within: Page | Locator, text: string): Locator =>
+  within.getByText(text, { exact: true }).locator('xpath=self::*[not(ancestor-or-self::*[@role="status"])]');
+
+/**
+ * The status regions of the page's main part, in their order: what a filter or a search left, and on the Alerts page the
+ * notes a live refresh added. The header's live status is outside main.
+ */
+export const statusRegions = (page: Page): Locator => page.getByRole('main').getByRole('status');
+
+/**
+ * What each of `regions` says, as its words. A region that says again the sentence it said last ends it with a no-break
+ * space, so that a screen reader takes it as new; that space is left out here, so a row compares the sentence itself.
+ */
+export const spokenTexts = (regions: Locator): Promise<string[]> => regions.evaluateAll((elements) => elements.map((e) => (e.textContent ?? '').replace(/\u00a0$/, '')));
+
 /** The page's own search, apart from the search in the header. */
 export const search = (page: Page) => page.getByRole('main').getByRole('searchbox', { name: 'Search', exact: true });
 

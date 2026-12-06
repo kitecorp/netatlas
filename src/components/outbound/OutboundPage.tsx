@@ -1,6 +1,7 @@
 import { GrantHints } from '@/components/findings/FindingsState';
 import { ClusterNote, ClusterNotRead } from '@/components/frame/ClusterNote';
 import { ClusterSection } from '@/components/frame/ClusterSection';
+import { FilterCount } from '@/components/frame/FilterCount';
 import { SearchBox } from '@/components/frame/SearchBox';
 import { NoteText, ReadAt } from '@/components/map/KubescapeSection';
 import { TimeNote, TimePicker } from '@/components/traffic/TimePicker';
@@ -12,9 +13,9 @@ import { firstValue } from '@/model/flow';
 import { clusterGraph } from '@/model/graph';
 import { viewHref } from '@/model/menu';
 import { observedModel } from '@/model/observed';
-import { noDestinationText, outboundRows, searchOutboundRows } from '@/model/outbound';
+import { NO_DESTINATION_MATCH, noDestinationText, outboundMayMiss, outboundRows, outboundSentence, searchOutboundRows, type OutboundRow } from '@/model/outbound';
 import type { Span } from '@/model/span';
-import { spanAgeLine, spanView, trafficNote } from '@/model/traffic-status';
+import { spanAgeLine, spanView, trafficNote, type TrafficNote as TrafficNoteState } from '@/model/traffic-status';
 import type { ClusterSnapshot } from '@/model/types';
 import { serverSettings } from '@/server/settings';
 import type { SignedIn } from '@/server/signed-in';
@@ -63,23 +64,42 @@ function KubescapeState({ note, hints }: { note: ConnectionsNote; hints: readonl
   );
 }
 
-/**
- * One cluster's Outbound: why its data or figures may be old, the kinds netatlas may not read, whose absence would
- * otherwise read as none, what the Kubescape saw column rests on, then its destinations the search keeps. The Do call
- * column says the traffic note again, since it is read with the column.
- */
-function ClusterPart({ c, hints, query, span, renderedAt }: { c: ClusterSnapshot; hints: readonly GrantHint[]; query: string; span: Span; renderedAt: string }) {
-  if (!c.resources) return <ClusterNotRead c={c} renderedAt={renderedAt} />;
+/** One cluster's destinations and what they rest on, worked out once for its part of the page and for the count spoken. */
+interface ClusterRows {
+  readonly c: ClusterSnapshot;
+  readonly note: TrafficNoteState;
+  readonly view: ReturnType<typeof spanView> | undefined;
+  readonly connections: ConnectionsNote;
+  /** Every destination before the search; empty while the cluster was not read. */
+  readonly all: readonly OutboundRow[];
+  readonly rows: readonly OutboundRow[];
+  /** Whether the count of its destinations may be short. */
+  readonly more: boolean;
+}
+
+function clusterRows(c: ClusterSnapshot, query: string, span: Span): ClusterRows {
   // The source's state is the poll's whatever the time; the figures, and the age the note gives them, are the time's
   // own, and none until it has them.
   const note = trafficNote(c.name, c.traffic, span.key);
   const view = c.traffic && spanView(c.traffic, span.key);
   const connections = connectionsNote(c, RELEASE_VERSIONS);
+  const more = outboundMayMiss(c, connections, note);
+  if (!c.resources) return { c, note, view, connections, all: [], rows: [], more };
   const records = shownRecords(c, connections);
   const outside = records ? observedModel(c.resources, clusterGraph(c.resources), records, NONE_HIDDEN).outside : [];
   const all = outboundRows(c.resources, view?.traffic, outside);
-  const rows = searchOutboundRows(all, query);
-  const empty = all.length ? 'No destination matches the search.' : noDestinationText(c.resources);
+  return { c, note, view, connections, all, rows: searchOutboundRows(all, query), more };
+}
+
+/**
+ * One cluster's Outbound: why its data or figures may be old, the kinds netatlas may not read, whose absence would
+ * otherwise read as none, what the Kubescape saw column rests on, then its destinations the search keeps. The Do call
+ * column says the traffic note again, since it is read with the column.
+ */
+function ClusterPart({ part, hints, span, renderedAt }: { part: ClusterRows; hints: readonly GrantHint[]; span: Span; renderedAt: string }) {
+  const { c, note, view, connections, all, rows } = part;
+  if (!c.resources) return <ClusterNotRead c={c} renderedAt={renderedAt} />;
+  const empty = all.length ? NO_DESTINATION_MATCH : noDestinationText(c.resources);
   return (
     <>
       <ClusterNote c={c} renderedAt={renderedAt} />
@@ -121,6 +141,7 @@ export function OutboundPage({ signedIn, cluster, address, span, renderedAt }: O
   // Where no cluster shown names a Prometheus there are no figures over any time, so the page offers and names none;
   // each cluster's note says it has no traffic source.
   const timed = shown.some((c) => c.traffic !== undefined);
+  const parts = shown.map((c) => clusterRows(c, query, span));
   return (
     <main className="page">
       <div className="outbound-head">
@@ -129,14 +150,17 @@ export function OutboundPage({ signedIn, cluster, address, span, renderedAt }: O
         </p>
         {timed ? <TimePicker path={viewHref('outbound', cluster)} query={address} span={span} /> : null}
         <SearchBox value={query} placeholder="workload or destination" />
+        {/* A new time can change the rows too, so it is part of the key. Another cluster is another page to the person,
+            whose first draw speaks nothing, as a search's first draw does. */}
+        <FilterCount key={cluster ?? ''} filterKey={JSON.stringify({ q: query, time: span.key })} sentence={outboundSentence(parts.map((p) => ({ all: p.all.length, rows: p.rows.length, more: p.more })), query)} />
       </div>
       {cluster === undefined
-        ? shown.map((c) => (
-            <ClusterSection key={c.name} cluster={c.name}>
-              <ClusterPart c={c} hints={hintsOf(c.name)} query={query} span={span} renderedAt={renderedAt} />
+        ? parts.map((part) => (
+            <ClusterSection key={part.c.name} cluster={part.c.name}>
+              <ClusterPart part={part} hints={hintsOf(part.c.name)} span={span} renderedAt={renderedAt} />
             </ClusterSection>
           ))
-        : shown.map((c) => <ClusterPart key={c.name} c={c} hints={hintsOf(c.name)} query={query} span={span} renderedAt={renderedAt} />)}
+        : parts.map((part) => <ClusterPart key={part.c.name} part={part} hints={hintsOf(part.c.name)} span={span} renderedAt={renderedAt} />)}
       {timed ? <p className="muted">The time chosen changes only what Istio measured. What the policies allow and what Kubescape saw do not depend on it.</p> : null}
     </main>
   );

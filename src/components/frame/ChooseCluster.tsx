@@ -8,7 +8,6 @@ import type { SpanKey } from '@/model/span';
 export interface ChooseClusterProps {
   readonly signedIn: SignedIn;
   readonly view: View;
-  readonly title: string;
   /** What the page asks for, such as `Choose a cluster to see its map.` */
   readonly ask: string;
   readonly search?: FrameProps['search'];
@@ -31,10 +30,10 @@ export function ClusterLinks({ view, names, time }: { view: View; names: readonl
 }
 
 /** The page of a view that shows one cluster at a time, with All clusters chosen: it asks for one, linking each. */
-export function ChooseCluster({ signedIn, view, title, ask, search, renderedAt }: ChooseClusterProps) {
+export function ChooseCluster({ signedIn, view, ask, search, renderedAt }: ChooseClusterProps) {
   const { names } = frameOf(getStore(signedIn));
   return (
-    <Frame signedIn={signedIn} view={view} title={title} {...(search ? { search } : {})} renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view={view} {...(search ? { search } : {})} renderedAt={renderedAt}>
       <main className="page">
         <p>{ask}</p>
         <ClusterLinks view={view} names={names} />

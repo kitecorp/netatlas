@@ -303,18 +303,29 @@ export function findingsView(
   result: AccessResult,
   filter: AccessFilter,
   ways: WaysIn,
-): { readonly blocks: readonly RuleBlock[]; readonly empty: string | null; readonly namespaces: readonly string[] } {
+): {
+  readonly blocks: readonly RuleBlock[];
+  readonly empty: string | null;
+  readonly namespaces: readonly string[];
+  /**
+   * How many rows the filters leave, counted before each block's cut: a block lists its first rows and names the rest,
+   * and netatlas knows the whole count, so it is never short.
+   */
+  readonly matched: number;
+} {
   const src = sourcesOf(s, ways);
   const matched = findingsOrder(result.results).filter(isMatched);
+  let rows = 0;
   const blocks = matched.flatMap((r) => {
     if (filter.grade !== null && r.rule.severity !== filter.grade) return [];
     const shown = r.outcome.rows.filter((row) => keeps(filter, r.rule, row));
+    rows += shown.length;
     return shown.length > 0 ? [blockOf(src, r, shown)] : [];
   });
   const empty = blocks.length > 0 ? null : matched.length > 0 ? 'No finding matches these filters.' : `No rule of Krane's matches a Role or binding of ${s.name}.`;
   // Read before any filter, so a namespace chosen does not take the others out of the choice.
   const namespaces = [...new Set(matched.flatMap((r) => r.outcome.rows.flatMap((row) => row.scopes.flatMap((scope) => (scope === null ? [] : [scope])))))].sort(compareText);
-  return { blocks, empty, namespaces };
+  return { blocks, empty, namespaces, matched: rows };
 }
 
 export interface RulesRow {

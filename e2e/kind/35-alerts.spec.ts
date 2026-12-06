@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { boxOf, choose, dropdownSummary, PHONE, search } from './frame';
-import { pageWidths, WIDE } from './map';
-import { deleteStandIn, makeStandIn, makeStandInRules, QUIET_LINES, replaceStandInLines, runningPod, STAND_IN_MS, standInLines } from './node-agent-stand-in';
+import { boxOf, choose, drawnText, dropdownSummary, PHONE, phoneMenu, phoneMenuOpen, search, spokenTexts, statusRegions } from './frame';
+import { applyOwned, ATLAS_B, fieldManagers, kubectl, readOwned, type OwnedObject } from './kube';
+import { countRefreshes, pageWidths, THREE_REFRESHES, WIDE } from './map';
+import { deleteStandIn, makeStandIn, makeStandInRules, QUIET_LINES, replaceStandInLines, runningPod, STAND_IN_MS, STAND_IN_NAMESPACE, standInLines } from './node-agent-stand-in';
 import { cellsOf, columnTexts, escaped, linesOf, rowCells } from './tables';
 import { sidesInWindow, sidesWithin } from './views-menu';
 
@@ -47,6 +48,11 @@ const READ_LINE = new RegExp(`^${escaped('Read from 1 of 1 node agents, last at 
 /** The table's one cell while nothing is kept, with the time of netatlas's first read of the stand-in. */
 const EMPTY_READ = new RegExp(
   `^${escaped("No alert in the node agents' logs read since ")}${TIME_TEXT}${escaped('. Kubescape raises alerts only while runtime detection is on, which netatlas cannot see, and only after it ends learning a container.')}$`,
+);
+
+/** The one cell of a workload's Alerts tab while the workload has no alert, with the time of netatlas's first read. */
+const EMPTY_WORKLOAD = new RegExp(
+  `^${escaped("No alert of this workload in the node agents' logs read since ")}${TIME_TEXT}${escaped('. Kubescape raises alerts only while runtime detection is on, which netatlas cannot see, and only after it ends learning a container.')}$`,
 );
 
 /** The Workload cells of the stand-in's four alerts, newest first. */
@@ -100,6 +106,82 @@ async function openAlerts(page: Page): Promise<void> {
   await expectWorkloads(page, NEWEST_FIRST, POLL);
 }
 
+/**
+ * Holds the status regions of `main` as they are now, and gives a read of whether they are still those very nodes and
+ * nothing inside them changed: a node added or removed, or words changed. A region drawn again as a new node would be
+ * spoken again by a screen reader, so the same words alone do not prove that nothing was said.
+ */
+async function holdStatusRegions(page: Page): Promise<() => Promise<string>> {
+  await page.getByRole('main').evaluate((main) => {
+    const regions = [...main.querySelectorAll('[role="status"]')];
+    const changes = { count: 0 };
+    const observer = new MutationObserver((records) => {
+      changes.count += records.length;
+    });
+    for (const region of regions) observer.observe(region, { childList: true, subtree: true, characterData: true });
+    Object.assign(window, { heldStatusRegions: { regions, changes } });
+  });
+  return () =>
+    page.getByRole('main').evaluate((main) => {
+      const held = (window as unknown as { heldStatusRegions: { regions: Element[]; changes: { count: number } } }).heldStatusRegions;
+      const now = [...main.querySelectorAll('[role="status"]')];
+      if (now.length !== held.regions.length || now.some((region, i) => region !== held.regions[i])) return `other regions: ${now.length} now, ${held.regions.length} before`;
+      return held.changes.count === 0 ? `the same ${now.length} regions, unchanged` : `the same ${now.length} regions, ${held.changes.count} changes inside them`;
+    });
+}
+
+/**
+ * Holds the node inside the status region at `index` of `main` (on the Alerts page 0 is the notes' region, 1 the
+ * filter's), and gives a read of whether the region still holds that very node. The filter's region draws what it says
+ * in a node of its own for each filter, so a screen reader announces a new node even when its words are the ones it said.
+ */
+async function holdSpokenNode(page: Page, index: number): Promise<() => Promise<string>> {
+  await page.getByRole('main').evaluate((main, at) => {
+    Object.assign(window, { heldSpokenNode: main.querySelectorAll('[role="status"]')[at]?.firstElementChild ?? null });
+  }, index);
+  return () =>
+    page.getByRole('main').evaluate((main, at) => {
+      const now = main.querySelectorAll('[role="status"]')[at]?.firstElementChild ?? null;
+      if (now === null) return 'no node';
+      return now === (window as unknown as { heldSpokenNode: Element | null }).heldSpokenNode ? 'the same node' : 'a new node';
+    }, index);
+}
+
+/** RoleBinding netatlas-logs in Kubescape's namespace, which lets netatlas read the node agent's log in atlas-b. */
+const LOGS_BINDING = 'netatlas-logs';
+
+/** The note of a cluster whose node agent's log netatlas may not read. */
+const REFUSED = "netatlas may not read the node agent's log here.";
+
+/** What the refused state offers for atlas-b, a cluster added on the page. */
+const SET_UP_AGAIN = 'Set it up again: paste a kubeconfig for atlas-b.';
+
+/** The access release's upgrade, which makes the binding again where atlas-b sits beside such a release. */
+const UPGRADE_HINT = "If you installed netatlas's chart in access mode in atlas-b, upgrade it:";
+const UPGRADE_COMMAND = /^helm upgrade netatlas oci:\/\/ghcr\.io\/kitecorp\/charts\/netatlas --version \d+\.\d+\.\d+ --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values$/;
+
+/** The binding as atlas-b holds it, with its owner, kept by the last test once it read it, so it can be put back as it was. */
+let keptLogsBinding: OwnedObject | undefined;
+
+/** The binding, as kubectl names it. */
+const LOGS_BINDING_TARGET = `rolebinding/${LOGS_BINDING}`;
+
+/** The block of the commands that grant the log again: the section around the offer to set atlas-b up again. */
+const grantBlock = (page: Page) => drawnText(page, SET_UP_AGAIN).locator('xpath=ancestor::section[1]');
+
+/** The filters' form, found as the form around the page's own search. */
+const filtersForm = (page: Page) => search(page).locator('xpath=ancestor::form[1]');
+
+/** Where the commands' block is: under the refused note and above the filters' form, or the places when it is not. */
+async function offerPlace(page: Page): Promise<string | { readonly noteBottom: number; readonly blockTop: number; readonly blockBottom: number; readonly filtersTop: number }> {
+  const note = await boxOf(drawnText(page, REFUSED));
+  const block = await boxOf(grantBlock(page));
+  const filters = await boxOf(filtersForm(page));
+  const noteBottom = note.y + note.height;
+  const blockBottom = block.y + block.height;
+  return block.y >= noteBottom - 1 && blockBottom <= filters.y + 1 ? 'under the note, above the filters' : { noteBottom, blockTop: block.y, blockBottom, filtersTop: filters.y };
+}
+
 /** Where the process's line starts against the message's last line: under it, or both tops when it is not. */
 const processPlace = (cell: Locator) =>
   cell.evaluate((td) => {
@@ -124,6 +206,9 @@ test.beforeAll(() => {
 // minute. The alerts read stay kept, as the file's head says.
 test.afterAll(async ({ browser }) => {
   test.setTimeout(STAND_IN_MS + POLL + 30_000);
+  // The last test applies the log's binding again itself; a test stopped at its time limit skips that, so it is applied
+  // here too, owned by the manager that owned it. Applying the object it kept changes nothing where the binding is back.
+  if (keptLogsBinding !== undefined) applyOwned(ATLAS_B, keptLogsBinding);
   deleteStandIn();
   const page = await browser.newPage();
   try {
@@ -146,6 +231,13 @@ test('before the stand-in, atlas-b says no node agent runs, and atlas-a that Kub
   await expect(stateTitle(page, NOT_INSTALLED)).toBeVisible({ timeout: POLL });
   await expect(page.getByRole('link', { name: 'How to install Kubescape for netatlas', exact: true })).toBeVisible();
   await expect(alertsTable(page)).toHaveCount(0);
+});
+
+test("the state with Kubescape not installed links to the docs' page on installing Kubescape for netatlas", async ({ page }) => {
+  await page.goto('/alerts/atlas-a');
+  await expect(page.getByRole('link', { name: 'How to install Kubescape for netatlas', exact: true })).toHaveAttribute('href', 'https://netatlas.dev/docs/kubescape.html', {
+    timeout: POLL,
+  });
 });
 
 // A node agent whose log holds only its own lines, with Kubescape's rules and no rule binding: netatlas cannot see
@@ -178,7 +270,7 @@ test('with a rule binding, the line says what was read from how many node agents
   await expect(alertsTable(page).getByRole('cell')).toHaveText([EMPTY_READ]);
 });
 
-// A new stand-in pod writes the recorded alert lines (standInLines). netatlas reads a new pod from its last 1000 lines.
+// A new stand-in pod writes the recorded alert lines (standInLines). netatlas reads a new pod's log from its last 24 hours.
 test('the alerts read are listed newest first, each with its time, workload, container, rule, severity, what happened and node, and a line netatlas could not read is named', async ({ page }) => {
   replaceStandInLines(standInLines(new Date(), runningPod('shop', 'recommender')));
 
@@ -193,7 +285,8 @@ test('the alerts read are listed newest first, each with its time, workload, con
   await expect(alertRow(page, SHELL_POD).getByRole('link')).toHaveCount(0);
   // The process is a line of its own, under the message.
   await expect.poll(() => processPlace(cellsOf(recommender).nth(5))).toBe('under the message');
-  await expect(page.getByText(UNREAD, { exact: true })).toBeVisible();
+  // The note comes with the poll, after the page's first draw, so the notes' region says it too.
+  await expect(drawnText(page, UNREAD)).toBeVisible();
 });
 
 test("an alert's message is shown as its text: the markup it holds is neither drawn nor made a link", async ({ page }) => {
@@ -222,6 +315,57 @@ test('Rule R0004 keeps the alert of that rule alone', async ({ page }) => {
   await expectWorkloads(page, [ALERT_SINK_POD]);
 });
 
+// The page shows the note of the line netatlas could not read, so the count may be short: `or more`. The notes' region
+// speaks only notes that came after the first draw, and none did. A filter's region speaks once the filter has stayed
+// the same for a second, so it is read with a waiting assertion.
+test('after Rule R0004 a screen reader hears that 1 or more alerts match, and a live refresh with nothing new says nothing more', async ({ page }) => {
+  await openAlerts(page);
+  await choose(page, 'Rule', 'R0004');
+  await expect(page).toHaveURL(/[?&]rule=R0004(&|$)/);
+  await expectWorkloads(page, [ALERT_SINK_POD]);
+  await expect.poll(() => spokenTexts(statusRegions(page))).toStrictEqual(['', '1 or more alerts match these filters.']);
+
+  // Two live refreshes render the page again with the same filter: the regions stay the very nodes they were, unchanged.
+  const regions = await holdStatusRegions(page);
+  const refreshes = countRefreshes(page, '/alerts/atlas-b');
+  await expect.poll(() => (refreshes() >= 2 ? 'two live refreshes' : `${refreshes()} live refreshes`), { timeout: THREE_REFRESHES }).toBe('two live refreshes');
+  expect(await regions()).toBe('the same 2 regions, unchanged');
+  expect(await spokenTexts(statusRegions(page))).toStrictEqual(['', '1 or more alerts match these filters.']);
+});
+
+// A filter the address brings is no choice made on the page: the first draw already shows its rows, and a live refresh
+// keeps the address. Live refreshes come at least 2 s apart, so whatever the first one would have made the region say,
+// a second later, is in the page before the second is counted.
+test('opened with Rule R0004 in its address, the page says nothing of the filter, also after two live refreshes', async ({ page }) => {
+  await page.goto('/alerts/atlas-b?rule=R0004');
+  await expectWorkloads(page, [ALERT_SINK_POD], POLL);
+  const regions = await holdStatusRegions(page);
+  const refreshes = countRefreshes(page, '/alerts/atlas-b');
+  await expect.poll(() => (refreshes() >= 2 ? 'two live refreshes' : `${refreshes()} live refreshes`), { timeout: THREE_REFRESHES }).toBe('two live refreshes');
+  expect(await regions()).toBe('the same 2 regions, unchanged');
+  expect(await spokenTexts(statusRegions(page))).toStrictEqual(['', '']);
+});
+
+// The search alert-sink keeps the one alert Rule R0004 kept, so the count's words do not change. The second filter is
+// still a choice the person made: the region draws its sentence in a new node, which a screen reader announces, and
+// its words end with a no-break space that spokenTexts leaves out.
+test('a search after Rule R0004 that keeps the same alert is said again, in a new node', async ({ page }) => {
+  await openAlerts(page);
+  await choose(page, 'Rule', 'R0004');
+  await expect(page).toHaveURL(/[?&]rule=R0004(&|$)/);
+  await expectWorkloads(page, [ALERT_SINK_POD]);
+  await expect.poll(() => spokenTexts(statusRegions(page))).toStrictEqual(['', '1 or more alerts match these filters.']);
+  const spokenNode = await holdSpokenNode(page, 1);
+
+  await search(page).fill('alert-sink');
+  await search(page).press('Enter');
+  await expect(page).toHaveURL(/[?&]q=alert-sink(&|$)/);
+  await expectWorkloads(page, [ALERT_SINK_POD]);
+  await expect
+    .poll(async () => ({ node: await spokenNode(), texts: await spokenTexts(statusRegions(page)) }))
+    .toStrictEqual({ node: 'a new node', texts: ['', '1 or more alerts match these filters.'] });
+});
+
 // No policy selects recommender or the provisioner in atlas-b, so both are open; a pod atlas-b does not hold has no
 // workload that could be open.
 test('Open only keeps the alerts of open workloads and leaves out those of pods atlas-b does not hold', async ({ page }) => {
@@ -229,6 +373,17 @@ test('Open only keeps the alerts of open workloads and leaves out those of pods 
   await page.getByRole('checkbox', { name: 'Open only', exact: true }).check();
   await expect(page).toHaveURL(/[?&]open=1(&|$)/);
   await expectWorkloads(page, [PROVISIONER, RECOMMENDER]);
+});
+
+// Of the four alerts only recommender's is in shop: the provisioner's is in local-path-storage, and the two pods are in
+// namespaces of their own.
+test('Namespaces shop keeps the alerts of that namespace alone', async ({ page }) => {
+  await openAlerts(page);
+  await dropdownSummary(page, /^Namespaces$/).click();
+  await page.getByRole('group', { name: 'Namespaces', exact: true }).getByRole('checkbox', { name: 'shop', exact: true }).click();
+  await expect(page).toHaveURL(/[?&]ns=shop(&|$)/);
+  await expect(dropdownSummary(page, /^Namespaces: shop$/)).toHaveCount(1);
+  await expectWorkloads(page, [RECOMMENDER]);
 });
 
 // busybox is in no workload's name and no rule's: only the process of the two cp alerts, recommender's and the one in
@@ -266,6 +421,30 @@ test.describe('without scripts', () => {
     await expect(cellsOf(bodyRows(page).nth(1)).nth(1)).toHaveText(RECOMMENDER);
     await expect(bodyRows(page)).toHaveCount(2);
   });
+});
+
+// The form is the same element before and after the address changes, so the control just used keeps the focus. The
+// severities are those the alerts and the rules hold, so the one after `any` is read from the group, not written here.
+test('a filter set with the keyboard keeps the focus on its control', async ({ page }) => {
+  await openAlerts(page);
+  const open = page.getByRole('checkbox', { name: 'Open only', exact: true });
+  await open.focus();
+  await page.keyboard.press('Space');
+  await expect(page).toHaveURL(/[?&]open=1(&|$)/);
+  await expect(open).toBeChecked();
+  await expect(open).toBeFocused();
+  // In a dropdown: Enter opens it, Tab reaches the chosen severity, any, and the arrow key chooses the next one.
+  await dropdownSummary(page, /^Lowest severity: any$/).focus();
+  await page.keyboard.press('Enter');
+  const radios = page.getByRole('group', { name: 'Lowest severity', exact: true }).getByRole('radio');
+  const next = (await radios.nth(1).getAttribute('value')) ?? 'no value';
+  expect(next, 'the radio after any holds a severity').toMatch(/^[1-9]\d*$/);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('ArrowDown');
+  await expect(page).toHaveURL(new RegExp(`[?&]severity=${next}(&|$)`));
+  const chosen = page.getByRole('group', { name: 'Lowest severity', exact: true }).getByRole('radio', { name: next, exact: true });
+  await expect(chosen).toBeChecked();
+  await expect(chosen).toBeFocused();
 });
 
 // The fold starts open, so the rules show without a press; its summary closes it and opens it again.
@@ -321,6 +500,24 @@ test("a workload's alerts: its Alerts tab, its cell in the Workloads list with W
   await expect(card.getByRole('definition')).toHaveText(['1 or more', 'last 24 h']);
 });
 
+// recommender and the provisioner are left, and a workload left out reads `0 or more`, so the count says `or more`. The
+// checkbox comes back checked from the address, so it is pressed and then waited for.
+test('With alerts on the Workloads list: a screen reader hears that 2 or more workloads match', async ({ page }) => {
+  await page.goto('/workloads/atlas-b');
+  await expect(alertsCell(page, 'frontend')).toHaveText('0 or more', { timeout: POLL });
+  const withAlerts = page.getByRole('checkbox', { name: 'With alerts', exact: true });
+  await withAlerts.click();
+  await expect(page).toHaveURL(/[?&]alerts=1(&|$)/);
+  await expect(withAlerts).toBeChecked();
+  await expect.poll(() => spokenTexts(statusRegions(page))).toStrictEqual(['2 or more workloads match these filters.']);
+});
+
+// frontend is a workload of atlas-b that none of the four alerts names, so its tab's table says what was read since when.
+test("a workload's Alerts tab with no alert names the workload's empty read, since netatlas's first read", async ({ page }) => {
+  await page.goto('/workloads/atlas-b/shop/Deployment/frontend/alerts');
+  await expect(alertsTable(page).getByRole('cell')).toHaveText([EMPTY_WORKLOAD]);
+});
+
 test('All clusters lists the alerts with their cluster, and says atlas-a has no Kubescape', async ({ page }) => {
   await page.goto('/alerts');
   await expect.poll(() => columnTexts(alertsTable(page), 'Cluster'), { timeout: POLL }).toStrictEqual(NEWEST_FIRST.map(() => 'atlas-b'));
@@ -364,4 +561,72 @@ test('at 390 by 844 the alerts table scrolls sideways inside its box and the pag
     return e.scrollLeft;
   });
   expect({ scrolled, page: await page.evaluate(() => window.scrollX) }).toStrictEqual({ scrolled: 100, page: 0 });
+});
+
+/** The name of the link that has the focus, or what has it instead. */
+const focusedLinkName = (page: Page): Promise<string> =>
+  page.evaluate(() => {
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLAnchorElement)) return `not a link: ${focused?.tagName.toLowerCase() ?? 'nothing'}`;
+    return (focused.getAttribute('aria-label') ?? focused.textContent ?? '').trim();
+  });
+
+// A phone draws Menu in place of the views column. Menu opens the list of pages with Enter, and Tab moves from page to
+// page; each name the focus reached is kept, so a failure prints the way it went.
+test('at 390 by 844 Menu opens from the keyboard, Tab reaches Alerts and Enter opens the Alerts page of the cluster', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto('/workloads/atlas-b');
+  await expect(phoneMenuOpen(page)).not.toHaveAttribute('open');
+  await phoneMenu(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(phoneMenuOpen(page)).toHaveAttribute('open', '');
+  const reached: string[] = [];
+  for (let presses = 0; presses < 12 && reached.at(-1) !== 'Alerts'; presses += 1) {
+    await page.keyboard.press('Tab');
+    reached.push(await focusedLinkName(page));
+  }
+  expect(reached).toContain('Alerts');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/alerts\/atlas-b$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Alerts');
+});
+
+// The last test of the file: it takes away netatlas's leave to read the node agent's log, which no test after it may
+// find gone. The binding is read and kept with its owner, deleted, and put back owned as it was at the end, pass or
+// fail, and the file's afterAll puts it back too: atlas-b's access release made it, and a binding owned by another
+// field manager would make the release's next upgrade refuse it. Before the test ends it waits until a poll has read
+// the log again, so every journey after this one finds the page as it was. The alerts read before stay kept, so the page
+// lists them under the refusal's note, and the commands that grant the log again follow the notes, before the filters:
+// setting atlas-b up again, and the access release's upgrade, in a block the note names. The note comes with a live
+// refresh after the first draw, so the notes' region says it; once the binding is back and the note gone, the region,
+// on the same page, holds nothing. Only this test changes anything in atlas-b's Kubescape namespace; the file's other
+// tests that open a page change nothing in a cluster.
+test('with alerts kept, a log netatlas may no longer read is said in a note, with the commands that grant it again under the notes', async ({ page }) => {
+  test.setTimeout(4 * POLL + 90_000);
+  await openAlerts(page);
+  const kept = readOwned(ATLAS_B, STAND_IN_NAMESPACE, LOGS_BINDING_TARGET);
+  keptLogsBinding = kept;
+  try {
+    kubectl(ATLAS_B, '--namespace', STAND_IN_NAMESPACE, 'delete', 'rolebinding', LOGS_BINDING, '--wait=true');
+    await expect(drawnText(page, REFUSED)).toBeVisible({ timeout: POLL });
+    await expectWorkloads(page, NEWEST_FIRST);
+    await expect(grantBlock(page)).toHaveAccessibleName(REFUSED);
+    await expect(drawnText(grantBlock(page), UPGRADE_HINT)).toBeVisible();
+    await expect(grantBlock(page).getByText(UPGRADE_COMMAND)).toBeVisible();
+    await expect.poll(() => offerPlace(page)).toBe('under the note, above the filters');
+    await expect.poll(() => spokenTexts(statusRegions(page))).toStrictEqual([REFUSED, '']);
+
+    // A poll has read the log again once the line counts the node agent as read: under the refusal it reads 0 of 1.
+    applyOwned(ATLAS_B, kept);
+    await expect(page.getByText(READ_LINE)).toBeVisible({ timeout: POLL });
+    await expect(drawnText(page, REFUSED)).toHaveCount(0);
+    await expect.poll(() => spokenTexts(statusRegions(page))).toStrictEqual(['', '']);
+  } finally {
+    applyOwned(ATLAS_B, kept);
+    await page.goto('/alerts/atlas-b');
+    await expect(page.getByText(READ_LINE)).toBeVisible({ timeout: POLL });
+    await expectWorkloads(page, NEWEST_FIRST);
+    await expect(drawnText(page, REFUSED)).toHaveCount(0);
+  }
+  expect(fieldManagers(ATLAS_B, STAND_IN_NAMESPACE, LOGS_BINDING_TARGET)).toStrictEqual([kept.manager]);
 });

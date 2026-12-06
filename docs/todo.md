@@ -1,6 +1,6 @@
 # What netatlas does not do yet
 
-netatlas 0.14.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It reads and shows the network policies of your clusters, Cilium's as well, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads, the connections its node agent saw and the alerts it raised, who may do what in each cluster, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
+netatlas 0.15.0 signs people in with a password or through your identity provider, adds clusters from the page, and renews the token it keeps for each, which lasts at most a day. It reads and shows the network policies of your clusters, Cilium's as well, judges calls through Istio waypoints, edits NetworkPolicies and applies them with its own account or your own token, shows the traffic Istio records and what leaves each cluster, shows what Kubescape found in their workloads, the connections its node agent saw and the alerts it raised, who may do what in each cluster, and creates the NetworkPolicy Kubescape suggests. This page lists what it does not do yet.
 
 ## Signing in and adding clusters
 
@@ -35,8 +35,18 @@ netatlas 0.14.0 signs people in with a password or through your identity provide
 ## Alerts
 
 - Acknowledging an alert, and making an exception. Both write to the cluster, and netatlas's account holds no right to write to Kubescape.
-- Reading the log of a container that restarted. The node agent's log before its restart is the previous container's, and netatlas reads the running container's log only (`previous=true` would return it).
+- Noticing that the kubelet rotated a log file. Lines it no longer returns are missed without a note ([What netatlas cannot know](alerts.md#what-netatlas-cannot-know)).
+- Lines written out of time order into a second netatlas skipped. They are missed without a note.
+- Seeing a short step back of a node's clock. One that falls below the second netatlas asks from and is shorter than the wait to the next poll is not seen, and the lines dated between are missed with no note ([What netatlas cannot know](alerts.md#what-netatlas-cannot-know)).
+- Noticing a restart that the pod's status shows only two polls late. The end of the old container's log is lost with no note.
+- Reading on in an ended container that wrote more than 4 MiB in the 24 hours while another container runs. A first read takes its oldest 4 MiB, and the newest part is not read; for a pod whose container waits, the next polls read the rest.
+- Seeing a restart while a pod waits between restarts. A pod seen running whose container ends, and a second container that runs and ends before the next poll, has lost the end of the first one's log, and no note says so until a poll sees a running container again, which a crash loop may never show.
+- A pod first seen waiting whose containers netatlas read one after another can show `netatlas reads the log of only the container that ended last` at the poll that sees a running container, though it read each of them, and the counts then read `or more` for 24 hours.
+- Dating the notes for a line netatlas could not read and for a skipped second by netatlas's own clock. They take the node's, so on a node whose clock is more than 24 hours behind the note never shows, and on a node whose clock ran far ahead every count reads `or more` for as long as it was ahead.
 - Alerts sent by Kubescape's other exporters. netatlas reads the node agent's own log, so an alert that goes only to another exporter is not on the page.
+- A deadline for each poll. A request has a time limit and a poll has none, so a cluster whose API server answers slowly holds its own poll, and through the four log requests shared by every cluster it delays the alert reads of the others.
+- A lighter poll for a cluster of many nodes. For each node agent a poll asks for at most 4 logs and 1 pod, 4 logs are read at once for every cluster together, and the list of node agents takes up to 50 pages, twice when its place expires ([What a poll costs](alerts.md#what-a-poll-costs)).
+- An end to the waiting note while the clock of a node is back and every read of its newest 1,000 lines reaches 4 MiB. Each read is cut before the line netatlas read last, so the note and the `or more` of the counts stay.
 
 ## Workloads
 
@@ -53,6 +63,11 @@ netatlas 0.14.0 signs people in with a password or through your identity provide
 - Reach saying which role grants which line in which namespace. Its drawing has no lines between boxes, because that pairing is not computed ([Reach](access.md#reach)).
 - Rules about PodSecurityPolicy, and rules written as graph queries. They are listed as not evaluated ([What netatlas cannot know](access.md#what-netatlas-cannot-know)).
 
+## Titles and screen readers
+
+- A page of netatlas's own for an address no route matches. The head of such a 404 page holds two title elements, and the browser shows the first, Next's own, which for an address no route matches is `netatlas`. With scripts off, every 404 page is titled `netatlas`.
+- A region and the words drawn on the page can be read twice in a row. Where a filter region says what the table says too, such as `No alert matches these filters.`, or where a new note is drawn, a screen reader in browse mode meets the same words in the region and then in the page.
+
 ## Themes
 
 - Following the system's light or dark setting: netatlas opens in Dark until a person chooses White.
@@ -67,6 +82,9 @@ netatlas 0.14.0 signs people in with a password or through your identity provide
 - Kubescape's service scan results (`servicesscanresults.kubescape.io`). netatlas does not read them, so the Exposure page says nothing from them about a port.
 - Resolving the host a Service of type ExternalName names outside the cluster, and following an alias of an alias. The Exposure page follows an alias of a Service of the cluster one step and says `cannot tell` for the rest ([Exposure](exposure.md#through-a-service)).
 - Following a request through a second proxy, such as an Istio gateway behind an Ingress or a Gateway API route. The Exposure page says `cannot tell` there ([Exposure](exposure.md#what-reaches-the-gateway-pods-from-outside)).
+- Telling whether anything outside the cluster carries the port of a Gateway API listener or of an Ingress to the pods that serve it. Their lines show as a way in, and one can be listed though nothing leads to it ([Exposure](exposure.md#what-netatlas-does-not-do)).
+- Reading WorkloadEntry. A WorkloadEntry at the address of an Istio gateway pod makes Istio read the Services that select the entry in place of the pod's own, so a server can be reachable while the Exposure page says `no way in` ([Exposure](exposure.md#what-netatlas-does-not-do)).
+- Working out a named target port pod by pod within one group of pods, the pods of a workload that the same Services select. netatlas reads the name from the pods that have it and takes the whole group to listen on that port, so during a rollout that renames a port a reachable pod can read `no way in` ([Exposure](exposure.md#what-netatlas-does-not-do)).
 - Reading the mesh config of another Istio revision, or the second ConfigMap that istiod's `SHARED_MESH_CONFIG` names, for the Istio ways in. Where they decide, the Exposure page says `cannot tell`.
 - Amazon Managed Prometheus, which signs requests with SigV4.
 - Reading Prometheus through the API server's service proxy, which needs no Prometheus credentials.
@@ -78,6 +96,7 @@ netatlas 0.14.0 signs people in with a password or through your identity provide
 - A token file that holds a space or a tab gets the reason `netatlas's token file holds a character an Authorization header cannot carry`, though an Authorization header carries both: Node's `http.validateHeaderValue` and `Headers` accept `Bearer abc def` and the same with a tab, and refuse a line break. netatlas rejects them because its check is stricter than a header's, visible ASCII only (a bearer token holds nothing else), so a file that holds the whole value `Bearer <token>` is told to look for a character the header would carry, when the cause is the space after `Bearer`. The log line and the error have the same words.
 - With Pods refused, the Traffic view draws every workload its metrics name as `<namespace> · not running now`, under the line `Cannot read Pods`. The pods were not read, not found missing, so the words are wrong in that state.
 - DaemonSets that netatlas may not read get no `Cannot read` line on the Policy map, the Traffic page or the Outbound page, and what they change there was not traced. The Overview shows `cannot read` for the enforcer and the Istio mode without them.
+- A faster Exposure read for a very large cluster. netatlas scans every Service and every pod once for each Gateway, and compares a server and a VirtualService that each name very many hosts host by host, so the work grows with the number of Gateways and with the hosts they name.
 
 ## The map
 

@@ -1,13 +1,17 @@
+import type { Metadata } from 'next';
 import { ClusterLinks } from '@/components/frame/ChooseCluster';
 import { Frame } from '@/components/frame/Frame';
 import { TrafficJump } from '@/components/traffic/TrafficJump';
 import { TrafficMapPart } from '@/components/traffic/TrafficMapPart';
+import { viewTitle } from '@/model/page-title';
 import { spanOf } from '@/model/span';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { frameOf } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = { title: viewTitle('traffic') };
 
 /**
  * The Traffic page with All clusters chosen. A map lays out one cluster's workloads, so the Traffic map part asks for
@@ -20,7 +24,7 @@ export default async function TrafficIndex({ searchParams }: { searchParams: Pro
   const renderedAt = new Date().toISOString();
   const { names } = frameOf(getStore(signedIn));
   return (
-    <Frame signedIn={signedIn} view="traffic" title="Traffic" time={time} renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="traffic" time={time} renderedAt={renderedAt}>
       <main className="parts">
         <div className="parts-top">
           <TrafficJump time={time} />

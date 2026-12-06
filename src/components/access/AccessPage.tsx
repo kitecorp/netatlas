@@ -79,7 +79,7 @@ export interface AccessPageProps {
 export function AccessPage({ signedIn, cluster, at, tab, findings = false, renderedAt, children }: AccessPageProps) {
   const keptInPart = at.kind === 'read' && tab !== 'overview' ? keptInPartLine(at.result) : null;
   return (
-    <Frame signedIn={signedIn} view="access" title="Access" cluster={cluster} findings={findings} renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="access" cluster={cluster} findings={findings} renderedAt={renderedAt}>
       <main className="page">
         {at.kind === 'not-read' ? (
           <ClusterNotRead c={at.c} renderedAt={renderedAt} />

@@ -1,5 +1,7 @@
 import { checksOf, ciliumEnforced, ciliumEntries, ciliumStates, enforcementOf, labelViewsOf, networkPoliciesEnforced, NO_AGENT_REASON, REASON, SETTINGS_REASON, subjectOf } from './cilium';
 import { compareText, podClasses, refOf, uniqueRefs, workloadIdOf } from './classes';
+import { holdsRecords } from './connections-note';
+import { countSentence, searchedBy } from './filter-count';
 import { lastData } from './findings-status';
 import { cannotReadLine, count, forbidden, installedPolicyKinds, joinNames, kindName, notReadYet, POLICY_KIND_TEXT } from './format';
 import { ciliumRefusedEditNote, ciliumRefusedNote, clusterGraph, HOST_POLICY_NOTE } from './graph';
@@ -271,6 +273,19 @@ export function policyRows(clusters: readonly ClusterSnapshot[], filter: { reado
     });
 }
 
+/**
+ * Whether the count of policies the list shows may be short, over the clusters it shows: one was not read yet, its role
+ * refused a policy kind the cluster serves, or a search is made and its pods were refused, since a covered workload's
+ * name is read from the pods.
+ */
+export function policiesMayMiss(clusters: readonly ClusterSnapshot[], query: string): boolean {
+  const searched = query.trim() !== '';
+  return clusters.some((c) => {
+    const r = c.resources;
+    return !r || installedPolicyKinds(r).some((k) => forbidden(r, k)) || (searched && forbidden(r, 'pods'));
+  });
+}
+
 /** One row of the Policies view's `Suggested by Kubescape`: a workload with a current record, and its suggestion's page. */
 export interface SuggestedRow {
   readonly cluster: string;
@@ -320,6 +335,61 @@ export function suggestedRows(clusters: readonly ClusterSnapshot[], filter: { re
         .sort((a, b) => Number(b.row.open) - Number(a.row.open) || Number(b.offered) - Number(a.offered) || compareText(a.row.namespace, b.row.namespace) || compareText(a.row.name, b.row.name))
         .map((x) => x.row);
     });
+}
+
+/**
+ * Whether the count of Kubescape's suggestions may be short, over the clusters shown. A suggestion is a record netatlas
+ * holds, so a cluster hides some while its resources or connections are not read yet, its records are refused, or
+ * Kubescape does not answer and no read before it held a record. A Kubescape that is not installed, or does not serve
+ * the connections, has no record to hide.
+ */
+export function suggestionsMayMiss(clusters: readonly ClusterSnapshot[]): boolean {
+  return clusters.some((c) => {
+    const s = c.connections;
+    if (!c.resources || !s) return true;
+    switch (s.state) {
+      case 'connecting':
+      case 'forbidden':
+        return true;
+      case 'unavailable':
+        return !s.last || !holdsRecords(s.last.data);
+      case 'read':
+      case 'not-installed':
+      case 'not-served':
+        return false;
+    }
+  });
+}
+
+/** One shown cluster's part of the Policies sentence, as the view worked it out for its own rows. */
+export interface PoliciesPart {
+  /** The cluster's name where the view shows every cluster, so its empty sentence says which cluster; null where one is shown. */
+  readonly cluster: string | null;
+  /** The policies left after the search. */
+  readonly rows: number;
+  /** Whether that count may be short (`policiesMayMiss` of the cluster). */
+  readonly more: boolean;
+  /** The group's own empty sentence; empty where the cannot-read lines say it all. */
+  readonly empty: string;
+}
+
+/**
+ * What a screen reader hears once the search leaves the Policies view's rows: the policies of every cluster shown, then,
+ * where the search leaves any, Kubescape's suggestions. A count that may be short says `or more`, and then none left is
+ * not "no match". With no row and nothing missed, each cluster's own empty sentence. It takes the counts the view
+ * already has, so a render works out the rows once.
+ */
+export function policiesSentence(parts: readonly PoliciesPart[], suggestions: { readonly count: number; readonly more: boolean }, query: string): string {
+  const more = parts.some((p) => p.more);
+  const empty = parts
+    .filter((p) => p.empty !== '')
+    .map((p) => (p.cluster === null ? p.empty : `${p.cluster}: ${p.empty}`))
+    .join(' ');
+  const by = searchedBy(query);
+  const rows = parts.reduce((n, p) => n + p.rows, 0);
+  const policies = countSentence(rows, { one: 'policy', many: 'policies', by }, more, more ? null : empty);
+  if (suggestions.count === 0) return policies;
+  return `${policies} ${countSentence(suggestions.count, { one: 'suggestion of Kubescape', many: 'suggestions of Kubescape', by }, suggestions.more, null)}`;
 }
 
 /** What a policy's page says when the cluster does not hold the policy: not read yet, a kind netatlas may not read, or gone. */

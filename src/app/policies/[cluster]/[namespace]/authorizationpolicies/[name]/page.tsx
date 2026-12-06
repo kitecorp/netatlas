@@ -1,12 +1,20 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { PolicyFrame } from '@/components/policies/PolicyFrame';
 import { forDisplay, toYaml } from '@/editor/yaml';
 import { missingPolicyText } from '@/model/policies';
+import { policyTitle } from '@/model/page-title';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
+import { knownClusterTitle } from '@/server/titles';
 import { snapshotOf } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ cluster: string; namespace: string; name: string }> }): Promise<Metadata> {
+  const { cluster, namespace, name } = await params;
+  return knownClusterTitle(cluster, policyTitle('AuthorizationPolicy', cluster, namespace, name));
+}
 
 /** An Istio AuthorizationPolicy: shown as its YAML, never edited here. */
 export default async function AuthorizationPolicyPage({ params }: { params: Promise<{ cluster: string; namespace: string; name: string }> }) {

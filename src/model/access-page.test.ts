@@ -48,6 +48,7 @@ import {
   withPods,
   workload,
 } from './fixtures/access';
+import { countSentence } from './filter-count';
 import { NOW } from './fixtures/clusters';
 import { behindOf, refused, wayIn, waysIn } from './fixtures/exposure';
 import { NO_WAYS } from './fixtures/exposure-pages';
@@ -667,6 +668,41 @@ describe("a rule's block", () => {
     const block = findings(result, { q: 'attacher' }).blocks[0];
 
     expect([block?.empty, block?.rows.map((r: BlockRow) => r.roles)]).toStrictEqual([null, ['Role shop / attacher']]);
+  });
+});
+
+// A block lists at most 200 rows and names the rest, but netatlas knows how many rows match, so the count of findings is
+// that number, never "or more".
+describe('how many findings match the filters', () => {
+  const rowsOf = (count: number) => Array.from({ length: count }, (_, i) => findingRow(sa('shop', `account-${String(i).padStart(3, '0')}`), [WIDE_ADMIN], [null]));
+
+  it.each<[string, number]>([
+    ['a block that lists every row', 200],
+    ['a block that names more rows than it lists', 212],
+  ])('%s', (_case, rows) => {
+    expect(findings(accessResult([matched(RISKY_GET_SECRETS, rowsOf(rows))])).matched).toBe(rows);
+  });
+
+  it('counts the matching rows of every block', () => {
+    expect(findings(accessResult([matched(RISKY_GET_SECRETS, rowsOf(1)), matched(OPEN_CLUSTER_WIDE, rowsOf(201))])).matched).toBe(202);
+  });
+
+  // The rows the page lists are the first 200 and the count is all of them: the sentence says what the page names.
+  it('says 212 findings match, with no "or more", and the block lists 200 and names the rest', () => {
+    const view = findings(accessResult([matched(RISKY_GET_SECRETS, rowsOf(212))]));
+    expect([countSentence(view.matched, { one: 'finding', many: 'findings', by: 'these filters' }, false, view.empty ?? ''), view.blocks[0]?.rows.length, view.blocks[0]?.more]).toStrictEqual([
+      '212 findings match these filters.',
+      200,
+      'and 12 more rows. Search or the filters narrow them.',
+    ]);
+  });
+
+  it('counts only the rows a search leaves', () => {
+    expect(findings(accessResult([matched(RISKY_GET_SECRETS, rowsOf(201))]), { q: 'account-005' }).matched).toBe(1);
+  });
+
+  it('counts none when no rule matched', () => {
+    expect(findings(accessResult([unmatched(RISKY_GET_SECRETS)])).matched).toBe(0);
   });
 });
 

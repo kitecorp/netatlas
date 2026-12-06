@@ -151,6 +151,27 @@ describe('a cluster with no way in', () => {
   });
 });
 
+// The count of rows a filter leaves may be short while a kind of way in was not read, and only then.
+describe('whether the ways in listed may be more', () => {
+  const ONE_WAY_UNREAD = waysIn([STOREFRONT_INGRESS], { unread: [INGRESSES_REFUSED_LINE], grant: true, unsure: true });
+
+  it.each<[string, WaysIn, boolean]>([
+    ['every kind read, no way in', NO_WAYS, false],
+    ['every kind read, one way in', waysIn([STOREFRONT_INGRESS]), false],
+    ['Ingresses refused, no way in found', NO_WAYS_INGRESSES_REFUSED, true],
+    ['Ingresses refused, one way in found', ONE_WAY_UNREAD, true],
+    // The note that the cluster serves no Gateway API is a fact netatlas read, so it leaves the count as it is.
+    ['no Gateway API served, every kind read', waysIn([STOREFRONT_INGRESS], { gatewayApiAbsent: true }), false],
+  ])('%s', (_case, ways, expected) => {
+    expect(view(STOREFRONT, ways).more).toBe(expected);
+  });
+
+  // The filters take rows out of the table, never what netatlas could not read.
+  it('stays so while a filter leaves no way in', () => {
+    expect(view(STOREFRONT, ONE_WAY_UNREAD, { q: 'nothing-here' }).more).toBe(true);
+  });
+});
+
 describe("the Exposure page's words", () => {
   it('the lead, the table, the choice of cluster and the rules a role needs', () => {
     expect([exposureLead('atlas-b'), exposureTableLabel('atlas-b'), EXPOSURE_CHOOSE, EXPOSURE_RULES_LINE]).toStrictEqual([

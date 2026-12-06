@@ -1010,7 +1010,7 @@ describe('the ways in by a ServiceEntry that selects the pods', () => {
       { through: OWN, straight: false, untold: [{ ingress: false }], notKnown: [{ serviceEntry: 'legacy-vm', reason: OTHER_NAMESPACE }] },
     ],
     [
-      'the same, where the mesh config is not valid YAML, is a way netatlas cannot judge',
+      'the same, where the mesh config is not valid, is a way netatlas cannot judge',
       legacyVmOnPaymentsWaypoint(SHARED, { state: 'unparsable' }),
       { through: OWN, straight: false, untold: [{ ingress: false }], notKnown: [{ serviceEntry: 'legacy-vm', reason: OTHER_NAMESPACE }] },
     ],

@@ -8,6 +8,13 @@
  */
 export const MAX_ROUTE_USES = 1000;
 
+/**
+ * The most pairs of a match and a server a route object too large to follow one by one is followed through workload by
+ * workload: each of its rules on each server of its kind, so a workload is given only the hosts and servers its own
+ * rules are on. Past it the object is shown whole, every workload on every host, with a note that says so.
+ */
+export const MAX_WORKLOAD_USES = 1000;
+
 export type WayInKind ='load-balancer' | 'node-port' | 'external-ip' | 'ingress' | 'gateway-route' | 'istio-route' | 'host-port' | 'host-network';
 
 /** Every kind of way in with its label, in the order the filter and the page list them. */
@@ -77,14 +84,10 @@ export interface WayIn {
    */
   readonly behindWithoutHost?: readonly BehindWorkload[];
   /**
-   * Where its parts that write no host line are reached, where that is not the way's whole address and ports (an Istio
-   * tcp route on a server of its own). Absent, such a line is at the way's.
-   */
-  readonly byAddress?: ReachedAt;
-  /**
-   * Where the line with no host of a workload is reached, by the workload's id, where that is not `byAddress` (or the
-   * way's): its parts that write no host line are on servers of their own, and the workload is behind some of them only,
-   * as with two tcp routes on two servers. A workload it does not name is at `byAddress`, else at the way's.
+   * Where the line with no host of each workload is reached, by the workload's id, where that is not the way's whole
+   * address and ports: the parts that write no host line and lead to it (Istio tcp routes) are on servers of their own,
+   * as with a tcp route beside http routes, or two tcp routes on two servers. A workload it does not name is reached at
+   * the way's own address and ports.
    */
   readonly byAddressOf?: Readonly<Record<string, ReachedAt>>;
   readonly notes: readonly string[];

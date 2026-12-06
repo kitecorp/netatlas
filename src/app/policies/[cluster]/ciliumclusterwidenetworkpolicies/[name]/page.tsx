@@ -1,10 +1,18 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { CiliumPolicyView } from '@/components/policies/CiliumPolicyView';
+import { policyTitle } from '@/model/page-title';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
+import { knownClusterTitle } from '@/server/titles';
 import { snapshotOf } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ cluster: string; name: string }> }): Promise<Metadata> {
+  const { cluster, name } = await params;
+  return knownClusterTitle(cluster, policyTitle('CiliumClusterwideNetworkPolicy', cluster, null, name));
+}
 
 /**
  * A CiliumClusterwideNetworkPolicy: shown as its YAML with what netatlas does not evaluate in it, never edited here. It

@@ -144,3 +144,15 @@ export const storefrontOnTwoCarriedTcpServers = (http: readonly VsRoute[] = []):
     withHttp ? [portTo(80, 80, { nodePort: 30080 }), ...tcpPorts] : tcpPorts,
   );
 };
+
+/** `count` prefix matches `/p0`, `/p1` and on, in that order. */
+export const prefixMatches = (count: number): readonly VsMatch[] => Array.from({ length: count }, (_, i) => prefixMatch(`/p${i}`));
+
+/**
+ * The hosts of a VirtualService of `count` hosts: shop.example.com, which both servers below serve, and `count - 1`
+ * more that no server serves. Its pairs of host and match grow with `count` while the servers it is followed on stay two.
+ */
+export const hostsWithUnserved = (count: number): readonly string[] => ['shop.example.com', ...numberedHosts(count - 1)];
+
+/** The Gateway public's two servers for shop.example.com alone: HTTP on 80 and TCP on 5432. */
+export const SHOP_HTTP_AND_TCP_SERVERS: readonly IstioServer[] = [httpServer(80), istioServer(5432, 'TCP', ['shop.example.com'])];

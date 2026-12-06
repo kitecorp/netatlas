@@ -130,7 +130,7 @@ describe('the Istio layer of each workload', () => {
     // Its Sidecar sets the mode, but which ServiceEntries it sees depends on the mesh config.
     ['mesh config forbidden, api', withMesh({ state: 'forbidden' }), api, 'depends', "depends: netatlas's role may not read the ConfigMap istio"],
     ['mesh config missing, recommender', withMesh({ state: 'missing' }), recommender, 'depends', 'depends: the ConfigMap istio is missing'],
-    ['mesh config unparsable, recommender', withMesh({ state: 'unparsable' }), recommender, 'depends', 'depends: the mesh config is not valid YAML'],
+    ['mesh config unparsable, recommender', withMesh({ state: 'unparsable' }), recommender, 'depends', 'depends: the mesh config is not valid'],
     [
       'no networking.istio.io, recommender',
       { ...OUTBOUND, serviceEntries: 'not-installed', sidecars: 'not-installed', meshConfig: { state: 'not-installed' } },

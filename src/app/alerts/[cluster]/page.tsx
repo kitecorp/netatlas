@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { AlertsPage } from '@/components/alerts/AlertsPage';
 import { ClusterNote } from '@/components/frame/ClusterNote';
@@ -7,9 +8,14 @@ import { viewHref } from '@/model/menu';
 import { serverSettings } from '@/server/settings';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
+import { clusterViewTitle } from '@/server/titles';
 import { alertsGrantHint, snapshotOf } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ cluster: string }> }): Promise<Metadata> {
+  return clusterViewTitle('alerts', (await params).cluster);
+}
 
 /**
  * What Kubescape's node agents detected in one cluster, read from their logs, filtered by the URL. The page reads the
@@ -26,7 +32,7 @@ export default async function ClusterAlertsPage({ params, searchParams }: { para
   if (!entry || !c) notFound();
   const renderedAt = new Date().toISOString();
   return (
-    <Frame signedIn={signedIn} view="alerts" title="Alerts" cluster={cluster} alerts renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="alerts" cluster={cluster} alerts renderedAt={renderedAt}>
       <main className="page">
         <ClusterNote c={c} renderedAt={renderedAt} />
         <AlertsPage

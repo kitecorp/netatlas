@@ -146,7 +146,7 @@ function lineIndexOf(w: WaysIn): ReadonlyMap<string, readonly WayInLine[]> {
       }
     }
     for (const b of way.behindWithoutHost ?? way.behind.filter((x) => !named.has(x.id))) {
-      const { address, ports } = way.byAddressOf?.[b.id] ?? way.byAddress ?? way;
+      const { address, ports } = way.byAddressOf?.[b.id] ?? way;
       add(bare, b.id, { host: null, way, sure: b.sure, address, ports });
     }
   }

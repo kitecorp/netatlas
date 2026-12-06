@@ -3,20 +3,19 @@
 // reaches those gateway pods from outside the cluster is a load balancer, node port, external IP, host port or host
 // network, so the address of such a route is theirs. Where Istio leaves an outcome open, the way says it cannot tell.
 import { compareText, workloadIdOf } from './classes';
-import { hostsBehindOf, hostsLeadingTo, type MatchDoubt, matchDoubtNote, mergeBehind, type Reached, serviceBehind } from './exposure-behind';
+import { hostsBehindOf, hostsLeadingTo, type MatchDoubt, matchDoubtNote, mergeBehind, type Reached, serviceBehind, unique } from './exposure-behind';
+import { type Carriers, carriersOf, carrying, istiodScopes, listening, NO_WAY_IN, type Scope } from './exposure-carried';
 import { hostPath } from './exposure-ingress';
 import { podWaysIn } from './exposure-pods';
 import { serviceWaysIn } from './exposure-services';
-import { MAX_ROUTE_USES, type BehindWorkload, type ReachedAt, type WayIn } from './exposure-types';
+import { MAX_ROUTE_USES, MAX_WORKLOAD_USES, type BehindWorkload, type ReachedAt, type WayIn } from './exposure-types';
 import { forbidden, joinNames, mayNotReadText, workloadText } from './format';
 import { exportedTo, hostSubsetOf, hostsMatch } from './istio-hosts';
-import { isWaypoint, servesIstiod } from './istio-proxies';
+import { isWaypoint } from './istio-proxies';
 import { meshSettingsOf, type FoundMesh } from './mesh-config';
 import { matchesSelector } from './selectors';
-import type { ClusterResources, IstioGatewayInfo, IstioServer, PodInfo, ServiceInfo, ServicePortInfo, VirtualServiceInfo, VsDestination, VsMatch, VsRoute, WatchedKind } from './types';
+import type { ClusterResources, IstioGatewayInfo, IstioServer, PodInfo, ServiceInfo, VirtualServiceInfo, VsDestination, VsMatch, VsRoute, WatchedKind } from './types';
 import { gatewaysOf } from './waypoints';
-
-const unique = <T>(items: readonly T[]): T[] => [...new Set(items)];
 
 /** A value worked out once per key for one computation, however many ways ask for it. */
 function cached<K, V>(work: (key: K) => V): (key: K) => V {
@@ -56,15 +55,9 @@ interface GatewayPods {
 }
 
 /** What the whole cluster gives every Istio route: its objects, the mesh's defaults and the ways in to any pod. */
-interface Context {
-  readonly r: ClusterResources;
-  readonly clusterDomain: string;
+interface Context extends Carriers {
   readonly istioGateways: ReadonlyMap<string, IstioGatewayInfo>;
   readonly virtualServices: ReadonlyMap<string, VirtualServiceInfo>;
-  /** The load balancers, node ports, external IPs, host ports and host networks of the cluster. */
-  readonly outside: readonly WayIn[];
-  /** The Service of each load balancer, node port and external IP way, by the way's id. */
-  readonly serviceOfWay: ReadonlyMap<string, ServiceInfo>;
   /** The Ingress and Gateway route ways, which may lead to the gateway pods through a proxy of their own. */
   readonly others: readonly WayIn[];
   /** Whether a Service with no selector opens a way from outside while EndpointSlices, which name its pods, may not be read. */
@@ -73,11 +66,6 @@ interface Context {
   readonly gatewayPods: (gw: IstioGatewayInfo) => GatewayPods;
   readonly pairs: (vs: VirtualServiceInfo) => number;
 }
-
-type Scope = 'scoped' | 'unscoped' | 'unknown';
-
-// Istio's default is not to scope; only the literal words netatlas reads decide, anything else it cannot tell.
-const scopeOf = (value: string | undefined): Scope => (value === 'true' ? 'scoped' : value === undefined || value === 'false' ? 'unscoped' : 'unknown');
 
 function gatewayPods(r: ClusterResources, gw: IstioGatewayInfo, scopes: ReadonlySet<Scope>): GatewayPods {
   // Only a proxy that runs as a router takes a Gateway's servers, and a Gateway with no selector applies to every one. A
@@ -225,16 +213,32 @@ const sum = (counts: readonly number[]): number => counts.reduce((a, b) => a + b
 
 const matchCount = (route: VsRoute): number => matchesOf(route).length;
 
-/** How many pairs of host and match a VirtualService gives, a delegate's rules counted into the rule that hands to it, without building them. */
-function pairsOf(ctx: Context, vs: VirtualServiceInfo): number {
+/** The route lists of a VirtualService, each of which a server of its class takes. */
+type RouteList = Exclude<RouteClass, 'auto'>;
+
+/** How many matches each route list of a VirtualService holds, a delegate's rules counted into the rule that hands to it, without building them. */
+function matchesByList(ctx: Context, vs: VirtualServiceInfo): Readonly<Record<RouteList, number>> {
   const http = sum(
     vs.http.map((route) => {
       const delegate = route.action === 'delegate' && route.delegate !== undefined ? ctx.virtualServices.get(refKey(route.delegate)) : undefined;
       return matchCount(route) * (delegate ? Math.max(1, sum(delegate.http.map(matchCount))) : 1);
     }),
   );
-  return vs.hosts.length * (http + sum(vs.tls.map(matchCount)) + sum(vs.tcp.map(matchCount)));
+  return { http, tls: sum(vs.tls.map(matchCount)), tcp: sum(vs.tcp.map(matchCount)) };
 }
+
+/** How many pairs of host and match a VirtualService gives. */
+function pairsOf(ctx: Context, vs: VirtualServiceInfo): number {
+  const { http, tls, tcp } = matchesByList(ctx, vs);
+  return vs.hosts.length * (http + tls + tcp);
+}
+
+/** A VirtualService's tls or tcp routes as rules, which no delegate changes. */
+const plainRules = (vs: VirtualServiceInfo, routes: readonly VsRoute[]): Rule[] => routes.map((route) => ({ matches: matchesOf(route), route, namespace: vs.namespace, outside: noMatches }));
+
+/** Whether a match of the VirtualService applies on a server of the Gateway: it names no other port and no other Gateway. */
+const fitsServer = (vs: VirtualServiceInfo, gw: Ref, s: IstioServer) => (m: VsMatch | undefined): boolean =>
+  m === undefined || ((m.port === undefined || m.port === s.port) && (!m.gateways.length || m.gateways.some((g) => sameRef(refOf(g, vs.namespace), gw))));
 
 /** One host and path a VirtualService routes on one server of a Gateway, and where its rule sends those requests. */
 interface Use {
@@ -275,6 +279,8 @@ function doubtsOf(rule: Rule, m: VsMatch | undefined): MatchDoubt[] {
 interface Large {
   readonly pairs: number;
   readonly hosts: ReadonlyMap<IstioServer, readonly string[]>;
+  /** How many pairs of a match and a server following it workload by workload takes: each match once per server of its list. */
+  readonly work: number;
 }
 
 /** What a VirtualService routes on one Gateway's servers, before the gateway pods and the other VirtualServices are weighed. */
@@ -349,8 +355,10 @@ function routesOn(ctx: Context, vs: VirtualServiceInfo, gw: IstioGatewayInfo, me
   const noRoute = notInUse(`None of its routes matches a port of Gateway ${gwText}.`);
   const pairs = ctx.pairs(vs);
   if (pairs > MAX_ROUTE_USES) {
-    const lists: Readonly<Record<Exclude<RouteClass, 'auto'>, readonly VsRoute[]>> = { http: vs.http, tls: vs.tls, tcp: vs.tcp };
+    const lists: Readonly<Record<RouteList, readonly VsRoute[]>> = { http: vs.http, tls: vs.tls, tcp: vs.tcp };
     const hosts = new Map<IstioServer, readonly string[]>();
+    const matches = matchesByList(ctx, vs);
+    let work = 0;
     for (const { s, cls, hosts: served } of servers) {
       if (!served.length || !lists[cls].length) continue;
       if (cls === 'http' && s.httpsRedirect) {
@@ -360,17 +368,15 @@ function routesOn(ctx: Context, vs: VirtualServiceInfo, gw: IstioGatewayInfo, me
       }
       serving.push(s);
       hosts.set(s, served);
+      work += matches[cls];
       if (s.bind !== undefined) items.push({ note: bindNote(s) });
     }
-    return serving.length || redirecting.length ? { items, serving, redirecting, large: { pairs, hosts } } : noRoute;
+    return serving.length || redirecting.length ? { items, serving, redirecting, large: { pairs, hosts, work } } : noRoute;
   }
-  const plain = (routes: readonly VsRoute[]): Rule[] => routes.map((route) => ({ matches: matchesOf(route), route, namespace: vs.namespace, outside: noMatches }));
-  const rulesOf: Readonly<Record<Exclude<RouteClass, 'auto'>, Rule[]>> = { http: httpRules(ctx, vs, mesh), tls: plain(vs.tls), tcp: plain(vs.tcp) };
-  const fits = (s: IstioServer) => (m: VsMatch | undefined) =>
-    m === undefined || ((m.port === undefined || m.port === s.port) && (!m.gateways.length || m.gateways.some((g) => sameRef(refOf(g, vs.namespace), gw))));
+  const rulesOf: Readonly<Record<RouteList, Rule[]>> = { http: httpRules(ctx, vs, mesh), tls: plainRules(vs, vs.tls), tcp: plainRules(vs, vs.tcp) };
   for (const { s, cls, hosts } of servers) {
     if (!hosts.length) continue;
-    const applying = rulesOf[cls].map((rule) => ({ rule, matches: rule.matches.filter(fits(s)) })).filter((x) => x.matches.length);
+    const applying = rulesOf[cls].map((rule) => ({ rule, matches: rule.matches.filter(fitsServer(vs, gw, s)) })).filter((x) => x.matches.length);
     if (!applying.length) continue;
     if (cls === 'http' && s.httpsRedirect) {
       redirecting.push(s);
@@ -416,95 +422,40 @@ function writtenHosts(ctx: Context, vs: VirtualServiceInfo, gw: Ref): string[] {
   return unique([...http, ...tls].filter((line): line is string => line !== null));
 }
 
-// A Service labelled so tells istiod not to translate a server port through it (pilot/pkg/model/gateway.go, resolvePorts).
-const TRANSLATION_OFF = 'experimental.istio.io/disable-gateway-port-translation';
-
-/** The ports a Service port sends to on these pods: its target port, by number or through a container port's name. */
-function targetsOf(p: ServicePortInfo, pods: readonly PodInfo[]): number[] {
-  const target = p.targetPort ?? p.port;
-  return typeof target === 'number' ? [target] : unique(pods.flatMap((pod) => pod.ports.flatMap((cp) => (cp.name === target ? [cp.port] : []))));
-}
-
-/** The ports the gateway pods listen on, each with the server port it serves, and what netatlas cannot tell of them. */
-interface Listening {
-  readonly ports: ReadonlyMap<number, number>;
-  readonly notes: readonly string[];
-}
-
 /**
- * The port the gateway pods listen on for each server port, as istiod resolves it for a Gateway that picks its pods by
- * label (pilot/pkg/model/gateway.go, resolvePorts, at 1.32.0): a server port that equals the port of a Service in front
- * of the pods is translated to that port's target port, the first match; with no such Service port it binds as written.
- * Where two Services name the server port with different target ports, which comes first is not known, so each is taken.
+ * What reaches the gateway pods from outside on the servers' ports, or null where nothing does; with the notes on their
+ * ports, and whether a port nothing reaches is one whose pods do not all listen on the same port, so that netatlas
+ * cannot tell it is not carried.
  */
-function listening(ctx: Context, gw: Ref, pods: readonly PodInfo[], serverPorts: readonly number[]): Listening {
-  const workloads = new Set(pods.map(workloadIdOf));
-  const inFront = ctx.r.services.filter(
-    (s) => !Object.hasOwn(s.labels, TRANSLATION_OFF) && serviceBehind(ctx.r, s.namespace, s.name, ctx.clusterDomain).workloads.some((w) => workloads.has(w.id)),
-  );
-  const ports = new Map<number, number>();
-  const notes: string[] = [];
-  for (const server of serverPorts) {
-    const named = inFront.flatMap((s) => s.ports.filter((p) => p.port === server).flatMap((p) => targetsOf(p, pods).map((target) => ({ s, target }))));
-    const targets = unique(named.map((n) => n.target));
-    for (const port of targets.length ? targets : [server]) if (!ports.has(port)) ports.set(port, server);
-    if (targets.length > 1) {
-      const services = unique(named.map((n) => refText(n.s))).sort(compareText);
-      // One Service alone gives several numbers where its target port is a name its pods give different ports.
-      const why = services.length === 1 ? `Service ${services[0]} names it with a target port that its pods give different numbers` : `Services ${joinNames(services)} name it with different target ports`;
-      notes.push(`cannot tell which port Gateway ${refText(gw)} listens on for its server port ${server}: ${why}.`);
-    }
-  }
-  return { ports, notes };
-}
-
-/**
- * The Service ports or host ports of `way` that carry a listening port of the gateway pods, each with the port it opens
- * outside and the server port it reaches. A Service port carries the port its target names, by number or by name.
- */
-function carried(ctx: Context, way: WayIn, pods: readonly PodInfo[], ports: ReadonlyMap<number, number>): { outside: number; server: number }[] {
-  if (way.kind === 'host-network') return [...ports].map(([port, server]) => ({ outside: port, server }));
-  if (way.kind === 'host-port') {
-    const own = pods.filter((p) => !p.hostNetwork && `host-port/${workloadIdOf(p)}` === way.id);
-    return own.flatMap((p) =>
-      p.ports.flatMap((cp) => {
-        const server = ports.get(cp.port);
-        return cp.hostPort !== undefined && server !== undefined ? [{ outside: cp.hostPort, server }] : [];
-      }),
-    );
-  }
-  const service = ctx.serviceOfWay.get(way.id);
-  if (!service) return [];
-  return service.ports.flatMap((p) => {
-    const outside = way.kind === 'node-port' ? p.nodePort : p.port;
-    if (outside === undefined) return [];
-    return targetsOf(p, pods).flatMap((target) => {
-      const server = ports.get(target);
-      return server === undefined ? [] : [{ outside, server }];
-    });
+function reachOf(ctx: Context, gw: Ref, pods: readonly PodInfo[], servers: readonly IstioServer[]): { readonly reach: Reach | null; readonly notes: readonly string[]; readonly unknown: boolean } {
+  const serverPorts = unique(servers.map((s) => s.port));
+  const plans = listening(ctx, pods, serverPorts);
+  const notes = serverPorts.flatMap((port) => {
+    const why = plans.get(port)?.why;
+    return why === undefined ? [] : [`cannot tell which port Gateway ${refText(gw)} listens on for its server port ${port}: ${why}.`];
   });
-}
-
-/** What reaches the gateway pods from outside on the servers' ports, or null where nothing does; with the notes on their ports. */
-function reachOf(ctx: Context, gw: Ref, pods: readonly PodInfo[], servers: readonly IstioServer[]): { readonly reach: Reach | null; readonly notes: readonly string[] } {
-  const { ports, notes } = listening(ctx, gw, pods, unique(servers.map((s) => s.port)));
   const protocol = (port: number) => servers.find((s) => s.port === port)?.protocol ?? '';
-  const workloads = new Set(pods.map(workloadIdOf));
   const address: string[] = [], shown: string[] = [], from: string[] = [];
-  for (const way of ctx.outside) {
-    if (!way.behind.some((b) => workloads.has(b.id))) continue;
-    const carrying = carried(ctx, way, pods, ports);
-    if (!carrying.length) continue;
+  const reached = new Set<number>();
+  for (const { way, pairs } of carrying(ctx, pods, plans)) {
+    if (!pairs.length) continue;
     // A node port's and a host port's lines each end with the port they open, so only the carrying ones are kept.
-    const lines = way.kind === 'node-port' || way.kind === 'host-port' ? way.address.filter((line) => carrying.some((c) => line.endsWith(`, port ${c.outside}`))) : way.address;
-    address.push(...lines.map((line) => `${line}, through ${way.object}`));
-    shown.push(...carrying.map((c) => `${protocol(c.server)} ${c.outside}`));
-    from.push(...way.from);
+    const lines = way.kind === 'node-port' || way.kind === 'host-port' ? way.address.filter((line) => pairs.some((c) => line.endsWith(`, port ${c.outside}`))) : way.address;
+    for (const line of lines) address.push(`${line}, through ${way.object}`);
+    for (const pair of pairs) {
+      shown.push(`${protocol(pair.server)} ${pair.outside}`);
+      reached.add(pair.server);
+    }
+    for (const line of way.from) from.push(line);
   }
-  return { reach: address.length ? { address: unique(address), ports: unique(shown), from: unique(from) } : null, notes };
+  // A port nothing reaches is closed only where every pod listens on one port for it; otherwise which pod port a way
+  // would have to carry is not known. A port one workload is given two ports for already has its note.
+  const unknown = serverPorts.filter((port) => plans.get(port)?.single === undefined && !reached.has(port));
+  for (const port of unknown) {
+    if (plans.get(port)?.why === undefined) notes.push(`cannot tell which port Gateway ${refText(gw)} listens on for its server port ${port}: the Services in front of its pods do not give all of them the same port.`);
+  }
+  return { reach: address.length ? { address: unique(address), ports: unique(shown), from: unique(from) } : null, notes, unknown: unknown.length > 0 };
 }
-
-const NO_WAY_IN = ['no way in'];
 
 const noWayIn = (gw: Ref): Closed => ({
   address: NO_WAY_IN,
@@ -533,6 +484,8 @@ const SCOPE_NOTE = "cannot tell which gateway pods take it: istiod's PILOT_SCOPE
 
 const UNKNOWN_REACH: Reach = { address: CANNOT_TELL, ports: CANNOT_TELL, from: CANNOT_TELL };
 
+const UNKNOWN_AT: ReachedAt = { address: CANNOT_TELL, ports: CANNOT_TELL };
+
 /** The notes on the gateway pods themselves, and whether they leave every workload behind the way unsure. */
 function podNotes(ctx: Context, gw: IstioGatewayInfo, pods: GatewayPods, used: readonly PodInfo[], servers: readonly IstioServer[]): { readonly notes: string[]; readonly unsure: boolean } {
   const doubtful = used.filter((p) => pods.doubtful.has(p));
@@ -557,8 +510,8 @@ function cachedReach(ctx: Context, gw: IstioGatewayInfo, used: readonly PodInfo[
   return (servers) => {
     const key = servers.map((s) => gw.servers.indexOf(s)).join(' ');
     if (!done.has(key)) {
-      const { reach } = reachOf(ctx, gw, used, servers);
-      done.set(key, reach ? { address: reach.address, ports: reach.ports } : null);
+      const { reach, unknown } = reachOf(ctx, gw, used, servers);
+      done.set(key, reach ? { address: reach.address, ports: reach.ports } : unknown ? UNKNOWN_AT : null);
     }
     return done.get(key) ?? null;
   };
@@ -580,7 +533,7 @@ function bind(ctx: Context, vs: VirtualServiceInfo, gw: IstioGatewayInfo, pods: 
   const servers = routes.serving.length ? routes.serving : routes.redirecting;
   // With no exportTo of its own it takes the mesh's default, which netatlas does not know for these pods and could hide it.
   const meshDoubt = typeof mesh === 'string' && !vs.exportTo?.length ? [`cannot tell whether Gateway ${gwText} uses it: ${mesh}.`] : [];
-  const { reach, notes: portNotes } = reachOf(ctx, gw, used, servers);
+  const { reach, notes: portNotes, unknown } = reachOf(ctx, gw, used, servers);
   const own = podNotes(ctx, gw, pods, used, servers);
   const notes = [...own.notes, ...portNotes, ...meshDoubt];
   const unsure = own.unsure || portNotes.length > 0 || meshDoubt.length > 0;
@@ -588,6 +541,8 @@ function bind(ctx: Context, vs: VirtualServiceInfo, gw: IstioGatewayInfo, pods: 
   if (reach) return { ...routes, used, mesh, unsure, notes, reach, reachOn: cachedReach(ctx, gw, used) };
   const why = unreached(ctx, gw, used, hostsOf(routes));
   if ('secondProxy' in why) return { ...routes, used, mesh, unsure: true, notes: [...notes, why.secondProxy], reach: UNKNOWN_REACH, reachOn: () => UNKNOWN_REACH };
+  // Nothing reaches a port the pods do not agree on, which is not the same as nothing carrying it.
+  if (unknown && why.address === NO_WAY_IN) return { ...routes, used, mesh, unsure: true, notes, reach: UNKNOWN_REACH, reachOn: () => UNKNOWN_AT };
   return why;
 }
 
@@ -732,10 +687,10 @@ function conflicts(bounds: readonly Bound[]): Map<Use, string[]> {
 const audienceOf = (b: Bound): Audience => ({ namespaces: unique(b.used.map((p) => p.namespace)).sort(compareText), mesh: b.mesh });
 
 /**
- * Where each line is reached, by its key (a host line, `null` for the line with no host, or a workload's line with no
- * host): on every server a use of it is on, together, so its ports keep the way's order (the servers' ports, then the
- * ports outside that carry them). A line on servers nothing outside carries is at none, as a closed way's hosts are; it
- * leads to no workload, so no page lists it as a line.
+ * Where each line is reached, by its key (a host line, or a workload's line with no host): on every server a use of it
+ * is on, together, so its ports keep the way's order (the servers' ports, then the ports outside that carry them). A
+ * line on servers nothing outside carries is at none, as a closed way's hosts are; it leads to no workload, so no page
+ * lists it as a line.
  */
 function reachedOnServers<K>(b: Bound, on: readonly (readonly [key: K, server: IstioServer])[]): (key: K) => ReachedAt {
   const servers = Map.groupBy(on, ([key]) => key);
@@ -750,15 +705,28 @@ const NOT_CARRIED: ReachedAt = { address: NO_WAY_IN, ports: [] };
 const notCarriedNote = (s: IstioServer, gw: Ref): string =>
   `No load balancer, node port, external IP, host port or host network leads to port ${s.port} of Gateway ${refText(gw)}, so its routes on that port are no way in.`;
 
+/**
+ * What a way says of the workloads its parts that write no host line reach (tcp routes), each with that part's server.
+ * Only beside host lines can one name a workload and hide how surely such a part reaches it; alone, `behind` says it.
+ * Each workload's line with no host is on its own parts' servers alone, as with two tcp routes on two servers, so it is
+ * recorded where that differs from the way's whole address and ports.
+ */
+function hostlessOf(b: Bound, hasHosts: boolean, on: readonly (readonly [workload: BehindWorkload, server: IstioServer])[]): Pick<WayIn, 'behindWithoutHost' | 'byAddressOf'> {
+  const ofWorkload = reachedOnServers(b, on.map(([w, server]) => [w.id, server] as const));
+  const apart = unique(on.map(([w]) => w.id)).flatMap((id) => (sameReach(ofWorkload(id), b.reach) ? [] : [[id, ofWorkload(id)] as const]));
+  return {
+    ...(hasHosts && on.length ? { behindWithoutHost: mergeBehind([on.map(([w]) => w)]) } : {}),
+    ...(apart.length ? { byAddressOf: Object.fromEntries(apart) } : {}),
+  };
+}
+
 /** The way's cells from its items: the workloads behind each route, sure only where nothing leaves it open. */
 function settle(ctx: Context, b: Bound, conflicting: Map<Use, string[]>): WayIn {
   if (b.large) return settleLarge(ctx, b, b.large);
   const behind: BehindWorkload[] = [];
   const reached: Reached[] = [];
-  // What the uses that write no host line reach, apart from the host lines, which say nothing of how sure these are.
-  const withoutHost: BehindWorkload[] = [];
-  // Each workload a use that writes no host line reaches, with that use's server: its line is on those servers alone.
-  const withoutHostOn: (readonly [id: string, server: IstioServer])[] = [];
+  // Each workload a use that writes no host line reaches, with that use's server.
+  const withoutHost: (readonly [workload: BehindWorkload, server: IstioServer])[] = [];
   const notes: string[] = [...b.notes];
   const carriedUses: Use[] = [];
   let anyWorkload = false;
@@ -799,31 +767,19 @@ function settle(ctx: Context, b: Bound, conflicting: Map<Use, string[]>): WayIn 
       behind.push(...own);
       // A tcp route writes no host line, so its workloads are reached by the way's address only.
       if (use.text !== null) reached.push([use.text, own]);
-      else {
-        withoutHost.push(...own);
-        withoutHostOn.push(...own.map((w) => [w.id, use.server] as const));
-      }
+      else for (const w of own) withoutHost.push([w, use.server]);
     }
     notes.push(...against);
   }
   const hosts = hostsOf(b);
   const at = reachedOnServers(b, carriedUses.map((u) => [u.text, u.server] as const));
-  // Only beside host lines can one name a workload and hide how surely a tcp route reaches it; alone, `behind` says it.
-  // There too its servers differ from the host lines', so the line with no host is reached on its own.
-  const hostless = hosts.length && carriedUses.some((u) => u.text === null) ? { behindWithoutHost: mergeBehind([withoutHost]), byAddress: at(null) } : {};
-  // Two tcp routes on two servers each lead to a workload of their own, which is reached on its route's server alone.
-  const shared = hostless.byAddress ?? b.reach;
-  const ofWorkload = reachedOnServers(b, withoutHostOn);
-  const apart = unique(withoutHostOn.map(([id]) => id)).flatMap((id) => (sameReach(ofWorkload(id), shared) ? [] : [[id, ofWorkload(id)] as const]));
-  const byWorkload = apart.length ? { byAddressOf: Object.fromEntries(apart) } : {};
   return {
     ...b.way,
     ...b.reach,
     hosts,
     hostsBehind: hostsBehindOf(hosts, reached, at),
     behind: mergeBehind([behind]),
-    ...hostless,
-    ...byWorkload,
+    ...hostlessOf(b, hosts.length > 0, withoutHost),
     notes: unique(notes),
     anyWorkload,
     opens: true,
@@ -831,16 +787,115 @@ function settle(ctx: Context, b: Bound, conflicting: Map<Use, string[]>): WayIn 
 }
 
 /**
- * A VirtualService too large to follow one by one: every workload its destinations and mirrors lead to is behind it,
- * none sure, with the one note on why. What its routes give where netatlas cannot follow them still makes the way lead
- * to workloads it cannot name.
+ * A VirtualService too large to follow one by one. Up to `MAX_WORKLOAD_USES` pairs of a match and a server it is
+ * followed workload by workload, past that as a whole, with a note on each bound. Which rule takes a request was not
+ * worked out either way, so no workload behind it is sure; and a server whose port nothing carries gives no line.
  */
 function settleLarge(ctx: Context, b: Bound, large: Large): WayIn {
+  const shut = new Set([...large.hosts.keys()].filter((s) => b.reachOn([s]) === null));
+  const notes = [
+    ...b.notes,
+    ...b.items.flatMap((i) => ('note' in i ? [i.note] : [])),
+    ...[...shut].map((s) => notCarriedNote(s, b.gw)),
+    `cannot tell which of its rules are used: it combines ${large.pairs} hosts and matches, more than netatlas follows one by one (${MAX_ROUTE_USES}).`,
+  ];
+  if (large.work <= MAX_WORKLOAD_USES) return settleByWorkload(ctx, b, large, shut, unique(notes));
+  const bound = `cannot tell which of its hosts lead to which workload: it combines ${large.work} matches and servers, more than netatlas follows workload by workload (${MAX_WORKLOAD_USES}).`;
+  return settleWhole(ctx, b, large, shut, unique([...notes, bound]));
+}
+
+/**
+ * What following destinations gives a large VirtualService: its workloads, none sure, whether it may lead to one
+ * netatlas cannot name, and the notes on hosts only a ServiceEntry could name. The large modes keep no other note of a
+ * destination, but the cluster's list must still say that ServiceEntries were not read where a route needed them.
+ */
+interface Gathered {
+  readonly workloads: BehindWorkload[];
+  readonly entryNotes: Set<string>;
+  anyWorkload: boolean;
+}
+
+const gathered = (): Gathered => ({ workloads: [], entryNotes: new Set(), anyWorkload: false });
+
+/** Follows one destination into `into`. Loops, not spreads: the cluster decides how long each list is. */
+function gather(ctx: Context, namespace: string, target: Target, audience: Audience, into: Gathered): void {
+  const f = follow(ctx, namespace, target.d, target.several, audience);
+  into.anyWorkload ||= f.anyWorkload;
+  for (const w of f.workloads) into.workloads.push({ id: w.id, sure: false });
+  for (const note of f.notes) if (note.endsWith(NO_SERVICE_ENTRIES)) into.entryNotes.add(note);
+}
+
+const withEntryNotes = (notes: readonly string[], g: Gathered): string[] => unique(notes.concat([...g.entryNotes]));
+
+/**
+ * A large VirtualService rule by rule and server by server: the workloads of each rule's destinations and mirrors are
+ * behind the hosts of each server whose port and Gateway its matches fit, with no path, and a tcp rule's are behind no
+ * host, at that server's address and ports alone. So a workload is never given a host or a server its rules are not on.
+ * What a server reaches is merged once over its rules and then written once per host it serves, so the work grows with
+ * its hosts plus its rules, never with their product.
+ */
+function settleByWorkload(ctx: Context, b: Bound, large: Large, shut: ReadonlySet<IstioServer>, notes: readonly string[]): WayIn {
   const audience = audienceOf(b);
-  const targets: { readonly namespace: string; readonly target: Target }[] = [];
-  let anyWorkload = false;
+  const rulesOf = cached((list: RouteList): Rule[] => (list === 'http' ? httpRules(ctx, b.vs, b.mesh) : plainRules(b.vs, list === 'tls' ? b.vs.tls : b.vs.tcp)));
+  const hosts: string[] = [];
+  const reached: Reached[] = [];
+  const hostOn: (readonly [host: string, server: IstioServer])[] = [];
+  const withoutHost: (readonly [workload: BehindWorkload, server: IstioServer])[] = [];
+  const all = gathered();
+  for (const [s, served] of large.hosts) {
+    const list = classOf(s);
+    if (list === 'auto') continue;
+    const applying = rulesOf(list).filter((rule) => rule.matches.some(fitsServer(b.vs, b.gw, s)));
+    if (!applying.length) continue;
+    // A tcp rule writes no host line, so the hosts a tcp server serves are no line of the way.
+    if (list !== 'tcp') for (const host of served) hosts.push(host);
+    if (shut.has(s)) continue;
+    const own = gathered();
+    for (const rule of applying) {
+      if (rule.stop) {
+        all.anyWorkload ||= rule.stop.anyWorkload;
+        continue;
+      }
+      if (rule.route.action !== 'route') continue;
+      for (const target of targetsOfRoute(rule.route)) gather(ctx, rule.namespace, target, audience, own);
+    }
+    all.anyWorkload ||= own.anyWorkload;
+    for (const note of own.entryNotes) all.entryNotes.add(note);
+    const workloads = mergeBehind([own.workloads]);
+    for (const w of workloads) all.workloads.push(w);
+    if (list === 'tcp') {
+      for (const w of workloads) withoutHost.push([w, s]);
+      continue;
+    }
+    for (const host of served) {
+      reached.push([host, workloads]);
+      hostOn.push([host, s]);
+    }
+  }
+  const lines = unique(hosts);
+  return {
+    ...b.way,
+    ...b.reach,
+    hosts: lines,
+    hostsBehind: hostsBehindOf(lines, reached, reachedOnServers(b, hostOn)),
+    behind: mergeBehind([all.workloads]),
+    ...hostlessOf(b, lines.length > 0, withoutHost),
+    notes: withEntryNotes(notes, all),
+    anyWorkload: all.anyWorkload,
+    opens: true,
+  };
+}
+
+/**
+ * A VirtualService past both bounds: every workload its destinations and mirrors lead to is behind it, none sure. What
+ * its routes give where netatlas cannot follow them still makes the way lead to workloads it cannot name.
+ */
+function settleWhole(ctx: Context, b: Bound, large: Large, shut: ReadonlySet<IstioServer>, notes: readonly string[]): WayIn {
+  const audience = audienceOf(b);
+  const all = gathered();
+  // A destination of weight 0 gets no request however large the route, so `follow` leaves it out here as one by one.
   const take = (namespace: string, route: VsRoute) => {
-    if (route.action === 'route') targets.push(...targetsOfRoute(route).map((target) => ({ namespace, target })));
+    if (route.action === 'route') for (const target of targetsOfRoute(route)) gather(ctx, namespace, target, audience, all);
   };
   for (const route of b.vs.http) {
     if (route.action !== 'delegate' || route.delegate === undefined) {
@@ -849,29 +904,38 @@ function settleLarge(ctx: Context, b: Bound, large: Large): WayIn {
     }
     const d = delegation(ctx, b.vs, route.delegate, b.mesh);
     if ('stop' in d) {
-      anyWorkload ||= d.stop.anyWorkload;
+      all.anyWorkload ||= d.stop.anyWorkload;
       continue;
     }
     for (const own of d.delegate.http) {
-      if (own.action === 'delegate') anyWorkload ||= DELEGATES_AGAIN.anyWorkload;
+      if (own.action === 'delegate') all.anyWorkload ||= DELEGATES_AGAIN.anyWorkload;
       else take(d.delegate.namespace, own);
     }
   }
-  for (const route of [...b.vs.tls, ...b.vs.tcp]) take(b.vs.namespace, route);
-  const workloads: BehindWorkload[] = [];
-  for (const { namespace, target } of targets) {
-    // A destination of weight 0 gets no request however large the route, so it is left out here as one by one.
-    const f = follow(ctx, namespace, target.d, target.several, audience);
-    anyWorkload ||= f.anyWorkload;
-    workloads.push(...f.workloads.map((w) => ({ id: w.id, sure: false })));
-  }
-  const note = `cannot tell which of its rules are used: it combines ${large.pairs} hosts and matches, more than netatlas follows one by one (${MAX_ROUTE_USES}).`;
-  const notes = unique([...b.notes, ...b.items.flatMap((i) => ('note' in i ? [i.note] : [])), note]);
+  for (const route of b.vs.tls) take(b.vs.namespace, route);
+  for (const route of b.vs.tcp) take(b.vs.namespace, route);
   const hosts = hostsOf(b);
-  const behind = mergeBehind([workloads]);
-  const at = reachedOnServers(b, [...large.hosts].flatMap(([server, served]) => served.map((host) => [host, server] as const)));
-  // Which rule a host's requests take was not worked out, so every host it serves may lead to any of its workloads.
-  return { ...b.way, ...b.reach, hosts, hostsBehind: hostsLeadingTo(hosts, behind, at), behind, notes, anyWorkload, opens: true };
+  const behind = mergeBehind([all.workloads]);
+  const on: (readonly [host: string, server: IstioServer])[] = [];
+  // Which rule a host's requests take was not worked out, so every host a carried server serves may lead to any of its
+  // workloads; a host only servers nothing carries serve leads to none.
+  const carried: Reached[] = [];
+  for (const [server, served] of large.hosts) {
+    for (const host of served) {
+      on.push([host, server]);
+      if (!shut.has(server)) carried.push([host, behind]);
+    }
+  }
+  return {
+    ...b.way,
+    ...b.reach,
+    hosts,
+    hostsBehind: hostsBehindOf(hosts, carried, reachedOnServers(b, on)),
+    behind,
+    notes: withEntryNotes(notes, all),
+    anyWorkload: all.anyWorkload,
+    opens: true,
+  };
 }
 
 /** A way netatlas follows to no workload; the hosts and paths it read stay, each leading to none netatlas can name. */
@@ -901,12 +965,13 @@ function passthroughWays(ctx: Context): WayIn[] {
       if (forbidden(ctx.r, 'pods')) return [closedWay(way, unread('pods'))];
       const pods = ctx.gatewayPods(gw);
       if (!pods.pods.length) return [closedWay(way, notInUse(`Gateway ${refText(gw)} selects no gateway pod.`))];
-      const { reach, notes: portNotes } = reachOf(ctx, gw, pods.pods, [s]);
+      const { reach, notes: portNotes, unknown } = reachOf(ctx, gw, pods.pods, [s]);
       const note = 'cannot tell: it passes TLS through to the host the client names, which netatlas does not follow.';
       const notes = [...podNotes(ctx, gw, pods, pods.pods, [s]).notes, ...portNotes];
       if (reach) return [{ ...way, ...reach, hosts: [], hostsBehind: [], behind: [], notes: [...notes, note], anyWorkload: true, opens: true }];
       const why = unreached(ctx, gw, pods.pods, []);
       if ('secondProxy' in why) return [{ ...way, ...UNKNOWN_REACH, hosts: [], hostsBehind: [], behind: [], notes: [...notes, why.secondProxy, note], anyWorkload: true, opens: true }];
+      if (unknown && why.address === NO_WAY_IN) return [{ ...way, ...UNKNOWN_REACH, hosts: [], hostsBehind: [], behind: [], notes: [...notes, note], anyWorkload: true, opens: true }];
       return [closedWay(way, why)];
     }),
   );
@@ -921,15 +986,13 @@ export function istioRouteWaysIn(r: ClusterResources, clusterDomain: string, oth
   const { istioGateways, virtualServices } = r;
   if (typeof istioGateways === 'string' || typeof virtualServices === 'string' || forbidden(r, 'istiogateways') || forbidden(r, 'virtualservices')) return [];
   const outside = [...serviceWaysIn(r, clusterDomain), ...podWaysIn(r)];
-  const serviceOfWay = new Map<string, ServiceInfo>(r.services.flatMap((s) => ['load-balancer', 'node-port', 'external-ip'].map((kind) => [`${kind}/${s.namespace}/${s.name}`, s] as const)));
-  const scopes = new Set(r.pods.filter((p) => servesIstiod(p, r)).map((p) => scopeOf(p.scopeGatewayToNamespace)));
+  const carriers = carriersOf(r, clusterDomain, outside);
+  const { serviceOfWay } = carriers;
+  const scopes = istiodScopes(r);
   const ctx: Context = {
-    r,
-    clusterDomain,
+    ...carriers,
     istioGateways: new Map(istioGateways.map((g) => [refKey(g), g])),
     virtualServices: new Map(virtualServices.map((v) => [refKey(v), v])),
-    outside,
-    serviceOfWay,
     others,
     slicesHide:
       forbidden(r, 'endpointslices') &&

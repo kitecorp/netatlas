@@ -2,12 +2,24 @@
 // card of the Workloads list and in a tab of a workload's page. netatlas cannot see whether runtime detection is on, so
 // a state other than the table replaces it only while nothing is kept, and a count it did not compute is never 0.
 import { setUpAgain, setUpAgainLink } from './add-cluster';
-import type { Alert } from './alerts';
-import { ALERTS_KEPT, type AgentRead, type AlertsRead, type ClusterAlerts } from './alerts-status';
+import { AHEAD_MS, type Alert } from './alerts';
+import {
+  ALERTS_KEPT,
+  type AgentRead,
+  type AlertsRead,
+  type ClusterAlerts,
+  DAY_MS,
+  type Gap,
+  type GapCause,
+  type NodeMisses,
+  missesWithinDay,
+  moreWithinDay,
+} from './alerts-status';
 import { compareText, workloadIdOf } from './classes';
 import { count, workloadText } from './format';
 import { clusterGraph, type WorkloadNode } from './graph';
 import { type RuleRow, ruleRows, rulesSentence, rulesSentenceOf } from './runtime-rules';
+import { LOG_LIMIT_BYTES } from './node-agent-log';
 import { firstValue } from './span';
 import type { ClusterResources, ClusterSnapshot } from './types';
 import { workloadHref } from './workload-href';
@@ -79,14 +91,31 @@ export type EmptyText =
 export interface AlertsView {
   readonly state: AlertsState;
   readonly line: ReadLine | null;
-  /** Each banner's words, and whether it is a warning: it says netatlas could not or may not read something. */
-  readonly banners: readonly { readonly text: string; readonly warn: boolean }[];
+  /**
+   * Each banner's words, whether it is a warning (it says netatlas could not or may not read something), and what it is
+   * about: its kind, its cluster, then its node, field or reason where one cluster has several. A count in the words can
+   * change while the id stays, so the page does not speak the note again.
+   */
+  readonly banners: readonly { readonly text: string; readonly warn: boolean; readonly id: string }[];
   readonly rows: readonly AlertRow[];
   readonly empty: EmptyText | null;
   readonly options: { readonly namespaces: readonly string[]; readonly rules: readonly string[]; readonly severities: readonly number[] };
   readonly fold: { readonly count: number; readonly rows: readonly (RuleRow & { readonly cluster: string })[] } | null;
   /** Whether rows and the fold carry a Cluster column: with All clusters. */
   readonly clusters: boolean;
+  /**
+   * Whether the page draws the commands that grant the node agent's log again under the notes: on a page of one
+   * cluster whose node agents all refused their log while it keeps alerts, so the refused state is a note above the
+   * table and not the state box that carries them. Never with All clusters, where each note names its cluster and the
+   * commands are one cluster's.
+   */
+  readonly refused: boolean;
+  /**
+   * Whether the count of alerts listed may be short: a cluster shown is not read yet, or something there may hide an
+   * alert of the 24 hours counted. A cluster without Kubescape, a node agent or a rule binding holds none that could be
+   * missing, so its note leaves the count as it is.
+   */
+  readonly more: boolean;
 }
 
 const leadOf = (where: string): string => `What Kubescape's node agent detected in ${where}, newest first, read from its log.`;
@@ -127,7 +156,6 @@ export function refusedOffer(
 
 /** A role that refuses the log is counted among the agents not read under this reason. */
 const REFUSED_REASON = "netatlas's role may not read its log";
-const DAY_MS = 24 * 60 * 60_000;
 
 /** The state of one cluster from what it keeps, before alerts kept turn any state into the table. */
 function ownState(a: ClusterAlerts | undefined): StateKind {
@@ -150,17 +178,21 @@ interface Banner {
   readonly text: string;
   readonly namesCluster: boolean;
   readonly warn: boolean;
+  readonly id: string;
 }
 
 /** A banner that says netatlas could not or may not read something, without naming its cluster. */
-const warning = (text: string): Banner => ({ text, namesCluster: false, warn: true });
+const warning = (id: string, text: string): Banner => ({ text, namesCluster: false, warn: true, id });
+
+/** A banner of what netatlas chose to leave or reads later, without naming its cluster: no warning. */
+const note = (id: string, text: string): Banner => ({ text, namesCluster: false, warn: false, id });
 
 /** A state's words as a sentence of their own, ending with a period; a role that refuses the log is a warning. */
 function stateSentence(kind: StateKind, cluster: string): Banner | null {
-  if (kind === 'not-read') return { text: notReadText(cluster), namesCluster: true, warn: false };
+  if (kind === 'not-read') return { text: notReadText(cluster), namesCluster: true, warn: false, id: `${kind}:${cluster}` };
   if (kind === 'table' || kind === 'agents-failed') return null;
   const words = STATE_WORDS[kind];
-  return { text: words.endsWith('.') ? words : `${words}.`, namesCluster: false, warn: kind === 'refused' };
+  return { text: words.endsWith('.') ? words : `${words}.`, namesCluster: false, warn: kind === 'refused', id: `${kind}:${cluster}` };
 }
 
 /** What a cluster whose alerts were cut at the limit says: netatlas chose to keep these, so it is no failure to read. */
@@ -168,6 +200,7 @@ const cutBanner = (cluster: string): Banner => ({
   text: `netatlas keeps the newest ${ALERTS_KEPT.toLocaleString('en-US')} alerts of ${cluster}, so older ones are not listed.`,
   namesCluster: true,
   warn: false,
+  id: `cut:${cluster}`,
 });
 
 const reasonOf = (x: AgentRead): string | null => (x.read.state === 'read' ? null : x.read.state === 'refused' ? REFUSED_REASON : x.read.reason);
@@ -175,7 +208,7 @@ const reasonOf = (x: AgentRead): string | null => (x.read.state === 'read' ? nul
 /** The banners of what one cluster could not read, in their order: the listing, each reason, each field, each line too long. */
 function readBanners(cluster: string, a: ClusterAlerts | undefined, own: StateKind): Banner[] {
   const banners: Banner[] = [];
-  if (a?.failed) banners.push({ text: `netatlas could not list the node agents in ${cluster}: ${a.failed.reason}.`, namesCluster: true, warn: true });
+  if (a?.failed) banners.push({ text: `netatlas could not list the node agents in ${cluster}: ${a.failed.reason}.`, namesCluster: true, warn: true, id: `agents-failed:${cluster}` });
   const agents = a?.read?.agents ?? [];
   // A state that replaces the table says why already: every log refused, say, needs no line per agent besides.
   if (own === 'table' || agents.some((x) => x.read.state === 'read')) {
@@ -184,15 +217,58 @@ function readBanners(cluster: string, a: ClusterAlerts | undefined, own: StateKi
       const reason = reasonOf(x);
       if (reason !== null) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
     }
-    for (const [reason, n] of reasons) banners.push(warning(`netatlas could not read the log of ${n} of ${agents.length} node agents: ${reason}.`));
+    for (const [reason, n] of reasons) banners.push(warning(`log-not-read:${cluster}:${reason}`, `netatlas could not read the log of ${n} of ${agents.length} node agents: ${reason}.`));
   }
-  for (const x of agents) for (const u of x.unread) banners.push(warning(`netatlas could not read ${count(u.count, 'alert line', 'alert lines')} of ${x.node}: ${u.field}.`));
-  for (const x of agents) {
+  // What a node's log could not give is the node's: the nodes whose pod is gone follow the node agents, kind by kind.
+  const nodes: readonly (NodeMisses & { readonly node: string })[] = [...agents, ...(a?.read?.gone ?? [])];
+  for (const x of nodes) for (const u of x.unread) banners.push(warning(`unread-lines:${cluster}:${x.node}:${u.field}`, `netatlas could not read ${count(u.count, 'alert line', 'alert lines')} of ${x.node}: ${u.field}.`));
+  for (const x of nodes) {
     if (x.skipped === 0) continue;
     const times = x.skipped === 1 ? 'once' : `${x.skipped} times`;
-    banners.push(warning(`netatlas skipped part of the log of ${x.node} ${times}: more than the 4 MiB it reads at once was written within one second.`));
+    banners.push(warning(`skipped:${cluster}:${x.node}`, `netatlas may have skipped part of the log of ${x.node} ${times}: one second of it filled the ${READ_AT_ONCE} netatlas reads at once.`));
   }
+  for (const cause of MISSED_CAUSES) {
+    for (const x of nodes) {
+      const gap = x.gaps.find((g): g is MissedGap => g.cause === cause);
+      if (gap) banners.push(warning(`missed-${cause}:${cluster}:${x.node}`, missedText(x.node, gap)));
+    }
+  }
+  // netatlas read these lines and left them out by its own rule, and the lines not read yet are read at the next polls:
+  // neither is a failure to read.
+  for (const x of nodes) if (x.ahead) banners.push(note(`ahead:${cluster}:${x.node}`, `netatlas left out ${count(x.ahead.count, 'alert line', 'alert lines')} of ${x.node} dated more than ${AHEAD_MS / 60_000} minutes ahead of its own clock.`));
+  for (const x of agents) if (x.waiting) banners.push(note(`waiting:${cluster}:${x.node}`, `netatlas may not have read all of the log of ${x.node}: the last read of that log reached the ${READ_AT_ONCE} netatlas reads at once.`));
   return banners;
+}
+
+/** The most one read of a node agent's log takes, as the notes say it. */
+const READ_AT_ONCE = `${LOG_LIMIT_BYTES / (1024 * 1024)} MiB`;
+
+/** The causes of a part netatlas may have missed that have a note of their own; a skip's note is its count's. */
+type NotedCause = Exclude<GapCause, 'skip'>;
+
+/** The noted causes, in the order the notes come. */
+const MISSED_CAUSES: readonly NotedCause[] = ['restarts', 'restart-during-read', 'pod-get-failed', 'previous-failed', 'previous-cut', 'clock-back'];
+
+/** A part netatlas may have missed whose note is its own. */
+type MissedGap = Gap & { readonly cause: NotedCause };
+
+/** The note of a part of `node`'s log netatlas may have missed. */
+function missedText(node: string, gap: MissedGap): string {
+  const restarted = `netatlas may have missed lines of ${node} written before its container restarted`;
+  switch (gap.cause) {
+    case 'restarts':
+      return `${restarted}: netatlas reads the log of only the container that ended last.`;
+    case 'restart-during-read':
+      return `${restarted}: it restarted again while netatlas read the lines before the restart.`;
+    case 'pod-get-failed':
+      return `${restarted}: when netatlas asked which container runs now, ${gap.reason}.`;
+    case 'previous-failed':
+      return `${restarted}: ${gap.reason}.`;
+    case 'previous-cut':
+      return `${restarted}: the read of the container before the restart reached the ${READ_AT_ONCE} netatlas reads at once.`;
+    case 'clock-back':
+      return `netatlas may have missed lines of ${node}: after its clock went back, the newest lines netatlas read did not reach back to the line it read last.`;
+  }
 }
 
 /** The end of the line above the table, after its time, for one cluster's rules. */
@@ -295,21 +371,23 @@ function viewOf(clusters: readonly ClusterSnapshot[], filter: AlertsFilter, all:
   const banners: AlertsView['banners'][number][] = [];
   const kept: Kept[] = [];
   let state: StateKind = 'table';
+  let refused = false;
   for (const s of clusters) {
     const own = ownState(s.alerts);
     const mine = keptOf(s).filter((k) => only === null || k.workload?.id === only);
     kept.push(...mine);
-    const shown = (b: Banner) => ({ text: all && !b.namesCluster ? `${s.name}: ${b.text}` : b.text, warn: b.warn });
+    const shown = (b: Banner) => ({ text: all && !b.namesCluster ? `${s.name}: ${b.text}` : b.text, warn: b.warn, id: b.id });
     // With every cluster, or with alerts kept, a state other than the table is a banner above what was read.
     const sentence = stateSentence(own, s.name);
     if (all || mine.length > 0) {
       if (sentence !== null) banners.push(shown(sentence));
+      if (!all && own === 'refused') refused = true;
     } else {
       state = own;
     }
     const rules = s.alerts?.read?.rules;
     const notListed = all && rules ? rulesNotRead(rules) : null;
-    if (notListed !== null) banners.push(shown(warning(notListed.trimStart())));
+    if (notListed !== null) banners.push(shown(warning(`rules-not-listed:${s.name}`, notListed.trimStart())));
     banners.push(...readBanners(s.name, s.alerts, own).map(shown));
     if (s.alerts?.cut) banners.push(shown(cutBanner(s.name)));
   }
@@ -341,6 +419,10 @@ function viewOf(clusters: readonly ClusterSnapshot[], filter: AlertsFilter, all:
     },
     fold: foldRows.length === 0 ? null : { count: foldRows.filter((r) => r.on === 'on').length, rows: foldRows },
     clusters: all,
+    refused,
+    // alertsDay says, once per poll, whether a cluster's counts of the 24 hours may be short; it has no answer for a
+    // cluster whose node agents were never listed, whose count is short too.
+    more: clusters.some((s) => alertsDay(s)?.more ?? true),
   };
 }
 
@@ -374,40 +456,48 @@ const CELL_WORDS: Readonly<Record<Exclude<StateKind, 'table' | 'no-binding'>, st
   refused: "may not read the node agent's log",
 };
 
-// The Workloads list asks for the cell of every workload of a cluster, so the counts of one poll are worked out once.
-const counted = new WeakMap<ClusterAlerts, { readonly resources: ClusterResources | undefined; readonly counts: ReadonlyMap<string, number> }>();
-
-/** Each workload's alerts at or after the read's time less 24 hours, by the workload's id. */
-function dayCounts(s: ClusterSnapshot, a: ClusterAlerts, read: AlertsRead): ReadonlyMap<string, number> {
-  const seen = counted.get(a);
-  if (seen && seen.resources === s.resources) return seen.counts;
-  const find = workloadFinder(s);
-  const from = Date.parse(read.at) - DAY_MS;
-  const counts = new Map<string, number>();
-  for (const alert of a.alerts) {
-    const id = Date.parse(alert.at) >= from ? find(alert)?.id : undefined;
-    if (id !== undefined) counts.set(id, (counts.get(id) ?? 0) + 1);
-  }
-  counted.set(a, { resources: s.resources, counts });
-  return counts;
+/** A cluster's counts of the 24 hours before its last read, by workload id, and whether they may be short. */
+export interface AlertsDay {
+  readonly counts: ReadonlyMap<string, number>;
+  readonly more: boolean;
 }
 
+// The Workloads list asks for the cell of every workload of a cluster, so the counts of one poll are worked out once.
+const days = new WeakMap<ClusterAlerts, { readonly resources: ClusterResources | undefined; readonly day: AlertsDay }>();
+
 /**
- * Whether alerts dropped at the limit may fall within the 24 hours the cell counts. They are never newer than the oldest
+ * Whether alerts dropped at the limit may fall within the 24 hours from `start`. They are never newer than the oldest
  * alert kept, and one can share its time, so 24 hours that start at that time or before it may miss some.
  */
-function cutWithinDay(a: ClusterAlerts, read: AlertsRead): boolean {
+function cutWithinDay(a: ClusterAlerts, start: number): boolean {
   const oldestKept = oldest(a.alerts.map((x) => x.at));
-  return a.cut && oldestKept !== null && Date.parse(oldestKept) >= Date.parse(read.at) - DAY_MS;
+  return a.cut && oldestKept !== null && Date.parse(oldestKept) >= start;
 }
 
 /**
- * Whether a node agent's first read began within the 24 hours the cell counts: it took the last lines of the log, so an
- * alert before its first line is not known. The start of the 24 hours itself counts, as for the limit.
+ * The cluster's counts of the 24 hours before its last read and whether they may be short, worked out once per poll:
+ * a poll that could not list the node agents, a node agent or a node whose pod is gone that may hide alerts of those
+ * hours, or alerts dropped at the limit within them may each hide more. Null for a cluster whose node agents were never
+ * listed.
  */
-function firstReadWithinDay(read: AlertsRead): boolean {
+export function alertsDay(s: ClusterSnapshot): AlertsDay | null {
+  const a = s.alerts;
+  const read = a?.read;
+  if (!a || !read) return null;
+  const seen = days.get(a);
+  if (seen && seen.resources === s.resources) return seen.day;
+  const find = workloadFinder(s);
   const start = Date.parse(read.at) - DAY_MS;
-  return read.agents.some((x) => x.from !== null && Date.parse(x.from) >= start);
+  const counts = new Map<string, number>();
+  for (const alert of a.alerts) {
+    const id = Date.parse(alert.at) >= start ? find(alert)?.id : undefined;
+    if (id !== undefined) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  const goneMore = (read.gone ?? []).some((g) => missesWithinDay(g, read.at));
+  const more = a.failed !== null || read.agents.some((x) => moreWithinDay(x, read.at)) || goneMore || cutWithinDay(a, start);
+  const day = { counts, more };
+  days.set(a, { resources: s.resources, day });
+  return day;
 }
 
 const NO_BINDING_CELL = 'no rule binding';
@@ -425,19 +515,11 @@ export function alertsNotCounted(s: ClusterSnapshot): string | null {
 
 /** The Workloads cell of one workload: its alerts of the 24 hours before the last read, or the state's words. */
 export function alertsCell(s: ClusterSnapshot, workloadId: string): string {
-  const a = s.alerts;
-  const own = ownState(a);
+  const own = ownState(s.alerts);
   if (own !== 'table' && own !== 'no-binding') return CELL_WORDS[own];
-  const read = a?.read;
-  if (!a || !read) return CELL_WORDS['not-read'];
-  const n = dayCounts(s, a, read).get(workloadId) ?? 0;
+  const day = alertsDay(s);
+  if (day === null) return CELL_WORDS['not-read'];
+  const n = day.counts.get(workloadId) ?? 0;
   if (own === 'no-binding' && n === 0) return NO_BINDING_CELL;
-  // A log not read, a line not read, a second skipped, a poll that could not list the agents, alerts dropped at the
-  // limit or a first read that began within the 24 hours may each hide more of its alerts.
-  const more =
-    a.failed !== null ||
-    read.agents.some((x) => x.read.state !== 'read' || x.unread.length > 0 || x.skipped > 0) ||
-    cutWithinDay(a, read) ||
-    firstReadWithinDay(read);
-  return more ? `${n} or more` : String(n);
+  return day.more ? `${n} or more` : String(n);
 }

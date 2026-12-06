@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import type { AgentRead } from './alerts-status';
 import type { ConnectionsSnapshot } from './connections-status';
 import type { WayInLine, WaysIn } from './exposure-types';
 import type { FindingsSnapshot } from './findings-status';
+import { tableSentence, type FilterNoun } from './filter-count';
 import { NOW, PROD } from './fixtures/clusters';
 import { linesTo } from './exposure';
 import { wayInLine, waysIn } from './fixtures/exposure';
 import { COUNTED_RESOURCES, COUNTED_WAYS, INVOICES_ROUTE, NO_WAYS, NO_WAYS_INGRESSES_REFUSED, snapshotOf, STOREFRONT_INGRESS, STOREFRONT_RESOURCES } from './fixtures/exposure-pages';
 import { withPods, workload } from './fixtures/access';
 import { ATLAS_B_AGENT, atlasB, recommenderAlert } from './fixtures/alerts';
-import { about, DATA, withCounts, withLabel, withLoaded, withStatus } from './fixtures/findings';
+import { about, DATA, withCounts, withLabel, withLoaded, withoutAnnotation, withStatus } from './fixtures/findings';
 import recApp from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.get.json';
 import recAppListItem from './fixtures/kubescape/vulnerabilitymanifestsummaries.shop-recommender-app.list-item.json';
 import wcssRec from './fixtures/kubescape/workloadconfigurationscansummaries.shop-recommender.get.json';
@@ -232,6 +234,46 @@ describe('the Workloads table while the findings were never read', () => {
   it('the namespaces offered leave out one without workloads', () => {
     const r: ClusterResources = { ...SHOP, namespaces: [...SHOP.namespaces, { name: 'empty', labels: { 'kubernetes.io/metadata.name': 'empty' } }] };
     expect(view(snapshot(r, read(DATA))).namespaces).toStrictEqual(['ingress', 'kube-system', 'payments', 'shop']);
+  });
+});
+
+// With Critical or high only on, the rows left out are those with no such finding, and a result netatlas could not read,
+// or one that is old while Kubescape does not answer, may belong to a row that the count does not have.
+describe('Critical or high only, with Kubescape results that may be short', () => {
+  const WORKLOAD: FilterNoun = { one: 'workload', many: 'workloads', by: 'these filters' };
+  const UNREADABLE = findingsData([withoutAnnotation(recApp, 'kubescape.io/timestamp')], []);
+  const EMPTIED = findingsData([recAppListItem], []);
+  const NOT_ANSWERING: FindingsSnapshot = { state: 'unavailable', since: NOW, reason: 'timed out', last: { at: NOW, data: DATA } };
+
+  it.each<[string, FindingsSnapshot, boolean]>([
+    ['every result read', read(DATA), false],
+    ['Kubescape not answering, the rows the last read', NOT_ANSWERING, true],
+    ['a result netatlas could not read', read(UNREADABLE), true],
+    ['a result the API answered without its results', read(EMPTIED), true],
+  ])('the count may be more with %s: %s', (_case, findings, expected) => {
+    expect(view(snapshot(SHOP, findings), { severe: '1' }).more).toBe(expected);
+  });
+
+  it('the count of rows left reads or more while Kubescape does not answer', () => {
+    const v = view(snapshot(SHOP, NOT_ANSWERING), { severe: '1' });
+    const rows = v.groups.reduce((n, g) => n + g.rows.length, 0);
+    expect([rows, tableSentence(rows, WORKLOAD, v.more, v.empty)]).toStrictEqual([3, '3 or more workloads match these filters.']);
+  });
+
+  it('none left while a result could not be read says 0 or more, not that none matches', () => {
+    const v = view(snapshot(SHOP, read(UNREADABLE)), { severe: '1' });
+    expect([v.groups, tableSentence(0, WORKLOAD, v.more, v.empty)]).toStrictEqual([[], '0 or more workloads match these filters.']);
+  });
+
+  it('every result read gives the count with no or more', () => {
+    const v = view(snapshot(SHOP, read(DATA)), { severe: '1' });
+    expect(tableSentence(v.groups.reduce((n, g) => n + g.rows.length, 0), WORKLOAD, v.more, v.empty)).toBe('3 workloads match these filters.');
+  });
+
+  // With no read of Kubescape at all the table says why it is empty, which holds whatever the filters say.
+  it('the sentence that gives a reason stays while Kubescape was never read', () => {
+    const v = view(snapshot(SHOP, { state: 'not-installed', since: NOW }), { severe: '1' });
+    expect(tableSentence(0, WORKLOAD, v.more, v.empty)).toBe(v.empty);
   });
 });
 
@@ -585,7 +627,7 @@ describe('what a row gives the table to mark', () => {
 // atlas-b's shop with alerts of recommender kept: one at 09:58 and one more than 24 hours before the read of 10:00.
 describe('the alerts of a workload in the Workloads list', () => {
   const TWO_DAYS = [recommenderAlert('2026-12-05T09:58:00.000Z'), recommenderAlert('2026-12-04T09:59:00.000Z')];
-  const FAILED_AGENT = { pod: 'node-agent-fghij', node: 'atlas-b-worker', read: { state: 'failed', reason: 'the API server did not answer in 10 s' }, unread: [], skipped: 0, from: null } as const;
+  const FAILED_AGENT: AgentRead = { ...ATLAS_B_AGENT, pod: 'node-agent-fghij', node: 'atlas-b-worker', read: { state: 'failed', reason: 'the API server did not answer in 10 s' } };
 
   it('the parameter of With alerts', () => {
     expect(workloadsFilter({ alerts: '1' }).alerts).toBe(true);
@@ -600,15 +642,15 @@ describe('the alerts of a workload in the Workloads list', () => {
     expect(shownNames(view(atlasB(TWO_DAYS, { agents: [ATLAS_B_AGENT, FAILED_AGENT] }), { alerts: '1' }))).toStrictEqual(['recommender']);
   });
 
-  // A first read of a node agent that began at 09:30 may not hold an alert of the 24 hours before it.
-  const FIRST_READ_AT_0930 = atlasB([recommenderAlert('2026-12-05T09:58:00.000Z')], { agents: [{ ...ATLAS_B_AGENT, from: '2026-12-05T09:30:00.000Z' }] });
+  // A node agent that still has lines to read may not have read an alert of the 24 hours before the read.
+  const WAITING = atlasB([recommenderAlert('2026-12-05T09:58:00.000Z')], { agents: [{ ...ATLAS_B_AGENT, waiting: true }] });
 
-  it('With alerts keeps a workload whose count is 1 or more since a first read began within the 24 hours, not one of 0 or more', () => {
-    expect(shownNames(view(FIRST_READ_AT_0930, { alerts: '1' }))).toStrictEqual(['recommender']);
+  it('With alerts keeps a workload whose count is 1 or more since a node agent is waiting to read more, not one of 0 or more', () => {
+    expect(shownNames(view(WAITING, { alerts: '1' }))).toStrictEqual(['recommender']);
   });
 
-  it('the Alerts card says there may be more since a first read began within the 24 hours', () => {
-    expect(summaryCards(FIRST_READ_AT_0930, REC, NO_WAYS).find((card) => card.label === 'Alerts')).toStrictEqual({ label: 'Alerts', value: '1 or more', note: 'last 24 h' });
+  it('the Alerts card says there may be more since a node agent is waiting to read more', () => {
+    expect(summaryCards(WAITING, REC, NO_WAYS).find((card) => card.label === 'Alerts')).toStrictEqual({ label: 'Alerts', value: '1 or more', note: 'last 24 h' });
   });
 
   // With alerts leaves out every row whose cell is a state's words, which must not read as no workload having an alert.
@@ -622,6 +664,18 @@ describe('the alerts of a workload in the Workloads list', () => {
   ])('With alerts, in a cluster where %s', (_case, s, expected) => {
     const v = view(s, { alerts: '1' });
     expect([v.groups, v.empty]).toStrictEqual([[], expected]);
+  });
+
+  // The live region says `or more` while a workload the filter left out may have an alert netatlas did not count.
+  it.each<[string, ClusterSnapshot, boolean]>([
+    ['a workload left out has a count of 0 or more', atlasB(TWO_DAYS, { agents: [ATLAS_B_AGENT, FAILED_AGENT] }), true],
+    ['every workload left out has a count of 0', atlasB(TWO_DAYS), false],
+  ])('With alerts on, the rows left out may be more when %s', (_case, s, expected) => {
+    expect(view(s, { alerts: '1' }).more).toBe(expected);
+  });
+
+  it('without With alerts the rows left out are none the alerts took out, whatever the cells say', () => {
+    expect(view(atlasB(TWO_DAYS, { agents: [ATLAS_B_AGENT, FAILED_AGENT] })).more).toBe(false);
   });
 
   it("without With alerts, a cluster whose cells are a state's words lists its workloads as before", () => {

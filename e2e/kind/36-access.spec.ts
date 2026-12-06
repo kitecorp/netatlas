@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ACCESS_OBJECTS_MS, deleteAccessObjects, makeAccessObjects, makeSecondNamespaceObjects } from './access-objects';
-import { boxOf, choose, dropdownSummary, search } from './frame';
+import { boxOf, choose, drawnText, dropdownSummary, search, spokenTexts, statusRegions } from './frame';
 import { pageWidths } from './map';
 import { cellsOf, escaped, linesOf, rowCells } from './tables';
 import { sidesInWindow, viewsColumn } from './views-menu';
@@ -407,8 +407,19 @@ test.describe("atlas-b's Roles and bindings, with the example objects", () => {
     await search(page).fill('nothing-matches');
     await search(page).press('Enter');
     await expect(page).toHaveURL(/[?&]q=nothing-matches(&|$)/);
-    await expect(page.getByText('No finding matches these filters.', { exact: true })).toBeVisible();
+    await expect(drawnText(page, 'No finding matches these filters.')).toBeVisible();
     await expect(blocks(page)).toHaveCount(0);
+  });
+
+  // The tab counts the rows it matched, which it knows, so with none left its region speaks the table's own sentence, a
+  // second after the search.
+  test('after a search that matches no finding, a screen reader hears that no finding matches', async ({ page }) => {
+    await openFindings(page);
+    await search(page).fill('nothing-matches');
+    await search(page).press('Enter');
+    await expect(page).toHaveURL(/[?&]q=nothing-matches(&|$)/);
+    await expect(blocks(page)).toHaveCount(0);
+    await expect.poll(() => spokenTexts(statusRegions(page))).toStrictEqual(['No finding matches these filters.']);
   });
 
   // The first leaf is chosen while the address names none, and it is under every namespace, so this one starts unpressed,

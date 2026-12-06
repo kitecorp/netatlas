@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { spokenTexts, statusRegions } from './frame';
 import { linesOf } from './lines';
 import { WIDE } from './map';
 
@@ -135,4 +136,15 @@ test("at 1440 by 900 the table does not scroll sideways and atlas-b's Remove is 
   await expect(remove, `Remove atlas-b whole in the 1440 by 900 window and in the table's box, whose right edge is at x ${Math.round(boxRight)} px; ${seen}`).toBeInViewport({
     ratio: 1,
   });
+});
+
+// The header's search keeps the clusters whose name, workloads or policies hold its words: both clusters' names hold
+// atlas, so none is left out and the count is exact. The region speaks a second after the search, so it is read with a
+// waiting assertion.
+test("after the header's search for atlas, a screen reader hears that 2 clusters match", async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('row', { name: /^atlas-b/ })).toBeVisible({ timeout: 90_000 });
+  await page.getByRole('banner').getByRole('searchbox', { name: 'Search', exact: true }).fill('atlas');
+  await expect(page).toHaveURL(/[?&]q=atlas(&|$)/);
+  await expect.poll(() => spokenTexts(statusRegions(page))).toStrictEqual(['2 clusters match the search.']);
 });

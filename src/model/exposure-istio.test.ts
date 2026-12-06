@@ -34,7 +34,9 @@ import {
   SHOP_WORKLOADS,
   STOREFRONT_WAY,
   TCP_TO_CART,
+  SHOP_HTTP_AND_TCP_SERVERS,
   WAITING_BALANCER_PORTS,
+  hostsWithUnserved,
   httpServer,
   ingressGatewayLb,
   ingressGatewayPod,
@@ -43,6 +45,7 @@ import {
   numberedHosts,
   portTo,
   prefixMatch,
+  prefixMatches,
   publicIstioGateway,
   rulesVs,
   shopPodsWith,
@@ -55,6 +58,7 @@ import {
   storefrontWith,
 } from './fixtures/exposure-istio-cases';
 import { ISTIO_GATEWAY_CLASS, pickWay, running, together, wayById } from './fixtures/exposure-routes';
+import { STOREFRONT_HTTP_AT, STOREFRONT_TCP_AT } from './fixtures/way-in-lines';
 import { serviceEntryOf } from './fixtures/shop';
 import type { ClusterResources, IngressInfo, IstioGatewayInfo, IstioServer, MeshSettings, PodInfo, ServiceInfo, VirtualServiceInfo, VsMatch, VsRoute } from './types';
 
@@ -258,7 +262,7 @@ describe('istioRouteWaysIn', () => {
     it.each<[string, Exclude<MeshSettings['state'], 'found' | 'not-installed'>, string]>([
       ['is missing', 'missing', 'the ConfigMap istio is missing'],
       ['may not be read', 'forbidden', "netatlas's role may not read the ConfigMap istio"],
-      ['is not valid YAML', 'unparsable', 'the mesh config is not valid YAML'],
+      ['is not valid', 'unparsable', 'the mesh config is not valid'],
     ])('is not sure of a VirtualService with no exportTo of its own where the mesh config %s', (_case, state, reason) => {
       expect(pickWay(storefrontWay(shop([storefront()], { meshConfig: { state } })), 'opens', 'behind', 'notes')).toStrictEqual({
         opens: true,
@@ -653,6 +657,38 @@ describe('istioRouteWaysIn: the port a server listens on', () => {
     const r = istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(443, 8443)])) });
     expect(pickWay(storefrontOf(r), 'opens', 'address', 'notes')).toStrictEqual(NO_WAY_TO_PUBLIC);
   });
+
+  // Where nothing reaches the server port and the pods do not agree on the port they listen on, which pod port a way
+  // would have to carry is not known, so the way is not closed.
+  it('cannot tell which port the gateway listens on where nothing reaches port 80 and a pod of another namespace has a Service that translates it', () => {
+    const real = ingressGatewayPod();
+    const decoy = ingressGatewayPod({ namespace: 'tenant', name: 'decoy' });
+    const decoyService = serviceOf('tenant', 'decoy', { istio: 'ingressgateway' }, { ports: [portTo(80, 9999)] });
+    const r = istioShop({ services: shopServicesWith(decoyService), pods: [real, decoy, ...SHOP_WORKLOADS.pods] });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'ports', 'from', 'notes')).toStrictEqual({
+      opens: true,
+      address: ['cannot tell'],
+      ports: ['cannot tell'],
+      from: ['cannot tell'],
+      notes: ['cannot tell which port Gateway istio-ingress / public listens on for its server port 80: the Services in front of its pods do not give all of them the same port.'],
+    });
+  });
+
+  // Each pod listens on what its own Services say, so a pod of another namespace that claims to run as a router, and the
+  // Service that selects it, change nothing for the real gateway pods reached on host port 80.
+  it('keeps the way where a pod of another namespace that claims to be a router has a Service that translates port 80', () => {
+    const real = ingressGatewayPod({ ports: [{ port: 80, hostPort: 80, protocol: 'TCP' }] });
+    const decoy = ingressGatewayPod({ namespace: 'tenant', name: 'decoy' });
+    const decoyService = serviceOf('tenant', 'decoy', { istio: 'ingressgateway' }, { ports: [portTo(80, 9999)] });
+    const r = istioShop({ services: shopServicesWith(decoyService), pods: [real, decoy, ...SHOP_WORKLOADS.pods] });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'ports', 'behind', 'notes')).toStrictEqual({
+      opens: true,
+      address: ["its node's address, port 80, through Pod istio-ingress / istio-ingressgateway-7c9d8f6b5-k2m4x"],
+      ports: ['HTTP 80'],
+      behind: [shopWorkload('frontend')],
+      notes: [],
+    });
+  });
 });
 
 // The reader keeps a digest of each value a request must match, never the value, so two rules that ask for different
@@ -975,6 +1011,14 @@ describe('istioRouteWaysIn: the cells of a way netatlas cannot follow', () => {
   });
 });
 
+/** The note of a VirtualService followed rule by rule that has more pairs of a host and a match than netatlas follows one by one. */
+const oneByOneNote = (pairs: number): string =>
+  `cannot tell which of its rules are used: it combines ${pairs} hosts and matches, more than netatlas follows one by one (1000).`;
+
+/** The note of a VirtualService followed rule by rule that has more pairs of a match and a server than netatlas follows workload by workload. */
+const workloadBoundNote = (pairs: number): string =>
+  `cannot tell which of its hosts lead to which workload: it combines ${pairs} matches and servers, more than netatlas follows workload by workload (1000).`;
+
 // One namespace's objects can hold any number of hosts and matches; past a bound netatlas lists what such a
 // VirtualService may reach instead of following each pair, so no page waits on it.
 describe('istioRouteWaysIn: a VirtualService with very many hosts and matches', () => {
@@ -996,7 +1040,7 @@ describe('istioRouteWaysIn: a VirtualService with very many hosts and matches', 
       address: [INGRESS_LB_LINE],
       hosts: ['shop.example.com'],
       behind: [shopWorkload('cart', false), shopWorkload('frontend', false)],
-      notes: ['cannot tell which of its rules are used: it combines 1001 hosts and matches, more than netatlas follows one by one (1000).'],
+      notes: ['cannot tell which of its rules are used: it combines 1001 hosts and matches, more than netatlas follows one by one (1000).', workloadBoundNote(1001)],
     });
   });
 
@@ -1021,11 +1065,11 @@ describe('istioRouteWaysIn: a VirtualService with very many hosts and matches', 
   const LARGE_NOTE = 'cannot tell which of its rules are used: it combines 1001 hosts and matches, more than netatlas follows one by one (1000).';
 
   it('leaves out of a VirtualService of 1001 pairs a destination of weight 0 in every rule that names it', () => {
-    expect(pickWay(weightedLarge(0), 'behind', 'notes')).toStrictEqual({ behind: [shopWorkload('frontend', false)], notes: [LARGE_NOTE] });
+    expect(pickWay(weightedLarge(0), 'behind', 'notes')).toStrictEqual({ behind: [shopWorkload('frontend', false)], notes: [LARGE_NOTE, workloadBoundNote(1001)] });
   });
 
   it('keeps in a VirtualService of 1001 pairs a destination of weight 1 beside another', () => {
-    expect(pickWay(weightedLarge(1), 'behind', 'notes')).toStrictEqual({ behind: [shopWorkload('cart', false), shopWorkload('frontend', false)], notes: [LARGE_NOTE] });
+    expect(pickWay(weightedLarge(1), 'behind', 'notes')).toStrictEqual({ behind: [shopWorkload('cart', false), shopWorkload('frontend', false)], notes: [LARGE_NOTE, workloadBoundNote(1001)] });
   });
 
   // Six VirtualServices of 120 hosts and 60 rules each, on one server for every host: the case that stalled every page.
@@ -1468,6 +1512,25 @@ describe('istioRouteWaysIn: the lines of a workload a tcp route leads to', () =>
       },
     });
   });
+
+  // One field says where a line with no host is reached, by the workload: beside host lines the tcp route's workload
+  // is named in it as well, where its server is not the host lines' own.
+  it('records under cart where the line with no host of a tcp route beside an http route is reached', () => {
+    const way = storefrontOf(atNodePorts({ http: [vsRoute([vsDestination('frontend')])], tcp: [TCP_TO_CART] }));
+    expect({ cart: way.byAddressOf?.['shop/Deployment/cart'], hasTheOldField: 'byAddress' in way }).toStrictEqual({
+      cart: { address: [WAITING, nodePortLine(30432)], ports: ['TCP 5432', 'TCP 30432'] },
+      hasTheOldField: false,
+    });
+  });
+
+  it('records under each workload where the line with no host of each of two carried tcp servers is reached', () => {
+    expect(pickWay(storefrontOf(storefrontOnTwoCarriedTcpServers()), 'byAddressOf')).toStrictEqual({
+      byAddressOf: {
+        'shop/Deployment/cart': { address: [WAITING, nodePortLine(30432)], ports: ['TCP 5432', 'TCP 30432'] },
+        'shop/Deployment/checkout': { address: [WAITING, nodePortLine(30379)], ports: ['TCP 6379', 'TCP 30379'] },
+      },
+    });
+  });
 });
 
 /** A workload's lines as its way's id, its host and path, whether netatlas is sure of it, its address lines and ports; and its count in words. */
@@ -1548,5 +1611,393 @@ describe('istioRouteWaysIn: tcp routes alone, on a server that nothing outside t
 
   it('puts the workload of the carried port alone behind the way', () => {
     expect(pickWay(storefrontOf(storefrontOnTwoTcpServers()), 'behind')).toStrictEqual({ behind: [shopWorkload('cart')] });
+  });
+});
+
+// Above 1000 pairs of host and match a VirtualService is not followed host by host and path by path. Up to 1000 pairs
+// of a match and a server it is followed rule by rule and server by server instead: each workload is behind the hosts of
+// the servers its rules fit, with no path, and a tcp rule's workload is behind no host, only the server's address.
+// Past that bound too, every workload is on every host and the way says so.
+describe('istioRouteWaysIn: a VirtualService followed workload by workload', () => {
+  const FRONTEND_AT_HTTP = [[STOREFRONT_WAY, 'shop.example.com', false, STOREFRONT_HTTP_AT.address, STOREFRONT_HTTP_AT.ports]];
+  const CART_AT_TCP = [[STOREFRONT_WAY, null, false, STOREFRONT_TCP_AT.address, STOREFRONT_TCP_AT.ports]];
+
+  /**
+   * The storefront at the load balancer with no address yet and node ports 30080 and 30432, for these hosts, an http
+   * rule of `httpMatches` prefix matches to frontend, and a tcp rule on 5432 to cart. Its pairs of host and match are
+   * hosts times `httpMatches + 1`; its pairs of a match and a server are `httpMatches + 1`.
+   */
+  const atNodePorts = (hosts: number, httpMatches: number, http: Partial<VsRoute> = {}): ClusterResources =>
+    storefrontAtNodePorts(
+      { hosts: hostsWithUnserved(hosts), http: [vsRoute([vsDestination('frontend')], prefixMatches(httpMatches), http)], tcp: [TCP_TO_CART] },
+      SHOP_HTTP_AND_TCP_SERVERS,
+    );
+
+  /** A workload's lines as its way's id, its host and path, whether netatlas is sure of it, its address lines and its ports. */
+  const linesOfWorkload = (r: ClusterResources, name: string) => linesTo(waysOf(ways(r)), `shop/Deployment/${name}`).map((l) => [l.way.id, l.host, l.sure, l.address, l.ports]);
+
+  const bothWorkloads = (r: ClusterResources) => ({ frontend: linesOfWorkload(r, 'frontend'), cart: linesOfWorkload(r, 'cart') });
+
+  it('puts the http route\'s workload on the host at the http server and the tcp route\'s on no host at the tcp server, for 1001 pairs of host and match', () => {
+    const r = atNodePorts(11, 90);
+    expect({ pairsOfHostAndMatch: 11 * (90 + 1), ...bothWorkloads(r) }).toStrictEqual({ pairsOfHostAndMatch: 1001, frontend: FRONTEND_AT_HTTP, cart: CART_AT_TCP });
+  });
+
+  it('keeps only the note of the pairs of host and match while the pairs of a match and a server are within the bound', () => {
+    expect(pickWay(storefrontOf(atNodePorts(11, 90)), 'hosts', 'behind', 'notes')).toStrictEqual({
+      hosts: ['shop.example.com'],
+      behind: [shopWorkload('cart', false), shopWorkload('frontend', false)],
+      notes: ['cannot tell which of its rules are used: it combines 1001 hosts and matches, more than netatlas follows one by one (1000).'],
+    });
+  });
+
+  it('records under cart where its line with no host is reached', () => {
+    expect(storefrontOf(atNodePorts(11, 90)).byAddressOf?.['shop/Deployment/cart']).toStrictEqual({ address: STOREFRONT_TCP_AT.address, ports: STOREFRONT_TCP_AT.ports });
+  });
+
+  it('still follows workload by workload at exactly 1000 pairs of a match and a server', () => {
+    const r = atNodePorts(2, 999);
+    expect({ pairsOfMatchAndServer: 999 + 1, ...bothWorkloads(r), notes: storefrontOf(r).notes }).toStrictEqual({
+      pairsOfMatchAndServer: 1000,
+      frontend: FRONTEND_AT_HTTP,
+      cart: CART_AT_TCP,
+      notes: ['cannot tell which of its rules are used: it combines 2000 hosts and matches, more than netatlas follows one by one (1000).'],
+    });
+  });
+
+  it('puts every workload on every host past 1000 pairs of a match and a server, and says it follows no further', () => {
+    const r = atNodePorts(2, 1000);
+    expect({
+      pairsOfMatchAndServer: 1000 + 1,
+      frontend: linesOfWorkload(r, 'frontend').map((l) => l.slice(0, 3)),
+      cart: linesOfWorkload(r, 'cart').map((l) => l.slice(0, 3)),
+      notes: storefrontOf(r).notes,
+    }).toStrictEqual({
+      pairsOfMatchAndServer: 1001,
+      frontend: [[STOREFRONT_WAY, 'shop.example.com', false]],
+      cart: [[STOREFRONT_WAY, 'shop.example.com', false]],
+      notes: ['cannot tell which of its rules are used: it combines 2002 hosts and matches, more than netatlas follows one by one (1000).', workloadBoundNote(1001)],
+    });
+  });
+
+  // A mirror gets a copy of what its rule takes, so its workload is behind the same host as the rule's own.
+  it('puts the workload a route mirrors its requests to on the host of the rule that mirrors', () => {
+    const r = atNodePorts(11, 90, { mirrors: [vsDestination('shadow')] });
+    expect(linesOfWorkload(r, 'shadow')).toStrictEqual(FRONTEND_AT_HTTP);
+  });
+
+  // The server on 5432 is not carried by the load balancer, which carries port 80 alone: the tcp rule is no way in.
+  it('gives the workload of a tcp rule on a server nothing outside carries no line, and the http route\'s workload its line at the carried port', () => {
+    const r = istioShop({
+      istioGateways: [publicIstioGateway(SHOP_HTTP_AND_TCP_SERVERS)],
+      virtualServices: [storefrontVs({ hosts: hostsWithUnserved(11), http: [vsRoute([vsDestination('frontend')], prefixMatches(90))], tcp: [TCP_TO_CART] })],
+    });
+    expect(bothWorkloads(r)).toStrictEqual({
+      frontend: [[STOREFRONT_WAY, 'shop.example.com', false, [INGRESS_LB_LINE], ['HTTP 80']]],
+      cart: [],
+    });
+  });
+});
+
+// The Gateway public serves shop.example.com on port 80, which the load balancer carries, and other.example.com on port
+// 8080, which nothing outside the cluster carries. A host only the second server serves is no way in: it leads to no
+// workload, at any size of VirtualService, and the way says which port nothing leads to.
+describe('istioRouteWaysIn: a host only a server nothing outside carries serves, in a large VirtualService', () => {
+  const NOT_CARRIED_8080 =
+    'No load balancer, node port, external IP, host port or host network leads to port 8080 of Gateway istio-ingress / public, so its routes on that port are no way in.';
+
+  /** The carried server on 80 for shop.example.com and the server on 8080, which nothing carries, for other.example.com. */
+  const SERVERS = [httpServer(80), httpServer(8080, ['other.example.com'])];
+  const HOSTS_OF_TWO = ['shop.example.com', 'other.example.com'];
+
+  /** The way of a VirtualService for these hosts of `rules` rules, each rule one prefix, on those two servers. */
+  const wayOf = (hosts: readonly string[], rules: number) =>
+    storefrontOf(istioShop({ istioGateways: [publicIstioGateway(SERVERS)], virtualServices: [manyRulesVs('storefront', hosts, rules)] }));
+
+  const lineOf = (way: WayIn) => way.hostsBehind.map((l) => ({ host: l.host, behind: l.behind, address: l.address, ports: l.ports }));
+
+  // 2 hosts and 501 rules are 1002 pairs of host and match, and 501 matches on each of two servers are 1002 pairs of a match and a server.
+  it('gives the host of the carried server every workload and the host of the other server none, past both bounds', () => {
+    const way = wayOf(HOSTS_OF_TWO, 501);
+    expect({ hosts: way.hosts, lines: lineOf(way), behind: way.behind }).toStrictEqual({
+      hosts: ['shop.example.com', 'other.example.com'],
+      lines: [
+        { host: 'shop.example.com', behind: [shopWorkload('cart', false), shopWorkload('frontend', false)], address: [INGRESS_LB_LINE], ports: ['HTTP 80'] },
+        { host: 'other.example.com', behind: [], address: ['no way in'], ports: [] },
+      ],
+      behind: [shopWorkload('cart', false), shopWorkload('frontend', false)],
+    });
+  });
+
+  it('says on the way, past both bounds, that nothing leads to port 8080, beside the notes of its size', () => {
+    expect(wayOf(HOSTS_OF_TWO, 501).notes).toStrictEqual([NOT_CARRIED_8080, oneByOneNote(1002), workloadBoundNote(1002)]);
+  });
+
+  // 11 hosts and 100 rules are 1100 pairs of host and match; 100 matches on each of two servers are 200 pairs of a match and a server.
+  it('gives the host of the carried server its workloads and the host of the other server none, followed workload by workload', () => {
+    const hosts = [...HOSTS_OF_TWO, ...numberedHosts(9)];
+    const way = wayOf(hosts, 100);
+    expect({ lines: lineOf(way), behind: way.behind, notes: way.notes }).toStrictEqual({
+      lines: [
+        { host: 'shop.example.com', behind: [shopWorkload('cart', false), shopWorkload('frontend', false)], address: [INGRESS_LB_LINE], ports: ['HTTP 80'] },
+        { host: 'other.example.com', behind: [], address: ['no way in'], ports: [] },
+      ],
+      behind: [shopWorkload('cart', false), shopWorkload('frontend', false)],
+      notes: [NOT_CARRIED_8080, oneByOneNote(1100)],
+    });
+  });
+});
+
+// A host list and a rule list that the cluster sizes, past the bound of following each pair, on one server: what is
+// reached is built once per server, so the work does not grow with hosts times rules and no list of the cluster's size
+// is spread into a call.
+describe('istioRouteWaysIn: a VirtualService with very many hosts, followed workload by workload', () => {
+  /** The distinct lists of workloads behind the lines of a way, each as it is: a line each is too many to compare one by one. */
+  const distinctBehind = (way: WayIn) => [...new Map(way.hostsBehind.map((l) => [JSON.stringify(l.behind), l.behind])).values()];
+  const countedOf = (way: WayIn) => ({
+    lines: way.hostsBehind.length,
+    first: way.hostsBehind[0]?.host,
+    last: way.hostsBehind.at(-1)?.host,
+    addresses: [...new Set(way.hostsBehind.flatMap((l) => l.address))],
+    behind: distinctBehind(way),
+    notes: way.notes,
+  });
+
+  // 2,000 hosts and 1,000 rules are 2,000,000 pairs of host and match; 1,000 matches on one server are 1,000 pairs of a
+  // match and a server, so the rules are followed workload by workload and every host leads to every workload.
+  it('gives each of 2,000 hosts the workloads of 1,000 rules on one server', () => {
+    const hosts = numberedHosts(2000);
+    const way = storefrontOf(istioShop({ istioGateways: [publicIstioGateway([httpServer(80, hosts)])], virtualServices: [manyRulesVs('storefront', hosts, 1000)] }));
+    expect(countedOf(way)).toStrictEqual({
+      lines: 2000,
+      first: 'h0.example.com',
+      last: 'h1999.example.com',
+      addresses: [INGRESS_LB_LINE],
+      behind: [[shopWorkload('cart', false), shopWorkload('frontend', false)]],
+      notes: [oneByOneNote(2_000_000)],
+    });
+  });
+
+  // One rule is one match on one server, so the rules are followed workload by workload however many hosts the
+  // VirtualService names. The server takes every host, so what is counted is the VirtualService's list alone.
+  it('gives each of 130,000 hosts of the VirtualService the workload of one rule on one server', () => {
+    const hosts = numberedHosts(130_000);
+    const way = storefrontOf(istioShop({ istioGateways: [publicIstioGateway([httpServer(80, ['*'])])], virtualServices: [manyRulesVs('storefront', hosts, 1)] }));
+    expect(countedOf(way)).toStrictEqual({
+      lines: 130_000,
+      first: 'h0.example.com',
+      last: 'h129999.example.com',
+      addresses: [INGRESS_LB_LINE],
+      behind: [[shopWorkload('cart', false)]],
+      notes: [oneByOneNote(130_000)],
+    });
+  });
+});
+
+// A delegating rule of a VirtualService past the bounds hands its requests to its delegate's workloads, or to workloads
+// netatlas cannot name where it cannot follow the delegate.
+describe('istioRouteWaysIn: a large VirtualService with a delegating rule', () => {
+  const CART_ROUTES = { namespace: 'cart-team', name: 'cart-routes' };
+  const DELEGATE = virtualServiceOf('cart-team', 'cart-routes', [], [], { http: [vsRoute([vsDestination('cart')], [prefixMatch('/cart/items')])] });
+  const DELEGATE_OF_ANOTHER_DELEGATE = virtualServiceOf('cart-team', 'cart-routes', [], [], {
+    http: [vsRoute([], [prefixMatch('/cart/items')], { action: 'delegate', delegate: { namespace: 'cart-team', name: 'deeper' } })],
+  });
+
+  /** The storefront, with 1,001 hosts of which one is served, whose delegating rule takes these matches, and these other VirtualServices of the cluster. */
+  const delegating = (matches: readonly VsMatch[], ...others: readonly VirtualServiceInfo[]) =>
+    storefrontOf(
+      istioShop({
+        ...together(SHOP_WORKLOADS, running('cart-team', 'cart'), { services: [ingressGatewayLb([portTo(80, 80)])], pods: [ingressGatewayPod()] }),
+        virtualServices: [storefrontVs({ hosts: hostsWithUnserved(1001), http: [vsRoute([], matches, { action: 'delegate', delegate: CART_ROUTES })] }), ...others],
+      }),
+    );
+  const CART_TEAM_CART = behindOf('cart-team/Deployment/cart', false);
+
+  // 1,001 hosts and one match are 1,001 pairs of host and match; one match on one server is one pair of a match and a server.
+  it("puts the delegate's workload behind the served host where the rules are followed workload by workload", () => {
+    expect(pickWay(delegating([prefixMatch('/cart')], DELEGATE), 'hosts', 'behind', 'anyWorkload')).toStrictEqual({
+      hosts: ['shop.example.com'],
+      behind: [CART_TEAM_CART],
+      anyWorkload: false,
+    });
+  });
+
+  it('cannot name the workloads where the delegate VirtualService of a rule followed workload by workload does not exist', () => {
+    expect(pickWay(delegating([prefixMatch('/cart')]), 'behind', 'anyWorkload')).toStrictEqual({ behind: [], anyWorkload: true });
+  });
+
+  it('cannot name the workloads where the delegate of a rule followed workload by workload delegates again', () => {
+    expect(pickWay(delegating([prefixMatch('/cart')], DELEGATE_OF_ANOTHER_DELEGATE), 'behind', 'anyWorkload')).toStrictEqual({ behind: [], anyWorkload: true });
+  });
+
+  // 1,001 matches on one server are 1,001 pairs of a match and a server, past the second bound as well.
+  it("puts the delegate's workload behind the served host where the VirtualService is taken as a whole", () => {
+    expect(pickWay(delegating(prefixMatches(1001), DELEGATE), 'hosts', 'behind', 'anyWorkload')).toStrictEqual({
+      hosts: ['shop.example.com'],
+      behind: [CART_TEAM_CART],
+      anyWorkload: false,
+    });
+  });
+
+  it('cannot name the workloads where the delegate VirtualService of a rule taken as a whole does not exist', () => {
+    expect(pickWay(delegating(prefixMatches(1001)), 'behind', 'anyWorkload')).toStrictEqual({ behind: [], anyWorkload: true });
+  });
+
+  it('cannot name the workloads where the delegate of a rule taken as a whole delegates again', () => {
+    expect(pickWay(delegating(prefixMatches(1001), DELEGATE_OF_ANOTHER_DELEGATE), 'behind', 'anyWorkload')).toStrictEqual({ behind: [], anyWorkload: true });
+  });
+});
+
+// Istio gives a gateway pod the port a Service in front of it translates a server port to, and a Service is in front of
+// a pod only where it is a Service of the pod's own namespace that selects the pod by label (pilot/pkg/model/gateway.go,
+// resolvePorts, at 1.32.0). An alias, a Service of another namespace and a Service with no selector are never in front,
+// so none of them can change the port the gateway pods are taken to listen on.
+describe('istioRouteWaysIn: the Services in front of a gateway pod', () => {
+  const GATEWAY_FQDN = 'istio-ingressgateway.istio-ingress.svc.cluster.local';
+
+  /** An ExternalName Service of `namespace` aimed at the gateway's Service, with port 80 to target 9999 that a translation would follow. */
+  const aliasIn = (namespace: string) => serviceOf(namespace, 'alias', {}, { type: 'ExternalName', externalName: true, externalNameHost: GATEWAY_FQDN, ports: [portTo(80, 9999)] });
+
+  const lbWay = { opens: true, address: [INGRESS_LB_LINE], ports: ['HTTP 80'], behind: [shopWorkload('frontend')], notes: [] };
+  const columns = ['opens', 'address', 'ports', 'behind', 'notes'] as const;
+
+  it('keeps the way where an ExternalName Service of another namespace aims at the gateway Service and names the server port with another target', () => {
+    const pod = ingressGatewayPod({ ports: [{ name: 'http2', port: 80, protocol: 'TCP' }] });
+    const r = istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(8080, 80)]), aliasIn('tenant')), pods: [pod, ...SHOP_WORKLOADS.pods] });
+    expect(pickWay(storefrontOf(r), ...columns)).toStrictEqual({ ...lbWay, ports: ['HTTP 8080'] });
+  });
+
+  it('keeps the way of the usual install where an ExternalName Service of another namespace aims at its load balancer', () => {
+    const r = istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(80, 80)]), aliasIn('tenant')) });
+    expect(pickWay(storefrontOf(r), ...columns)).toStrictEqual(lbWay);
+  });
+
+  // A Service of the gateway's own namespace that selects no pod is no more in front of one than an alias is.
+  it('keeps the way where a Service with no selector of the gateway namespace has EndpointSlices that name the gateway pod and another target for the server port', () => {
+    const pod = ingressGatewayPod();
+    const noSelector = serviceOf('istio-ingress', 'by-slice', {}, { ports: [portTo(80, 9090)] });
+    const slice = sliceOf('istio-ingress', 'by-slice-1', 'by-slice', [{ namespace: pod.namespace, name: pod.name }]);
+    const r = istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(80, 80)]), noSelector), pods: [pod, ...SHOP_WORKLOADS.pods], endpointSlices: [slice] });
+    expect(pickWay(storefrontOf(r), ...columns)).toStrictEqual(lbWay);
+  });
+
+  it('keeps the way where a Service with no selector of another namespace has EndpointSlices that name the gateway pod and another target for the server port', () => {
+    const pod = ingressGatewayPod();
+    const noSelector = serviceOf('tenant', 'by-slice', {}, { ports: [portTo(80, 9090)] });
+    const slice = sliceOf('tenant', 'by-slice-1', 'by-slice', [{ namespace: pod.namespace, name: pod.name }]);
+    const r = istioShop({ services: shopServicesWith(ingressGatewayLb([portTo(80, 80)]), noSelector), pods: [pod, ...SHOP_WORKLOADS.pods], endpointSlices: [slice] });
+    expect(pickWay(storefrontOf(r), ...columns)).toStrictEqual(lbWay);
+  });
+
+  // The Services in front of each pod are worked out pod by pod, so what one pod of a workload is given never changes
+  // what another pod of the same workload listens on.
+
+  /** A pod of the ingress gateway's workload, or of the workload `workload`, with Istio's label `istio: ingressgateway` beside `labels`. */
+  const gatewayPodOf = (name: string, labels: Record<string, string>, over: Partial<PodInfo> = {}): PodInfo =>
+    ingressGatewayPod({ name, labels: { istio: 'ingressgateway', ...labels }, ...over });
+
+  // Pod gw-b has no Service in front and comes first; gw-a is behind a load balancer that sends port 80 to 8080. Both are
+  // one workload, and the load balancer reaches gw-a, which listens on 8080.
+  it('is reached through the load balancer in front of one pod of a workload, whichever pod comes first', () => {
+    const lb = ingressGatewayLb([portTo(80, 8080)], { name: 'lb-a', selector: { istio: 'ingressgateway', slot: 'a' } });
+    const r = istioShop({ services: shopServicesWith(lb), pods: [gatewayPodOf('gw-b', { slot: 'b' }), gatewayPodOf('gw-a', { slot: 'a' }), ...SHOP_WORKLOADS.pods] });
+    expect(pickWay(storefrontOf(r), ...columns)).toStrictEqual({ ...lbWay, address: ['203.0.113.15, public address, through Service istio-ingress / lb-a'] });
+  });
+
+  // gw-a is behind a ClusterIP Service that sends port 80 to 9090, which says nothing of gw-b, an unselected pod of the
+  // same workload that listens on 80 as written, and is reached through its host port 80.
+  it('listens on port 80 as written on a pod of a workload that a Service which selects only another of its pods does not select', () => {
+    const cip = serviceOf('istio-ingress', 'cip-a', { istio: 'ingressgateway', slot: 'a' }, { ports: [portTo(80, 9090)] });
+    const gwB = gatewayPodOf('gw-b', { slot: 'b' }, { ports: [{ name: 'web', port: 80, hostPort: 80, protocol: 'TCP' }] });
+    const r = istioShop({ services: shopServicesWith(cip), pods: [gatewayPodOf('gw-a', { slot: 'a' }), gwB, ...SHOP_WORKLOADS.pods] });
+    expect(pickWay(storefrontOf(r), ...columns)).toStrictEqual({ ...lbWay, address: ["its node's address, port 80, through Pod istio-ingress / gw-b"] });
+  });
+
+  // One Service names port 80 with the target `http2`, which workload gw-1 declares as 8080 and gw-2 does not declare at
+  // all: gw-2 listens on 80 as written, and is reached through its host port 80.
+  it('resolves a named target port on the pods of each group, so a workload that lacks the name listens on port 80 as written', () => {
+    const named = serviceOf('istio-ingress', 'named', { istio: 'ingressgateway' }, { ports: [portTo(80, 'http2')] });
+    const gw1 = gatewayPodOf('gw-1-7c9d8f6b5-k2m4x', {}, { workload: { kind: 'Deployment', name: 'gw-1' }, ports: [{ name: 'http2', port: 8080, protocol: 'TCP' }] });
+    const gw2 = gatewayPodOf('gw-2-7c9d8f6b5-k2m4x', {}, { workload: { kind: 'Deployment', name: 'gw-2' }, ports: [{ name: 'web', port: 80, hostPort: 80, protocol: 'TCP' }] });
+    const r = istioShop({ services: shopServicesWith(named), pods: [gw1, gw2, ...SHOP_WORKLOADS.pods] });
+    expect(pickWay(storefrontOf(r), ...columns)).toStrictEqual({ ...lbWay, address: ["its node's address, port 80, through Pod istio-ingress / gw-2-7c9d8f6b5-k2m4x"] });
+  });
+
+  // A load balancer that selects only pods without the container port its target names has no endpoint, so it carries
+  // nothing: gw-a declares `http2` and is not selected, and gw-b is selected and declares no port at all.
+  it('has no way in where the only load balancer selects pods that lack the container port its target names', () => {
+    const lb = ingressGatewayLb([portTo(80, 'http2')], { name: 'lb-b', selector: { app: 'gw-b' }, loadBalancerIngress: ['203.0.113.30'] });
+    const gwA = gatewayPodOf('gw-a-7c9d8f6b5-k2m4x', { app: 'gw-a' }, { workload: { kind: 'Deployment', name: 'gw-a' }, ports: [{ name: 'http2', port: 8080, protocol: 'TCP' }] });
+    const gwB = gatewayPodOf('gw-b-7c9d8f6b5-k2m4x', { app: 'gw-b' }, { workload: { kind: 'Deployment', name: 'gw-b' } });
+    const r = istioShop({ services: shopServicesWith(lb), pods: [gwA, gwB, ...SHOP_WORKLOADS.pods] });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'notes')).toStrictEqual(NO_WAY_TO_PUBLIC);
+  });
+
+  // The same, where a ClusterIP Service gives both pods the target 8080 for port 80, so that both are taken to listen on
+  // 8080, the port the name `http2` stands for on gw-a. The load balancer still has no endpoint on gw-b, which has no `http2`.
+  it('has no way in where the only load balancer names a container port that only a pod it does not select declares, and every pod listens on the number it stands for', () => {
+    const lb = ingressGatewayLb([portTo(80, 'http2')], { name: 'lb-b', selector: { app: 'gw-b' }, loadBalancerIngress: ['203.0.113.30'] });
+    const everyPod = serviceOf('istio-ingress', 'every-pod', { istio: 'ingressgateway' }, { ports: [portTo(80, 8080)] });
+    const gwA = gatewayPodOf('gw-a-7c9d8f6b5-k2m4x', { app: 'gw-a' }, { workload: { kind: 'Deployment', name: 'gw-a' }, ports: [{ name: 'http2', port: 8080, protocol: 'TCP' }] });
+    const gwB = gatewayPodOf('gw-b-7c9d8f6b5-k2m4x', { app: 'gw-b' }, { workload: { kind: 'Deployment', name: 'gw-b' } });
+    const r = istioShop({ services: shopServicesWith(lb, everyPod), pods: [gwA, gwB, ...SHOP_WORKLOADS.pods] });
+    expect(pickWay(storefrontOf(r), 'opens', 'address', 'notes')).toStrictEqual(NO_WAY_TO_PUBLIC);
+  });
+
+  // The gateway pod holds 10.1.2.3, which the Service's slice names without naming the pod; the Service selects nothing.
+  it('is reached through a load balancer with no selector whose EndpointSlices name the address of a gateway pod', () => {
+    const pod = ingressGatewayPod({ ips: ['10.1.2.3'] });
+    const lb = serviceOf('istio-ingress', 'by-address', {}, { type: 'LoadBalancer', ports: [portTo(8080, 80)], loadBalancerIngress: ['203.0.113.40'] });
+    const slice = sliceOf('istio-ingress', 'by-address-1', 'by-address', [], { addresses: ['10.1.2.3'] });
+    const r = istioShop({ services: shopServicesWith(lb), pods: [pod, ...SHOP_WORKLOADS.pods], endpointSlices: [slice] });
+    expect(pickWay(storefrontOf(r), ...columns)).toStrictEqual({
+      ...lbWay,
+      address: ['203.0.113.40, public address, through Service istio-ingress / by-address'],
+      ports: ['HTTP 8080'],
+    });
+  });
+});
+
+// Two pods of the gateway's workload that are given different ports for a server, with nothing outside reaching it:
+// which pod port a way would have to carry is not known, so a route there is not closed.
+describe('istioRouteWaysIn: gateway pods that disagree on the port of a server', () => {
+  /** Pod gw-a is behind a ClusterIP Service that sends `port` to another target; pod gw-b is behind none, so it listens on `port`. */
+  const disagreeingOn = (port: number) => {
+    const cip = serviceOf('istio-ingress', 'cip-a', { istio: 'ingressgateway', slot: 'a' }, { ports: [portTo(port, port + 1000)] });
+    const pods = [
+      ingressGatewayPod({ name: 'gw-a', labels: { istio: 'ingressgateway', slot: 'a' } }),
+      ingressGatewayPod({ name: 'gw-b', labels: { istio: 'ingressgateway', slot: 'b' } }),
+      ...SHOP_WORKLOADS.pods,
+    ];
+    return { services: shopServicesWith(ingressGatewayLb([portTo(80, 80)]), cip), pods };
+  };
+
+  const notePortOf = (port: number) => `cannot tell which port Gateway istio-ingress / public listens on for its server port ${port}: the Services in front of its pods do not give all of them the same port.`;
+
+  it('cannot tell where a server that passes TLS through is carried, where the pods do not agree on its port', () => {
+    const gateway = publicIstioGateway([istioServer(15443, 'TLS', ['*.local'], { tlsMode: 'AUTO_PASSTHROUGH' })]);
+    const r = istioShop({ ...disagreeingOn(15443), istioGateways: [gateway], virtualServices: [] });
+    expect(pickWay(wayById(ways(r), 'istio-route/istio-ingress/public/port/15443'), 'opens', 'address', 'ports', 'notes')).toStrictEqual({
+      opens: true,
+      address: ['cannot tell'],
+      ports: ['cannot tell'],
+      notes: [notePortOf(15443), 'cannot tell: it passes TLS through to the host the client names, which netatlas does not follow.'],
+    });
+  });
+
+  // The server on 80 is carried and opens the way. The host only the server on 8081 serves is on a port whose pods
+  // disagree, so its line says it cannot tell, and the host of the carried server keeps its line.
+  it('cannot tell the line of a host that only a server whose pods disagree on its port serves, beside a carried server', () => {
+    const gateway = publicIstioGateway([httpServer(80, ['shop.example.com']), httpServer(8081, ['other.example.com'])]);
+    const vs = virtualServiceOf('shop', 'storefront', ['shop.example.com', 'other.example.com'], ['istio-ingress/public'], { http: [vsRoute([vsDestination('frontend')])] });
+    const r = istioShop({ ...disagreeingOn(8081), istioGateways: [gateway], virtualServices: [vs] });
+    expect(pickWay(storefrontOf(r), 'opens', 'hostsBehind', 'notes')).toStrictEqual({
+      opens: true,
+      hostsBehind: [
+        { host: 'shop.example.com/', behind: [shopWorkload('frontend', false)], address: [INGRESS_LB_LINE], ports: ['HTTP 80'] },
+        { host: 'other.example.com/', behind: [shopWorkload('frontend', false)], address: ['cannot tell'], ports: ['cannot tell'] },
+      ],
+      notes: [notePortOf(8081)],
+    });
   });
 });
