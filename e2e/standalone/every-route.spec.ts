@@ -93,7 +93,6 @@ test('a preflight from another site gets no Access-Control-Allow-Origin from any
 // page, with its title.
 for (const [path, title] of [
   ['/', 'Overview · netatlas'],
-  ['/sign-in', 'Sign in · netatlas'],
   ['/alerts/no-such-cluster', '404: This page could not be found.'],
 ] as const) {
   test(`signed in, ${path} is titled ${title}`, async ({ browser, baseURL }) => {
@@ -107,6 +106,18 @@ for (const [path, title] of [
     }
   });
 }
+
+// The sign-in page's title, read with this file's own page, which carries no cookie. As it starts, the page asks GET
+// /api/clusters, and it leaves for the Overview only on a 200, the answer a session gets (sign-in.spec.ts holds that),
+// so a title read with a session races the page leaving. The row waits for that answer, checks it is the 401 of a
+// request with no session and that the page is still at /sign-in then, and reads the title.
+test('without a session, /sign-in is titled Sign in · netatlas', async ({ page }) => {
+  const asked = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/clusters' && r.request().method() === 'GET');
+  await page.goto('/sign-in');
+  const answer = await asked;
+  expect([answer.status(), new URL(page.url()).pathname]).toStrictEqual([401, '/sign-in']);
+  await expect(page).toHaveTitle('Sign in · netatlas');
+});
 
 // images.unoptimized (next.config.ts) keeps the image optimizer off, so it fetches nothing for anyone.
 test('the image optimizer answers 404', async ({ request }) => {

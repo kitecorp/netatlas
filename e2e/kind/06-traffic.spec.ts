@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { linesOf } from './lines';
-import { edgeLabelsOn, expectMapFitsAndZooms, labelsOffTheirLines, leastNameSize, linesBesideFrames, linesOverBoxes, namespaceTitles, openSettled, pageWidths, WIDE } from './map';
+import { edgeLabelsOn, expectMapFitsAndZooms, labelsOffTheirLines, leastNameSize, linesBesideFrames, linesOverBoxes, namespaceTitles, openSettled, pageWidths, settled, WIDE } from './map';
 import { FIGURES_WAIT, IDLE_EDGE } from './traffic';
 
 // atlas-b's client calls server (which server-allow covers), the shop's recommender (which no policy
@@ -66,13 +66,16 @@ const EDGE_LABEL = /^(no traffic, (24 h|5 min)|not measured|.*(req\/s|B\/s|% err
  * Opens atlas-b's traffic map at 1440 by 900 once its figures are on its edges: they are the labels' texts, which
  * set the labels' places. The edge is named by its mark too: a call that failed while recommender was starting
  * draws a second edge from client to a box named recommender, the service nobody answered, which no policy is
- * compared with.
+ * compared with. The rows judge the map a person reads, so the page is opened once its script runs and the drawing
+ * holds still (`openSettled`), and read once it holds still again after the figures came (`settled`): the render that
+ * brings the figures can add or remove a box, such as that box for the service nobody answered, and the browser then
+ * fits the map again, which changes the map's box and the place and scale it is drawn at.
  */
 async function openWithFigures(page: Page): Promise<void> {
-  await page.setViewportSize(WIDE);
-  await page.goto('/traffic/atlas-b');
+  await openSettled(page, '/traffic/atlas-b', WIDE);
   await expect(page.getByLabel(/^From client to recommender, .*, covered by no policy$/)).toBeVisible({ timeout: FIGURES_WAIT });
   await expect(page.getByLabel(IDLE_EDGE, { exact: true })).toBeVisible({ timeout: FIGURES_WAIT });
+  await settled(page);
 }
 
 test('at 1440 by 900 no edge label lies on a workload box', async ({ page }) => {

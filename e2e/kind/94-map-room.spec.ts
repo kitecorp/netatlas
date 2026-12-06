@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { ensureManyWorkloads, MANY_NAMESPACE, removeManyWorkloads } from './many-workloads';
-import { countRefreshes, coveredAtStart, emptyGround, enterFullScreen, leastNameSize, openSettled, pageWidths, placeOnCanvas, setLayoutCookie, settled, THREE_REFRESHES, WIDE } from './map';
+import { countRefreshes, coveredAtStart, emptyGround, enterFullScreen, leastNameSize, openSettled, pageWidths, placeOnCanvas, reloadSettled, setLayoutCookie, settled, THREE_REFRESHES, WIDE } from './map';
 
 // Full screen is the page's own room: the map, its toolbar and its legend fill the window, and the menu, the header and
 // the rest of the page are inert under it. The legend folds to one line, remembered apart on the page and in full screen.
@@ -87,8 +87,7 @@ test.describe('the map in its room', () => {
     await legend(page).click();
     await expect(legend(page)).toHaveAttribute('aria-expanded', 'true');
 
-    await page.reload();
-    await settled(page);
+    await reloadSettled(page);
     await enterFullScreen(page);
     await expect(legend(page)).toHaveAttribute('aria-expanded', 'true');
 

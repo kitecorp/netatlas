@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { bareSpot, boxOf, clusterPicker, clusterSummary, dropdownSummary, near, steadyPlace } from './frame';
-import { lineCheckbox, linesDropdown, linesGroup, linesSummary, openLines, WIDE } from './map';
+import { lineCheckbox, linesDropdown, linesGroup, linesSummary, nextRefresh, openLines, openSettled, THREE_REFRESHES, WIDE } from './map';
 
 // A press outside an open dropdown closes it: on the header it only closes it, on the map's empty ground it closes it
 // and nothing else, on a box or another control it closes it and the box or control still acts. Escape closes it too.
@@ -19,9 +19,9 @@ const cartBox = (page: Page) => policyMap(page).getByRole('link', { name: /^cart
 /** The map's ground: React Flow's pane, under every box, line and control it draws. */
 const mapGround = (page: Page) => policyMap(page).locator('.react-flow__pane');
 
+/** Opens atlas-b's Policy map at 1440 by 900 once the page's script runs and the map holds still, then opens Namespaces. */
 async function openNamespaces(page: Page): Promise<void> {
-  await page.setViewportSize(WIDE);
-  await page.goto('/map/atlas-b');
+  await openSettled(page, '/map/atlas-b', WIDE);
   await namespacesSummary(page).click();
   await expect(namespacesPicker(page)).toHaveAttribute('open', '');
 }
@@ -69,6 +69,47 @@ test("a press on cart's box closes Namespaces, and the box opens cart's panel", 
 
   await cartBox(page).click();
 
+  await expect(namespacesPicker(page)).not.toHaveAttribute('open');
+  await expect(page.getByRole('complementary', { name: 'cart', exact: true })).toBeVisible();
+});
+
+/** The open Namespaces list, a group named by its legend; a closed dropdown hides it. */
+const namespacesList = (page: Page) => page.getByRole('group', { name: 'Namespaces shown', exact: true });
+
+/** How far the open Namespaces list reaches into the window's top for the press after a live refresh: its last 45 px. */
+const LIST_IN_THE_WINDOW = 45;
+
+// The browser keeps a point of the page still while the page around it changes (scroll anchoring). With the window
+// scrolled so that the open list, drawn over the page under its summary, reaches into the window's top, the browser
+// takes a row of the list as that point once it has laid the page out again after the scroll. A press on a box closed
+// the list, and the page then moved 44 px between the press and the release, so the release landed on the map's ground
+// and the box opened nothing. A live refresh lays the page out again, and the row waits for one because it is an event of
+// the page, not a time. The list reaching into the window's top and cart wholly in sight are checked first: the page
+// moves only then, though not every time they hold. The press is the mouse's own, at the box's middle, because
+// locator.click() scrolls the page first and checks what it hits at the press alone.
+test("after a live refresh, a press on cart's box with the Namespaces list reaching into the window's top keeps cart in place, closes Namespaces and opens cart's panel", async ({ page }) => {
+  test.setTimeout(THREE_REFRESHES + 60_000);
+  await openNamespaces(page);
+  await namespacesList(page).evaluate((list, reach) => window.scrollTo(0, list.getBoundingClientRect().bottom + window.scrollY - reach), LIST_IN_THE_WINDOW);
+  await nextRefresh(page, '/map/atlas-b');
+
+  const list = await namespacesList(page).boundingBox();
+  const cart = await cartBox(page).boundingBox();
+  expect({
+    listReachesTheTop: list !== null && list.y < 0 && list.y + list.height > 0,
+    cartInSight: cart !== null && cart.y >= 0 && cart.y + cart.height <= WIDE.height,
+  }).toStrictEqual({ listReachesTheTop: true, cartInSight: true });
+  if (cart === null) throw new Error("cart's box has no place on the page");
+
+  await page.mouse.move(cart.x + cart.width / 2, cart.y + cart.height / 2);
+  await page.mouse.down();
+  await page.mouse.up();
+  // Read as the release returns. A move of the page comes between the press and the release, so it is on the page
+  // then; the panel comes later, with the server's answer to the box's link, and the drawer opens over the page's
+  // right side, fixed in the window, so neither moves cart up or down.
+  const after = await cartBox(page).boundingBox();
+
+  expect({ moved: (after?.y ?? Number.NaN) - cart.y }).toStrictEqual({ moved: 0 });
   await expect(namespacesPicker(page)).not.toHaveAttribute('open');
   await expect(page.getByRole('complementary', { name: 'cart', exact: true })).toBeVisible();
 });
