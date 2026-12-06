@@ -34,16 +34,40 @@ async function expectAtlasBNamespaces(page: Page): Promise<void> {
   for (const name of ATLAS_B_NAMESPACES) await expect(page.getByTestId(`rf__node-namespace:${name}`)).toBeVisible();
 }
 
+/** The map's lines: each edge is drawn as a group with the spoken label `From <caller> to <callee>`. */
+const edgeLines = (map: Locator) => map.getByLabel(/^From /);
+
 /**
- * The map's lines, once it has drawn one. An edge is drawn as a group with the role img and the spoken label
- * `From <caller> to <callee>`. A page that has just opened shows its boxes before its lines, so a read made at once
- * finds no line: the check that counts labels against lines then passes having compared nothing, and the reads that
- * need a line fail.
+ * The map's lines, once it has drawn one. A page that has just opened shows its boxes before its lines, so a count
+ * made at once finds no line, and the check that counts labels against lines then passes having compared nothing.
  */
 async function drawnLines(map: Locator): Promise<Locator> {
-  const lines = map.getByLabel(/^From /);
+  const lines = edgeLines(map);
   await expect(lines).not.toHaveCount(0);
   return lines;
+}
+
+/** The message a read of the map's lines fails with when it finds none. */
+const LINES_TO_READ = 'the map draws lines to read';
+
+/** What a read of the map's lines gives back, besides what it read: how many lines it found. */
+interface LinesRead {
+  readonly found: number;
+}
+
+/**
+ * Runs `step` again until it finds one of the map's lines, within the expect timeout, and gives back that read. The step
+ * finds the lines and reads them in one call in the page, because a live refresh can draw the map again between two
+ * calls, and it runs again whole. It finds a line by its role img, which the server's drawing gives no edge: React Flow
+ * takes the map's `edgesFocusable={false}` into its store only in an effect, which runs once the page's script has
+ * started, so until then every edge is a group with a Tab stop. A read made in that time finds the lines by their label
+ * and reads none of them. A map that never draws a line fails with `LINES_TO_READ`.
+ */
+async function readLines<R extends LinesRead>(step: () => Promise<R>): Promise<R> {
+  // Set by each try; expect.poll returns only once a try found a line, so it holds that try's read.
+  let seen!: R;
+  await expect.poll(async () => (seen = await step()).found, { message: LINES_TO_READ }).toBeGreaterThan(0);
+  return seen;
 }
 
 /** Each namespace box's title, `namespace <name>`, wherever the map draws it: in the box's corner, or in a layer above the lines. */
@@ -256,9 +280,8 @@ async function mapBox(browser: Browser, baseURL: string | undefined, path: strin
   const context = await browser.newContext({ baseURL, viewport: screen, javaScriptEnabled });
   try {
     const page = await context.newPage();
-    const started = javaScriptEnabled ? page.waitForRequest((request) => new URL(request.url()).pathname === '/api/events') : undefined;
-    await page.goto(path);
-    await started;
+    if (javaScriptEnabled) await whenScriptRuns(page, () => page.goto(path));
+    else await page.goto(path);
     const map = page.getByRole('application', { name, exact: true });
     if (javaScriptEnabled) {
       await expect
@@ -304,43 +327,47 @@ export async function expectBoxKeepsItsHeight(browser: Browser, baseURL: string 
  * (`elementsFromPoint`). That list holds only what takes pointer events, and React Flow turns them off for an
  * edge nobody can click and a node nobody can drag; so the read turns them on for the lines and the titles, which
  * changes what a point hits, never what is painted over what. The page is scrolled to each title first, because
- * the browser answers only for points on the screen. Fails when no line crosses any title at all, so a map whose
- * lines all miss the titles cannot pass unchecked.
+ * the browser answers only for points on the screen. Fails when it finds no line (`readLines`), or when no line crosses
+ * any title at all, so a map whose lines all miss the titles cannot pass unchecked.
  */
 export async function titlesUnderLines(page: Page): Promise<readonly string[]> {
   const map = page.getByRole('application');
-  const read = await namespaceTitles(page)
-    .or(await drawnLines(map))
-    .evaluateAll((els) => {
-      // An edge is drawn as a group with the role img and its spoken label, and its first path is the line (React Flow's BaseEdge).
-      const lines = els.filter((e) => e.getAttribute('role') === 'img').flatMap((g) => g.querySelector('path') ?? []);
-      const titles = els.filter((e): e is HTMLElement => e instanceof HTMLElement);
-      for (const e of [...lines, ...titles]) e.style.pointerEvents = e instanceof HTMLElement ? 'auto' : 'visibleStroke';
-      const crossed = new Set<string>(), over = new Set<string>();
-      for (const title of titles) {
-        const name = title.textContent ?? '';
-        const text = document.createRange();
-        text.selectNodeContents(title);
-        const first = text.getBoundingClientRect();
-        window.scrollBy(0, first.top + first.height / 2 - window.innerHeight / 2);
-        const r = text.getBoundingClientRect();
-        for (const line of lines) {
-          const toScreen = line.getScreenCTM();
-          if (!toScreen) continue;
-          for (let at = 0, length = line.getTotalLength(); at <= length; at += 1) {
-            const p = line.getPointAtLength(at).matrixTransform(toScreen);
-            if (p.x <= r.left || p.x >= r.right || p.y <= r.top || p.y >= r.bottom) continue;
-            // Only where the browser finds both: the text's box can reach past the title's own, where nothing of it is painted.
-            const painted = document.elementsFromPoint(p.x, p.y), lineAt = painted.indexOf(line), titleAt = painted.indexOf(title);
-            if (lineAt === -1 || titleAt === -1) continue;
-            crossed.add(name);
-            if (lineAt < titleAt) over.add(name);
+  const read = await readLines(() =>
+    namespaceTitles(page)
+      .or(edgeLines(map))
+      .evaluateAll((els) => {
+        // Once the browser has drawn the map, an edge is a group with the role img and its spoken label (the server's drawing
+        // gives it the role group, `readLines`), and its first path is the line (React Flow's BaseEdge).
+        const found = els.filter((e) => e.getAttribute('role') === 'img');
+        const lines = found.flatMap((g) => g.querySelector('path') ?? []);
+        const titles = els.filter((e): e is HTMLElement => e instanceof HTMLElement);
+        for (const e of [...lines, ...titles]) e.style.pointerEvents = e instanceof HTMLElement ? 'auto' : 'visibleStroke';
+        const crossed = new Set<string>(), over = new Set<string>();
+        for (const title of titles) {
+          const name = title.textContent ?? '';
+          const text = document.createRange();
+          text.selectNodeContents(title);
+          const first = text.getBoundingClientRect();
+          window.scrollBy(0, first.top + first.height / 2 - window.innerHeight / 2);
+          const r = text.getBoundingClientRect();
+          for (const line of lines) {
+            const toScreen = line.getScreenCTM();
+            if (!toScreen) continue;
+            for (let at = 0, length = line.getTotalLength(); at <= length; at += 1) {
+              const p = line.getPointAtLength(at).matrixTransform(toScreen);
+              if (p.x <= r.left || p.x >= r.right || p.y <= r.top || p.y >= r.bottom) continue;
+              // Only where the browser finds both: the text's box can reach past the title's own, where nothing of it is painted.
+              const painted = document.elementsFromPoint(p.x, p.y), lineAt = painted.indexOf(line), titleAt = painted.indexOf(title);
+              if (lineAt === -1 || titleAt === -1) continue;
+              crossed.add(name);
+              if (lineAt < titleAt) over.add(name);
+            }
           }
         }
-      }
-      for (const e of [...lines, ...titles]) e.style.pointerEvents = '';
-      return { crossed: [...crossed], over: [...over].sort() };
-    });
+        for (const e of [...lines, ...titles]) e.style.pointerEvents = '';
+        return { found: found.length, crossed: [...crossed], over: [...over].sort() };
+      }),
+  );
   expect(read.crossed, 'some line of the map crosses a namespace title, so the check has a point to read').not.toStrictEqual([]);
   return read.over;
 }
@@ -349,40 +376,40 @@ export async function titlesUnderLines(page: Page): Promise<readonly string[]> {
  * Each line of the map that passes over a box it does not start or end at, as `<the line's spoken label> over <the box's
  * test id>`. A line is read as it is drawn, every pixel of its path in the page's coordinates, and a box as its rectangle
  * less 2 px each side, so a line that starts or ends on a box's edge, as a routed line does, is not over it. The read
- * fails when it finds no line, reads fewer lines than it finds, or misses one of atlas-b's boxes, so an empty answer is
- * never an empty read.
+ * fails when it finds no line (`readLines`), reads fewer lines than it finds, or misses one of atlas-b's boxes, so an
+ * empty answer is never an empty read.
  */
 export async function linesOverBoxes(page: Page): Promise<readonly string[]> {
   const map = page.getByRole('application');
-  const lines = await drawnLines(map);
-  const seen = await map
-    .getByTestId(/^rf__node-(?!namespace:)/)
-    .or(lines)
-    .evaluateAll((els) => {
-      const boxes = els
-        .filter((e) => e.getAttribute('role') !== 'img' && !(e.textContent ?? '').startsWith('namespace '))
-        .map((e) => {
-          const r = e.getBoundingClientRect();
-          return { name: e.getAttribute('data-testid') ?? '', left: r.left + 2, top: r.top + 2, right: r.right - 2, bottom: r.bottom - 2 };
-        });
-      // Found and read in one step: a traffic poll can draw the map again between two steps.
-      const found = els.filter((e) => e.getAttribute('role') === 'img');
-      const over: string[] = [];
-      let read = 0;
-      for (const g of found) {
-        const line = g.querySelector('path'), toScreen = line?.getScreenCTM();
-        if (!line || !toScreen) continue;
-        read += 1;
-        const crossed = new Set<string>();
-        for (let at = 0, length = line.getTotalLength(); at <= length; at += 1) {
-          const p = line.getPointAtLength(at).matrixTransform(toScreen);
-          for (const b of boxes) if (p.x > b.left && p.x < b.right && p.y > b.top && p.y < b.bottom) crossed.add(b.name);
+  const seen = await readLines(() =>
+    map
+      .getByTestId(/^rf__node-(?!namespace:)/)
+      .or(edgeLines(map))
+      .evaluateAll((els) => {
+        // An edge's group has a test id too (`rf__edge-<id>`), so the boxes are what is not a line.
+        const boxes = els
+          .filter((e) => e.getAttribute('role') !== 'img' && !(e.textContent ?? '').startsWith('namespace '))
+          .map((e) => {
+            const r = e.getBoundingClientRect();
+            return { name: e.getAttribute('data-testid') ?? '', left: r.left + 2, top: r.top + 2, right: r.right - 2, bottom: r.bottom - 2 };
+          });
+        const found = els.filter((e) => e.getAttribute('role') === 'img');
+        const over: string[] = [];
+        let read = 0;
+        for (const g of found) {
+          const line = g.querySelector('path'), toScreen = line?.getScreenCTM();
+          if (!line || !toScreen) continue;
+          read += 1;
+          const crossed = new Set<string>();
+          for (let at = 0, length = line.getTotalLength(); at <= length; at += 1) {
+            const p = line.getPointAtLength(at).matrixTransform(toScreen);
+            for (const b of boxes) if (p.x > b.left && p.x < b.right && p.y > b.top && p.y < b.bottom) crossed.add(b.name);
+          }
+          for (const name of crossed) over.push(`${g.getAttribute('aria-label')} over ${name}`);
         }
-        for (const name of crossed) over.push(`${g.getAttribute('aria-label')} over ${name}`);
-      }
-      return { boxes: boxes.map((b) => b.name), found: found.length, read, over: over.sort() };
-    });
-  expect(seen.found, 'the map draws lines to read').toBeGreaterThan(0);
+        return { boxes: boxes.map((b) => b.name), found: found.length, read, over: over.sort() };
+      }),
+  );
   expect(seen.read, 'every line found is read').toBe(seen.found);
   expect(seen.boxes).toEqual(expect.arrayContaining(ATLAS_B_BOXES));
   return seen.over;
@@ -397,8 +424,8 @@ const LINE_IN_LABEL = 8;
  * <n> px from its box's end`, n in the map's own pixels. A label may sit off the middle of its line, across it, to keep
  * clear of a namespace box's border; it still reads as its line's label while the line runs well inside it. A line is
  * read as it is drawn, a point every pixel of its path, and a label as `edgeLabelsOn` reads it: its group's rectangle.
- * `label` matches every text an edge label of the page shows. The read fails when it finds no line, or a line without
- * one label, so an empty answer is never an empty read.
+ * `label` matches every text an edge label of the page shows. The read fails when it finds no line (`readLines`), or a
+ * line without one label, so an empty answer is never an empty read.
  */
 export async function labelsOffTheirLines(page: Page, label: RegExp): Promise<readonly string[]> {
   const map = page.getByRole('application');
@@ -407,40 +434,40 @@ export async function labelsOffTheirLines(page: Page, label: RegExp): Promise<re
   await expect(labels).toHaveCount(await lines.count());
   for (const l of await labels.all()) await expect(l).toBeVisible();
   const client = 'rf__node-traffic/Deployment/client';
-  // Found and read in one step: the map cannot move between them.
-  const seen = await map
-    .getByTestId(client)
-    .or(lines)
-    .evaluateAll(
-      (els, { client, workloadWidth, room, source, flags }) => {
-        const scale = (els.find((e) => e.getAttribute('data-testid') === client)?.getBoundingClientRect().width ?? 0) / workloadWidth;
-        const pattern = new RegExp(source, flags);
-        const found = els.filter((e) => e.getAttribute('role') === 'img');
-        const off: string[] = [];
-        let read = 0;
-        for (const g of found) {
-          const line = g.querySelector('path'), toScreen = line?.getScreenCTM();
-          const texts = [...g.querySelectorAll('text')].filter((t) => pattern.test(t.textContent ?? ''));
-          const text = texts[0], box = text?.parentElement?.getBoundingClientRect();
-          if (!line || !toScreen || texts.length !== 1 || !text || !box) continue;
-          read += 1;
-          // The most room any point of the line inside the box leaves to the nearer of the box's two ends.
-          let best = Number.NEGATIVE_INFINITY;
-          for (let at = 0, length = line.getTotalLength(); at <= length; at += 1) {
-            const p = line.getPointAtLength(at).matrixTransform(toScreen);
-            if (p.x > box.left && p.x < box.right && p.y > box.top && p.y < box.bottom) best = Math.max(best, Math.min(p.x - box.left, box.right - p.x));
+  const seen = await readLines(() =>
+    map
+      .getByTestId(client)
+      .or(lines)
+      .evaluateAll(
+        (els, { client, workloadWidth, room, source, flags }) => {
+          const scale = (els.find((e) => e.getAttribute('data-testid') === client)?.getBoundingClientRect().width ?? 0) / workloadWidth;
+          const pattern = new RegExp(source, flags);
+          const found = els.filter((e) => e.getAttribute('role') === 'img');
+          const off: string[] = [];
+          let read = 0;
+          for (const g of found) {
+            const line = g.querySelector('path'), toScreen = line?.getScreenCTM();
+            const texts = [...g.querySelectorAll('text')].filter((t) => pattern.test(t.textContent ?? ''));
+            const text = texts[0], box = text?.parentElement?.getBoundingClientRect();
+            if (!line || !toScreen || texts.length !== 1 || !text || !box) continue;
+            read += 1;
+            // The most room any point of the line inside the box leaves to the nearer of the box's two ends.
+            let best = Number.NEGATIVE_INFINITY;
+            for (let at = 0, length = line.getTotalLength(); at <= length; at += 1) {
+              const p = line.getPointAtLength(at).matrixTransform(toScreen);
+              if (p.x > box.left && p.x < box.right && p.y > box.top && p.y < box.bottom) best = Math.max(best, Math.min(p.x - box.left, box.right - p.x));
+            }
+            const name = text.textContent ?? '';
+            if (best === Number.NEGATIVE_INFINITY) off.push(`${name} lies off its own line`);
+            // Half a pixel allows for rounding in the scaled map, as `overlap` does.
+            else if (best < room * scale - 0.5) off.push(`${name}'s own line passes ${Math.round(best / scale)} px from its box's end`);
           }
-          const name = text.textContent ?? '';
-          if (best === Number.NEGATIVE_INFINITY) off.push(`${name} lies off its own line`);
-          // Half a pixel allows for rounding in the scaled map, as `overlap` does.
-          else if (best < room * scale - 0.5) off.push(`${name}'s own line passes ${Math.round(best / scale)} px from its box's end`);
-        }
-        return { scale, found: found.length, read, off };
-      },
-      { client, workloadWidth: WORKLOAD_WIDTH, room: LINE_IN_LABEL, source: label.source, flags: label.flags },
-    );
+          return { scale, found: found.length, read, off };
+        },
+        { client, workloadWidth: WORKLOAD_WIDTH, room: LINE_IN_LABEL, source: label.source, flags: label.flags },
+      ),
+  );
   expect(seen.scale, 'the map is drawn at a scale read from its client box').toBeGreaterThan(0);
-  expect(seen.found, 'the map draws lines to read').toBeGreaterThan(0);
   expect(seen.read, 'every line found is read with its one label').toBe(seen.found);
   return seen.off;
 }
@@ -458,78 +485,77 @@ const LINE_ROOM = 16;
  * where the path moves along one side (more along it than across it), less than 16 px from it and level with it, all on
  * one side of it: where the line crosses the side, a new stretch starts. A stretch that moves along the side by more than
  * a pixel runs beside it; a line that only crosses a side square-on, as every line leaving a namespace does, moves across
- * it and is never beside it. The read fails when it finds no line, reads fewer lines than it finds, misses one of
- * atlas-b's namespace boxes or cannot read the map's scale, so an empty answer is never an empty read.
+ * it and is never beside it. The read fails when it finds no line (`readLines`), reads fewer lines than it finds,
+ * misses one of atlas-b's namespace boxes or cannot read the map's scale, so an empty answer is never an empty read.
  */
 export async function linesBesideFrames(page: Page): Promise<readonly string[]> {
   const map = page.getByRole('application');
-  const lines = await drawnLines(map);
   const client = 'rf__node-traffic/Deployment/client';
-  // Found and read in one step: the map cannot move between them.
-  const seen = await namespaceBoxes(page)
-    .or(map.getByTestId(client))
-    .or(lines)
-    .evaluateAll(
-      (els, { client, workloadWidth, room }) => {
-        const scale = (els.find((e) => e.getAttribute('data-testid') === client)?.getBoundingClientRect().width ?? 0) / workloadWidth;
-        // Half a pixel allows for rounding in the scaled map, as `overlap` does.
-        const near = room * scale - 0.5;
-        const sides = els.flatMap((e) => {
-          const id = e.getAttribute('data-testid') ?? '';
-          if (!id.startsWith('rf__node-namespace:')) return [];
-          const r = e.getBoundingClientRect(), name = id.slice('rf__node-namespace:'.length);
-          // Each side as where it lies across the axis it runs along, and its two ends along that axis.
-          return [
-            { name, vertical: true, at: r.left, from: r.top, to: r.bottom },
-            { name, vertical: true, at: r.right, from: r.top, to: r.bottom },
-            { name, vertical: false, at: r.top, from: r.left, to: r.right },
-            { name, vertical: false, at: r.bottom, from: r.left, to: r.right },
-          ];
-        });
-        const found = els.filter((e) => e.getAttribute('role') === 'img');
-        // The closest each line comes to each namespace box it runs beside, by `<line>\n<namespace>`.
-        const beside = new Map<string, number>();
-        let read = 0;
-        for (const g of found) {
-          const line = g.querySelector('path'), toScreen = line?.getScreenCTM();
-          if (!line || !toScreen) continue;
-          read += 1;
-          const points: DOMPoint[] = [];
-          for (let at = 0, length = line.getTotalLength(); at <= length; at += 1) points.push(line.getPointAtLength(at).matrixTransform(toScreen));
-          for (const side of sides) {
-            let stretch: { before: boolean; low: number; high: number; closest: number } | undefined;
-            const end = () => {
-              if (stretch && stretch.high - stretch.low > 1) {
-                const key = `${g.getAttribute('aria-label')}\n${side.name}`;
-                beside.set(key, Math.min(beside.get(key) ?? Number.POSITIVE_INFINITY, stretch.closest));
+  const seen = await readLines(() =>
+    namespaceBoxes(page)
+      .or(map.getByTestId(client))
+      .or(edgeLines(map))
+      .evaluateAll(
+        (els, { client, workloadWidth, room }) => {
+          const scale = (els.find((e) => e.getAttribute('data-testid') === client)?.getBoundingClientRect().width ?? 0) / workloadWidth;
+          // Half a pixel allows for rounding in the scaled map, as `overlap` does.
+          const near = room * scale - 0.5;
+          const sides = els.flatMap((e) => {
+            const id = e.getAttribute('data-testid') ?? '';
+            if (!id.startsWith('rf__node-namespace:')) return [];
+            const r = e.getBoundingClientRect(), name = id.slice('rf__node-namespace:'.length);
+            // Each side as where it lies across the axis it runs along, and its two ends along that axis.
+            return [
+              { name, vertical: true, at: r.left, from: r.top, to: r.bottom },
+              { name, vertical: true, at: r.right, from: r.top, to: r.bottom },
+              { name, vertical: false, at: r.top, from: r.left, to: r.right },
+              { name, vertical: false, at: r.bottom, from: r.left, to: r.right },
+            ];
+          });
+          const found = els.filter((e) => e.getAttribute('role') === 'img');
+          // The closest each line comes to each namespace box it runs beside, by `<line>\n<namespace>`.
+          const beside = new Map<string, number>();
+          let read = 0;
+          for (const g of found) {
+            const line = g.querySelector('path'), toScreen = line?.getScreenCTM();
+            if (!line || !toScreen) continue;
+            read += 1;
+            const points: DOMPoint[] = [];
+            for (let at = 0, length = line.getTotalLength(); at <= length; at += 1) points.push(line.getPointAtLength(at).matrixTransform(toScreen));
+            for (const side of sides) {
+              let stretch: { before: boolean; low: number; high: number; closest: number } | undefined;
+              const end = () => {
+                if (stretch && stretch.high - stretch.low > 1) {
+                  const key = `${g.getAttribute('aria-label')}\n${side.name}`;
+                  beside.set(key, Math.min(beside.get(key) ?? Number.POSITIVE_INFINITY, stretch.closest));
+                }
+                stretch = undefined;
+              };
+              const offOf = (p: DOMPoint) => (side.vertical ? p.x - side.at : p.y - side.at), alongOf = (p: DOMPoint) => (side.vertical ? p.y : p.x);
+              for (const [i, p] of points.entries()) {
+                const off = offOf(p), along = alongOf(p), previous = points[i - 1];
+                // From the point before: a line coming up to the side or leaving it moves across it, not along it.
+                const movesAlong = previous !== undefined && Math.abs(along - alongOf(previous)) > Math.abs(off - offOf(previous));
+                if (!movesAlong || Math.abs(off) >= near || along < side.from || along > side.to) {
+                  end();
+                  continue;
+                }
+                // Which side of the side's line the point lies on, before it or not; a change means the line crossed it.
+                const before = off < 0;
+                if (stretch && stretch.before !== before) end();
+                stretch = stretch
+                  ? { before, low: Math.min(stretch.low, along), high: Math.max(stretch.high, along), closest: Math.min(stretch.closest, Math.abs(off)) }
+                  : { before, low: along, high: along, closest: Math.abs(off) };
               }
-              stretch = undefined;
-            };
-            const offOf = (p: DOMPoint) => (side.vertical ? p.x - side.at : p.y - side.at), alongOf = (p: DOMPoint) => (side.vertical ? p.y : p.x);
-            for (const [i, p] of points.entries()) {
-              const off = offOf(p), along = alongOf(p), previous = points[i - 1];
-              // From the point before: a line coming up to the side or leaving it moves across it, not along it.
-              const movesAlong = previous !== undefined && Math.abs(along - alongOf(previous)) > Math.abs(off - offOf(previous));
-              if (!movesAlong || Math.abs(off) >= near || along < side.from || along > side.to) {
-                end();
-                continue;
-              }
-              // Which side of the side's line the point lies on, before it or not; a change means the line crossed it.
-              const before = off < 0;
-              if (stretch && stretch.before !== before) end();
-              stretch = stretch
-                ? { before, low: Math.min(stretch.low, along), high: Math.max(stretch.high, along), closest: Math.min(stretch.closest, Math.abs(off)) }
-                : { before, low: along, high: along, closest: Math.abs(off) };
+              end();
             }
-            end();
           }
-        }
-        return { scale, frames: [...new Set(sides.map((s) => s.name))], found: found.length, read, beside: [...beside] };
-      },
-      { client, workloadWidth: WORKLOAD_WIDTH, room: LINE_ROOM },
-    );
+          return { scale, frames: [...new Set(sides.map((s) => s.name))], found: found.length, read, beside: [...beside] };
+        },
+        { client, workloadWidth: WORKLOAD_WIDTH, room: LINE_ROOM },
+      ),
+  );
   expect(seen.scale, 'the map is drawn at a scale read from its client box').toBeGreaterThan(0);
-  expect(seen.found, 'the map draws lines to read').toBeGreaterThan(0);
   expect(seen.read, 'every line found is read').toBe(seen.found);
   expect(seen.frames).toEqual(expect.arrayContaining(ATLAS_B_NAMESPACES));
   return seen.beside
@@ -579,14 +605,27 @@ export async function settled(page: Page): Promise<void> {
 }
 
 /**
- * Opens `path` in a window of `size` and waits until the page's script runs, told by the change stream it asks for
- * (/api/events, src/components/frame/LiveStatus.tsx), and what it draws holds still (`settled`).
+ * Runs `navigate`, a goto or a reload, and waits until the new page's script runs, told by the change stream the script
+ * asks for (/api/events, src/components/frame/LiveStatus.tsx). Until then the page is the server's drawing, which
+ * already holds still, so `settled` can pass on it, and a key pressed then is lost.
  */
+async function whenScriptRuns(page: Page, navigate: () => Promise<unknown>): Promise<void> {
+  // Listened for before the navigation, so a request sent while it loads is not missed.
+  const started = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/events');
+  await navigate();
+  await started;
+}
+
+/** Opens `path` in a window of `size` and waits until the page's script runs (`whenScriptRuns`) and what it draws holds still (`settled`). */
 export async function openSettled(page: Page, path: string, size: ViewportSize): Promise<void> {
   await page.setViewportSize(size);
-  const started = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/events');
-  await page.goto(path);
-  await started;
+  await whenScriptRuns(page, () => page.goto(path));
+  await settled(page);
+}
+
+/** Reloads the page and waits until its script runs (`whenScriptRuns`) and what it draws holds still (`settled`). */
+export async function reloadSettled(page: Page): Promise<void> {
+  await whenScriptRuns(page, () => page.reload());
   await settled(page);
 }
 
