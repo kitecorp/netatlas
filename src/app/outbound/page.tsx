@@ -1,12 +1,16 @@
+import type { Metadata } from 'next';
 import { Frame } from '@/components/frame/Frame';
 import { OutboundPage } from '@/components/outbound/OutboundPage';
 import { firstValue } from '@/model/flow';
+import { viewTitle } from '@/model/page-title';
 import { spanOf } from '@/model/span';
 import { requireSession } from '@/server/signed-in';
 import { askSpan } from '@/server/spans';
 import { getStore } from '@/server/store';
 
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = { title: viewTitle('outbound') };
 
 /**
  * Outbound with All clusters chosen: unlike a map, a table can show every cluster, so the page lists each in name
@@ -21,7 +25,7 @@ export default async function OutboundIndex({ searchParams }: { searchParams: Pr
   if (store) for (const name of store.clusters.keys()) askSpan(store, name, span.key);
   const renderedAt = new Date().toISOString();
   return (
-    <Frame signedIn={signedIn} view="outbound" title="Outbound" time={span.key} query={firstValue(address.q) ?? ''} traffic connections renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="outbound" time={span.key} query={firstValue(address.q) ?? ''} traffic connections renderedAt={renderedAt}>
       <OutboundPage signedIn={signedIn} address={address} span={span} renderedAt={renderedAt} />
     </Frame>
   );

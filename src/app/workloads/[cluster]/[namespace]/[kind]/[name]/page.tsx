@@ -1,5 +1,6 @@
+import type { Metadata } from 'next';
 import { KubescapeLines } from '@/components/workloads/KubescapeLines';
-import { WorkloadPage, workloadAt, type WorkloadRoute } from '@/components/workloads/WorkloadPage';
+import { WorkloadPage, workloadAt, workloadTitle, type WorkloadRoute } from '@/components/workloads/WorkloadPage';
 import { WorkloadSummary } from '@/components/workloads/WorkloadSummary';
 import { waysIn } from '@/model/exposure';
 import { summaryCards } from '@/model/workloads-page';
@@ -9,6 +10,10 @@ import { requireSession } from '@/server/signed-in';
 import { grantHint } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<WorkloadRoute> }): Promise<Metadata> {
+  return workloadTitle(await params, 'summary');
+}
 
 /**
  * A workload's Summary tab: its row of the Workloads list as cards, with the loaded vulnerabilities beside the others,

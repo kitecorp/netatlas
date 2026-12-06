@@ -76,6 +76,11 @@ function liveSession(cookie: string | undefined): string | undefined {
 // In this module, as sign-in.ts keeps its counts: each copy of the module counts its own refusals and logs its line.
 const countRefusedName = countsEachMinute('forwarded-user', ['refused'], (line) => sessionDeps.log(line));
 
+// A page asks who sent its request twice, for its title and for the page, and Next's headers() gives both the request's
+// one headers object, as a route's Request gives its own. The line counts requests, so a request is counted once, by
+// that object. Kept beside the count it guards: the title and the page of one route run in one copy of this module.
+const counted = new WeakSet<object>();
+
 /**
  * Who a request comes from, the one decision pages and routes share; undefined for nobody. With the password login, the
  * live session of the Cookie header, read with the routes' parser, and the headers the proxy sets are what any client
@@ -88,7 +93,10 @@ function whoIs(sent: { get(name: string): string | null }): { by: SignedInBy; wr
   if (login.type === 'proxy') {
     const user = forwardedUser(sent);
     if (user !== undefined) return { by: { user }, writes: writesFor(login, user) };
-    if (carriesForwardedUser(sent)) countRefusedName('refused');
+    if (carriesForwardedUser(sent) && !counted.has(sent)) {
+      counted.add(sent);
+      countRefusedName('refused');
+    }
     return undefined;
   }
   const tag = liveSession(sessionCookieIn(sent.get('cookie')));

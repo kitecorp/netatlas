@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { drawnText } from './frame';
 import { rowCells } from './tables';
 
 // atlas-b's results are the fixtures scripts/e2e/kubescape.sh writes, its records the container profiles the script
@@ -97,7 +98,7 @@ test('the filters narrow the list, and a link keeps them', async ({ page }) => {
   await page.getByPlaceholder('workload name').fill('cart');
   await page.getByPlaceholder('workload name').press('Enter');
   await expect(page).toHaveURL(/[?&]q=cart(&|$)/);
-  await expect(page.getByText('No workload matches these filters.', { exact: true })).toBeVisible();
+  await expect(drawnText(page, 'No workload matches these filters.')).toBeVisible();
   await expect(names(page, 'atlas-b')).toHaveCount(0);
 });
 
@@ -112,7 +113,8 @@ test('atlas-a has no Kubescape, so each row says so for its findings, its alerts
   // Findings never read cannot say which workloads have a critical or high one, so the empty table says why, not none.
   await page.getByRole('checkbox', { name: 'Critical or high only' }).check();
   await expect(page).toHaveURL(/[?&]severe=1(&|$)/);
-  await expect(page.getByText('netatlas cannot tell which workloads have a critical or high finding: Kubescape is not installed.', { exact: true })).toBeVisible();
+  // The page's status region says the same words a second after the filter, so the drawn ones are read apart from it.
+  await expect(drawnText(page, 'netatlas cannot tell which workloads have a critical or high finding: Kubescape is not installed.')).toBeVisible();
   await expect(names(page, 'atlas-a')).toHaveCount(0);
 });
 

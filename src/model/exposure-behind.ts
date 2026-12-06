@@ -6,6 +6,9 @@ import { forbidden, mayNotReadText, workloadText } from './format';
 import type { ClusterResources, PodInfo, ServiceInfo, WatchedKind } from './types';
 import { podsAtAddress, selects } from './waypoints';
 
+/** The items without their repeats, in the order they first came. */
+export const unique = <T>(items: readonly T[]): T[] => [...new Set(items)];
+
 /** Each workload of these pods once, sorted by id: a pod of a workload stands for the workload, never for itself. */
 export function podsBehind(pods: readonly PodInfo[]): readonly BehindWorkload[] {
   return [...new Set(pods.map(workloadIdOf))].sort(compareText).map((id) => ({ id, sure: true }));

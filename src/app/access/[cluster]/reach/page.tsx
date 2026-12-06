@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { AccessPage, accessAt } from '@/components/access/AccessPage';
 import { ReachDrawing } from '@/components/access/ReachDrawing';
 import { ReachForm } from '@/components/access/ReachForm';
@@ -8,8 +9,13 @@ import { firstValue } from '@/model/span';
 import type { ClusterResources } from '@/model/types';
 import { placeReach, reachBoxes } from '@/server/reach-layout';
 import { requireSession } from '@/server/signed-in';
+import { accessTitle } from '@/server/titles';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ cluster: string }> }): Promise<Metadata> {
+  return accessTitle('reach', (await params).cluster);
+}
 
 /** The drawing's id: a choice sent without scripts opens the page there. */
 const REACH_DRAWING = 'reach-drawing';

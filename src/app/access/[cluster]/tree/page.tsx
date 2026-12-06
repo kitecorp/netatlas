@@ -1,11 +1,17 @@
+import type { Metadata } from 'next';
 import { AccessPage, accessAt } from '@/components/access/AccessPage';
 import { AccessTree } from '@/components/access/AccessTree';
 import { accessFilter, accessTabHref } from '@/model/access-page';
 import { treeOf } from '@/model/access-tree';
 import { firstValue } from '@/model/span';
 import { requireSession } from '@/server/signed-in';
+import { accessTitle } from '@/server/titles';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ cluster: string }> }): Promise<Metadata> {
+  return accessTitle('tree', (await params).cluster);
+}
 
 /**
  * Access's Tree: who may do what in each namespace, with the line the URL names read back as a sentence. The page reads

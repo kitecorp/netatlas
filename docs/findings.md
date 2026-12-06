@@ -8,7 +8,7 @@ The Findings view shows what Kubescape found in each workload of a cluster: the 
 
 Kubescape is a separate project, which netatlas's chart can install for you in each cluster you want findings for: turn it on there first ([Kubescape](kubescape.md)). This section installs it with Kubescape's own chart instead, for a cluster that keeps a Kubescape of its own. A cluster without Kubescape shows `Kubescape is not installed in this cluster` on its Findings page, with a link to this section.
 
-netatlas 0.14.0 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
+netatlas 0.15.0 was tested with Kubescape's Helm chart `kubescape-operator`, version 1.42.0, which serves the API version `v1beta1`. No other version was tested.
 
 ### The values
 
@@ -93,6 +93,8 @@ A cluster whose Kubescape cannot be read says why in one cell across both column
 
 The list of what needs attention starts with `Open and vulnerable`: `<cluster>: N open workloads with critical or high vulnerabilities`. It opens the cluster's Findings with only open workloads, the lowest severity high and the vulnerabilities side chosen. While Kubescape is not answering, the count is from the last findings read, and the item adds `Findings read at 14:01.`
 
+Each tab has a title of its own in the browser's tab: `Findings · atlas-b · netatlas` for the Workloads tab and `Other resources · Findings · atlas-b · netatlas` for the Other resources tab. A filter does not change either title.
+
 ### The Workloads tab
 
 The tab lists the cluster's workloads in groups by namespace, the most severe first: by critical, then high, medium and low, and never by their sum. A workload with no counts on either side comes last. Each group starts with its total, `N workloads, total`, and how many of them are open.
@@ -118,6 +120,8 @@ The filters are in the URL, so a link keeps them, and they work without scripts.
 - Only in loaded packages: counts only the vulnerabilities in packages the containers loaded ([Loaded packages](#loaded-packages)). It is off at the start.
 - Search: a part of a workload's name, sent with Enter.
 
+After a filter changes, and once the filters have not changed for a second, a screen reader hears how many workloads are left on the Workloads tab, or how many resources on the Other resources tab, for example `2 workloads match these filters.` or `3 resources match these filters.` The count reads `or more` where netatlas could not read some of Kubescape's results, or Kubescape is not answering. With no row left it hears the sentence the table shows, for example `No workload matches these filters.`, except while the count may be short: it then hears `0 or more workloads match these filters.` or `0 or more resources match these filters.`, since a result netatlas could not read may match. A sentence that gives a reason is heard as it is. It hears nothing when the page opens or refreshes by itself.
+
 When the table has no row, it says why. `No workload matches these filters.` means the filters leave out every workload of the cluster. `No pod runs in this cluster, so it has no workload to list.` means the cluster has none. `Cannot read Pods: netatlas's role does not allow it. Without them, no workload can be listed.` means netatlas may not read the cluster's Pods ([A kind netatlas may not read](clusters.md#a-kind-netatlas-may-not-read)).
 
 ### A workload's Findings tab
@@ -138,7 +142,7 @@ The containers Istio adds to a pod (`istio-proxy`, `istio-init` and `istio-valid
 
 The Other resources tab lists Kubescape's configuration results about things that are not workloads, for example Services, ConfigMaps, ServiceAccounts, NetworkPolicies, Namespaces and Nodes. Each row has the kind, the namespace, the name and the failed controls by severity, with the time of the scan.
 
-A result is listed under the namespace of the thing it is about. A result about a ServiceAccount with its role and binding is listed under the ServiceAccount's namespace, and its row names the role and the binding. A thing with no namespace, a Namespace for example, shows `cluster-wide`, and it is listed only while no namespace is chosen. Only the Namespaces, Lowest severity and Search filters apply to this tab.
+A result is listed under the namespace of the thing it is about. A result about a ServiceAccount with its role and binding is listed under the ServiceAccount's namespace, and its row names the role and the binding. A thing with no namespace, a Namespace for example, shows `cluster-wide`, and it is listed only while no namespace is chosen. Only the Namespaces, Lowest severity and Search filters apply to this tab. A screen reader hears how many resources a filter leaves on this tab, as the Workloads tab says: `1 resource matches these filters.`
 
 When the table has no row, it says why. `No resource matches these filters.` means the filters leave out every resource there is. `Kubescape has no configuration results about other resources yet.` means there is none to show. `Kubescape has no configuration results about other resources that netatlas can read.` means the same where Kubescape also holds a configuration result netatlas could not read, which may be about another resource.
 
@@ -210,7 +214,7 @@ netatlas asks Kubescape every 60 seconds. What each answer shows:
 | `Reading Kubescape's results.` | netatlas has not finished its first read of the cluster. |
 | `Kubescape is not installed in this cluster` | The cluster has no Kubescape API. It links to [Install Kubescape](#install-kubescape). The results netatlas held are dropped. |
 | `netatlas may not read Kubescape's results here` | The login netatlas reads the cluster with has no rule for Kubescape's results. The page shows the commands that fit the cluster's login, its own first ([Grant the access again](#grant-the-access-again)). The results netatlas held are dropped. |
-| `Kubescape has not answered since 14:02: <reason>.` | The last read failed, for example `Kubescape's storage did not answer` while its storage restarts, or `the API server answered 500`. The page keeps the last results read, under `These are the findings read at 14:01.`, and the read goes on. |
+| `Kubescape has not answered since 14:02: <reason>.` | The last read failed, for example `Kubescape's storage did not answer` while its storage restarts, `the API server answered 500`, or `the API server answered 404` when a later page of one of its lists is answered with 404. The page keeps the last results read, under `These are the findings read at 14:01.`, and the read goes on. |
 | `netatlas could not read 1 of Kubescape's results, so it is not counted.` or `netatlas could not read 3 of Kubescape's results, so none of them is counted.` | A result was emptied or lacks a field netatlas needs. Kubescape answers its lists with emptied results unless the request asks for the full ones, which netatlas does. If a Kubescape answers emptied results anyway, netatlas shows no zero for them. Under `Which results, and why`, one line gives each result's namespace, name, side and reason: `<namespace>/<name> (vulnerabilities): <reason>` or `<namespace>/<name> (configuration): <reason>`, or `A result with no name (<side>): <reason>` when its metadata has no namespace or no name. For example, `shop/deployment-recommender-app (vulnerabilities): it has no kubescape.io/timestamp annotation in seconds`. The reason of an emptied result is `Kubescape's API answered it without its results`. A result about a workload makes that side of the workload's row say `cannot read`, and a result about one of its own containers does so on that container's card too. A result about one of Istio's containers marks only that container's card, and a result that names no workload, or names a thing that is not a workload, marks no row. The banner links to this section. |
 
 ## Why a side has no results
@@ -245,7 +249,7 @@ Apply them the way you set the access up. Each way needs its own command, and ea
 - A cluster read with a token (`login.type: token`): if you installed netatlas's chart in access mode in that cluster, upgrade that release:
 
   ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.15.0 --kube-context <cluster-to-read> --namespace netatlas-access --reset-then-reuse-values
   ```
 
   The upgrade ends the token an earlier release made in the Secret `netatlas-token`. If netatlas reads the cluster with a copy of it, list the cluster with a token of your own making, or with `clusters[].login.type: added` and add it on the page ([A cluster read with a token](clusters.md#a-cluster-read-with-a-token)).
@@ -253,7 +257,7 @@ Apply them the way you set the access up. Each way needs its own command, and ea
 - A cluster read with an EKS access entry (`login.type: eks`): install or upgrade netatlas's chart in access mode in that cluster. It binds its ClusterRole to the group `netatlas.dev:netatlas`, which the access entry maps netatlas's IAM role to ([EKS](eks.md#access-in-each-cluster)). A cluster that the Terraform example of 0.3.1 or earlier set up follows [A cluster set up with an earlier example](eks.md#a-cluster-set-up-with-an-earlier-example) first.
 
   ```sh
-  helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true --reset-then-reuse-values
+  helm upgrade --install netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.15.0 --kube-context <cluster-to-read> --namespace netatlas-access --create-namespace --set mode=access --set access.writer=true --reset-then-reuse-values
   ```
 
   The page leaves out `--set access.writer=true` for a netatlas in mode viewer, which applies nothing there. It shows this command, which installs the chart where it is missing, only for a cluster read through an EKS access entry, whose access comes from that chart: a cluster of another login may never have had it.
@@ -263,7 +267,7 @@ Apply them the way you set the access up. Each way needs its own command, and ea
 - The cluster netatlas runs in (`login.type: inCluster`): upgrade its chart. Here `<cluster-to-read>` is that cluster.
 
   ```sh
-  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.14.0 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values
+  helm upgrade netatlas oci://ghcr.io/kitecorp/charts/netatlas --version 0.15.0 --kube-context <cluster-to-read> --namespace netatlas --reset-then-reuse-values
   ```
 
 The rules are the same for all of them. They are the last four rules of [reader-rules.yaml](../charts/netatlas/files/reader-rules.yaml), and [The role](traffic.md#the-role) lists everything the role grants. The Role that lets netatlas read the node agent's log, in Kubescape's namespace, is a rule of its own file, and [The role](alerts.md#the-role) of the Alerts page says how it is granted.

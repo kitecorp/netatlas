@@ -131,6 +131,13 @@ it.each<[string, Answers, Record<string, unknown>, string[]]>([
   ['the role grants no list', { [API]: ok(apiResources), [VULN]: { type: 'status', status: 403 } }, { kind: 'forbidden' }, [API, VULN]],
   ['a list that answers 503', { [API]: ok(apiResources), [VULN]: { type: 'status', status: 503 } }, { kind: 'failed', reason: "Kubescape's storage did not answer" }, [API, VULN]],
   ['a page above the cap', { [API]: ok(apiResources), [VULN]: { type: 'too-large' } }, { kind: 'failed', reason: "a page of Kubescape's results was larger than 8 MiB" }, [API, VULN]],
+  // The first page was served, so a 404 on a later one is not an absent Kubescape: the list is incomplete.
+  [
+    'a later page of a list that answers 404',
+    { [API]: ok(apiResources), [VULN]: ok(page1), [`${VULN}&continue=283`]: { type: 'status', status: 404 } },
+    { kind: 'failed', reason: 'the API server answered 404' },
+    [API, VULN, `${VULN}&continue=283`],
+  ],
   ['not a list', { [API]: ok(apiResources), [VULN]: ok(page2), [CONF]: ok({}) }, { kind: 'failed', reason: "the API server's answer was not a list" }, [API, VULN, CONF]],
   [
     'two pages, then the other list',
@@ -148,6 +155,27 @@ it.each<[string, Answers, Record<string, unknown>, string[]]>([
 ])('poll %#: %s', async (_n, answers, poll, paths) => {
   const r = await onePoll(answers);
   expect([summary(r.poll), r.paths]).toStrictEqual([poll, paths]);
+});
+
+// A continue token expires while a long list is walked: the source asks again from the first page and reads the second
+// listing whole, not the first listing's page beside it.
+it('a page whose token expired is asked again from the first page once, and the poll reads the second listing whole', async () => {
+  const answers: Answers = { [API]: ok(apiResources), [VULN]: ok(page1), [`${VULN}&continue=283`]: ok(page2), [CONF]: ok({ metadata: {}, items: [wcssRec] }) };
+  const asked = new Map<string, number>();
+  const expiredOnce: Answer = async (path) => {
+    const turn = asked.get(path) ?? 0;
+    asked.set(path, turn + 1);
+    if (path === `${VULN}&continue=283` && turn === 0) return { type: 'status', status: 410 };
+    return answers[path] ?? { type: 'failed', reason: `the fake has no answer for ${path}` };
+  };
+  const run = start(expiredOnce, ONCE);
+  await vi.waitFor(() => expect(run.polls).toHaveLength(1));
+  await run.stop();
+
+  expect([summary(run.polls[0]), findingsPolls(run.asked)[0]]).toStrictEqual([
+    { kind: 'read', vulnerabilities: 11, configurations: 1 },
+    [API, VULN, `${VULN}&continue=283`, VULN, `${VULN}&continue=283`, CONF],
+  ]);
 });
 
 // 200 pages of 500 summaries is 100,000 results; a list longer than that is not read to its end.

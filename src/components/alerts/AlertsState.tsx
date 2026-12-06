@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
-import { DocLink, GrantHints } from '@/components/findings/FindingsState';
+import { DocLink } from '@/components/findings/FindingsState';
 import { notReadText, STATE_WORDS, type AlertsState as State, type refusedOffer } from '@/model/alerts-page';
 import { KUBESCAPE_PAGE } from '@/model/help-links';
 import type { GrantHint } from '@/server/views';
+import { RefusedGrant } from './RefusedGrant';
 
 export interface AlertsStateProps {
   readonly kind: Exclude<State['kind'], 'table'>;
@@ -49,22 +50,7 @@ export function AlertsState({ kind, cluster, hints, offer }: AlertsStateProps) {
     case 'refused':
       return (
         <StateBox title={STATE_WORDS.refused} warn>
-          {/* A cluster added on the page is offered its setup first, then the access release's upgrade, which grants
-              the log where such a release was installed before it. */}
-          {offer ? (
-            <div className="grant-hint">
-              <p>{offer.sentence}</p>
-              {offer.link ? (
-                // The overview's Set it up again button, named with its cluster as there.
-                <div className="actions">
-                  <a className="button button-link" href={offer.link.href} aria-label={offer.link.label}>
-                    {offer.link.text}
-                  </a>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-          <GrantHints hints={hints} />
+          <RefusedGrant hints={hints} offer={offer} />
         </StateBox>
       );
   }

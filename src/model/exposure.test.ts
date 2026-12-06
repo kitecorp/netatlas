@@ -40,7 +40,7 @@ import { aliasOf } from './fixtures/exposure-gateway-cases';
 import { STOREFRONT_AT_NODE_PORTS, STOREFRONT_HTTP_AT, STOREFRONT_TCP_AT } from './fixtures/way-in-lines';
 import { CILIUM } from './fixtures/cilium';
 import { DEV, EDGE } from './fixtures/clusters';
-import { istioShop, storefrontAtNodePorts, storefrontBesideUncarriedTcp, storefrontOnTwoCarriedTcpServers, storefrontOnTwoTcpServers, TCP_TO_CART } from './fixtures/exposure-istio-cases';
+import { hostsWithUnserved, istioShop, rulesVs, storefrontAtNodePorts, storefrontBesideUncarriedTcp, storefrontOnTwoCarriedTcpServers, storefrontOnTwoTcpServers, TCP_TO_CART } from './fixtures/exposure-istio-cases';
 import { initResources, meshResources, trafficResources } from './fixtures/observed';
 import { OUTBOUND } from './fixtures/outbound';
 import { AMBIENT_SHOP, POSTGRES_THROUGH_SHOP, SHOP, WAYPOINT_FOR_ALL, WAYPOINT_SHOP, WAYPOINT_UNSEEN, WITH_ISTIOD } from './fixtures/shop';
@@ -164,6 +164,28 @@ describe('what netatlas could not read', () => {
     const r = { ...istioCluster(undefined, MESH_FOUND, destination), serviceEntries: [], readErrors: refused('serviceentries') };
     const w = waysIn(r, DOMAIN);
     expect({ unread: w.unread, grant: w.grant, unsure: w.unsure }).toStrictEqual(expected);
+  });
+
+  // A VirtualService past the bound of following each pair is settled in one of two large modes; both send to the same
+  // destinations, so a host that is no Service needs the ServiceEntries netatlas may not read in either.
+  describe('ServiceEntries refused, a VirtualService too large to follow one by one', () => {
+    const WITHOUT_SERVICE_ENTRIES = { unread: ["Cannot read ServiceEntries: netatlas's role does not allow it."], grant: true, unsure: true };
+    const NOTHING_UNREAD = { unread: [], grant: false, unsure: false };
+    // 1,001 hosts and one rule: 1,001 pairs of host and match, and one match on one server.
+    const MANY_HOSTS = { hosts: hostsWithUnserved(1001), rules: 1 };
+    // One host and 1,001 rules: 1,001 pairs of host and match, and 1,001 matches on one server.
+    const MANY_RULES = { hosts: ['shop.example.com'], rules: 1001 };
+
+    it.each<[string, { hosts: readonly string[]; rules: number }, string, Pick<WaysIn, 'unread' | 'grant' | 'unsure'>]>([
+      ['followed workload by workload, to a host that is no Service', MANY_HOSTS, 'api.partner.example', WITHOUT_SERVICE_ENTRIES],
+      ['followed workload by workload, to a Service', MANY_HOSTS, 'frontend', NOTHING_UNREAD],
+      ['taken as a whole, to a host that is no Service', MANY_RULES, 'api.partner.example', WITHOUT_SERVICE_ENTRIES],
+      ['taken as a whole, to a Service', MANY_RULES, 'frontend', NOTHING_UNREAD],
+    ])('%s', (_case, { hosts, rules }, destination, expected) => {
+      const r = { ...istioShop({ virtualServices: [rulesVs('storefront', hosts, rules, () => [vsDestination(destination)])] }), serviceEntries: [], readErrors: refused('serviceentries') };
+      const w = waysIn(r, DOMAIN);
+      expect({ unread: w.unread, grant: w.grant, unsure: w.unsure }).toStrictEqual(expected);
+    });
   });
 
   it('the line for a kind the cluster serves without v1', () => {

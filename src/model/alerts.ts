@@ -50,6 +50,16 @@ export interface Alert {
   readonly node: string;
 }
 
+/**
+ * How far ahead of netatlas's clock an alert may be dated. Polls are a minute apart and a node's clock is kept by its
+ * time service, so a node a little ahead keeps its alerts, while a line dated far ahead cannot hold one of the places
+ * kept for the newest alerts.
+ */
+export const AHEAD_MS = 5 * 60_000;
+
+/** Whether an alert dated `at` is too far ahead of `now` to be kept. */
+export const datedAhead = (at: string, now: number): boolean => Date.parse(at) > now + AHEAD_MS;
+
 /** An alert as one line gives it, before netatlas knows which node agent's log held the line. */
 export type AlertFields = Omit<Alert, 'node'>;
 

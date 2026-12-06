@@ -74,6 +74,12 @@ export const MENU: readonly MenuGroup[] = [
   },
 ];
 
+/**
+ * A view's name as its menu item carries it, which its heading and its titles read, so a view renamed in the menu is
+ * renamed everywhere. A view that has a page before it has an item is named by its id.
+ */
+export const viewName = (view: View): string => MENU.flatMap((g) => g.items).find((i) => i.view === view)?.label ?? view;
+
 /** Only these views show a span of time, so a time chosen on one of them is carried to the other and nowhere else. */
 const TIMED: ReadonlySet<View> = new Set<View>(['traffic', 'outbound']);
 

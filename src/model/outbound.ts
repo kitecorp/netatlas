@@ -2,7 +2,9 @@
 // policies (NetworkPolicies and Cilium's) and by Istio, the workloads that do call it by their own proxies' reports, and
 // the workloads Kubescape saw call it; and the short list the map's Internet node shows.
 import { unreadViewKinds } from './cannot-read';
+import { NOT_ANSWERING, type ConnectionsNote } from './connections-note';
 import { compareText, workloadIdOf, type PodClass } from './classes';
+import { countSentence, searchedBy } from './filter-count';
 import { callerOf, destinationOf, workloadIndex, type Caller, type Destination, type WorkloadIndex } from './destinations';
 import { cannotReadDepends, count, formatBytes, formatRequests, joinNames, unreadNetworkPolicyKinds, workloadText } from './format';
 import { byOrder } from './graph';
@@ -28,8 +30,8 @@ import { formatPorts, isProtocol, NONE, union, type PortSet } from './ports';
 import type { PromSample } from './prometheus-answer';
 import { fromSource } from './samples';
 import { OUTSIDE_MESH_NODE } from './traffic';
-import type { TrafficFigures, TrafficSnapshot } from './traffic-status';
-import type { ClusterResources, ServiceEntryObject } from './types';
+import type { TrafficFigures, TrafficNote, TrafficSnapshot } from './traffic-status';
+import type { ClusterResources, ClusterSnapshot, ServiceEntryObject } from './types';
 
 export type OutboundKind = 'named' | 'seen' | 'blocked' | 'unregistered' | 'unattributed' | 'egress-gateway' | 'mesh-cluster' | 'address-range' | 'any' | 'kubescape';
 
@@ -627,5 +629,43 @@ export function searchOutboundRows(rows: readonly OutboundRow[], query: string):
  * page's Cannot read lines say why.
  */
 export function noDestinationText(r: ClusterResources): string | undefined {
-  return unreadViewKinds(r).length ? undefined : 'No destination outside the cluster.';
+  return unreadViewKinds(r).length ? undefined : NO_DESTINATION;
+}
+
+const NO_DESTINATION = 'No destination outside the cluster.';
+
+/** What a cluster's part of Outbound says when its destinations exist and the search keeps none of them. */
+export const NO_DESTINATION_MATCH = 'No destination matches the search.';
+
+/**
+ * What a screen reader hears once the search or the time leaves the destinations of every cluster shown. Each part is
+ * one cluster's destinations before the search, after it, and whether its count may be short. A count that may be short
+ * says `or more`, and then none left is not "no match"; else the table's own empty sentence, in the plural when several
+ * clusters are shown, since none of them has a destination.
+ */
+export function outboundSentence(parts: readonly { readonly all: number; readonly rows: number; readonly more: boolean }[], query: string): string {
+  const more = parts.some((p) => p.more);
+  const empty = parts.some((p) => p.all > 0) ? NO_DESTINATION_MATCH : parts.length > 1 ? 'No destination outside the clusters.' : NO_DESTINATION;
+  return countSentence(
+    parts.reduce((n, p) => n + p.rows, 0),
+    { one: 'destination', many: 'destinations', by: searchedBy(query) },
+    more,
+    more ? null : empty,
+  );
+}
+
+/**
+ * Whether the count of a cluster's destinations may be short: the cluster was not read yet, a kind Outbound rests on was
+ * refused (the page's Cannot read lines), or a source of rows has given no answer yet. A row can come from what Kubescape
+ * recorded, so its connections count while they were refused, are not read yet, or Kubescape is not answering with no
+ * record kept from before; the rows Istio alone measured count while the traffic is being read, or its source is not
+ * answering and no figures came before. A source that holds nothing at all (not installed, not served, no Prometheus)
+ * hides no row.
+ */
+export function outboundMayMiss(c: ClusterSnapshot, connections: ConnectionsNote, traffic: TrafficNote): boolean {
+  const r = c.resources;
+  if (!r || unreadViewKinds(r).length > 0) return true;
+  const notRead = (c.connections?.state ?? 'connecting') === 'connecting';
+  if (notRead || (connections.kind === 'none' && (connections.grant || connections.text === NOT_ANSWERING))) return true;
+  return traffic.kind === 'reading' || (traffic.kind === 'unavailable' && traffic.figuresAt === undefined);
 }

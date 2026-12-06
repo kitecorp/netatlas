@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { deleteExposureObjects, EXPOSURE_OBJECTS_MS, makeExposureObjects } from './exposure-objects';
 import { GATEWAY_BALANCER, group, headerName, INTERNET_LINES, ISTIO_ROUTE, istioNotesRow, istioRows, REGEX_NOTE, WAY_IN_LINES, waysTable } from './exposure-page';
-import { boxOf, dropdownSummary, near, search, SMALL_PHONE } from './frame';
+import { boxOf, drawnText, dropdownSummary, near, search, SMALL_PHONE, spokenTexts, statusRegions } from './frame';
 import { drawnContentBox } from './lines';
 import { lineCheckbox, linesSummary, openLines, openSettled, pageWidths, WIDE } from './map';
 import { cellsOf, escaped, linesOf, rowCells } from './tables';
@@ -198,6 +198,19 @@ test.describe("atlas-b's ways in, with the example objects", () => {
     await expect(waysTable(page, 'atlas-b').getByRole('rowheader')).toHaveText([linesOf('Ingress', '1'), 'Ingress exposure / storefront']);
   });
 
+  // netatlas read every kind a way in rests on in atlas-b, so the count of the one Ingress is exact. The region speaks a
+  // second after the filter, so it is read with a waiting assertion; the checkbox comes back from the address, so it is
+  // pressed and then waited for.
+  test('after Kind of way in Ingress, a screen reader hears that 1 way in matches', async ({ page }) => {
+    await openAtlasB(page);
+    await kindsSummary(page).click();
+    const ingress = kindsPicker(page).getByRole('checkbox', { name: 'Ingress', exact: true });
+    await ingress.click();
+    await expect(page).toHaveURL(/[?&]kind=ingress(&|$)/);
+    await expect(waysTable(page, 'atlas-b').getByRole('rowheader')).toHaveText([linesOf('Ingress', '1'), 'Ingress exposure / storefront']);
+    await expect.poll(() => spokenTexts(statusRegions(page))).toStrictEqual(['1 way in matches these filters.']);
+  });
+
   test('the search finds a host in the Hosts and paths of an Ingress and of an Istio route', async ({ page }) => {
     await openAtlasB(page);
     await search(page).fill('shop.example.com');
@@ -221,7 +234,7 @@ test.describe("atlas-b's ways in, with the example objects", () => {
     await search(page).fill('no-such-host');
     await search(page).press('Enter');
     await expect(page).toHaveURL(/[?&]q=no-such-host(&|$)/);
-    await expect(page.getByText('No way in matches these filters.', { exact: true })).toBeVisible();
+    await expect(drawnText(page, 'No way in matches these filters.')).toBeVisible();
   });
 
   test('Workloads counts the ways in of each workload, and Exposed only keeps those with one', async ({ page }) => {

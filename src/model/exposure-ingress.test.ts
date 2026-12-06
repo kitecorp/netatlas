@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { linesTo } from './exposure';
+import { linesTo, waysIn as waysWorkedOut } from './exposure';
 import { ingressWaysIn } from './exposure-ingress';
 import {
   behindOf,
@@ -311,6 +311,29 @@ describe('ingressWaysIn', () => {
         ['any host, /basket', ['HTTP 80', 'HTTPS 443']],
         ['any other host or path', ['HTTP 80', 'HTTPS 443']],
       ]);
+    });
+  });
+});
+
+// An Ingress's lines are its rules as they are written: netatlas does not weigh whether anything outside the cluster leads
+// to the pods of its controller, so an Ingress of Istio's controller whose gateway pods nothing reaches keeps its line,
+// and the workload behind it its line.
+describe('ingressWaysIn: an Ingress of Istio whose gateway pods nothing outside the cluster reaches', () => {
+  it('keeps the line of the Ingress and gives its backend the line', () => {
+    const istio = ingressOf('shop', 'storefront', [ingressRule('shop.example.com', [ingressPath('/', FRONTEND)])], { className: 'ingress-istio', addresses: ['lb-7f3a.example.net'] });
+    const r = exposureResources({
+      ...running('shop', 'frontend'),
+      pods: [...running('shop', 'frontend').pods, workloadPod('exposure', 'ingress-gw', { labels: { istio: 'ingressgateway' }, proxyRole: 'router' })],
+      ingressClasses: [ingressClassOf('ingress-istio', 'istio.io/ingress-controller')],
+      ingresses: [istio],
+    });
+    const all = waysWorkedOut(r, CLUSTER_DOMAIN);
+    expect({
+      lines: wayById(all.ways, 'ingress/shop/storefront').hostsBehind.map((l) => [l.host, l.address, l.ports]),
+      frontend: linesTo(all, 'shop/Deployment/frontend').map((l) => [l.way.id, l.host, l.sure]),
+    }).toStrictEqual({
+      lines: [['shop.example.com/', ['lb-7f3a.example.net, a name netatlas does not resolve'], ['HTTP 80']]],
+      frontend: [['ingress/shop/storefront', 'shop.example.com/', true]],
     });
   });
 });

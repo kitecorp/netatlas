@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { ClusterNote, ClusterNotRead } from '@/components/frame/ClusterNote';
 import { Frame } from '@/components/frame/Frame';
@@ -32,9 +33,14 @@ import { clusterDomainOf } from '@/server/registry';
 import { serverSettings } from '@/server/settings';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
+import { clusterViewTitle } from '@/server/titles';
 import { grantHint, RELEASE_VERSIONS, snapshotOf } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ cluster: string }> }): Promise<Metadata> {
+  return clusterViewTitle('map', (await params).cluster);
+}
 
 type Params = Record<string, string | string[] | undefined>;
 
@@ -56,7 +62,7 @@ export default async function ClusterMap({ params, searchParams }: { params: Pro
   const c = store ? snapshotOf(store, cluster) : undefined;
   if (!entry || !c) notFound();
   const renderedAt = new Date().toISOString();
-  const frame = { view: 'map', title: 'Policy map', cluster, search: { value: firstValue(query.q) ?? '', placeholder: 'workload or policy' }, renderedAt } as const;
+  const frame = { view: 'map', cluster, search: { value: firstValue(query.q) ?? '', placeholder: 'workload or policy' }, renderedAt } as const;
   if (!c.resources) {
     return (
       <Frame signedIn={signedIn} {...frame}>

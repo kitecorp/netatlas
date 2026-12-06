@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import type { Alert } from './alerts';
-import { ALERTS_KEPT, alertsChanged, type AlertsPoll, type ClusterAlerts, reduceAlerts } from './alerts-status';
-import { alertAt } from './fixtures/alerts';
+import {
+  ALERTS_KEPT,
+  type AgentRead,
+  alertsChanged,
+  type AlertsPoll,
+  type ClusterAlerts,
+  type Gap,
+  type GapCause,
+  type GoneNode,
+  keepGone,
+  mergeMisses,
+  moreWithinDay,
+  reduceAlerts,
+} from './alerts-status';
+import { alertAt, ATLAS_B_AGENT } from './fixtures/alerts';
 
 const NOT_ANSWERING = 'the API server did not answer in 10 s';
 
@@ -17,6 +30,9 @@ const AFTER_FIRST: ClusterAlerts = {
   alerts: [FIRST],
   cut: false,
 };
+
+/** A node no node agent pod is listed on any more, with one alert line it could not read. */
+const GONE: GoneNode = { node: 'node-7', unread: [{ field: 'msg', count: 1, newest: '2026-12-05T09:30:00.000Z' }], skipped: 0, gaps: [], ahead: null };
 
 /** `count` alerts one second apart from `start`, oldest first, numbered from `first`. */
 function secondsApart(start: string, count: number, first: number): Alert[] {
@@ -71,6 +87,12 @@ describe('what netatlas keeps of the polls of the node agents', () => {
       cut: false,
     });
   });
+
+  it("keeps a poll's gone nodes with its read", () => {
+    const poll: AlertsPoll = { kind: 'read', at: '2026-12-05T10:00:00.000Z', agents: [], rules: { kind: 'forbidden' }, alerts: [], gone: [GONE] };
+
+    expect(reduceAlerts(undefined, poll).read).toStrictEqual({ at: '2026-12-05T10:00:00.000Z', agents: [], rules: { kind: 'forbidden' }, gone: [GONE] });
+  });
 });
 
 // netatlas drops the oldest alerts past 2,000 without a trace, so the pages must be able to say a list is not whole.
@@ -102,6 +124,14 @@ describe('whether what netatlas keeps was cut at the limit', () => {
   it('stays cut after a poll that cannot list the node agents', () => {
     expect(reduceAlerts(CUT, { kind: 'agents-failed', at: '2026-12-05T09:02:00.000Z', reason: NOT_ANSWERING }).cut).toBe(true);
   });
+
+  // A poll keeps only the newest 2,000 of what its reads found, so the store cannot see what the poll dropped: the poll
+  // says so, and one alert kept is enough.
+  it("a poll that dropped alerts for the limit makes the cluster's alerts cut", () => {
+    const next = reduceAlerts(undefined, { kind: 'read', at: '2026-12-05T10:00:00.000Z', agents: [], rules: { kind: 'forbidden' }, alerts: [FIRST], cut: true });
+
+    expect([next.alerts, next.cut]).toStrictEqual([[FIRST], true]);
+  });
 });
 
 // A poll runs every few seconds; telling the pages of a poll that found nothing new would redraw them for nothing.
@@ -112,7 +142,120 @@ describe('whether the pages are told of a poll', () => {
     ['when the node agents could not be listed', AFTER_FIRST, { ...AFTER_FIRST, failed: { at: '2026-12-05T10:01:00.000Z', reason: NOT_ANSWERING } }, true],
     ['at the first poll', undefined, AFTER_FIRST, true],
     ['when only whether the alerts were cut changed', AFTER_FIRST, { ...AFTER_FIRST, cut: true }, true],
+    ['when only the gone nodes changed', AFTER_FIRST, { ...AFTER_FIRST, read: { at: '2026-12-05T10:00:00.000Z', agents: [], rules: { kind: 'forbidden' }, gone: [GONE] } }, true],
   ])('%s', (_case, prev, next, expected) => {
     expect(alertsChanged(prev, next)).toBe(expected);
+  });
+});
+
+// An agent may hide alerts of the 24 hours before `at` when something it left unread, skipped, missed, refused or still
+// has to read is dated within them. The start of the 24 hours counts, as the alerts dropped at the limit do.
+describe('whether a node agent may hide alerts of the 24 hours before a time', () => {
+  const AT = '2026-12-05T10:00:00.000Z';
+  /** Exactly 24 hours before AT, and one millisecond before that. */
+  const START = '2026-12-04T10:00:00.000Z';
+  const JUST_BEFORE = '2026-12-04T09:59:59.999Z';
+
+  it('is not when it was read and left nothing unread, missed, refused or waiting', () => {
+    expect(moreWithinDay(ATLAS_B_AGENT, AT)).toBe(false);
+  });
+
+  it.each<[string, Partial<AgentRead>]>([
+    ['is when the log was refused', { read: { state: 'refused' } }],
+    ['is when the log could not be read', { read: { state: 'failed', reason: 'the API server answered 500' } }],
+    ['is when lines are still waiting to be read', { waiting: true }],
+  ])('%s', (_case, change) => {
+    expect(moreWithinDay({ ...ATLAS_B_AGENT, ...change }, AT)).toBe(true);
+  });
+
+  it.each<[string, (time: string) => Partial<AgentRead>]>([
+    ['an alert line it could not read', (newest) => ({ unread: [{ field: 'msg', count: 1, newest }] })],
+    ['a line left out for being dated ahead', (newest) => ({ ahead: { count: 1, newest } })],
+  ])('%s: is when its newest is at the start of the 24 hours, not one millisecond before', (_case, change) => {
+    expect([moreWithinDay({ ...ATLAS_B_AGENT, ...change(START) }, AT), moreWithinDay({ ...ATLAS_B_AGENT, ...change(JUST_BEFORE) }, AT)]).toStrictEqual([true, false]);
+  });
+
+  it.each<GapCause>(['skip', 'restarts', 'restart-during-read', 'pod-get-failed', 'previous-failed', 'previous-cut', 'clock-back'])(
+    'a missed part from %s: is when it is dated at the start of the 24 hours, not one millisecond before',
+    (cause) => {
+      // A failed read of the log before a restart, and a failed question of which container runs now, always say why.
+      const part = (at: string): Gap =>
+        cause === 'previous-failed' || cause === 'pod-get-failed' ? { cause, at, reason: 'the API server answered 400' } : { cause, at };
+      const gap = (at: string) => ({ ...ATLAS_B_AGENT, gaps: [part(at)] });
+
+      expect([moreWithinDay(gap(START), AT), moreWithinDay(gap(JUST_BEFORE), AT)]).toStrictEqual([true, false]);
+    },
+  );
+
+  // One entry of an agent decides nothing about the others: a later one inside the 24 hours is enough.
+  it('is when any one of several entries is within the 24 hours', () => {
+    const agent: AgentRead = {
+      ...ATLAS_B_AGENT,
+      unread: [{ field: 'msg', count: 1, newest: JUST_BEFORE }],
+      gaps: [
+        { cause: 'restarts', at: JUST_BEFORE },
+        { cause: 'clock-back', at: START },
+      ],
+    };
+
+    expect(moreWithinDay(agent, AT)).toBe(true);
+  });
+});
+
+// A node agent pod replaced on its node, or gone from it, must not take with it what makes the node's counts short.
+describe("what netatlas keeps of a node's misses", () => {
+  it("adds what a read added: counts add, each keeps its newest time, one entry per cause", () => {
+    expect(
+      mergeMisses(
+        {
+          unread: [{ field: 'msg', count: 1, newest: '2026-12-05T09:00:00.000Z' }],
+          skipped: 1,
+          gaps: [{ cause: 'skip', at: '2026-12-05T09:00:00.999Z' }],
+          ahead: { count: 1, newest: '2026-12-05T09:00:00.000Z' },
+        },
+        {
+          unread: [
+            { field: 'msg', count: 2, newest: '2026-12-05T09:30:00.000Z' },
+            { field: 'RuleID', count: 1, newest: '2026-12-05T08:00:00.000Z' },
+          ],
+          skipped: 1,
+          gaps: [
+            { cause: 'skip', at: '2026-12-05T08:00:00.999Z' },
+            { cause: 'clock-back', at: '2026-12-05T09:10:00.000Z' },
+          ],
+          ahead: { count: 2, newest: '2026-12-05T09:20:00.000Z' },
+        },
+      ),
+    ).toStrictEqual({
+      unread: [
+        { field: 'msg', count: 3, newest: '2026-12-05T09:30:00.000Z' },
+        { field: 'RuleID', count: 1, newest: '2026-12-05T08:00:00.000Z' },
+      ],
+      skipped: 2,
+      gaps: [
+        { cause: 'skip', at: '2026-12-05T09:00:00.999Z' },
+        { cause: 'clock-back', at: '2026-12-05T09:10:00.000Z' },
+      ],
+      ahead: { count: 3, newest: '2026-12-05T09:20:00.000Z' },
+    });
+  });
+
+  /** A gone node whose only miss is a clock that went back, at `at`. */
+  const goneAt = (node: string, at: string): GoneNode => ({ node, unread: [], skipped: 0, gaps: [{ cause: 'clock-back', at }], ahead: null });
+
+  // A gone node can hide alerts only while its newest time is within the 24 hours; the start of them counts, as it does
+  // for a node agent that is still listed.
+  it.each<[string, string, readonly GoneNode[]]>([
+    ['at the start of the 24 hours is kept', '2026-12-04T10:00:00.000Z', [goneAt('node-7', '2026-12-04T10:00:00.000Z')]],
+    ['a millisecond older is dropped', '2026-12-04T09:59:59.999Z', []],
+  ])('a gone node whose newest time is %s', (_case, at, expected) => {
+    expect(keepGone([goneAt('node-7', at)], '2026-12-05T10:00:00.000Z', 5000)).toStrictEqual(expected);
+  });
+
+  // Dropping the oldest never drops the newest time, so whether some count may be short stays the same.
+  it('past the most kept, drops the gone nodes whose newest time is oldest and keeps the others in their order', () => {
+    const nodes = [goneAt('node-a', '2026-12-05T09:00:00.000Z'), goneAt('node-b', '2026-12-05T08:00:00.000Z'), goneAt('node-c', '2026-12-05T09:30:00.000Z')];
+
+    expect(keepGone(nodes, '2026-12-05T10:00:00.000Z', 2)).toStrictEqual([goneAt('node-a', '2026-12-05T09:00:00.000Z'), goneAt('node-c', '2026-12-05T09:30:00.000Z')]);
   });
 });

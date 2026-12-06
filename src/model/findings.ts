@@ -504,6 +504,12 @@ export function unreadBanner(f: ClusterFindings): UnreadBanner | null {
 }
 
 /**
+ * Whether the count of rows a filter leaves on the Findings page may be short: some of Kubescape's results were not
+ * read, or Kubescape is not answering and the rows are the findings read last, which newer results may change.
+ */
+export const findingsMore = (snapshot: FindingsSnapshot, f: ClusterFindings): boolean => unreadBanner(f) !== null || snapshot.state !== 'read';
+
+/**
  * `1 of 2 containers scanned`, beside a workload's vulnerability counts while some of its own containers have no
  * result, so a sum of some containers never reads as the workload's whole; null while every own container has one,
  * or the side has no counts.

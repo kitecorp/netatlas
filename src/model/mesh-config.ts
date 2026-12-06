@@ -11,7 +11,7 @@ export type FoundMesh = Extract<MeshSettings, { state: 'found' }>;
 export const UNREAD_MESH: Readonly<Record<Exclude<MeshSettings['state'], 'found'>, string>> = {
   missing: 'the ConfigMap istio is missing',
   forbidden: "netatlas's role may not read the ConfigMap istio",
-  unparsable: 'the mesh config is not valid YAML',
+  unparsable: 'the mesh config is not valid',
   'not-installed': 'the cluster serves no networking.istio.io API',
 };
 

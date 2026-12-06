@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { dropdownSummary } from './frame';
+import { dropdownSummary, spokenTexts, statusRegions } from './frame';
 import { rowCells } from './tables';
 import { deleteUnreadable, writeUnreadable } from './unreadable';
 
@@ -80,6 +80,20 @@ test('the link from the Overview keeps the open and vulnerable only', async ({ p
   await page.goto('/findings/atlas-b?open=1&severity=high&side=vulnerabilities');
   await expect(page.getByRole('link', { name: /^recommender$/ })).toBeVisible({ timeout: 90_000 });
   await expect(page.getByRole('row').filter({ has: page.getByRole('link') })).toHaveCount(1);
+});
+
+// Of the workloads with a high vulnerability, recommender alone is open, as the link from the Overview shows. Kubescape
+// answers and every result is read before the test of a result netatlas cannot read, so the count is exact. The region
+// speaks a second after the filter, so it is read with a waiting assertion.
+test('after Open only, a screen reader hears that 1 workload matches', async ({ page }) => {
+  await page.goto('/findings/atlas-b?severity=high&side=vulnerabilities');
+  const open = page.getByRole('checkbox', { name: 'Open only', exact: true });
+  await expect(open).toBeVisible({ timeout: 90_000 });
+  await open.click();
+  await expect(page).toHaveURL(/[?&]open=1(&|$)/);
+  await expect(open).toBeChecked();
+  await expect(page.getByRole('row').filter({ has: page.getByRole('link') })).toHaveCount(1);
+  await expect.poll(() => spokenTexts(statusRegions(page))).toStrictEqual(['1 workload matches these filters.']);
 });
 
 test('Other resources list the RBAC record by its binding', async ({ page }) => {

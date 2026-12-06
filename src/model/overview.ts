@@ -326,6 +326,21 @@ export function matchesSearch(c: ClusterSnapshot, query: string): boolean {
   return names.some((n) => n.toLowerCase().includes(q));
 }
 
+/** The kinds `matchesSearch` reads names from: a cluster where one of them was refused may hold a name it did not see. */
+const SEARCHED_KINDS: readonly WatchedKind[] = ['pods', 'networkpolicies', 'ciliumnetworkpolicies', 'ciliumclusterwidenetworkpolicies', 'authorizationpolicies'];
+
+/**
+ * Whether the count of clusters a search keeps may be short: a cluster it leaves out was not read yet, or its role
+ * refused a kind the search reads names from. A cluster the search keeps is counted whatever it could not read.
+ */
+export function overviewSearchMayMiss(clusters: readonly ClusterSnapshot[], query: string): boolean {
+  if (!query.trim()) return false;
+  return clusters.some((c) => {
+    const r = c.resources;
+    return !matchesSearch(c, query) && (!r || SEARCHED_KINDS.some((kind) => forbidden(r, kind)));
+  });
+}
+
 /**
  * What the cluster table says when it lists no cluster. A query of only spaces keeps every cluster (matchesSearch), so
  * an empty table with no search made means netatlas reads none, as an install that lists no cluster does on its first

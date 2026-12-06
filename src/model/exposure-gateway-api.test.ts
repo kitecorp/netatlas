@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { linesTo } from './exposure';
+import { linesTo, waysIn as waysWorkedOut } from './exposure';
 import { gatewayRouteWaysIn, routeHosts } from './exposure-gateway-api';
 import type { WayIn } from './exposure-types';
 import {
@@ -19,12 +19,15 @@ import {
   routeOf,
   routeRule,
   namespaceOf,
+  serviceOf,
+  servicePort,
   wayIn,
   waysIn,
   waysWhoseHostsDiffer,
+  workloadPod,
 } from './fixtures/exposure';
 import { CLUSTER_DOMAIN, hostnamesOf, manyLines, manyRules, shopBackend } from './fixtures/exposure-gateway-cases';
-import { grpcMatch, ISTIO_GATEWAY_CLASS, pickWay, routesOf, running, together, wayById } from './fixtures/exposure-routes';
+import { gatewayClassOf, grpcMatch, ISTIO_GATEWAY_CLASS, pickWay, routesOf, running, together, wayById } from './fixtures/exposure-routes';
 import { ISTIO_WAYPOINT_CLASS } from './fixtures/shop';
 import type { ClusterResources, GatewayInfo, GatewayListener, RouteBackendRef, RouteCondition, RouteInfo, RouteMatch, RouteParentRef, RouteRule } from './types';
 
@@ -798,6 +801,43 @@ describe('gatewayRouteWaysIn: the ports of each line', () => {
       ...acceptedOn(onListener('http'), onListener('alt')),
     });
     expect(linesThrough(listeners, [route], 'frontend')).toStrictEqual([['shop.example.com/', AT_EDGE, ['HTTP 80', 'HTTP 8080']]]);
+  });
+});
+
+// A Gateway's lines are the lines of its routes as they are written: netatlas does not weigh whether anything outside the
+// cluster carries a listener's port, so a listener that no load balancer, node port or external IP reaches still shows its
+// route's line, and the workload behind the route its line.
+describe('gatewayRouteWaysIn: a listener whose port nothing outside the cluster carries', () => {
+  const WEB = 'shop/Deployment/frontend';
+  const AT_CLUSTER_IP = ['10.96.0.50, private address'];
+  const AT_BALANCER = ['203.0.113.7, public address'];
+
+  /** The Service of the Gateway's pods: labelled with the Gateway's name, a ClusterIP one naming these ports; the address the lines show is the one the Gateway's status gives. */
+  const gatewayService = (...ports: readonly number[]) =>
+    serviceOf('edge', 'public-istio', { app: 'public-istio' }, { labels: { 'gateway.networking.k8s.io/gateway-name': 'public' }, ports: ports.map((port) => servicePort(port, { targetPort: port })) });
+
+  /** The lines of frontend through the storefront route on edge/public, as the cluster lists them: host, address and ports. */
+  const linesOfFrontend = (listeners: readonly GatewayListener[], over: Partial<ClusterResources>, addresses: readonly string[] = ['10.96.0.50']) => {
+    const r = cluster([storefront()], { ...SHOP, gateways: [edge(listeners, { addresses })], pods: [...SHOP.pods, workloadPod('edge', 'public-istio')], ...over });
+    return linesTo(waysWorkedOut(r, CLUSTER_DOMAIN), WEB).map((l) => [l.host, l.address, l.ports]);
+  };
+
+  const http = listenerOf('http', 80, 'HTTP', { from: 'All' });
+  const https = listenerOf('https', 443, 'HTTPS', { from: 'All' });
+
+  it('keeps the line of a Gateway of Istio\'s class whose Service is a ClusterIP one that names the listener port', () => {
+    expect(linesOfFrontend([http], { services: [...SHOP.services, gatewayService(80)] })).toStrictEqual([['shop.example.com/', AT_CLUSTER_IP, ['HTTP 80']]]);
+  });
+
+  it('keeps the line of a Gateway of another controller the same way', () => {
+    const over = { services: [...SHOP.services, gatewayService(80)], gatewayClasses: [gatewayClassOf('example', 'example.com/gateway')] };
+    const r = cluster([storefront()], { ...SHOP, ...over, gateways: [edge([http], { className: 'example', addresses: ['10.96.0.50'] })], pods: [...SHOP.pods, workloadPod('edge', 'public-istio')] });
+    expect(linesTo(waysWorkedOut(r, CLUSTER_DOMAIN), WEB).map((l) => [l.host, l.address, l.ports])).toStrictEqual([['shop.example.com/', AT_CLUSTER_IP, ['HTTP 80']]]);
+  });
+
+  it('keeps the port of each listener in the line where a load balancer carries one of two', () => {
+    const balancer = serviceOf('edge', 'public-lb', { app: 'public-istio' }, { type: 'LoadBalancer', ports: [servicePort(443, { targetPort: 443 })], loadBalancerIngress: ['203.0.113.7'] });
+    expect(linesOfFrontend([http, https], { services: [...SHOP.services, gatewayService(80, 443), balancer] }, ['203.0.113.7'])).toStrictEqual([['shop.example.com/', AT_BALANCER, ['HTTP 80', 'HTTPS 443']]]);
   });
 });
 

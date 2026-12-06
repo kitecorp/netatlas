@@ -54,6 +54,8 @@ The filters are in the address (`grade`, `ns`, `kind` and `q`). With scripts eac
 - Subject kind: `Subject kind: any`, `ServiceAccount`, `User` or `Group`. A role nothing binds has no subject, so a choice here leaves it out.
 - Search: a part of the subject's name, the roles, the rule's id or its title, in any case. The empty field shows `subject, role or rule`.
 
+After a filter changes, and once the filters have not changed for a second, a screen reader hears how many findings are left, for example `12 findings match these filters.` The count is every row the filters leave, including the rows a block names and does not list, so it never reads `or more`: with 212 rows left while a block lists 200 and names 12 more, it hears `212 findings match these filters.` It hears nothing when the page opens or refreshes by itself.
+
 A block is headed by the rule's title, with its id beside it, and shows its grade and Krane's advice text. Under them come the counts a rule gives (`Namespace shop: 5 subjects.` or `Every namespace: 7 subjects.`, for the rule that counts the subjects of a namespace) and a table named `Subjects of <id>`. It has a row for each subject and the roles it holds for that rule, with these columns:
 
 | Column | What it shows |

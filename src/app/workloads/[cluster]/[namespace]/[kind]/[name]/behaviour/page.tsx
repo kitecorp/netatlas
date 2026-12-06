@@ -1,5 +1,6 @@
+import type { Metadata } from 'next';
 import { Behaviour } from '@/components/workloads/Behaviour';
-import { WorkloadPage, workloadAt, type WorkloadRoute } from '@/components/workloads/WorkloadPage';
+import { WorkloadPage, workloadAt, workloadTitle, type WorkloadRoute } from '@/components/workloads/WorkloadPage';
 import { behaviourLastLine, behaviourSearch } from '@/model/behaviour';
 import { connectionsNote, shownRecords } from '@/model/connections-note';
 import { containerRecords, windowOf } from '@/model/observed';
@@ -10,6 +11,10 @@ import { requireSession } from '@/server/signed-in';
 import { grantHint, RELEASE_VERSIONS } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<WorkloadRoute> }): Promise<Metadata> {
+  return workloadTitle(await params, 'behaviour');
+}
 
 /**
  * A workload's Behaviour tab: what Kubescape's node agent saw each of its containers do while it learned it. The page

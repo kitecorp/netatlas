@@ -5,7 +5,7 @@ import { alertsCell, alertsNotCounted } from './alerts-page';
 import { holdsRecords } from './connections-note';
 import { firstReachText, linesTo, waysInCount, waysInText } from './exposure';
 import type { WayInLine, WaysIn } from './exposure-types';
-import { clusterFindings, countsCell, findingsGroups, findingsReadAt, lastFindings, noWorkloadText, NO_COUNTS_TEXT, STATE_TEXTS, vulnerableIds, type ClusterFindings, type FindingsRow, type Side } from './findings';
+import { clusterFindings, countsCell, findingsGroups, findingsMore, findingsReadAt, lastFindings, noWorkloadText, NO_COUNTS_TEXT, STATE_TEXTS, vulnerableIds, type ClusterFindings, type FindingsFilter, type FindingsRow, type Side } from './findings';
 import { imageListHref, sideFigure } from './findings-details';
 import { lastData } from './findings-status';
 import { VULNERABLE_MARK, policiesText, spokenMark, workloadMarks } from './flow';
@@ -114,6 +114,12 @@ export interface WorkloadsView {
   readonly empty: string;
   /** The namespaces the Namespaces filter offers: those that run a workload. */
   readonly namespaces: readonly string[];
+  /**
+   * Whether the count of rows the filters leave may be short: Critical or high only while some of Kubescape's results
+   * were not read or the rows are not of a current read, or With alerts while a workload it left out has a count that may
+   * hide an alert (`0 or more`, or a state's words).
+   */
+  readonly more: boolean;
 }
 
 /** The Calls cell's words while no record is shown, by the connections' state. */
@@ -275,15 +281,16 @@ const WITH_ALERTS = /^[1-9]\d*( or more)?$/;
  */
 export function workloadsView(s: ClusterSnapshot, filter: WorkloadsFilter, ways: WaysIn): WorkloadsView {
   const r = s.resources;
-  if (!r) return { groups: [], empty: notReadYet(s.name), namespaces: [] };
+  if (!r) return { groups: [], empty: notReadYet(s.name), namespaces: [], more: false };
   const src = sourcesOf({ ...s, resources: r });
   const nodes = nodesOf(src);
   // A workload netatlas cannot tell about may be exposed, so Exposed only leaves out a certain 0 alone. The rows are
   // left out before grouping, so each namespace counts only the workloads it shows.
   // With alerts keeps a count of 1 or more, sure or not: `0 or more` and a state's words count none.
-  const keeps = (id: string) => (!filter.exposed || waysInText(waysInCount(ways, id)) !== '0') && (!filter.alerts || WITH_ALERTS.test(src.alerts(id)));
-  const shown = filter.exposed || filter.alerts ? { ...src.f, rows: src.f.rows.filter((row) => keeps(row.id)) } : src.f;
-  const groups = findingsGroups(shown, {
+  const exposedKeeps = (id: string) => !filter.exposed || waysInText(waysInCount(ways, id)) !== '0';
+  const alertsKeep = (id: string) => !filter.alerts || WITH_ALERTS.test(src.alerts(id));
+  const shown = filter.exposed || filter.alerts ? { ...src.f, rows: src.f.rows.filter((row) => exposedKeeps(row.id) && alertsKeep(row.id)) } : src.f;
+  const rowFilter: FindingsFilter = {
     namespaces: filter.namespaces,
     severity: filter.severe ? 'high' : null,
     side: 'both',
@@ -292,7 +299,8 @@ export function workloadsView(s: ClusterSnapshot, filter: WorkloadsFilter, ways:
     query: filter.query,
     tab: 'workloads',
     loaded: false,
-  }).map(
+  };
+  const groups = findingsGroups(shown, rowFilter).map(
     (g): WorkloadGroup => ({
       namespace: g.namespace,
       count: count(g.workloads, 'workload', 'workloads'),
@@ -311,8 +319,18 @@ export function workloadsView(s: ClusterSnapshot, filter: WorkloadsFilter, ways:
       : uncounted !== null
         ? `netatlas cannot tell which workloads have an alert: ${uncounted}.`
         : noWorkloadText(r, src.f.rows.length);
+  // The rows With alerts left out of those every other filter keeps. Their cells already say whether a count may hide an
+  // alert of the 24 hours counted, so a cell that is not a certain 0 may be a row the count lacks. Exposed only leaves
+  // out a certain 0 alone, so it leaves out no row it cannot tell about.
+  const alertsLeftOut = filter.alerts
+    ? findingsGroups({ ...src.f, rows: src.f.rows.filter((row) => exposedKeeps(row.id) && !alertsKeep(row.id)) }, rowFilter).flatMap((g) => g.rows)
+    : [];
+  // Critical or high only leaves out a workload whose result netatlas could not read, or whose newer result it has not
+  // read while Kubescape does not answer, and either may have such a finding: the Findings page's rule for the same rows.
+  const severeMore = filter.severe && (!s.findings || findingsMore(s.findings, src.f));
+  const more = severeMore || alertsLeftOut.some((row) => src.alerts(row.id) !== '0');
   // The graph lists a namespace only for the workloads it holds, so each one offered has a workload to choose.
-  return { groups, empty, namespaces: src.g.namespaces.map((n) => n.name) };
+  return { groups, empty, namespaces: src.g.namespaces.map((n) => n.name), more };
 }
 
 /** The lead line of one cluster's Workloads page. */

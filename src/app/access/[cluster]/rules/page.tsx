@@ -1,9 +1,15 @@
+import type { Metadata } from 'next';
 import { AccessPage, accessAt } from '@/components/access/AccessPage';
 import { RulesTable } from '@/components/access/RulesTable';
 import { rulesRows } from '@/model/access-page';
 import { requireSession } from '@/server/signed-in';
+import { accessTitle } from '@/server/titles';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ cluster: string }> }): Promise<Metadata> {
+  return accessTitle('rules', (await params).cluster);
+}
 
 /**
  * Access's Rules: every rule of Krane's and of this install, and why netatlas did not evaluate one. The page reads the

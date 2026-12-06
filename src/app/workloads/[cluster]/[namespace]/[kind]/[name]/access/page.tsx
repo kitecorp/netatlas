@@ -1,7 +1,8 @@
+import type { Metadata } from 'next';
 import { AccessState } from '@/components/access/AccessState';
 import { accessHints } from '@/components/access/AccessPage';
 import { RuleBlock } from '@/components/access/RuleBlock';
-import { WorkloadPage, workloadAt, type WorkloadRoute } from '@/components/workloads/WorkloadPage';
+import { WorkloadPage, workloadAt, workloadTitle, type WorkloadRoute } from '@/components/workloads/WorkloadPage';
 import { accessTab, keptInPartLine } from '@/model/access-page';
 import { waysIn } from '@/model/exposure';
 import { accessRules } from '@/server/krane-rules';
@@ -9,6 +10,10 @@ import { clusterDomainOf } from '@/server/registry';
 import { requireSession } from '@/server/signed-in';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<WorkloadRoute> }): Promise<Metadata> {
+  return workloadTitle(await params, 'access');
+}
 
 /**
  * A workload's Access tab: the accounts its pods run as, then each of Krane's rules that names one of them or a group

@@ -105,7 +105,7 @@ export const STOREFRONT_AT_NODE_PORTS: WayIn = wayIn(
     ports: ['HTTP 80', 'TCP 5432', 'HTTP 30080', 'TCP 30432'],
     hosts: ['shop.example.com/'],
     hostsBehind: [{ ...hostBehindOf('shop.example.com/', behindOf(SHOP_FRONTEND)), ...STOREFRONT_HTTP_AT }],
-    byAddress: STOREFRONT_TCP_AT,
+    byAddressOf: { [SHOP_CART]: STOREFRONT_TCP_AT },
     from: ['any address'],
     behind: [behindOf(SHOP_FRONTEND), behindOf(SHOP_CART)],
   },

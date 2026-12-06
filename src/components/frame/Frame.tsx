@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { dataSourceLines } from '@/model/data-sources';
 import { allClustersLabel, clusterLabel } from '@/model/freshness';
-import { clusterChoices, type View } from '@/model/menu';
+import { clusterChoices, viewName, type View } from '@/model/menu';
 import type { SpanKey } from '@/model/span';
 import { readLayoutChoices } from '@/server/layout-choices';
 import type { SignedIn } from '@/server/signed-in';
@@ -16,7 +16,8 @@ export interface FrameProps {
   /** The page's session, which the frame reads the store with, and whose person the views column names. */
   readonly signedIn: SignedIn;
   readonly view: View;
-  readonly title: string;
+  /** The page's heading; the view's name from the menu when absent, for a page that is not the view itself. */
+  readonly title?: string;
   /** The cluster the page shows; every cluster when absent. */
   readonly cluster?: string;
   /** The time the page shows, which the menu and the cluster dropdown keep in their links. */
@@ -43,7 +44,7 @@ export interface FrameProps {
  * Every page's frame: the views column with the cluster dropdown under the name, and the header with the search, the
  * live status and where the data comes from.
  */
-export async function Frame({ signedIn, view, title, cluster, time, traffic, findings, connections, alerts, search, query, picker, renderedAt, children }: FrameProps) {
+export async function Frame({ signedIn, view, title = viewName(view), cluster, time, traffic, findings, connections, alerts, search, query, picker, renderedAt, children }: FrameProps) {
   const store = getStore(signedIn);
   // The version taken at the request's first read of the store, before the page read any of what it shows.
   const since = renderedVersion();

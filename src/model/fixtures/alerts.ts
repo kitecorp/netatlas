@@ -148,8 +148,8 @@ export const READ_RULES: readonly RuntimeRule[] = [PROCESS_RULE, FILES_RULE, DEV
 /** The chart's binding as these tests change it: it names the unexpected process rule by its ID alone. */
 export const PROCESS_BINDING: RuleBinding = { namespace: null, name: 'all-rules-all-pods', rules: [{ ruleID: 'R0001' }] };
 
-/** The one node agent of atlas-b, read, its first read holding the start of its log. */
-export const ATLAS_B_AGENT: AgentRead = { pod: 'node-agent-abcde', node: 'atlas-b-control-plane', read: { state: 'read' }, unread: [], skipped: 0, from: null };
+/** The one node agent of atlas-b, read, with nothing unread, skipped, missed, left out for its date or still waiting. */
+export const ATLAS_B_AGENT: AgentRead = { pod: 'node-agent-abcde', node: 'atlas-b-control-plane', read: { state: 'read' }, unread: [], skipped: 0, gaps: [], ahead: null, waiting: false };
 
 /** The read of atlas-b's node agents at 10:00: its one agent read, and the three rules read with one binding. */
 export const ATLAS_B_READ: AlertsRead = {

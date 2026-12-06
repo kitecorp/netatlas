@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { Frame } from '@/components/frame/Frame';
 import { OutboundPage } from '@/components/outbound/OutboundPage';
@@ -6,9 +7,14 @@ import { spanOf } from '@/model/span';
 import { requireSession } from '@/server/signed-in';
 import { askSpan } from '@/server/spans';
 import { getStore } from '@/server/store';
+import { clusterViewTitle } from '@/server/titles';
 import { snapshotOf } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({ params }: { params: Promise<{ cluster: string }> }): Promise<Metadata> {
+  return clusterViewTitle('outbound', (await params).cluster);
+}
 
 /**
  * What leaves one cluster: what its policies allow out, what Istio measured over the time chosen and what Kubescape
@@ -27,7 +33,7 @@ export default async function ClusterOutbound({ params, searchParams }: { params
   askSpan(store, cluster, span.key);
   const renderedAt = new Date().toISOString();
   return (
-    <Frame signedIn={signedIn} view="outbound" title="Outbound" cluster={cluster} time={span.key} query={firstValue(address.q) ?? ''} traffic connections renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="outbound" cluster={cluster} time={span.key} query={firstValue(address.q) ?? ''} traffic connections renderedAt={renderedAt}>
       <OutboundPage signedIn={signedIn} cluster={cluster} address={address} span={span} renderedAt={renderedAt} />
     </Frame>
   );

@@ -32,7 +32,7 @@ export function PolicyFrame({ signedIn, c, current, connections, renderedAt, chi
     />
   ) : undefined;
   return (
-    <Frame signedIn={signedIn} view="policies" title="Policies" cluster={c.name} picker={picker} {...(connections ? { connections } : {})} renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="policies" cluster={c.name} picker={picker} {...(connections ? { connections } : {})} renderedAt={renderedAt}>
       <main className="page">
         <ClusterNote c={c} renderedAt={renderedAt} />
         {children}

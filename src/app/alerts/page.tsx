@@ -1,12 +1,16 @@
+import type { Metadata } from 'next';
 import { AlertsPage } from '@/components/alerts/AlertsPage';
 import { Frame } from '@/components/frame/Frame';
 import { alertsFilter, alertsLead, alertsView } from '@/model/alerts-page';
 import { viewHref } from '@/model/menu';
+import { viewTitle } from '@/model/page-title';
 import { requireSession } from '@/server/signed-in';
 import { getStore } from '@/server/store';
 import { snapshots } from '@/server/views';
 
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = { title: viewTitle('alerts') };
 
 /**
  * Alerts with All clusters chosen: a table can show every cluster, so the page lists the alerts of all of them with a
@@ -19,7 +23,7 @@ export default async function AlertsIndex({ searchParams }: { searchParams: Prom
   const store = getStore(signedIn);
   const renderedAt = new Date().toISOString();
   return (
-    <Frame signedIn={signedIn} view="alerts" title="Alerts" alerts renderedAt={renderedAt}>
+    <Frame signedIn={signedIn} view="alerts" alerts renderedAt={renderedAt}>
       <main className="page">
         <AlertsPage
           view={alertsView(store ? snapshots(store) : [], filter, true)}

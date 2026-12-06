@@ -1,10 +1,14 @@
+import type { Metadata } from 'next';
 import { AddClusterForm } from '@/components/clusters/AddClusterForm';
 import { Frame } from '@/components/frame/Frame';
 import { firstValue } from '@/model/flow';
+import { pageTitle } from '@/model/page-title';
 import { refusedToWrite, requireSession } from '@/server/signed-in';
 
 // The frame shows the store, which changes after the build, so the page renders on every request.
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = { title: pageTitle(['Add cluster']) };
 
 /**
  * Adding a cluster from a pasted kubeconfig, and "Set it up again", which opens this page with the name filled in. It

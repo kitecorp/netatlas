@@ -20,6 +20,7 @@ import {
   EMPTIED_REASON,
   findingsFilter,
   findingsGroups,
+  findingsMore,
   legendFindings,
   noOtherText,
   noWorkloadText,
@@ -366,6 +367,24 @@ describe('withoutResults', () => {
     ['no pod', { ...SHOP, pods: [] }, 0, 'No pod runs in this cluster, so it has no workload to list.'],
     ['the pods cannot be read', PODS_FORBIDDEN, 0, "Cannot read Pods: netatlas's role does not allow it. Without them, no workload can be listed."],
   ])('why the Findings table is empty %#: %s', (_n, r, listed, expected) => expect(noWorkloadText(r, listed)).toBe(expected));
+});
+
+// The count of rows a filter leaves may be short while some of Kubescape's results are not read, or Kubescape is not
+// answering and the rows are those read last.
+describe('whether the findings listed may be more', () => {
+  const read = (data: FindingsData): FindingsSnapshot => ({ state: 'read', at: NOW, data });
+  const NOT_ANSWERING = (data: FindingsData): FindingsSnapshot => ({ state: 'unavailable', since: NOW, reason: 'timed out', last: { at: NOW, data } });
+  const ONE_UNREADABLE = findingsData([withoutAnnotation(recApp, 'kubescape.io/timestamp')], []);
+  const EMPTIED = findingsData([recAppListItem], []);
+
+  it.each<[string, FindingsSnapshot, FindingsData, boolean]>([
+    ['every result read', read(DATA), DATA, false],
+    ['one result netatlas cannot read', read(ONE_UNREADABLE), ONE_UNREADABLE, true],
+    ['an emptied result netatlas cannot read', read(EMPTIED), EMPTIED, true],
+    ['Kubescape not answering, the last findings every result read', NOT_ANSWERING(DATA), DATA, true],
+  ])('%s', (_case, snapshot, data, expected) => {
+    expect(findingsMore(snapshot, clusterFindings(SHOP, data))).toBe(expected);
+  });
 });
 
 describe('panelFindings', () => {

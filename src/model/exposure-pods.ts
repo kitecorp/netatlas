@@ -2,15 +2,13 @@
 // is described by the node it runs on, never listed.
 import { addressWords } from './address-words';
 import { workloadIdOf } from './classes';
-import { podsBehind } from './exposure-behind';
+import { podsBehind, unique } from './exposure-behind';
 import type { WayIn, WayInKind } from './exposure-types';
 import { workloadText } from './format';
 import type { ClusterResources, PodInfo } from './types';
 
 // A host port bound to one of these takes every address of its node.
 const EVERY_HOST_ADDRESS = new Set(['0.0.0.0', '::']);
-
-const unique = (lines: readonly string[]): string[] => [...new Set(lines)];
 
 /** `Pod <ns> / <pod>` for one pod; for more, the count and the workload they belong to. */
 function objectOf(pods: readonly PodInfo[]): string {

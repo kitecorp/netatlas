@@ -1,6 +1,7 @@
 /* The map's room: the toolbar, the hint, the map and the legend, which full screen takes together. On the page it is a
-   column with the page's own gap, so the page reads as it did. */
-.map-room { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+   column with the page's own gap, so the page reads as it did. The commands under an Alerts refusal note sit in such a
+   column too, a section the note names, so their parts stand where they would as the page's own. */
+.map-room, .refusal-commands { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 
 /* The toolbar, two rows on the page at every width: what starts it, the counts and what ends it in the first, the
    choices in the second. One row held them at no width, and the open drawer covers the toolbar's right end, never its

@@ -146,7 +146,8 @@ test("e2e-writer signs in once at the proxy, keeps the overview across its strea
 
     const reopened = await page.waitForResponse((answer) => isEventStream(answer) && answer.request() !== first.request(), { timeout: CUT_WAIT_MS });
     expect(reopened.status()).toBe(200);
-    await expect.poll(() => page.getByRole('status').innerText(), { timeout: 10_000 }).not.toMatch(/^Not live/);
+    // The header's live status: the overview's main part holds a status region of its own, which says what a search left.
+    await expect.poll(() => page.getByRole('banner').getByRole('status').innerText(), { timeout: 10_000 }).not.toMatch(/^Not live/);
 
     page.off('framenavigated', onNavigated);
     page.off('load', onLoad);
