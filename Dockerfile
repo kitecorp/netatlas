@@ -6,7 +6,7 @@
 # The node image of the build machine's own platform, for the two stages that run programs: the build, and the stage
 # below that takes Alpine's package manager out of the files of the platform being built. So neither emulates a
 # platform, and one pin serves both.
-FROM --platform=$BUILDPLATFORM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS build-machine
+FROM --platform=$BUILDPLATFORM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS build-machine
 
 # The build runs once, on the build machine's own platform; Next.js's standalone output is plain
 # JavaScript, so the same files serve amd64 and arm64.
@@ -20,7 +20,7 @@ RUN npm run build
 
 # The node image of the platform being built. A stage of its own, and not an image named in COPY --from, so that it is a
 # FROM line Dependabot moves; it runs nothing, so no platform is emulated.
-FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS node
+FROM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS node
 
 # The files of the last stage: the node image of the platform being built, without what the server never runs. The
 # server runs node and nothing else, so the copy leaves out npm, npx, the C headers for building native modules, node's
