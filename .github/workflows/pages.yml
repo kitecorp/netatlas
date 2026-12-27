@@ -36,7 +36,7 @@ jobs:
       # The check reads Ubuntu's grep, mawk and file, so it runs in Ubuntu's image, as CI's site job runs it.
       - name: Check its pages, the credit and every link
         run: scripts/check-site-linux.sh "$RUNNER_TEMP/site"
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: ${{ runner.temp }}/site
   # The only job that can publish, and it runs no code of the repository: it deploys the artifact the build uploaded.
